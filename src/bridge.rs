@@ -1,0 +1,55 @@
+//! Svelte -> Rust command protocol (arrives via the "dock" script message handler).
+
+use std::collections::HashMap;
+
+use wayland_client::Connection;
+use wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_window::OrgKdePlasmaWindow;
+
+const STATE_ACTIVE: u32 = 0x1;
+const STATE_MINIMIZED: u32 = 0x2;
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Command {
+    /// Frontend finished loading; resend the current task list.
+    Ready,
+    /// Launch a pinned app (M3).
+    Launch { name: String },
+    Activate { uuid: String },
+    Minimize { uuid: String },
+    Close { uuid: String },
+}
+
+pub fn parse(raw: &str) -> Option<Command> {
+    match serde_json::from_str(raw) {
+        Ok(c) => Some(c),
+        Err(e) => {
+            eprintln!("[bridge] ignoring bad message {raw:?}: {e}");
+            None
+        }
+    }
+}
+
+/// Apply a window-control command against the live proxies, then flush.
+pub fn control(cmd: &Command, proxies: &HashMap<String, OrgKdePlasmaWindow>, conn: &Connection) {
+    match cmd {
+        // clear minimized + set active in one atomic set_state
+        Command::Activate { uuid } => {
+            if let Some(w) = proxies.get(uuid) {
+                w.set_state(STATE_ACTIVE | STATE_MINIMIZED, STATE_ACTIVE);
+            }
+        }
+        Command::Minimize { uuid } => {
+            if let Some(w) = proxies.get(uuid) {
+                w.set_state(STATE_MINIMIZED, STATE_MINIMIZED);
+            }
+        }
+        Command::Close { uuid } => {
+            if let Some(w) = proxies.get(uuid) {
+                w.close();
+            }
+        }
+        _ => {}
+    }
+    let _ = conn.flush();
+}

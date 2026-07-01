@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use async_channel::Sender;
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::wl_registry;
-use wayland_client::{Connection, Dispatch, QueueHandle};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 use wayland_protocols_plasma::plasma_window_management::client::{
     org_kde_plasma_window::{self, OrgKdePlasmaWindow},
     org_kde_plasma_window_management::{self, OrgKdePlasmaWindowManagement},
@@ -49,6 +49,27 @@ struct AppData {
     order: Vec<String>,
     tx: Sender<Snapshot>,
     dirty: bool,
+}
+
+/// Headless check: connect, bind the manager, roundtrip once. Returns the bound
+/// version and the number of windows seen. Errors if the compositor filters the
+/// protocol (i.e. our .desktop isn't granting access). Used by `--check-wm`.
+pub fn check() -> Result<(u32, usize), Box<dyn std::error::Error>> {
+    let conn = Connection::connect_to_env()?;
+    let (globals, mut queue) = registry_queue_init::<AppData>(&conn)?;
+    let qh = queue.handle();
+    let mgmt: OrgKdePlasmaWindowManagement = globals.bind(&qh, 13..=18, ())?;
+    let version = mgmt.version();
+
+    let (tx, _rx) = async_channel::unbounded();
+    let mut state = AppData {
+        map: HashMap::new(),
+        order: Vec::new(),
+        tx,
+        dirty: false,
+    };
+    queue.roundtrip(&mut state)?;
+    Ok((version, state.order.len()))
 }
 
 /// Spawn the Wayland thread. Silently no-ops (logs) if the compositor does not

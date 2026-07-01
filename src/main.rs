@@ -18,6 +18,20 @@ const APP_ID: &str = "org.dock.svelte";
 type ProxyMap = Rc<RefCell<HashMap<String, OrgKdePlasmaWindow>>>;
 
 fn main() -> glib::ExitCode {
+    // Headless permission probe: no GTK window, just try to bind the manager.
+    if std::env::args().any(|a| a == "--check-wm") {
+        match wl::check() {
+            Ok((ver, count)) => {
+                println!("OK: bound org_kde_plasma_window_management v{ver}, {count} windows");
+                return glib::ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("FAIL: {e}");
+                return glib::ExitCode::FAILURE;
+            }
+        }
+    }
+
     let app = Application::builder().application_id(APP_ID).build();
     app.connect_activate(build_dock);
     app.run()

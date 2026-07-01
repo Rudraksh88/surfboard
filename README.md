@@ -8,6 +8,20 @@ WebKitGTK 6); frontend in **Svelte**. The host owns system integration
 
 **M1** — dock shell + WebView + Svelte hello + JS↔Rust bridge.
 
+## KWin permission (required for the task list)
+
+KWin 6.x gates `org_kde_plasma_window_management` behind an allow-list: a client
+only sees it if an installed `.desktop` declares `X-KDE-Wayland-Interfaces` and
+its `Exec=` canonical path matches the running binary's `/proc/PID/exe`. Without
+it the dock runs but shows **no windows**. Install the grant once per build
+profile:
+
+```
+cargo build
+scripts/install-desktop.sh debug     # or: release
+./target/debug/svelte-dock --check-wm   # expect: OK: bound ... vN, M windows
+```
+
 ## Run (dev)
 
 Terminal A — Svelte dev server:

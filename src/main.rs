@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use base64::prelude::*;
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib, Application, ApplicationWindow};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
@@ -143,6 +144,28 @@ fn build_dock(app: &Application) {
                 bridge::Command::Plate { w, h } => {
                     plate_send(&plate, &format!("size {} {}", *w as i32, *h as i32));
                 }
+                bridge::Command::Tooltip {
+                    visible,
+                    cx,
+                    w,
+                    h,
+                    bottom,
+                    name,
+                } => {
+                    let encoded_name = BASE64_STANDARD.encode(name.as_bytes());
+                    plate_send(
+                        &plate,
+                        &format!(
+                            "tooltip {} {} {} {} {} {}",
+                            if *visible { 1 } else { 0 },
+                            cx.round() as i32,
+                            w.round().max(1.0) as i32,
+                            h.round().max(1.0) as i32,
+                            bottom.round().max(0.0) as i32,
+                            encoded_name
+                        ),
+                    );
+                }
                 bridge::Command::Launch { app_id } => launch_app(app_id),
                 bridge::Command::Pin { app_id } => {
                     {
@@ -269,7 +292,9 @@ fn plate_send(child: &PlateChild, line: &str) {
 fn pins_path() -> std::path::PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
     let cfg = std::env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| format!("{home}/.config"));
-    std::path::PathBuf::from(cfg).join("svelte-dock").join("pins.json")
+    std::path::PathBuf::from(cfg)
+        .join("svelte-dock")
+        .join("pins.json")
 }
 
 fn load_pins() -> Vec<String> {

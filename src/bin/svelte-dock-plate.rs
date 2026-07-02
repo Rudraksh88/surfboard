@@ -2,24 +2,37 @@
 //! executable name (= KWin window class "svelte-dock-plate"), which better-blur-dx
 //! force-blurs while the icon process ("svelte-dock") is excluded.
 //!
-//! It draws a translucent rounded box and takes commands on stdin from the main
-//! process: "size <w> <h>" and "zone <z>". Exits on stdin EOF (parent gone).
+//! It draws translucent rounded boxes and takes commands on stdin from the main
+//! process: "size <w> <h>", "zone <z>", and "tooltip ...". Exits on stdin EOF
+//! (parent gone).
 
 use std::cell::RefCell;
 use std::io::BufRead;
 use std::rc::Rc;
 use std::time::Duration;
 
+use base64::prelude::*;
 use gtk4::prelude::*;
 use gtk4::{gdk, glib, Application, ApplicationWindow};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 
 const APP_ID: &str = "org.dock.svelte.plate";
-const EDGE_BLEED: i32 = 2;
+const EDGE_BLEED: i32 = 0;
+const WINDOW_MARGIN_BOTTOM: i32 = 8;
+const TOOLTIP_PAD_X: i32 = 5;
+const TOOLTIP_PAD_Y: i32 = 5;
 
 enum Msg {
     Size(i32, i32),
     Zone(i32),
+    Tooltip {
+        visible: bool,
+        cx: i32,
+        w: i32,
+        h: i32,
+        bottom: i32,
+        name: String,
+    },
     Quit,
 }
 
@@ -36,7 +49,10 @@ fn main() -> glib::ExitCode {
 }
 
 fn build(app: &Application) {
-    let radius = blur_corner_radius();
+    let radius = match blur_corner_radius() {
+        r if r > 0.0 => r,
+        _ => 2.0,
+    };
     let provider = gtk4::CssProvider::new();
     provider.load_from_data(&format!(
         "window, window.background, window.csd, window.solid-csd {{ \
@@ -45,8 +61,18 @@ fn build(app: &Application) {
          decoration {{ background: transparent; border: none; box-shadow: none; }}\n\
          .plate-bg {{ \
          background-color: rgba(0, 0, 0, 0.3); \
-         box-shadow: inset 0 0 0 1px rgb(0 0 0), inset 0 0 0 2px hsla(0, 0%, 100%, .14);
-         border-radius: 10px; }}"
+         box-shadow: inset 0 0 0 1px rgb(0 0 0), inset 0 0 0 2px hsla(0, 0%, 100%, .14); \
+         border-radius: {radius}px; }}\n\
+         .tooltip-bg {{ \
+         background-color: rgba(5, 5, 5, 0.5); \
+         box-shadow: none; \
+         border-radius: 7px; }}\n\
+         .tooltip-label {{ \
+         color: rgba(255, 255, 255, 0.85); \
+         font-family: system-ui, sans-serif; \
+         font-size: 15px; \
+         letter-spacing: -0.3px; \
+         font-weight: 600; }}"
     ));
     if let Some(display) = gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(
@@ -64,7 +90,7 @@ fn build(app: &Application) {
     window.init_layer_shell();
     window.set_layer(Layer::Top);
     window.set_anchor(Edge::Bottom, true);
-    window.set_margin(Edge::Bottom, 8);
+    window.set_margin(Edge::Bottom, WINDOW_MARGIN_BOTTOM);
     window.set_exclusive_zone(60);
     window.set_namespace(Some("svelte-dock-plate"));
 
@@ -76,6 +102,41 @@ fn build(app: &Application) {
     bg.set_vexpand(true);
     window.set_child(Some(&bg));
     window.present();
+
+    let tooltip_window = ApplicationWindow::builder()
+        .application(app)
+        .default_width(1)
+        .default_height(1)
+        .build();
+    tooltip_window.init_layer_shell();
+    tooltip_window.set_layer(Layer::Top);
+    tooltip_window.set_anchor(Edge::Left, true);
+    tooltip_window.set_anchor(Edge::Bottom, true);
+    tooltip_window.set_exclusive_zone(0);
+    tooltip_window.set_namespace(Some("svelte-dock-tooltip"));
+
+    let tooltip_bg = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    tooltip_bg.add_css_class("tooltip-bg");
+    tooltip_bg.set_halign(gtk4::Align::Center);
+    tooltip_bg.set_valign(gtk4::Align::Center);
+    tooltip_bg.set_hexpand(true);
+    tooltip_bg.set_vexpand(true);
+    tooltip_bg.set_visible(false);
+
+    let tooltip_label = gtk4::Label::new(None);
+    tooltip_label.add_css_class("tooltip-label");
+    tooltip_label.set_margin_start(TOOLTIP_PAD_X);
+    tooltip_label.set_margin_end(TOOLTIP_PAD_X);
+    tooltip_label.set_margin_top(TOOLTIP_PAD_Y);
+    tooltip_label.set_margin_bottom(TOOLTIP_PAD_Y);
+    tooltip_label.set_xalign(0.5);
+    tooltip_label.set_single_line_mode(true);
+    tooltip_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+    tooltip_label.set_halign(gtk4::Align::Center);
+    tooltip_label.set_valign(gtk4::Align::Center);
+    tooltip_label.set_hexpand(true);
+    tooltip_bg.append(&tooltip_label);
+    tooltip_window.set_child(Some(&tooltip_bg));
 
     let size = Rc::new(RefCell::new(SizeAnim {
         current: (300.0, 60.0),
@@ -129,6 +190,28 @@ fn build(app: &Application) {
                         let _ = tx.send_blocking(Msg::Zone(z));
                     }
                 }
+                Some("tooltip") => {
+                    let visible = it.next().and_then(|s| s.parse::<i32>().ok()).unwrap_or(0) != 0;
+                    let cx = it.next().and_then(|s| s.parse().ok());
+                    let w = it.next().and_then(|s| s.parse().ok());
+                    let h = it.next().and_then(|s| s.parse().ok());
+                    let bottom = it.next().and_then(|s| s.parse().ok());
+                    let name = it
+                        .next()
+                        .and_then(|s| BASE64_STANDARD.decode(s).ok())
+                        .and_then(|bytes| String::from_utf8(bytes).ok())
+                        .unwrap_or_default();
+                    if let (Some(cx), Some(w), Some(h), Some(bottom)) = (cx, w, h, bottom) {
+                        let _ = tx.send_blocking(Msg::Tooltip {
+                            visible,
+                            cx,
+                            w,
+                            h,
+                            bottom,
+                            name,
+                        });
+                    }
+                }
                 _ => {}
             }
         }
@@ -152,6 +235,35 @@ fn build(app: &Application) {
                         current_zone = z;
                     }
                 }
+                Msg::Tooltip {
+                    visible,
+                    cx,
+                    w,
+                    h,
+                    bottom,
+                    name,
+                } => {
+                    if !visible {
+                        tooltip_window.hide();
+                        continue;
+                    }
+
+                    let w = w.max(1);
+                    let h = h.max(1);
+                    tooltip_label.set_label(&name);
+                    tooltip_bg.set_size_request(w, h);
+                    tooltip_label.set_size_request(
+                        (w - TOOLTIP_PAD_X * 2).max(1),
+                        (h - TOOLTIP_PAD_Y * 2).max(1),
+                    );
+                    tooltip_bg.set_visible(true);
+                    let left = monitor_width() / 2 + cx - w / 2;
+                    let bottom = bottom - current_zone;
+                    tooltip_window.set_margin(Edge::Left, left.max(0));
+                    tooltip_window.set_margin(Edge::Bottom, bottom.max(0));
+                    tooltip_window.set_size_request(w, h);
+                    tooltip_window.present();
+                }
                 Msg::Quit => {
                     app.quit();
                     break;
@@ -159,6 +271,14 @@ fn build(app: &Application) {
             }
         }
     });
+}
+
+fn monitor_width() -> i32 {
+    gdk::Display::default()
+        .and_then(|display| display.monitors().item(0))
+        .and_then(|obj| obj.downcast::<gdk::Monitor>().ok())
+        .map(|monitor| monitor.geometry().width())
+        .unwrap_or(1920)
 }
 
 /// Match better-blur-dx's corner radius so the plate shape matches the blur.

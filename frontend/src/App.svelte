@@ -1,4 +1,5 @@
 <script>
+  import { tick } from 'svelte';
   import { flip } from 'svelte/animate';
 
   // Svelte -> Rust bridge (host injects window.webkit.messageHandlers.dock)
@@ -68,7 +69,9 @@
   const PLATE_HYSTERESIS = 16; // px: ignore tiny pointer-width noise
   const HOVER_INTENT_MS = 45; // ignore fast pass-through events
   const TOOLTIP_H = 32;
-  const TOOLTIP_GAP = 12;
+  const TOOLTIP_GAP = 6;
+  const TOOLTIP_MAX_W = 340;
+  const TOOLTIP_WIDTH_FUDGE = 18;
   const TOOLTIP_BOTTOM = PADY + BASE * (1 + BUMP) + TOOLTIP_GAP;
   const LAUNCH_TIMEOUT_MS = 15000;
   const ENTER_MS = 320;
@@ -90,6 +93,10 @@
   let hoverActive = false;
   let hoverIntentTimer = 0;
   let displayTilesReady = false;
+  let dockEl;
+  let tooltipEl;
+  let tooltipPlateRaf = 0;
+  let lastTooltipPlateKey = '';
   const launchTimers = new Map();
   const enterTimers = new Map();
   const exitTimers = new Map();
@@ -194,6 +201,46 @@
     scales = [];
     sendPlateW(restingPlateW, true);
   }
+
+  function sendTooltipPlateHidden() {
+    if (lastTooltipPlateKey === '0') return;
+    lastTooltipPlateKey = '0';
+    toRust({ type: 'tooltip', visible: false, cx: 0, w: 1, h: 1, bottom: 0, name: '' });
+  }
+
+  function sendTooltipPlate() {
+    if (!tooltipVisible || !tooltipName || !dockEl || !tooltipEl) {
+      sendTooltipPlateHidden();
+      return;
+    }
+
+    const dockRect = dockEl.getBoundingClientRect();
+    const cx = Math.round(dockRect.left + tooltipX - window.innerWidth / 2);
+    const w = Math.min(TOOLTIP_MAX_W, Math.max(1, Math.ceil(tooltipEl.offsetWidth + TOOLTIP_WIDTH_FUDGE)));
+    const h = Math.max(1, Math.ceil(tooltipEl.offsetHeight));
+    const bottom = Math.round(TOOLTIP_BOTTOM + MARGIN_BOTTOM);
+    const key = `1:${cx}:${w}:${h}:${bottom}:${tooltipName}`;
+    if (key === lastTooltipPlateKey) return;
+
+    lastTooltipPlateKey = key;
+    toRust({ type: 'tooltip', visible: true, cx, w, h, bottom, name: tooltipName });
+  }
+
+  function scheduleTooltipPlate() {
+    if (tooltipPlateRaf) return;
+    tooltipPlateRaf = requestAnimationFrame(async () => {
+      tooltipPlateRaf = 0;
+      await tick();
+      sendTooltipPlate();
+    });
+  }
+
+  $effect(() => {
+    tooltipVisible;
+    tooltipName;
+    tooltipX;
+    scheduleTooltipPlate();
+  });
 
   function setKeyFlag(map, key, value) {
     if (!key) return map;
@@ -403,9 +450,14 @@
       }
       return;
     }
+    const active = g.windows.find((w) => w.active);
+    if (active) {
+      toRust({ type: 'minimize', uuid: active.uuid });
+      return;
+    }
+
     const ws = g.windows;
-    const i = ws.findIndex((w) => w.active);
-    const target = i === -1 ? ws[0] : ws[(i + 1) % ws.length];
+    const target = ws.find((w) => !w.minimized) ?? ws[0];
     toRust({ type: 'activate', uuid: target.uuid });
   }
   function togglePin(g, e) {
@@ -433,6 +485,7 @@
 </script>
 
 <div
+  bind:this={dockEl}
   class="dock"
   style={`--base: ${BASE}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM}px;`}
   use:dockPointer
@@ -477,7 +530,7 @@
     {/if}
   </div>
   <div class="tooltip-track" style={`--tooltip-x: ${tooltipX.toFixed(2)}px;`} aria-hidden="true">
-    <div class="tooltip" class:visible={tooltipVisible}>
+    <div class="tooltip" class:visible={tooltipVisible} bind:this={tooltipEl}>
       <span class="tooltip-label">{tooltipName}</span>
     </div>
   </div>
@@ -514,13 +567,13 @@
     isolation: isolate;
     display: block;
     width: max-content;
-    max-width: 220px;
+    max-width: 340px;
     padding: 7px 13px;
     box-sizing: border-box;
     border-radius: 7px;
-    background: rgba(5, 5, 5, .6);
+    background: transparent;
     color: rgba(255, 255, 255, 0.85);
-    box-shadow: inset 0 0 0 1px rgb(0 0 0), inset 0 0 0 2px hsla(0, 0%, 100%, .22);
+    box-shadow: none;
     font-size: 15px;
     corner-shape: superellipse(3);
     font-weight: 600;
@@ -530,18 +583,15 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     opacity: 0;
-    transform: translateX(-50%) translateY(3px);
-    transition:
-      opacity 90ms ease-out,
-      transform 90ms ease-out;
+    visibility: hidden;
+    transform: translateX(-50%);
   }
   .tooltip-label {
     position: relative;
     z-index: 1;
   }
   .tooltip.visible {
-    opacity: 1;
-    transform: translateX(-50%) translateY(0);
+    opacity: 0;
   }
   .icon-slot {
     position: relative;

@@ -14,19 +14,49 @@ pub enum Command {
     /// Frontend finished loading; resend the current task + pin lists.
     Ready,
     /// Launch an app by desktop id (used for pinned, not-running apps).
-    Launch { app_id: String },
-    Pin { app_id: String },
-    Unpin { app_id: String },
-    Activate { uuid: String },
-    Minimize { uuid: String },
-    Close { uuid: String },
+    Launch {
+        app_id: String,
+    },
+    Pin {
+        app_id: String,
+    },
+    Unpin {
+        app_id: String,
+    },
+    Activate {
+        uuid: String,
+    },
+    Minimize {
+        uuid: String,
+    },
+    Close {
+        uuid: String,
+    },
     /// Icon window size to reserve (max zoom) + exclusive-zone height
     /// (resting, applied to the plate window). Sent on tile-count changes only.
-    Layout { w: f64, h: f64, zone: f64 },
+    Layout {
+        w: f64,
+        h: f64,
+        zone: f64,
+    },
     /// Current frosted-plate size. Sent while hovering with frontend-side
     /// quantization/hysteresis so the real blurred window breathes without
     /// chasing every tiny cursor movement.
-    Plate { w: f64, h: f64 },
+    Plate {
+        w: f64,
+        h: f64,
+    },
+    /// Current tooltip blur rect, measured by the frontend and drawn by the
+    /// native plate process so compositor blur applies behind the label.
+    Tooltip {
+        visible: bool,
+        cx: f64,
+        w: f64,
+        h: f64,
+        bottom: f64,
+        #[serde(default)]
+        name: String,
+    },
 }
 
 pub fn parse(raw: &str) -> Option<Command> {

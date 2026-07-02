@@ -94,6 +94,8 @@
   const PLATE_H = BASE + 2 * PADY; // plate height stays at rest
   const ENVELOPE_H = PLATE_H + Math.ceil(BUMP * BASE); // interactive height incl. zoom rise
   const INPUT_STEP = 4; // px: quantize the input-region rect to avoid churn
+  const MENU_HEADROOM = 320; // extra icon-window height above the dock for menus
+  const MENU_BOTTOM = MARGIN_BOTTOM + PLATE_H + 6; // menu sits just above the icons
   const PLATE_STEP = 28; // px: quantize target widths without visible stepping
   const PLATE_HYSTERESIS = 16; // px: ignore tiny pointer-width noise
   const HOVER_INTENT_MS = 45; // ignore fast pass-through events
@@ -117,9 +119,12 @@
   let lastPlateW = -1;
   let lastLayoutKey = '';
   let lastInputKey = '';
+  let winW = 0; // current icon-window size (from the layout effect), for the menu
+  let winH = 0;
   let tooltipName = $state('');
   let tooltipX = $state(0);
   let tooltipVisible = $state(false);
+  let menu = $state(null); // { g, x } while a right-click context menu is open
   let launchingKeys = $state({});
   let bounceLinger = $state({});
   // launch-bounce style: 'a' double-hop (default) · 'c' squash & stretch. The
@@ -146,6 +151,7 @@
   let raf = 0;
   let cursorX = 0;
   function magnify(e) {
+    if (menu) return; // freeze zoom while the context menu is open
     cursorX = e.clientX;
     hoverInside = true;
     if (!hoverActive) {
@@ -251,6 +257,7 @@
     if (raf) cancelAnimationFrame(raf), (raf = 0);
     tooltipVisible = false;
     scales = [];
+    if (menu) return; // keep the full-window input region while the menu is open
     sendPlateW(restingPlateW, true);
     sendInput(restingPlateW, PLATE_H); // shrink hit area back to the resting pill
   }
@@ -482,7 +489,11 @@
       maxW = Math.max(maxW, sum + Math.max(0, n - 1) * GAP + 2 * PADX);
     }
     maxW = Math.ceil(maxW) + 8;
-    const maxH = restingH + Math.ceil(BUMP * BASE) + TOOLTIP_H + TOOLTIP_GAP + 8;
+    // extra headroom above the dock so context menus have room to open upward
+    // (transparent + click-through via the input region until a menu opens)
+    const maxH = restingH + Math.ceil(BUMP * BASE) + TOOLTIP_H + TOOLTIP_GAP + 8 + MENU_HEADROOM;
+    winW = maxW;
+    winH = maxH;
     const plateRestingW = n * BASE + Math.max(0, n - 1) * GAP + 2 * PADX;
     const layoutKey = `${n}:${maxW}:${maxH}:${restingH}`;
     if (layoutKey === lastLayoutKey) return;
@@ -528,6 +539,48 @@
     if (e.button !== 1) return;
     e.preventDefault();
     for (const w of g.windows) toRust({ type: 'close', uuid: w.uuid });
+  }
+
+  // --- right-click context menu (DOM overlay in the icon webview) ---
+  function openMenu(g, e) {
+    e.preventDefault();
+    menu = { g, x: e.clientX };
+    tooltipVisible = false;
+    scales = []; // unzoom while the menu is open
+    if (raf) cancelAnimationFrame(raf), (raf = 0);
+    // expand the input region to the whole window so the menu + its backdrop are
+    // clickable (and clicking the backdrop dismisses)
+    lastInputKey = '';
+    sendInput(winW, winH);
+  }
+  function closeMenu() {
+    if (!menu) return;
+    menu = null;
+    lastInputKey = '';
+    sendInput(restingPlateW, PLATE_H); // revert to the resting hit area
+  }
+  function menuActivate(uuid) {
+    toRust({ type: 'activate', uuid });
+    closeMenu();
+  }
+  function menuNewWindow(g) {
+    if (g.app_id) {
+      if (!isRunning(g)) markLaunching(g);
+      toRust({ type: 'launch', app_id: g.app_id });
+    }
+    closeMenu();
+  }
+  function menuTogglePin(g) {
+    if (g.app_id) toRust({ type: g.pinned ? 'unpin' : 'pin', app_id: g.app_id });
+    closeMenu();
+  }
+  function menuMinimize(g) {
+    for (const w of g.windows) if (!w.minimized) toRust({ type: 'minimize', uuid: w.uuid });
+    closeMenu();
+  }
+  function menuClose(g) {
+    for (const w of g.windows) toRust({ type: 'close', uuid: w.uuid });
+    closeMenu();
   }
 
   // Scroll over a grouped icon to cycle through its windows. Accumulate wheel
@@ -580,6 +633,8 @@
   }
 </script>
 
+<svelte:window onkeydown={(e) => e.key === 'Escape' && menu && closeMenu()} />
+
 <div
   bind:this={dockEl}
   class={`dock b-${bounceVariant}`}
@@ -601,7 +656,7 @@
           aria-label={g.name}
           style={iconStyle(i)}
           onclick={() => !isExiting(g) && primary(g)}
-          oncontextmenu={(e) => togglePin(g, e)}
+          oncontextmenu={(e) => openMenu(g, e)}
           onauxclick={(e) => auxclick(g, e)}
           onwheel={(e) => cycleWindows(g, e)}
         >
@@ -636,6 +691,41 @@
     </div>
   </div>
 </div>
+
+{#if menu}
+  <button
+    class="menu-backdrop"
+    aria-label="Close menu"
+    onclick={closeMenu}
+    oncontextmenu={(e) => (e.preventDefault(), closeMenu())}
+  ></button>
+  <div class="menu" style={`left: ${menu.x}px; bottom: ${MENU_BOTTOM}px;`}>
+    <div class="menu-name">{menu.g.name}</div>
+    {#if menu.g.windows.length}
+      <div class="menu-sep"></div>
+      {#each menu.g.windows as w (w.uuid)}
+        <button class="menu-item" onclick={() => menuActivate(w.uuid)}>
+          <span class="menu-dot" class:lit={w.active}></span>
+          <span class="menu-text">{w.title || menu.g.name}</span>
+        </button>
+      {/each}
+    {/if}
+    <div class="menu-sep"></div>
+    {#if menu.g.app_id}
+      <button class="menu-item" onclick={() => menuNewWindow(menu.g)}>New Window</button>
+      <button class="menu-item" onclick={() => menuTogglePin(menu.g)}>
+        {menu.g.pinned ? 'Unpin from Dock' : 'Pin to Dock'}
+      </button>
+    {/if}
+    {#if menu.g.windows.length}
+      <div class="menu-sep"></div>
+      <button class="menu-item" onclick={() => menuMinimize(menu.g)}>Minimize</button>
+      <button class="menu-item danger" onclick={() => menuClose(menu.g)}>
+        {menu.g.windows.length > 1 ? 'Close All' : 'Close'}
+      </button>
+    {/if}
+  </div>
+{/if}
 
 <style>
   .dock {
@@ -909,5 +999,92 @@
     100% {
       transform: translate3d(0, 0, 0) scale(1, 1);
     }
+  }
+
+  /* --- right-click context menu --- */
+  .menu-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    padding: 0;
+    border: none;
+    background: transparent;
+    cursor: default;
+  }
+  .menu {
+    position: fixed;
+    z-index: 51;
+    transform: translateX(-50%);
+    min-width: 200px;
+    max-width: 320px;
+    max-height: 320px;
+    overflow-y: auto;
+    padding: 6px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    border-radius: 12px;
+    background: rgba(28, 28, 34, 0.96);
+    box-shadow:
+      0 12px 40px 8px rgba(0, 0, 0, 0.45),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.92);
+    font-size: 13px;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .menu-name {
+    padding: 6px 10px 4px;
+    font-weight: 700;
+    color: rgba(255, 255, 255, 0.5);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .menu-sep {
+    height: 1px;
+    margin: 4px 6px;
+    background: rgba(255, 255, 255, 0.1);
+  }
+  .menu-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 7px 10px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .menu-item:hover {
+    background: rgba(120, 170, 255, 0.9);
+    color: #0b1020;
+  }
+  .menu-item.danger:hover {
+    background: rgba(255, 90, 90, 0.92);
+    color: #fff;
+  }
+  .menu-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .menu-dot {
+    flex: 0 0 auto;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: transparent;
+  }
+  .menu-dot.lit {
+    background: rgba(120, 170, 255, 0.95);
+  }
+  .menu-item:hover .menu-dot.lit {
+    background: #0b1020;
   }
 </style>

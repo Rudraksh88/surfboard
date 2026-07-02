@@ -201,7 +201,14 @@ fn build_dock(app: &Application) {
 
         let webview = webview.clone();
         glib::spawn_future_local(async move {
-            while let Ok(snapshot) = rx.recv().await {
+            while let Ok(mut snapshot) = rx.recv().await {
+                // A heavy app map fires a burst of window events; only the newest
+                // state matters. Collapse anything already queued so we do ONE
+                // enrich + serialize + evaluate_javascript instead of N interrupts
+                // into the WebKit render process while an animation is playing.
+                while let Ok(newer) = rx.try_recv() {
+                    snapshot = newer;
+                }
                 let mut map = proxies.borrow_mut();
                 map.clear();
                 let tasks: Vec<apps::UiTask> = snapshot

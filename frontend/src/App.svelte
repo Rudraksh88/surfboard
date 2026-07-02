@@ -9,9 +9,36 @@
   // live state, fed by the Rust host
   let tasks = $state([]); // one entry per window
   let pins = $state([]); // [{ app_id, name, icon }]
+  // A launch streams many window events (created -> activated -> titled ...),
+  // and each host push is its own synchronous JS flush. Coalesce them into one
+  // apply per frame so the reconcile/animation work never runs mid-frame against
+  // the CSS animations — the anims stay independent of whatever the window does.
+  let pendingTasks = null;
+  let pendingPins = null;
+  let applyRaf = 0;
+  function flushIncoming() {
+    applyRaf = 0;
+    if (pendingTasks !== null) {
+      tasks = pendingTasks;
+      pendingTasks = null;
+    }
+    if (pendingPins !== null) {
+      pins = pendingPins;
+      pendingPins = null;
+    }
+  }
+  function scheduleFlush() {
+    if (!applyRaf) applyRaf = requestAnimationFrame(flushIncoming);
+  }
   window.__dock = {
-    setTasks: (t) => (tasks = t),
-    setPins: (p) => (pins = p),
+    setTasks: (t) => {
+      pendingTasks = t;
+      scheduleFlush();
+    },
+    setPins: (p) => {
+      pendingPins = p;
+      scheduleFlush();
+    },
   };
 
   $effect(() => toRust({ type: 'ready' }));
@@ -89,6 +116,7 @@
   let tooltipX = $state(0);
   let tooltipVisible = $state(false);
   let launchingKeys = $state({});
+  let bounceLinger = $state({});
   let hoverInside = false;
   let hoverActive = false;
   let hoverIntentTimer = 0;
@@ -268,14 +296,17 @@
     );
   }
 
-  function clearLaunching(key) {
+  function clearLaunching(key, linger = false) {
     if (!key) return;
     if (launchTimers.has(key)) {
       clearTimeout(launchTimers.get(key));
       launchTimers.delete(key);
     }
+    const wasLaunching = Boolean(launchingKeys[key]);
     const next = setKeyFlag(launchingKeys, key, false);
     if (next !== launchingKeys) launchingKeys = next;
+    // app appeared while bouncing: keep bouncing until the cycle finishes
+    if (linger && wasLaunching) bounceLinger = setKeyFlag(bounceLinger, key, true);
   }
 
   function windowSignature(w) {
@@ -336,6 +367,7 @@
       window.setTimeout(() => {
         exitTimers.delete(key);
         clearLaunching(key);
+        if (bounceLinger[key]) bounceLinger = setKeyFlag(bounceLinger, key, false);
         const next = displayTiles.filter((g) => keyOf(g) !== key);
         if (!sameDisplayTiles(displayTiles, next)) displayTiles = next;
       }, EXIT_MS),
@@ -373,7 +405,7 @@
     }
 
     for (const g of tiles) {
-      if (isRunning(g)) clearLaunching(keyOf(g));
+      if (isRunning(g)) clearLaunching(keyOf(g), true);
     }
     for (const key of Object.keys(launchingKeys)) {
       if (!sourceKeys.has(key)) clearLaunching(key);
@@ -482,6 +514,17 @@
       },
     };
   }
+
+  // Launch bounce that finishes its current cycle before stopping. When the app
+  // appears mid-bounce, `bounceLinger` keeps the class on until the next
+  // animation-iteration boundary (the rest pose), so it never snaps mid-air.
+  const shouldBounce = (g) =>
+    (isLaunching(g) || Boolean(bounceLinger[keyOf(g)])) && !isExiting(g);
+
+  function onBounceIteration(g) {
+    const key = keyOf(g);
+    if (key && bounceLinger[key]) bounceLinger = setKeyFlag(bounceLinger, key, false);
+  }
 </script>
 
 <div
@@ -510,7 +553,11 @@
         >
           <span class="icon-face">
             <span class="icon-enter">
-              <span class="icon-bounce">
+              <span
+                class="icon-bounce"
+                class:bouncing={shouldBounce(g)}
+                onanimationiteration={() => onBounceIteration(g)}
+              >
                 {#if g.icon}
                   <img class="ico" src={g.icon} alt={g.name} draggable="false" />
                 {:else}
@@ -650,6 +697,7 @@
     justify-content: center;
     width: 100%;
     height: 100%;
+    will-change: transform, opacity;
   }
   .icon.entering .icon-enter {
     animation: icon-enter 460ms linear both;
@@ -657,7 +705,7 @@
   .icon.exiting .icon-enter {
     animation: icon-exit 300ms cubic-bezier(0.4, 0, 0.6, 1) both;
   }
-  .icon.launching:not(.exiting) .icon-bounce {
+  .icon-bounce.bouncing {
     transform-origin: center bottom;
     will-change: transform;
     animation: launch-bounce 900ms cubic-bezier(0.35, 0, 0.2, 1) infinite;
@@ -770,14 +818,14 @@
       transform: translate3d(0, 0, 0);
     }
     28% {
-      transform: translate3d(0, calc(var(--icon-size, var(--base)) * -0.16), 0);
+      transform: translate3d(0, calc(var(--icon-size, var(--base)) * -0.24), 0);
     }
     48%,
     72% {
       transform: translate3d(0, 0, 0);
     }
     60% {
-      transform: translate3d(0, calc(var(--icon-size, var(--base)) * -0.055), 0);
+      transform: translate3d(0, calc(var(--icon-size, var(--base)) * -0.1), 0);
     }
   }
 </style>

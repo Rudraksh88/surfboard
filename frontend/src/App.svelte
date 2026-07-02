@@ -67,7 +67,6 @@
   function magnify(e) {
     cursorX = e.clientX;
     if (!raf) raf = requestAnimationFrame(recompute);
-    kickPlate(220); // keep the plate window tracking the spread
   }
   function recompute() {
     raf = 0;
@@ -84,7 +83,6 @@
   function resetZoom() {
     if (raf) cancelAnimationFrame(raf), (raf = 0);
     scales = [];
-    kickPlate(320); // track the settle back to resting width
   }
 
   // Derive each icon's translateX (spread) + the pill width from the scales.
@@ -110,37 +108,9 @@
   const iconStyle = (i) =>
     `transform: translateX(${(view.tx[i] ?? 0).toFixed(2)}px) scale(${(scales[i] ?? 1).toFixed(3)});`;
 
-  // --- frosted plate window sync ---
-  // The plate is a SEPARATE Rust window (so the compositor can blur it). Report
-  // its width from the ACTUAL (CSS-animated) icon spread so it tracks the eased
-  // icons exactly. Runs for a short window after each interaction.
-  const PLATE_H = BASE + 2 * PADY;
-  let btns = [];
-  let plateRaf = 0;
-  let runPlateUntil = 0;
-  let lastPlateW = -1;
-
-  function measurePlateW() {
-    const n = tiles.length;
-    if (n === 0) return 2 * PADX;
-    const first = btns[0]?.getBoundingClientRect();
-    const last = btns[n - 1]?.getBoundingClientRect();
-    if (!first || !last) return null;
-    return Math.ceil(last.right - first.left) + 2 * PADX;
-  }
-  function pumpPlate() {
-    plateRaf = 0;
-    const w = measurePlateW();
-    if (w != null && Math.abs(w - lastPlateW) > 0.5) {
-      lastPlateW = w;
-      toRust({ type: 'plate', w, h: PLATE_H });
-    }
-    if (performance.now() < runPlateUntil) plateRaf = requestAnimationFrame(pumpPlate);
-  }
-  function kickPlate(ms) {
-    runPlateUntil = performance.now() + ms;
-    if (!plateRaf) plateRaf = requestAnimationFrame(pumpPlate);
-  }
+  // The frosted plate is a separate blurred window; resizing it per-frame makes
+  // the blur re-render and flicker. So it stays at its resting width (set on
+  // tile-count changes below) and the icons just magnify/spread over it.
 
   // Reserve a fixed window big enough for full zoom; exclusive zone = resting
   // height only. Recomputed on tile-count changes only (never while hovering).
@@ -166,9 +136,9 @@
       zone: Math.ceil(restingH) + MARGIN_BOTTOM,
     });
 
-    // set the plate window to its resting size for this tile count
+    // set the plate window to its resting size for this tile count (only here,
+    // so the blurred plate is never resized mid-hover)
     const restingPlateW = n * BASE + Math.max(0, n - 1) * GAP + 2 * PADX;
-    lastPlateW = restingPlateW;
     toRust({ type: 'plate', w: restingPlateW, h: restingH });
   });
 
@@ -206,7 +176,6 @@
         class:idle={!isRunning(g)}
         title={g.name}
         style={iconStyle(i)}
-        bind:this={btns[i]}
         onclick={() => primary(g)}
         oncontextmenu={(e) => togglePin(g, e)}
         onauxclick={(e) => auxclick(g, e)}
@@ -280,12 +249,7 @@
     color: white;
     background: rgba(255, 255, 255, 0.14);
   }
-  .icon.idle {
-    opacity: 0.55;
-  }
-  .icon.minimized {
-    opacity: 0.5;
-  }
+  /* all apps full opacity; the dot alone signals running/active */
   .icon.running::after {
     content: '';
     position: absolute;

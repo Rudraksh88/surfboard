@@ -80,6 +80,18 @@ fn build_dock(app: &Application) {
     window.auto_exclusive_zone_enable(); // reserve screen space
     window.set_namespace(Some("svelte-dock"));
 
+    // make the GTK window background transparent so only the Svelte pill shows
+    // (the WebView alpha otherwise reveals the opaque theme window background)
+    let provider = gtk4::CssProvider::new();
+    provider.load_from_data("window { background-color: transparent; }");
+    if let Some(display) = gdk::Display::default() {
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+
     // --- webview + bridge plumbing ---
     let ucm = UserContentManager::new();
     ucm.register_script_message_handler("dock", None);

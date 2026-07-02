@@ -65,19 +65,20 @@ fn main() -> glib::ExitCode {
 fn build_dock(app: &Application) {
     let window = ApplicationWindow::builder()
         .application(app)
-        .default_height(72)
-        .default_width(200)
+        .default_height(120)
+        .default_width(300)
         .build();
 
     // --- turn the window into a dock via layer-shell ---
     window.init_layer_shell();
     window.set_layer(Layer::Top);
     // anchor to the bottom edge only; the compositor centres us horizontally.
-    // the window is sized to hug its content (see the Resize command handler),
-    // so no full-width transparent strip for the blur effect to catch.
+    // the window is a fixed size big enough for full magnification (see the
+    // Layout command handler); it never resizes while hovering, so the dock
+    // doesn't shake and windows above it don't reflow. The exclusive zone is
+    // set to the *resting* height, so magnified icons overlay windows above.
     window.set_anchor(Edge::Bottom, true);
     window.set_margin(Edge::Bottom, 8);
-    window.auto_exclusive_zone_enable(); // reserve screen space
     window.set_namespace(Some("svelte-dock"));
 
     // make the GTK window background transparent so only the Svelte pill shows
@@ -129,8 +130,9 @@ fn build_dock(app: &Application) {
                     push_tasks(&webview, &last_json.borrow());
                     send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
                 }
-                bridge::Command::Resize { w, h } => {
+                bridge::Command::Layout { w, h, zone } => {
                     win.set_size_request((*w as i32).max(1), (*h as i32).max(1));
+                    win.set_exclusive_zone(*zone as i32);
                 }
                 bridge::Command::Launch { app_id } => launch_app(app_id),
                 bridge::Command::Pin { app_id } => {

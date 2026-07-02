@@ -13,19 +13,7 @@
 
   $effect(() => toRust({ type: 'ready' }));
 
-  // report the pill's size so the host window hugs it (no full-width strip)
   let dockEl = $state(null);
-  $effect(() => {
-    if (!dockEl) return;
-    const report = () => {
-      const r = dockEl.getBoundingClientRect();
-      toRust({ type: 'resize', w: Math.ceil(r.width) + 2, h: Math.ceil(r.height) + 2 });
-    };
-    const ro = new ResizeObserver(report);
-    ro.observe(dockEl);
-    report();
-    return () => ro.disconnect();
-  });
 
   // Merge pinned apps with running windows into the displayed tile list.
   let tiles = $derived.by(() => {
@@ -66,25 +54,59 @@
 
   // --- parabolic magnification (macOS-style) ---
   const BASE = 44; // resting icon size (px)
+  const GAP = 10; // gap between icons (keep in sync with .dock gap)
+  const PADX = 12; // dock horizontal padding
+  const PADY = 8; // dock vertical padding
+  const MARGIN_BOTTOM = 8; // window bottom margin (matches Rust)
   const BUMP = 0.9; // max extra scale directly under the cursor
   const RADIUS = 140; // px falloff radius
-  let btns = []; // per-tile element refs
   let scales = $state([]);
 
   const size = (i) => Math.round(BASE * (scales[i] ?? 1));
 
+  // Magnify against FIXED resting geometry (not live positions): the dock's
+  // centre is invariant (it expands symmetrically inside a fixed window), so
+  // scales depend only on the cursor x — no feedback, no shake.
   function magnify(e) {
-    const x = e.clientX;
-    scales = btns.map((b) => {
-      if (!b) return 1;
-      const r = b.getBoundingClientRect();
-      const center = r.left + r.width / 2;
-      const d = Math.abs(x - center) / RADIUS;
+    if (!dockEl) return;
+    const rect = dockEl.getBoundingClientRect();
+    const center = rect.left + rect.width / 2;
+    const n = tiles.length;
+    const pitch = BASE + GAP;
+    scales = tiles.map((_, i) => {
+      const restingCenter = center + (i - (n - 1) / 2) * pitch;
+      const d = Math.abs(e.clientX - restingCenter) / RADIUS;
       const f = d < 1 ? 1 - d * d : 0; // parabola, 0 outside radius
       return 1 + BUMP * f;
     });
   }
   const resetZoom = () => (scales = []);
+
+  // Reserve a fixed window big enough for full zoom; reserve only the resting
+  // height as exclusive zone. Recomputed on tile-count changes only.
+  $effect(() => {
+    const n = tiles.length;
+    const restingH = BASE + 2 * PADY;
+    // widest plate: try the cursor centred over each icon, take the max
+    const pitch = BASE + GAP;
+    let maxW = n * BASE + Math.max(0, n - 1) * GAP + 2 * PADX;
+    for (let c = 0; c < n; c++) {
+      let sum = 0;
+      for (let i = 0; i < n; i++) {
+        const d = (Math.abs(i - c) * pitch) / RADIUS;
+        const f = d < 1 ? 1 - d * d : 0;
+        sum += BASE * (1 + BUMP * f);
+      }
+      maxW = Math.max(maxW, sum + Math.max(0, n - 1) * GAP + 2 * PADX);
+    }
+    const maxH = BASE * (1 + BUMP) + 2 * PADY;
+    toRust({
+      type: 'layout',
+      w: Math.ceil(maxW) + 8,
+      h: Math.ceil(maxH) + 8,
+      zone: Math.ceil(restingH) + MARGIN_BOTTOM,
+    });
+  });
 
   // left-click: activate the app (cycle its windows) or launch it if not running
   function primary(g) {
@@ -121,7 +143,6 @@
       class:idle={!isRunning(g)}
       title={g.name}
       style="width:{size(i)}px;height:{size(i)}px"
-      bind:this={btns[i]}
       onclick={() => primary(g)}
       oncontextmenu={(e) => togglePin(g, e)}
       onauxclick={(e) => auxclick(g, e)}
@@ -145,7 +166,7 @@
   .dock {
     width: fit-content;
     display: flex;
-    gap: 6px;
+    gap: 10px;
     align-items: flex-end; /* icons grow upward from a common baseline */
     padding: 8px 12px;
     box-sizing: border-box;

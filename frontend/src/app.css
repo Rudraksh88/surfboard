@@ -13,6 +13,7 @@ body {
   height: 100%;
   width: 100%;
   display: flex;
-  align-items: center;
+  /* pill sits at the bottom of the fixed (tall) window, centred horizontally */
+  align-items: flex-end;
   justify-content: center;
 }

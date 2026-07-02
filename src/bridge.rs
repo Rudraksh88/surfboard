@@ -23,8 +23,9 @@ pub enum Command {
     /// Icon window size to reserve (max zoom) + exclusive-zone height
     /// (resting, applied to the plate window). Sent on tile-count changes only.
     Layout { w: f64, h: f64, zone: f64 },
-    /// Current frosted-plate size (follows the live icon spread). Sent per frame
-    /// while hovering; resizes the separate plate window.
+    /// Current frosted-plate size. Sent while hovering with frontend-side
+    /// quantization/hysteresis so the real blurred window breathes without
+    /// chasing every tiny cursor movement.
     Plate { w: f64, h: f64 },
 }
 

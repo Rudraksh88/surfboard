@@ -5,18 +5,28 @@
 //! It draws a translucent rounded box and takes commands on stdin from the main
 //! process: "size <w> <h>" and "zone <z>". Exits on stdin EOF (parent gone).
 
+use std::cell::RefCell;
 use std::io::BufRead;
+use std::rc::Rc;
+use std::time::Duration;
 
 use gtk4::prelude::*;
 use gtk4::{gdk, glib, Application, ApplicationWindow};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 
 const APP_ID: &str = "org.dock.svelte.plate";
+const EDGE_BLEED: i32 = 2;
 
 enum Msg {
     Size(i32, i32),
     Zone(i32),
     Quit,
+}
+
+struct SizeAnim {
+    current: (f64, f64),
+    target: (f64, f64),
+    applied: (i32, i32),
 }
 
 fn main() -> glib::ExitCode {
@@ -33,7 +43,9 @@ fn build(app: &Application) {
          background-color: transparent; background-image: none; \
          box-shadow: none; border: none; outline: none; }}\n\
          decoration {{ background: transparent; border: none; box-shadow: none; }}\n\
-         .plate-bg {{ background-color: rgba(30, 30, 40, 0.55); border-radius: {radius}px; }}"
+         .plate-bg {{ \
+         background-color: rgba(30, 30, 40, 0.55); \
+         border-radius: {radius}px; }}"
     ));
     if let Some(display) = gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(
@@ -45,7 +57,7 @@ fn build(app: &Application) {
 
     let window = ApplicationWindow::builder()
         .application(app)
-        .default_width(300)
+        .default_width(300 + EDGE_BLEED * 2)
         .default_height(60)
         .build();
     window.init_layer_shell();
@@ -57,10 +69,44 @@ fn build(app: &Application) {
 
     let bg = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
     bg.add_css_class("plate-bg");
+    bg.set_margin_start(EDGE_BLEED);
+    bg.set_margin_end(EDGE_BLEED);
     bg.set_hexpand(true);
     bg.set_vexpand(true);
     window.set_child(Some(&bg));
     window.present();
+
+    let size = Rc::new(RefCell::new(SizeAnim {
+        current: (300.0, 60.0),
+        target: (300.0, 60.0),
+        applied: (300, 60),
+    }));
+    {
+        let window = window.clone();
+        let size = size.clone();
+        glib::timeout_add_local(Duration::from_millis(16), move || {
+            const EASE: f64 = 0.42;
+            const SNAP: f64 = 0.7;
+
+            let mut s = size.borrow_mut();
+            let dx = s.target.0 - s.current.0;
+            let dy = s.target.1 - s.current.1;
+            if dx.abs() < SNAP && dy.abs() < SNAP {
+                s.current = s.target;
+            } else {
+                s.current.0 += dx * EASE;
+                s.current.1 += dy * EASE;
+            }
+
+            let next = (s.current.0.round() as i32, s.current.1.round() as i32);
+            if next != s.applied {
+                window.set_size_request((next.0 + EDGE_BLEED * 2).max(1), next.1.max(1));
+                s.applied = next;
+            }
+
+            glib::ControlFlow::Continue
+        });
+    }
 
     // read commands from stdin on a worker thread -> GTK main loop
     let (tx, rx) = async_channel::unbounded::<Msg>();
@@ -90,10 +136,21 @@ fn build(app: &Application) {
 
     let app = app.clone();
     glib::spawn_future_local(async move {
+        let mut current_zone = 60;
+
         while let Ok(msg) = rx.recv().await {
             match msg {
-                Msg::Size(w, h) => window.set_size_request(w.max(1), h.max(1)),
-                Msg::Zone(z) => window.set_exclusive_zone(z),
+                Msg::Size(w, h) => {
+                    let next = (w.max(1), h.max(1));
+                    let mut s = size.borrow_mut();
+                    s.target = (next.0 as f64, next.1 as f64);
+                }
+                Msg::Zone(z) => {
+                    if z != current_zone {
+                        window.set_exclusive_zone(z);
+                        current_zone = z;
+                    }
+                }
                 Msg::Quit => {
                     app.quit();
                     break;

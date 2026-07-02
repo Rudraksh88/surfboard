@@ -58,13 +58,16 @@
   const BUMP = 0.9; // max extra scale directly under the cursor
   const RADIUS = 140; // px falloff radius
   const PLATE_H = BASE + 2 * PADY; // plate height stays at rest
+  const PLATE_STEP = 2; // px: quantize target widths without visible stepping
+  const PLATE_HYSTERESIS = 1; // px: ignore tiny pointer-width noise
 
   let scales = $state([]);
-  // plate sizes (computed in the layout effect). The plate widens once when the
-  // pointer enters and shrinks once when it leaves — never per-frame — so the
-  // blurred plate window doesn't re-render/flicker while hovering.
+  // The plate itself breathes with hover magnification. Since the blur effect is
+  // tied to the layer-shell window rect, we quantize and add hysteresis so KWin
+  // does not rebuild the blur area for every sub-pixel cursor movement.
   let restingPlateW = 0;
-  let maxPlateW = 0;
+  let lastPlateW = -1;
+  let lastLayoutKey = '';
 
   // rAF-throttled: compute a scale per tile from cursor x vs a FIXED grid
   // (the pill is viewport-centred in a fixed window, centre = innerWidth/2).
@@ -74,26 +77,36 @@
     cursorX = e.clientX;
     if (!raf) raf = requestAnimationFrame(recompute);
   }
+  function sendPlateW(w, force = false) {
+    const raw = Math.max(PLATE_STEP, w);
+    if (!force && lastPlateW > 0 && Math.abs(raw - lastPlateW) < PLATE_HYSTERESIS) return;
+
+    const iw = force
+      ? Math.max(1, Math.round(raw))
+      : Math.max(PLATE_STEP, Math.round(raw / PLATE_STEP) * PLATE_STEP);
+    if (iw === lastPlateW) return;
+    lastPlateW = iw;
+    toRust({ type: 'plate', w: iw, h: PLATE_H });
+  }
   function recompute() {
     raf = 0;
     const center = window.innerWidth / 2;
     const n = tiles.length;
     const pitch = BASE + GAP;
-    scales = Array.from({ length: n }, (_, i) => {
+    const s = Array.from({ length: n }, (_, i) => {
       const restingCenter = center + (i - (n - 1) / 2) * pitch;
       const d = Math.abs(cursorX - restingCenter) / RADIUS;
       const f = d < 1 ? 1 - d * d : 0;
       return 1 + BUMP * f;
     });
+    scales = s;
+    const total = s.reduce((a, v) => a + BASE * v, 0) + Math.max(0, n - 1) * GAP;
+    sendPlateW(total + 2 * PADX);
   }
   function resetZoom() {
     if (raf) cancelAnimationFrame(raf), (raf = 0);
     scales = [];
-    toRust({ type: 'plate', w: restingPlateW, h: PLATE_H }); // one shrink back
-  }
-  // widen the plate to its full-zoom width once, on pointer enter
-  function expandPlate() {
-    toRust({ type: 'plate', w: maxPlateW, h: PLATE_H });
+    sendPlateW(restingPlateW, true);
   }
 
   // Derive each icon's translateX (spread) + the pill width from the scales.
@@ -113,7 +126,7 @@
       tx[i] = c - cRest;
       x += w[i] + GAP;
     }
-    return { tx, plateW: total + 2 * PADX };
+    return { tx };
   });
 
   const iconStyle = (i) =>
@@ -126,7 +139,7 @@
     const restingH = BASE + 2 * PADY;
     const pitch = BASE + GAP;
     let maxW = n * BASE + Math.max(0, n - 1) * GAP + 2 * PADX;
-    for (let c = 0; c < n; c++) {
+    for (let c = -0.5; c <= n - 0.5; c += 0.25) {
       let sum = 0;
       for (let i = 0; i < n; i++) {
         const d = (Math.abs(i - c) * pitch) / RADIUS;
@@ -135,19 +148,20 @@
       }
       maxW = Math.max(maxW, sum + Math.max(0, n - 1) * GAP + 2 * PADX);
     }
+    maxW = Math.ceil(maxW) + 8;
     const maxH = restingH + Math.ceil(BUMP * BASE) + 8;
+    const layoutKey = `${n}:${maxW}:${maxH}:${restingH}`;
+    if (layoutKey === lastLayoutKey) return;
+    lastLayoutKey = layoutKey;
+
     toRust({
       type: 'layout',
-      w: Math.ceil(maxW) + 8,
+      w: maxW,
       h: maxH,
       zone: Math.ceil(restingH) + MARGIN_BOTTOM,
     });
-
-    // plate widths for this tile count: resting (hugs icons) and max (full
-    // zoom). Widened once on hover-enter, shrunk once on leave.
     restingPlateW = n * BASE + Math.max(0, n - 1) * GAP + 2 * PADX;
-    maxPlateW = Math.ceil(maxW);
-    toRust({ type: 'plate', w: restingPlateW, h: restingH });
+    sendPlateW(restingPlateW, true);
   });
 
   // left-click: activate the app (cycle its windows) or launch it if not running
@@ -171,9 +185,21 @@
     e.preventDefault();
     for (const w of g.windows) toRust({ type: 'close', uuid: w.uuid });
   }
+
+  function dockPointer(node) {
+    node.addEventListener('mousemove', magnify, { passive: true });
+    node.addEventListener('mouseleave', resetZoom);
+
+    return {
+      destroy() {
+        node.removeEventListener('mousemove', magnify);
+        node.removeEventListener('mouseleave', resetZoom);
+      },
+    };
+  }
 </script>
 
-<div class="dock" onmouseenter={expandPlate} onmousemove={magnify} onmouseleave={resetZoom}>
+<div class="dock" use:dockPointer>
   <div class="row">
     {#each tiles as g, i (keyOf(g))}
       <button

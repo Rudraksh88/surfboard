@@ -50,19 +50,20 @@
   const allMinimized = (g) => isRunning(g) && g.windows.every((w) => w.minimized);
 
   // --- parabolic magnification (macOS-style, GPU only) ---
-  const BASE = 44; // resting icon size (px)
-  const GAP = 10; // gap between icons at rest
-  const PADX = 12; // pill horizontal padding
-  const PADY = 8; // pill vertical padding
-  const MARGIN_BOTTOM = 8; // window bottom margin (matches Rust)
+  const BASE = 50; // resting icon size (px)
+  const GAP = 16; // gap between icons at rest
+  const PADX = 25; // pill horizontal padding
+  const PADY = 13; // pill vertical padding
+  const MARGIN_BOTTOM = 0; // window bottom margin (matches Rust)
   const BUMP = 0.9; // max extra scale directly under the cursor
   const RADIUS = 140; // px falloff radius
   const PLATE_H = BASE + 2 * PADY; // plate height stays at rest
-  const PLATE_STEP = 2; // px: quantize target widths without visible stepping
+  const PLATE_STEP = 8; // px: quantize target widths without visible stepping
   const PLATE_HYSTERESIS = 1; // px: ignore tiny pointer-width noise
-  const HOVER_INTENT_MS = 45; // ignore fast pass-through events
-  const TOOLTIP_H = 28;
-  const TOOLTIP_GAP = 8;
+  const HOVER_INTENT_MS = 30; // ignore fast pass-through events
+  const TOOLTIP_H = 32;
+  const TOOLTIP_GAP = 12;
+  const TOOLTIP_BOTTOM = PADY + BASE * (1 + BUMP) + TOOLTIP_GAP;
 
   let scales = $state([]);
   // The plate itself breathes with hover magnification. Since the blur effect is
@@ -71,7 +72,9 @@
   let restingPlateW = 0;
   let lastPlateW = -1;
   let lastLayoutKey = '';
-  let tooltipIndex = $state(-1);
+  let tooltipName = $state('');
+  let tooltipX = $state(0);
+  let tooltipVisible = $state(false);
   let hoverInside = false;
   let hoverActive = false;
   let hoverIntentTimer = 0;
@@ -117,6 +120,13 @@
     const center = window.innerWidth / 2;
     const n = tiles.length;
     const pitch = BASE + GAP;
+    if (n === 0) {
+      scales = [];
+      setTooltip(-1);
+      sendPlateW(2 * PADX);
+      return;
+    }
+
     const s = Array.from({ length: n }, (_, i) => {
       const restingCenter = center + (i - (n - 1) / 2) * pitch;
       const distance = Math.abs(cursorX - restingCenter);
@@ -126,8 +136,11 @@
     });
     const widths = s.map((scale) => BASE * scale);
     const total = widths.reduce((a, v) => a + v, 0) + Math.max(0, n - 1) * GAP;
+    const rest = n * BASE + Math.max(0, n - 1) * GAP;
+    const dockLeft = center - (rest + 2 * PADX) / 2;
     let nearest = -1;
     let nearestDistance = Infinity;
+    let nearestX = 0;
     let x = -total / 2;
     for (let i = 0; i < n; i++) {
       const visualCenter = center + x + widths[i] / 2;
@@ -135,12 +148,24 @@
       if (distance < nearestDistance) {
         nearest = i;
         nearestDistance = distance;
+        nearestX = visualCenter - dockLeft;
       }
       x += widths[i] + GAP;
     }
     scales = s;
-    tooltipIndex = nearest;
+    setTooltip(nearest, nearestX);
     sendPlateW(total + 2 * PADX);
+  }
+  function setTooltip(index, x = 0) {
+    if (index < 0 || !tiles[index]) {
+      tooltipVisible = false;
+      return;
+    }
+
+    const g = tiles[index];
+    tooltipName = g?.name ?? '';
+    tooltipX = x;
+    tooltipVisible = Boolean(tooltipName);
   }
   function resetZoom() {
     if (hoverIntentTimer) {
@@ -150,7 +175,7 @@
     hoverInside = false;
     hoverActive = false;
     if (raf) cancelAnimationFrame(raf), (raf = 0);
-    tooltipIndex = -1;
+    tooltipVisible = false;
     scales = [];
     sendPlateW(restingPlateW, true);
   }
@@ -177,13 +202,6 @@
 
   const iconStyle = (i) =>
     `transform: translateX(${(view.tx[i] ?? 0).toFixed(2)}px) scale(${(scales[i] ?? 1).toFixed(3)});`;
-
-  let tooltip = $derived.by(() => {
-    const g = tiles[tooltipIndex];
-    if (!g) return null;
-    const x = PADX + tooltipIndex * (BASE + GAP) + BASE / 2 + (view.tx[tooltipIndex] ?? 0);
-    return { name: g.name, style: `left: ${x.toFixed(2)}px;` };
-  });
 
   // Reserve a fixed window big enough for full zoom; exclusive zone = resting
   // height only. Recomputed on tile-count changes only (never while hovering).
@@ -252,7 +270,11 @@
   }
 </script>
 
-<div class="dock" use:dockPointer>
+<div
+  class="dock"
+  style={`--base: ${BASE}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM}px;`}
+  use:dockPointer
+>
   <div class="row">
     {#each tiles as g, i (keyOf(g))}
       <button
@@ -281,9 +303,11 @@
       <span class="empty">no windows</span>
     {/if}
   </div>
-  {#if tooltip}
-    <div class="tooltip" style={tooltip.style} aria-hidden="true">{tooltip.name}</div>
-  {/if}
+  <div class="tooltip-track" style={`--tooltip-x: ${tooltipX.toFixed(2)}px;`} aria-hidden="true">
+    <div class="tooltip" class:visible={tooltipVisible}>
+      {tooltipName}
+    </div>
+  </div>
 </div>
 
 <style>
@@ -299,37 +323,54 @@
     position: relative;
     z-index: 1;
     display: flex;
-    gap: 10px;
+    gap: var(--gap);
     align-items: flex-end;
-    padding: 0 12px 8px; /* PADX / PADY */
+    padding: 0 var(--pad-x) var(--pad-y);
   }
-  .tooltip {
+  .tooltip-track {
     position: absolute;
     z-index: 2;
-    bottom: 104px;
+    left: 0;
+    bottom: var(--tooltip-bottom);
+    pointer-events: none;
+    transform: translate3d(var(--tooltip-x), 0, 0);
+    will-change: transform;
+  }
+  .tooltip {
+    display: block;
+    width: max-content;
     max-width: 220px;
-    padding: 5px 9px;
+    padding: 7px 13px;
     box-sizing: border-box;
     border-radius: 7px;
-    background: rgba(24, 24, 30, 0.88);
-    color: rgba(255, 255, 255, 0.94);
-    font-size: 12px;
-    font-weight: 500;
+    background: rgba(0, 0, 0, 0.6);
+    color: rgba(255, 255, 255, 0.85);
+    box-shadow: 0 8px 24px 12px rgb(0 0 0 / 16%), 0 2px 8px 0 rgb(0 0 0 / 43%), inset 0 0 0 1px rgb(0 0 0), inset 0 0 0 2px hsla(0, 0%, 100%, .14);
+    font-size: 15px;
+    corner-shape: superellipse(3);
+    font-weight: 600;
+    letter-spacing: -.3px;
     line-height: 16px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    pointer-events: none;
-    transform: translateX(-50%);
-    transition: left 140ms ease-out;
+    opacity: 0;
+    transform: translateX(-50%) translateY(3px);
+    transition:
+      opacity 90ms ease-out,
+      transform 90ms ease-out;
+  }
+  .tooltip.visible {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
   }
   .icon {
     position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 44px; /* fixed box = BASE; transform does the zoom + spread */
-    height: 44px;
+    width: var(--base); /* fixed box = BASE; transform does the zoom + spread */
+    height: var(--base);
     padding: 0;
     border-radius: 12px;
     border: none;

@@ -65,10 +65,13 @@
   const allMinimized = (g) => isRunning(g) && g.windows.every((w) => w.minimized);
 
   // --- parabolic magnification (macOS-style) ---
-  const BUMP = 0.5; // max extra scale directly under the cursor
-  const RADIUS = 150; // px falloff radius
+  const BASE = 44; // resting icon size (px)
+  const BUMP = 0.9; // max extra scale directly under the cursor
+  const RADIUS = 140; // px falloff radius
   let btns = []; // per-tile element refs
   let scales = $state([]);
+
+  const size = (i) => Math.round(BASE * (scales[i] ?? 1));
 
   function magnify(e) {
     const x = e.clientX;
@@ -117,7 +120,7 @@
       class:minimized={allMinimized(g)}
       class:idle={!isRunning(g)}
       title={g.name}
-      style="transform: scale({scales[i] ?? 1})"
+      style="width:{size(i)}px;height:{size(i)}px"
       bind:this={btns[i]}
       onclick={() => primary(g)}
       oncontextmenu={(e) => togglePin(g, e)}
@@ -142,35 +145,35 @@
   .dock {
     width: fit-content;
     display: flex;
-    gap: 8px;
-    align-items: flex-end; /* icons sit low; magnification grows them upward */
-    /* extra top padding = headroom for magnified icons to rise into */
-    padding: 26px 12px 8px;
+    gap: 6px;
+    align-items: flex-end; /* icons grow upward from a common baseline */
+    padding: 8px 12px;
     box-sizing: border-box;
     background: rgba(30, 30, 40, 0.55);
     backdrop-filter: blur(18px);
     border-radius: 18px;
     border: 1px solid rgba(255, 255, 255, 0.08);
-    overflow: visible; /* no scrollbars; magnified icons overflow their box */
+    overflow: visible;
+    /* the pill widens as icons grow; ease it for a smooth expand/contract */
+    transition: padding 160ms ease-out;
   }
   .icon {
     position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 48px;
-    height: 48px;
     padding: 0;
     border-radius: 12px;
     border: none;
     background: transparent;
     cursor: pointer;
-    transform-origin: center bottom;
-    will-change: transform;
+    /* eased size = smooth zoom while following the cursor and smooth settle */
+    transition: width 160ms ease-out, height 160ms ease-out;
+    will-change: width, height;
   }
   .ico {
-    width: 44px;
-    height: 44px;
+    width: 100%;
+    height: 100%;
     object-fit: contain;
     -webkit-user-select: none;
     user-select: none;
@@ -180,8 +183,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 44px;
-    height: 44px;
+    width: 100%;
+    height: 100%;
     border-radius: 12px;
     font-size: 20px;
     font-weight: 600;

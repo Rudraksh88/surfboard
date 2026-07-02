@@ -97,6 +97,8 @@
   const PLATE_STEP = 28; // px: quantize target widths without visible stepping
   const PLATE_HYSTERESIS = 16; // px: ignore tiny pointer-width noise
   const HOVER_INTENT_MS = 45; // ignore fast pass-through events
+  const WHEEL_STEP = 40; // wheel delta accumulated before cycling one window
+  const WHEEL_COOLDOWN_MS = 150; // min time between cycles (rate-limits trackpads)
   const TOOLTIP_H = 32;
   const TOOLTIP_GAP = 6;
   const TOOLTIP_MAX_W = 340;
@@ -123,6 +125,9 @@
   let hoverInside = false;
   let hoverActive = false;
   let hoverIntentTimer = 0;
+  let wheelAccum = 0;
+  let wheelKey = null;
+  let lastWheelAt = 0;
   let displayTilesReady = false;
   let dockEl;
   let tooltipEl;
@@ -506,9 +511,9 @@
       return;
     }
 
-    const ws = g.windows;
-    const target = ws.find((w) => !w.minimized) ?? ws[0];
-    toRust({ type: 'activate', uuid: target.uuid });
+    // no active window: bring the whole app forward, restoring EVERY minimized
+    // window (not just the first) so a fully-minimized group fully restores
+    for (const w of g.windows) toRust({ type: 'activate', uuid: w.uuid });
   }
   function togglePin(g, e) {
     e.preventDefault();
@@ -519,6 +524,32 @@
     if (e.button !== 1) return;
     e.preventDefault();
     for (const w of g.windows) toRust({ type: 'close', uuid: w.uuid });
+  }
+
+  // Scroll over a grouped icon to cycle through its windows. Accumulate wheel
+  // delta so one notch = one step (and trackpad jitter doesn't over-cycle).
+  function cycleWindows(g, e) {
+    const ws = g.windows;
+    if (ws.length < 2) return;
+    e.preventDefault();
+    const key = keyOf(g);
+    if (key !== wheelKey) {
+      wheelKey = key;
+      wheelAccum = 0;
+    }
+    // cap so one fast trackpad flick can't queue up several steps
+    wheelAccum += e.deltaY;
+    wheelAccum = Math.max(-WHEEL_STEP * 1.5, Math.min(WHEEL_STEP * 1.5, wheelAccum));
+    if (Math.abs(wheelAccum) < WHEEL_STEP) return;
+    const now = performance.now();
+    if (now - lastWheelAt < WHEEL_COOLDOWN_MS) return; // rate-limit
+    lastWheelAt = now;
+    const dir = wheelAccum > 0 ? 1 : -1;
+    wheelAccum = 0;
+    const active = ws.findIndex((w) => w.active);
+    const from = active === -1 ? 0 : active;
+    const target = ws[(from + dir + ws.length) % ws.length];
+    toRust({ type: 'activate', uuid: target.uuid });
   }
 
   function dockPointer(node) {
@@ -568,6 +599,7 @@
           onclick={() => !isExiting(g) && primary(g)}
           oncontextmenu={(e) => togglePin(g, e)}
           onauxclick={(e) => auxclick(g, e)}
+          onwheel={(e) => cycleWindows(g, e)}
         >
           <span class="icon-face">
             <span class="icon-enter">

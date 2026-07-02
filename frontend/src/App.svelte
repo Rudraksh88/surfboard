@@ -3,42 +3,67 @@
   const toRust = (msg) =>
     window.webkit?.messageHandlers?.dock?.postMessage(JSON.stringify(msg));
 
-  // live tasks, fed by the Rust host via window.__dock.setTasks(...)
+  // live tasks (one entry per window), fed by the Rust host
   let tasks = $state([]);
   window.__dock = { setTasks: (t) => (tasks = t) };
 
-  // ask the host for the current list once we're mounted
   $effect(() => toRust({ type: 'ready' }));
 
-  const label = (t) => t.name || t.title || t.app_id || 'window';
-  const initial = (t) =>
-    ((t.name || t.app_id || t.title || '?').trim()[0] || '?').toUpperCase();
+  // collapse windows of the same app into one tile
+  let groups = $derived.by(() => {
+    const m = new Map();
+    for (const t of tasks) {
+      const key = t.app_id || t.uuid;
+      let g = m.get(key);
+      if (!g) {
+        g = { key, name: t.name, icon: t.icon, windows: [] };
+        m.set(key, g);
+      }
+      g.windows.push(t);
+    }
+    return [...m.values()];
+  });
 
-  const activate = (t) => toRust({ type: 'activate', uuid: t.uuid });
-  const close = (t, e) => {
+  const initial = (g) => ((g.name || '?').trim()[0] || '?').toUpperCase();
+  const isActive = (g) => g.windows.some((w) => w.active);
+  const allMinimized = (g) => g.windows.every((w) => w.minimized);
+
+  // click: activate the app; if it's already focused, cycle to its next window
+  function activate(g) {
+    const ws = g.windows;
+    const i = ws.findIndex((w) => w.active);
+    const target = i === -1 ? ws[0] : ws[(i + 1) % ws.length];
+    toRust({ type: 'activate', uuid: target.uuid });
+  }
+
+  // right-click: close every window of the app
+  function close(g, e) {
     e.preventDefault();
-    toRust({ type: 'close', uuid: t.uuid });
-  };
+    for (const w of g.windows) toRust({ type: 'close', uuid: w.uuid });
+  }
 </script>
 
 <div class="dock">
-  {#each tasks as t (t.uuid)}
+  {#each groups as g (g.key)}
     <button
       class="icon"
-      class:active={t.active}
-      class:minimized={t.minimized}
-      title={label(t)}
-      onclick={() => activate(t)}
-      oncontextmenu={(e) => close(t, e)}
+      class:active={isActive(g)}
+      class:minimized={allMinimized(g)}
+      title={g.name}
+      onclick={() => activate(g)}
+      oncontextmenu={(e) => close(g, e)}
     >
-      {#if t.icon}
-        <img class="ico" src={t.icon} alt={label(t)} draggable="false" />
+      {#if g.icon}
+        <img class="ico" src={g.icon} alt={g.name} draggable="false" />
       {:else}
-        <span class="fallback">{initial(t)}</span>
+        <span class="fallback">{initial(g)}</span>
+      {/if}
+      {#if g.windows.length > 1}
+        <span class="count">{g.windows.length}</span>
       {/if}
     </button>
   {/each}
-  {#if tasks.length === 0}
+  {#if groups.length === 0}
     <span class="empty">no windows</span>
   {/if}
 </div>
@@ -96,9 +121,6 @@
     color: white;
     background: rgba(255, 255, 255, 0.14);
   }
-  .icon.active {
-    background: rgba(120, 170, 255, 0.35);
-  }
   .icon.minimized {
     opacity: 0.5;
   }
@@ -113,6 +135,23 @@
     border-radius: 50%;
     background: rgba(120, 170, 255, 0.95);
     transform: translateX(-50%);
+  }
+  /* window-count badge */
+  .count {
+    position: absolute;
+    top: -3px;
+    right: -3px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    box-sizing: border-box;
+    border-radius: 8px;
+    background: rgba(120, 170, 255, 0.95);
+    color: #0b1020;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
   }
   .empty {
     color: rgba(255, 255, 255, 0.4);

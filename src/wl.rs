@@ -19,6 +19,9 @@ const STATE_ACTIVE: u32 = 0x1;
 const STATE_MINIMIZED: u32 = 0x2;
 const STATE_SKIPTASKBAR: u32 = 0x1000;
 
+/// app_ids that are part of the shell, never shown as tasks.
+const IGNORED_APP_IDS: &[&str] = &["org.kde.plasmashell"];
+
 /// A window entry surfaced to the frontend.
 #[derive(Clone, serde::Serialize)]
 pub struct Task {
@@ -122,7 +125,7 @@ fn snapshot(state: &AppData) -> Snapshot {
         .iter()
         .filter_map(|uuid| {
             let e = state.map.get(uuid)?;
-            if e.state & STATE_SKIPTASKBAR != 0 {
+            if e.state & STATE_SKIPTASKBAR != 0 || IGNORED_APP_IDS.contains(&e.app_id.as_str()) {
                 return None;
             }
             Some((

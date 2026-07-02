@@ -30,8 +30,7 @@ fn build(app: &Application) {
     let provider = gtk4::CssProvider::new();
     provider.load_from_data(&format!(
         "window {{ background-color: transparent; }}\n\
-         .plate-bg {{ background-color: rgba(30, 30, 40, 0.55); \
-         border: 1px solid rgba(255, 255, 255, 0.08); border-radius: {radius}px; }}"
+         .plate-bg {{ background-color: rgba(30, 30, 40, 0.55); border-radius: {radius}px; }}"
     ));
     if let Some(display) = gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(

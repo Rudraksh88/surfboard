@@ -29,7 +29,10 @@ fn build(app: &Application) {
     let radius = blur_corner_radius();
     let provider = gtk4::CssProvider::new();
     provider.load_from_data(&format!(
-        "window {{ background-color: transparent; }}\n\
+        "window, window.background, window.csd, window.solid-csd {{ \
+         background-color: transparent; background-image: none; \
+         box-shadow: none; border: none; outline: none; }}\n\
+         decoration {{ background: transparent; border: none; box-shadow: none; }}\n\
          .plate-bg {{ background-color: rgba(30, 30, 40, 0.55); border-radius: {radius}px; }}"
     ));
     if let Some(display) = gdk::Display::default() {

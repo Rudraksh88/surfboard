@@ -63,11 +63,14 @@ fn main() -> glib::ExitCode {
 }
 
 fn build_dock(app: &Application) {
-    // transparent windows (the icon window is a transparent overlay)
+    // transparent windows (the icon window is a transparent overlay). Also kill
+    // any GTK-theme CSD border/shadow (e.g. Mojave's .solid-csd 1px border).
     let provider = gtk4::CssProvider::new();
     provider.load_from_data(
-        "window, window.background { background-color: transparent; background-image: none; \
-         box-shadow: none; border: none; }",
+        "window, window.background, window.csd, window.solid-csd { \
+         background-color: transparent; background-image: none; \
+         box-shadow: none; border: none; outline: none; }\n\
+         decoration { background: transparent; border: none; box-shadow: none; }",
     );
     if let Some(display) = gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(

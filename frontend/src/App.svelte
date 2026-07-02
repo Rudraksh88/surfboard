@@ -57,8 +57,14 @@
   const MARGIN_BOTTOM = 8; // window bottom margin (matches Rust)
   const BUMP = 0.9; // max extra scale directly under the cursor
   const RADIUS = 140; // px falloff radius
+  const PLATE_H = BASE + 2 * PADY; // plate height stays at rest
 
   let scales = $state([]);
+  // plate sizes (computed in the layout effect). The plate widens once when the
+  // pointer enters and shrinks once when it leaves — never per-frame — so the
+  // blurred plate window doesn't re-render/flicker while hovering.
+  let restingPlateW = 0;
+  let maxPlateW = 0;
 
   // rAF-throttled: compute a scale per tile from cursor x vs a FIXED grid
   // (the pill is viewport-centred in a fixed window, centre = innerWidth/2).
@@ -83,6 +89,11 @@
   function resetZoom() {
     if (raf) cancelAnimationFrame(raf), (raf = 0);
     scales = [];
+    toRust({ type: 'plate', w: restingPlateW, h: PLATE_H }); // one shrink back
+  }
+  // widen the plate to its full-zoom width once, on pointer enter
+  function expandPlate() {
+    toRust({ type: 'plate', w: maxPlateW, h: PLATE_H });
   }
 
   // Derive each icon's translateX (spread) + the pill width from the scales.
@@ -108,10 +119,6 @@
   const iconStyle = (i) =>
     `transform: translateX(${(view.tx[i] ?? 0).toFixed(2)}px) scale(${(scales[i] ?? 1).toFixed(3)});`;
 
-  // The frosted plate is a separate blurred window; resizing it per-frame makes
-  // the blur re-render and flicker. So it stays at its resting width (set on
-  // tile-count changes below) and the icons just magnify/spread over it.
-
   // Reserve a fixed window big enough for full zoom; exclusive zone = resting
   // height only. Recomputed on tile-count changes only (never while hovering).
   $effect(() => {
@@ -136,9 +143,10 @@
       zone: Math.ceil(restingH) + MARGIN_BOTTOM,
     });
 
-    // set the plate window to its resting size for this tile count (only here,
-    // so the blurred plate is never resized mid-hover)
-    const restingPlateW = n * BASE + Math.max(0, n - 1) * GAP + 2 * PADX;
+    // plate widths for this tile count: resting (hugs icons) and max (full
+    // zoom). Widened once on hover-enter, shrunk once on leave.
+    restingPlateW = n * BASE + Math.max(0, n - 1) * GAP + 2 * PADX;
+    maxPlateW = Math.ceil(maxW);
     toRust({ type: 'plate', w: restingPlateW, h: restingH });
   });
 
@@ -165,7 +173,7 @@
   }
 </script>
 
-<div class="dock" onmousemove={magnify} onmouseleave={resetZoom}>
+<div class="dock" onmouseenter={expandPlate} onmousemove={magnify} onmouseleave={resetZoom}>
   <div class="row">
     {#each tiles as g, i (keyOf(g))}
       <button

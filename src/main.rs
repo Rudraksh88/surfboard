@@ -63,16 +63,12 @@ fn main() -> glib::ExitCode {
 }
 
 fn build_dock(app: &Application) {
-    // shared CSS: transparent windows + the frosted plate tint. Round the plate
-    // to better-blur-dx's corner radius so the compositor blur hugs its shape.
-    let radius = blur_corner_radius();
+    // transparent windows (the icon window is a transparent overlay)
     let provider = gtk4::CssProvider::new();
-    provider.load_from_data(&format!(
-        "window, window.background {{ background-color: transparent; background-image: none; \
-         box-shadow: none; border: none; }}\n\
-         .plate-bg {{ background-color: rgba(30, 30, 40, 0.55); \
-         border: 1px solid rgba(255, 255, 255, 0.08); border-radius: {radius}px; }}"
-    ));
+    provider.load_from_data(
+        "window, window.background { background-color: transparent; background-image: none; \
+         box-shadow: none; border: none; }",
+    );
     if let Some(display) = gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(
             &display,
@@ -81,28 +77,14 @@ fn build_dock(app: &Application) {
         );
     }
 
-    // --- plate window: the frosted background, blurred by better-blur-dx ---
-    // (namespace "svelte-dock-plate" is the class KWin matches on for blur)
-    let plate = ApplicationWindow::builder()
-        .application(app)
-        .default_width(300)
-        .default_height(60)
-        .build();
-    plate.init_layer_shell();
-    plate.set_layer(Layer::Top);
-    plate.set_anchor(Edge::Bottom, true);
-    plate.set_margin(Edge::Bottom, 8);
-    plate.set_exclusive_zone(60);
-    plate.set_namespace(Some("svelte-dock-plate"));
-    let plate_bg = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-    plate_bg.add_css_class("plate-bg");
-    plate_bg.set_hexpand(true);
-    plate_bg.set_vexpand(true);
-    plate.set_child(Some(&plate_bg));
-    plate.present();
+    // The frosted plate is a SEPARATE process so it has its own executable name
+    // (KWin class "svelte-dock-plate") that better-blur-dx force-blurs, while
+    // this process ("svelte-dock") is excluded. It takes size/zone on stdin.
+    let plate = spawn_plate();
 
-    // --- icon window: transparent webview on the Overlay layer, so it always
-    // stacks above the Top-layer plate. Excluded from blur (different class). ---
+    // --- icon window: transparent webview on the Overlay layer, so it stacks
+    // above the Top-layer plate. exclusive_zone(-1) lets it sit at the very
+    // bottom, over the plate (the plate window reserves the screen space). ---
     let window = ApplicationWindow::builder()
         .application(app)
         .default_height(120)
@@ -112,7 +94,7 @@ fn build_dock(app: &Application) {
     window.set_layer(Layer::Overlay);
     window.set_anchor(Edge::Bottom, true);
     window.set_margin(Edge::Bottom, 8);
-    window.set_exclusive_zone(0); // the plate reserves space, not this
+    window.set_exclusive_zone(-1);
     window.set_namespace(Some("svelte-dock-icons"));
 
     // --- webview + bridge plumbing ---
@@ -139,7 +121,7 @@ fn build_dock(app: &Application) {
         let resolver = resolver.clone();
         let pins = pins.clone();
         let win = window.clone();
-        let plate_win = plate.clone();
+        let plate = plate.clone();
         ucm.connect_script_message_received(Some("dock"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(cmd) = bridge::parse(&raw) else {
@@ -153,10 +135,10 @@ fn build_dock(app: &Application) {
                 bridge::Command::Layout { w, h, zone } => {
                     // fixed icon window (max zoom); the plate reserves the space
                     win.set_size_request((*w as i32).max(1), (*h as i32).max(1));
-                    plate_win.set_exclusive_zone(*zone as i32);
+                    plate_send(&plate, &format!("zone {}", *zone as i32));
                 }
                 bridge::Command::Plate { w, h } => {
-                    plate_win.set_size_request((*w as i32).max(1), (*h as i32).max(1));
+                    plate_send(&plate, &format!("size {} {}", *w as i32, *h as i32));
                 }
                 bridge::Command::Launch { app_id } => launch_app(app_id),
                 bridge::Command::Pin { app_id } => {
@@ -245,30 +227,40 @@ fn launch_app(app_id: &str) {
     }
 }
 
-/// better-blur-dx's configured corner radius (kwinrc [Effect-better-blur-dx]),
-/// so the plate's rounded rect matches the compositor blur shape. Defaults to
-/// the effect's own default (0 = sharp) so they always agree.
-fn blur_corner_radius() -> f64 {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let cfg = std::env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| format!("{home}/.config"));
-    let text = match std::fs::read_to_string(std::path::PathBuf::from(cfg).join("kwinrc")) {
-        Ok(t) => t,
-        Err(_) => return 0.0,
+type PlateChild = Rc<RefCell<Option<std::process::Child>>>;
+
+/// Spawn the sibling "svelte-dock-plate" binary (the frosted background). It
+/// gets its own exe name -> own KWin class, so better-blur-dx blurs it while
+/// this process is excluded. Communicates via the child's stdin.
+fn spawn_plate() -> PlateChild {
+    let path = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("svelte-dock-plate")));
+    let Some(path) = path else {
+        eprintln!("[plate] could not locate plate binary");
+        return Rc::new(RefCell::new(None));
     };
-    let mut in_group = false;
-    for line in text.lines() {
-        let l = line.trim();
-        if l.starts_with('[') {
-            in_group = l == "[Effect-better-blur-dx]";
-        } else if in_group {
-            if let Some(v) = l.strip_prefix("CornerRadius=") {
-                if let Ok(r) = v.trim().parse::<f64>() {
-                    return r;
-                }
-            }
+    match std::process::Command::new(&path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => Rc::new(RefCell::new(Some(child))),
+        Err(e) => {
+            eprintln!("[plate] spawn {path:?} failed: {e}");
+            Rc::new(RefCell::new(None))
         }
     }
-    0.0
+}
+
+/// Send a line to the plate process's stdin ("size w h" / "zone z").
+fn plate_send(child: &PlateChild, line: &str) {
+    use std::io::Write;
+    if let Some(c) = child.borrow_mut().as_mut() {
+        if let Some(stdin) = c.stdin.as_mut() {
+            let _ = writeln!(stdin, "{line}");
+            let _ = stdin.flush();
+        }
+    }
 }
 
 fn pins_path() -> std::path::PathBuf {

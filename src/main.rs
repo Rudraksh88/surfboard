@@ -83,7 +83,10 @@ fn build_dock(app: &Application) {
     // make the GTK window background transparent so only the Svelte pill shows
     // (the WebView alpha otherwise reveals the opaque theme window background)
     let provider = gtk4::CssProvider::new();
-    provider.load_from_data("window { background-color: transparent; }");
+    provider.load_from_data(
+        "window, window.background { background-color: transparent; background-image: none; \
+         box-shadow: none; border: none; }",
+    );
     if let Some(display) = gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(
             &display,

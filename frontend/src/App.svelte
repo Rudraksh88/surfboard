@@ -27,9 +27,7 @@
     return () => ro.disconnect();
   });
 
-  // Merge pinned apps with running windows into the displayed tile list:
-  // pinned apps first (in pin order, adopting their running windows), then any
-  // remaining running apps.
+  // Merge pinned apps with running windows into the displayed tile list.
   let tiles = $derived.by(() => {
     const running = new Map(); // app_id -> { app_id, name, icon, windows }
     for (const t of tasks) {
@@ -66,6 +64,25 @@
   const isActive = (g) => g.windows.some((w) => w.active);
   const allMinimized = (g) => isRunning(g) && g.windows.every((w) => w.minimized);
 
+  // --- parabolic magnification (macOS-style) ---
+  const BUMP = 0.5; // max extra scale directly under the cursor
+  const RADIUS = 150; // px falloff radius
+  let btns = []; // per-tile element refs
+  let scales = $state([]);
+
+  function magnify(e) {
+    const x = e.clientX;
+    scales = btns.map((b) => {
+      if (!b) return 1;
+      const r = b.getBoundingClientRect();
+      const center = r.left + r.width / 2;
+      const d = Math.abs(x - center) / RADIUS;
+      const f = d < 1 ? 1 - d * d : 0; // parabola, 0 outside radius
+      return 1 + BUMP * f;
+    });
+  }
+  const resetZoom = () => (scales = []);
+
   // left-click: activate the app (cycle its windows) or launch it if not running
   function primary(g) {
     if (!isRunning(g)) {
@@ -78,14 +95,12 @@
     toRust({ type: 'activate', uuid: target.uuid });
   }
 
-  // right-click: toggle pin
   function togglePin(g, e) {
     e.preventDefault();
     if (!g.app_id) return;
     toRust({ type: g.pinned ? 'unpin' : 'pin', app_id: g.app_id });
   }
 
-  // middle-click: close all windows of the app
   function auxclick(g, e) {
     if (e.button !== 1) return;
     e.preventDefault();
@@ -93,8 +108,8 @@
   }
 </script>
 
-<div class="dock" bind:this={dockEl}>
-  {#each tiles as g (keyOf(g))}
+<div class="dock" bind:this={dockEl} onmousemove={magnify} onmouseleave={resetZoom}>
+  {#each tiles as g, i (keyOf(g))}
     <button
       class="icon"
       class:active={isActive(g)}
@@ -102,6 +117,8 @@
       class:minimized={allMinimized(g)}
       class:idle={!isRunning(g)}
       title={g.name}
+      style="transform: scale({scales[i] ?? 1})"
+      bind:this={btns[i]}
       onclick={() => primary(g)}
       oncontextmenu={(e) => togglePin(g, e)}
       onauxclick={(e) => auxclick(g, e)}
@@ -123,37 +140,33 @@
 
 <style>
   .dock {
-    /* hug the icons instead of filling the window */
     width: fit-content;
-    max-width: 100vw;
     display: flex;
-    gap: 10px;
-    align-items: center;
-    padding: 8px 14px;
+    gap: 8px;
+    align-items: flex-end; /* icons sit low; magnification grows them upward */
+    /* extra top padding = headroom for magnified icons to rise into */
+    padding: 26px 12px 8px;
     box-sizing: border-box;
     background: rgba(30, 30, 40, 0.55);
     backdrop-filter: blur(18px);
     border-radius: 18px;
     border: 1px solid rgba(255, 255, 255, 0.08);
-    overflow-x: auto;
+    overflow: visible; /* no scrollbars; magnified icons overflow their box */
   }
   .icon {
     position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 52px;
-    height: 52px;
+    width: 48px;
+    height: 48px;
     padding: 0;
-    border-radius: 14px;
+    border-radius: 12px;
     border: none;
     background: transparent;
     cursor: pointer;
-    transition: transform 0.12s ease, opacity 0.12s ease;
-  }
-  .icon:hover {
-    /* scale only — a translate lift would clip against the tight window */
-    transform: scale(1.12);
+    transform-origin: center bottom;
+    will-change: transform;
   }
   .ico {
     width: 44px;
@@ -175,14 +188,12 @@
     color: white;
     background: rgba(255, 255, 255, 0.14);
   }
-  /* pinned but not running: dim */
   .icon.idle {
     opacity: 0.55;
   }
   .icon.minimized {
     opacity: 0.5;
   }
-  /* running indicator dot */
   .icon.running::after {
     content: '';
     position: absolute;
@@ -194,13 +205,11 @@
     background: rgba(255, 255, 255, 0.45);
     transform: translateX(-50%);
   }
-  /* brighter/wider dot for the focused app */
   .icon.active::after {
     width: 6px;
     height: 6px;
     background: rgba(120, 170, 255, 0.95);
   }
-  /* window-count badge */
   .count {
     position: absolute;
     top: -3px;

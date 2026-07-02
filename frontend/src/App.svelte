@@ -59,7 +59,7 @@
   // --- parabolic magnification (macOS-style, GPU only) ---
   const BASE = 50; // resting icon size (px)
   const GAP = 18; // gap between icons at rest
-  const PADX = 22; // pill horizontal padding
+  const PADX = 16; // pill horizontal padding
   const PADY = 12; // pill vertical padding
   const MARGIN_BOTTOM = 8; // window bottom margin (matches Rust)
   const BUMP = .9; // max extra scale directly under the cursor
@@ -74,8 +74,8 @@
   const TOOLTIP_WIDTH_FUDGE = 18;
   const TOOLTIP_BOTTOM = PADY + BASE * (1 + BUMP) + TOOLTIP_GAP;
   const LAUNCH_TIMEOUT_MS = 15000;
-  const ENTER_MS = 320;
-  const EXIT_MS = 260;
+  const ENTER_MS = 460;
+  const EXIT_MS = 300;
 
   let displayTiles = $state([]);
   let scales = $state([]);
@@ -568,9 +568,9 @@
     display: block;
     width: max-content;
     max-width: 340px;
-    padding: 7px 13px;
+    padding: 8px 7px;
     box-sizing: border-box;
-    border-radius: 7px;
+    border-radius: 6px;
     background: transparent;
     color: rgba(255, 255, 255, 0.85);
     box-shadow: none;
@@ -632,7 +632,9 @@
     justify-content: center;
     width: var(--icon-size, var(--base));
     height: var(--icon-size, var(--base));
-    pointer-events: none;
+    /* the visual face is the hit target: clicks on the whole zoomed icon
+       bubble up to the button (which owns onclick), not just the 50px box */
+    pointer-events: auto;
     transform: translateX(-50%);
     transform-origin: center bottom;
     transition:
@@ -650,10 +652,10 @@
     height: 100%;
   }
   .icon.entering .icon-enter {
-    animation: icon-enter 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    animation: icon-enter 460ms linear both;
   }
   .icon.exiting .icon-enter {
-    animation: icon-exit 220ms cubic-bezier(0.4, 0, 0.2, 1) both;
+    animation: icon-exit 300ms cubic-bezier(0.4, 0, 0.6, 1) both;
   }
   .icon.launching:not(.exiting) .icon-bounce {
     transform-origin: center bottom;
@@ -726,13 +728,23 @@
   @keyframes icon-enter {
     0% {
       opacity: 0;
-      filter: blur(6px);
-      transform: translate3d(0, 8px, 0) scale(0.72);
+      filter: blur(10px);
+      transform: translate3d(0, 22px, 0) scale(0.42);
     }
-    70% {
+    22% {
       opacity: 1;
+      filter: blur(2px);
+      transform: translate3d(0, 6px, 0) scale(0.8);
+    }
+    46% {
       filter: blur(0);
-      transform: translate3d(0, -1px, 0) scale(1.03);
+      transform: translate3d(0, -3px, 0) scale(1.08);
+    }
+    68% {
+      transform: translate3d(0, 1px, 0) scale(0.99);
+    }
+    84% {
+      transform: translate3d(0, 0, 0) scale(1.004);
     }
     100% {
       opacity: 1;
@@ -748,8 +760,8 @@
     }
     100% {
       opacity: 0;
-      filter: blur(5px);
-      transform: translate3d(0, 7px, 0) scale(0.7);
+      filter: blur(8px);
+      transform: translate3d(0, 20px, 0) scale(0.3);
     }
   }
   @keyframes launch-bounce {

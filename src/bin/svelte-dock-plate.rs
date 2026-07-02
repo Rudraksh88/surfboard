@@ -21,6 +21,10 @@ const EDGE_BLEED: i32 = 0;
 const WINDOW_MARGIN_BOTTOM: i32 = 8;
 const TOOLTIP_PAD_X: i32 = 5;
 const TOOLTIP_PAD_Y: i32 = 5;
+// The tooltip shares the plate's executable name, so better-blur-dx blurs it at
+// the plate's corner radius (kwinrc CornerRadius / WindowOverrides = 10). Keep
+// the tint radius <= that so the blur never pokes past the visible chip corners.
+const TOOLTIP_RADIUS: f64 = 8.0;
 
 enum Msg {
     Size(i32, i32),
@@ -53,6 +57,7 @@ fn build(app: &Application) {
         r if r > 0.0 => r,
         _ => 2.0,
     };
+    let tip_radius = TOOLTIP_RADIUS;
     let provider = gtk4::CssProvider::new();
     provider.load_from_data(&format!(
         "window, window.background, window.csd, window.solid-csd {{ \
@@ -65,8 +70,8 @@ fn build(app: &Application) {
          border-radius: {radius}px; }}\n\
          .tooltip-bg {{ \
          background-color: rgba(5, 5, 5, 0.5); \
-         box-shadow: none; \
-         border-radius: 7px; }}\n\
+         box-shadow: inset 0 0 0 1px rgb(0 0 0), inset 0 0 0 2px hsla(0, 0%, 100%, .14); \
+         border-radius: {tip_radius}px; }}\n\
          .tooltip-label {{ \
          color: rgba(255, 255, 255, 0.85); \
          font-family: system-ui, sans-serif; \
@@ -137,6 +142,16 @@ fn build(app: &Application) {
     tooltip_label.set_hexpand(true);
     tooltip_bg.append(&tooltip_label);
     tooltip_window.set_child(Some(&tooltip_bg));
+
+    // Map the tooltip ONCE, parked offscreen. We never hide()/present() it again:
+    // the unmap->map churn is what makes better-blur-dx flash a stale/cached blur
+    // on entry/exit. "Hiding" is just parking it off the right edge — a plain move
+    // of a mapped window, which the compositor blurs cleanly.
+    tooltip_bg.set_visible(true);
+    let park_x = monitor_width() + 64;
+    tooltip_window.set_margin(Edge::Left, park_x);
+    tooltip_window.set_margin(Edge::Bottom, 0);
+    tooltip_window.present();
 
     let size = Rc::new(RefCell::new(SizeAnim {
         current: (300.0, 60.0),
@@ -244,7 +259,8 @@ fn build(app: &Application) {
                     name,
                 } => {
                     if !visible {
-                        tooltip_window.hide();
+                        // stay mapped; park off the right edge (no unmap flash)
+                        tooltip_window.set_margin(Edge::Left, monitor_width() + 64);
                         continue;
                     }
 
@@ -256,13 +272,11 @@ fn build(app: &Application) {
                         (w - TOOLTIP_PAD_X * 2).max(1),
                         (h - TOOLTIP_PAD_Y * 2).max(1),
                     );
-                    tooltip_bg.set_visible(true);
                     let left = monitor_width() / 2 + cx - w / 2;
                     let bottom = bottom - current_zone;
+                    tooltip_window.set_size_request(w, h);
                     tooltip_window.set_margin(Edge::Left, left.max(0));
                     tooltip_window.set_margin(Edge::Bottom, bottom.max(0));
-                    tooltip_window.set_size_request(w, h);
-                    tooltip_window.present();
                 }
                 Msg::Quit => {
                     app.quit();

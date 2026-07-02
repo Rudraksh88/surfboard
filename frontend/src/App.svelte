@@ -52,11 +52,11 @@
   // --- parabolic magnification (macOS-style, GPU only) ---
   const BASE = 50; // resting icon size (px)
   const GAP = 16; // gap between icons at rest
-  const PADX = 25; // pill horizontal padding
+  const PADX = 22; // pill horizontal padding
   const PADY = 13; // pill vertical padding
   const MARGIN_BOTTOM = 0; // window bottom margin (matches Rust)
-  const BUMP = 0.9; // max extra scale directly under the cursor
-  const RADIUS = 140; // px falloff radius
+  const BUMP = 0.8; // max extra scale directly under the cursor
+  const RADIUS = 160; // px falloff radius
   const PLATE_H = BASE + 2 * PADY; // plate height stays at rest
   const PLATE_STEP = 8; // px: quantize target widths without visible stepping
   const PLATE_HYSTERESIS = 1; // px: ignore tiny pointer-width noise
@@ -180,9 +180,9 @@
     sendPlateW(restingPlateW, true);
   }
 
-  // Derive each icon's translateX (spread) + the pill width from the scales.
-  // Icon layout boxes stay fixed (BASE), so this is pure GPU transform — no
-  // layout thrash — while the pill element widens on its own.
+  // Derive each icon's translateX (spread) from the scales. Button layout boxes
+  // stay fixed while the inner icon face renders at its current visual size, so
+  // SVG icons stay sharp instead of being enlarged as a composited texture.
   let view = $derived.by(() => {
     const n = tiles.length;
     const s = (i) => scales[i] ?? 1;
@@ -200,8 +200,10 @@
     return { tx };
   });
 
-  const iconStyle = (i) =>
-    `transform: translateX(${(view.tx[i] ?? 0).toFixed(2)}px) scale(${(scales[i] ?? 1).toFixed(3)});`;
+  const iconStyle = (i) => {
+    const scale = scales[i] ?? 1;
+    return `--tx: ${(view.tx[i] ?? 0).toFixed(2)}px; --icon-size: ${(BASE * scale).toFixed(2)}px;`;
+  };
 
   // Reserve a fixed window big enough for full zoom; exclusive zone = resting
   // height only. Recomputed on tile-count changes only (never while hovering).
@@ -289,14 +291,16 @@
         oncontextmenu={(e) => togglePin(g, e)}
         onauxclick={(e) => auxclick(g, e)}
       >
-        {#if g.icon}
-          <img class="ico" src={g.icon} alt={g.name} draggable="false" />
-        {:else}
-          <span class="fallback">{initial(g)}</span>
-        {/if}
-        {#if g.windows.length > 1}
-          <span class="count">{g.windows.length}</span>
-        {/if}
+        <span class="icon-face">
+          {#if g.icon}
+            <img class="ico" src={g.icon} alt={g.name} draggable="false" />
+          {:else}
+            <span class="fallback">{initial(g)}</span>
+          {/if}
+          {#if g.windows.length > 1}
+            <span class="count">{g.windows.length}</span>
+          {/if}
+        </span>
       </button>
     {/each}
     {#if tiles.length === 0}
@@ -344,6 +348,8 @@
     box-sizing: border-box;
     border-radius: 7px;
     background: rgba(0, 0, 0, 0.6);
+    -webkit-backdrop-filter: blur(18px) saturate(1.35);
+    backdrop-filter: blur(18px) saturate(1.35);
     color: rgba(255, 255, 255, 0.85);
     box-shadow: 0 8px 24px 12px rgb(0 0 0 / 16%), 0 2px 8px 0 rgb(0 0 0 / 43%), inset 0 0 0 1px rgb(0 0 0), inset 0 0 0 2px hsla(0, 0%, 100%, .14);
     font-size: 15px;
@@ -376,9 +382,28 @@
     border: none;
     background: transparent;
     cursor: pointer;
+    overflow: visible;
+    transform: translate3d(var(--tx, 0px), 0, 0);
     transform-origin: center bottom;
     transition: transform 140ms ease-out;
     will-change: transform;
+  }
+  .icon-face {
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--icon-size, var(--base));
+    height: var(--icon-size, var(--base));
+    pointer-events: none;
+    transform: translateX(-50%);
+    transform-origin: center bottom;
+    transition:
+      width 140ms ease-out,
+      height 140ms ease-out;
+    will-change: width, height;
   }
   .ico {
     width: 100%;
@@ -405,7 +430,7 @@
     content: '';
     position: absolute;
     left: 50%;
-    bottom: -5px;
+    bottom: -10px;
     width: 4px;
     height: 4px;
     border-radius: 50%;
@@ -413,9 +438,10 @@
     transform: translateX(-50%);
   }
   .icon.active::after {
-    width: 6px;
-    height: 6px;
-    background: rgba(120, 170, 255, 0.95);
+    width: 4px;
+    height: 4px;
+    box-shadow: 0 0 16px 4px rgba(255, 255, 255, 0.6);
+    background: rgba(255, 255, 255, 1);
   }
   .count {
     position: absolute;

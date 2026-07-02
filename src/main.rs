@@ -92,6 +92,8 @@ fn build_dock(app: &Application) {
     let conn = Connection::connect_to_env().ok();
     let proxies: ProxyMap = Rc::new(RefCell::new(HashMap::new()));
     let last_json: Rc<RefCell<String>> = Rc::new(RefCell::new("[]".into()));
+    let resolver = Rc::new(RefCell::new(apps::Resolver::new()));
+    let pins: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(load_pins()));
 
     // Svelte -> Rust
     {
@@ -99,14 +101,37 @@ fn build_dock(app: &Application) {
         let last_json = last_json.clone();
         let conn = conn.clone();
         let webview = webview.clone();
+        let resolver = resolver.clone();
+        let pins = pins.clone();
         ucm.connect_script_message_received(Some("dock"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(cmd) = bridge::parse(&raw) else {
                 return;
             };
             match &cmd {
-                bridge::Command::Ready => push_tasks(&webview, &last_json.borrow()),
-                bridge::Command::Launch { name } => println!("[bridge] launch {name}"), // M3
+                bridge::Command::Ready => {
+                    push_tasks(&webview, &last_json.borrow());
+                    send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                }
+                bridge::Command::Launch { app_id } => launch_app(app_id),
+                bridge::Command::Pin { app_id } => {
+                    {
+                        let mut p = pins.borrow_mut();
+                        if !p.iter().any(|x| x == app_id) {
+                            p.push(app_id.clone());
+                            save_pins(&p);
+                        }
+                    }
+                    send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                }
+                bridge::Command::Unpin { app_id } => {
+                    {
+                        let mut p = pins.borrow_mut();
+                        p.retain(|x| x != app_id);
+                        save_pins(&p);
+                    }
+                    send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                }
                 _ => {
                     if let Some(conn) = &conn {
                         bridge::control(&cmd, &proxies.borrow(), conn);
@@ -123,7 +148,6 @@ fn build_dock(app: &Application) {
 
         let webview = webview.clone();
         glib::spawn_future_local(async move {
-            let mut resolver = apps::Resolver::new();
             while let Ok(snapshot) = rx.recv().await {
                 let mut map = proxies.borrow_mut();
                 map.clear();
@@ -131,7 +155,7 @@ fn build_dock(app: &Application) {
                     .iter()
                     .map(|(t, p)| {
                         map.insert(t.uuid.clone(), p.clone());
-                        resolver.enrich(t)
+                        resolver.borrow_mut().enrich(t)
                     })
                     .collect();
                 drop(map);
@@ -153,4 +177,48 @@ fn build_dock(app: &Application) {
 fn push_tasks(webview: &WebView, json: &str) {
     let script = format!("window.__dock && window.__dock.setTasks({json});");
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+/// Push the (enriched) pinned-app list into the frontend.
+fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[String]) {
+    let list: Vec<apps::PinInfo> = pins.iter().map(|id| resolver.pin_info(id)).collect();
+    let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
+    let script = format!("window.__dock && window.__dock.setPins({json});");
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+/// Launch an app by desktop id (handles Exec field codes / DBus activation).
+fn launch_app(app_id: &str) {
+    let desktop_id = format!("{app_id}.desktop");
+    match gio::DesktopAppInfo::new(&desktop_id) {
+        Some(info) => {
+            if let Err(e) = info.launch(&[], None::<&gio::AppLaunchContext>) {
+                eprintln!("[launch] {desktop_id}: {e}");
+            }
+        }
+        None => eprintln!("[launch] no desktop entry for {app_id}"),
+    }
+}
+
+fn pins_path() -> std::path::PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let cfg = std::env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| format!("{home}/.config"));
+    std::path::PathBuf::from(cfg).join("svelte-dock").join("pins.json")
+}
+
+fn load_pins() -> Vec<String> {
+    std::fs::read_to_string(pins_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_pins(pins: &[String]) {
+    let path = pins_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(pins) {
+        let _ = std::fs::write(path, json);
+    }
 }

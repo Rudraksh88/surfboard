@@ -11,10 +11,12 @@ const STATE_MINIMIZED: u32 = 0x2;
 #[derive(serde::Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Command {
-    /// Frontend finished loading; resend the current task list.
+    /// Frontend finished loading; resend the current task + pin lists.
     Ready,
-    /// Launch a pinned app (M3).
-    Launch { name: String },
+    /// Launch an app by desktop id (used for pinned, not-running apps).
+    Launch { app_id: String },
+    Pin { app_id: String },
+    Unpin { app_id: String },
     Activate { uuid: String },
     Minimize { uuid: String },
     Close { uuid: String },

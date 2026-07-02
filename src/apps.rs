@@ -15,6 +15,14 @@ use crate::wl::Task;
 
 const ICON_SIZE: u16 = 48;
 
+/// A pinned app (may have no running window).
+#[derive(serde::Serialize)]
+pub struct PinInfo {
+    pub app_id: String,
+    pub name: String,
+    pub icon: Option<String>,
+}
+
 /// A task enriched for the frontend.
 #[derive(serde::Serialize)]
 pub struct UiTask {
@@ -39,6 +47,15 @@ impl Resolver {
             theme: current_icon_theme(),
             locales: get_languages_from_env(),
             cache: HashMap::new(),
+        }
+    }
+
+    pub fn pin_info(&mut self, app_id: &str) -> PinInfo {
+        let (name, icon) = self.lookup(app_id);
+        PinInfo {
+            app_id: app_id.to_string(),
+            name,
+            icon,
         }
     }
 

@@ -3,55 +3,94 @@
   const toRust = (msg) =>
     window.webkit?.messageHandlers?.dock?.postMessage(JSON.stringify(msg));
 
-  // live tasks (one entry per window), fed by the Rust host
-  let tasks = $state([]);
-  window.__dock = { setTasks: (t) => (tasks = t) };
+  // live state, fed by the Rust host
+  let tasks = $state([]); // one entry per window
+  let pins = $state([]); // [{ app_id, name, icon }]
+  window.__dock = {
+    setTasks: (t) => (tasks = t),
+    setPins: (p) => (pins = p),
+  };
 
   $effect(() => toRust({ type: 'ready' }));
 
-  // collapse windows of the same app into one tile
-  let groups = $derived.by(() => {
-    const m = new Map();
+  // Merge pinned apps with running windows into the displayed tile list:
+  // pinned apps first (in pin order, adopting their running windows), then any
+  // remaining running apps.
+  let tiles = $derived.by(() => {
+    const running = new Map(); // app_id -> { app_id, name, icon, windows }
     for (const t of tasks) {
       const key = t.app_id || t.uuid;
-      let g = m.get(key);
+      let g = running.get(key);
       if (!g) {
-        g = { key, name: t.name, icon: t.icon, windows: [] };
-        m.set(key, g);
+        g = { app_id: t.app_id, name: t.name, icon: t.icon, windows: [] };
+        running.set(key, g);
       }
       g.windows.push(t);
     }
-    return [...m.values()];
+
+    const out = [];
+    const used = new Set();
+    for (const p of pins) {
+      const g = running.get(p.app_id);
+      if (g) {
+        out.push({ ...g, pinned: true });
+        used.add(p.app_id);
+      } else {
+        out.push({ app_id: p.app_id, name: p.name, icon: p.icon, windows: [], pinned: true });
+      }
+    }
+    for (const [key, g] of running) {
+      if (used.has(key)) continue;
+      out.push({ ...g, pinned: false });
+    }
+    return out;
   });
 
+  const keyOf = (g) => g.app_id || g.windows[0]?.uuid;
   const initial = (g) => ((g.name || '?').trim()[0] || '?').toUpperCase();
+  const isRunning = (g) => g.windows.length > 0;
   const isActive = (g) => g.windows.some((w) => w.active);
-  const allMinimized = (g) => g.windows.every((w) => w.minimized);
+  const allMinimized = (g) => isRunning(g) && g.windows.every((w) => w.minimized);
 
-  // click: activate the app; if it's already focused, cycle to its next window
-  function activate(g) {
+  // left-click: activate the app (cycle its windows) or launch it if not running
+  function primary(g) {
+    if (!isRunning(g)) {
+      if (g.app_id) toRust({ type: 'launch', app_id: g.app_id });
+      return;
+    }
     const ws = g.windows;
     const i = ws.findIndex((w) => w.active);
     const target = i === -1 ? ws[0] : ws[(i + 1) % ws.length];
     toRust({ type: 'activate', uuid: target.uuid });
   }
 
-  // right-click: close every window of the app
-  function close(g, e) {
+  // right-click: toggle pin
+  function togglePin(g, e) {
+    e.preventDefault();
+    if (!g.app_id) return;
+    toRust({ type: g.pinned ? 'unpin' : 'pin', app_id: g.app_id });
+  }
+
+  // middle-click: close all windows of the app
+  function auxclick(g, e) {
+    if (e.button !== 1) return;
     e.preventDefault();
     for (const w of g.windows) toRust({ type: 'close', uuid: w.uuid });
   }
 </script>
 
 <div class="dock">
-  {#each groups as g (g.key)}
+  {#each tiles as g (keyOf(g))}
     <button
       class="icon"
       class:active={isActive(g)}
+      class:running={isRunning(g)}
       class:minimized={allMinimized(g)}
+      class:idle={!isRunning(g)}
       title={g.name}
-      onclick={() => activate(g)}
-      oncontextmenu={(e) => close(g, e)}
+      onclick={() => primary(g)}
+      oncontextmenu={(e) => togglePin(g, e)}
+      onauxclick={(e) => auxclick(g, e)}
     >
       {#if g.icon}
         <img class="ico" src={g.icon} alt={g.name} draggable="false" />
@@ -63,7 +102,7 @@
       {/if}
     </button>
   {/each}
-  {#if groups.length === 0}
+  {#if tiles.length === 0}
     <span class="empty">no windows</span>
   {/if}
 </div>
@@ -96,7 +135,7 @@
     border: none;
     background: transparent;
     cursor: pointer;
-    transition: transform 0.12s ease;
+    transition: transform 0.12s ease, opacity 0.12s ease;
   }
   .icon:hover {
     transform: translateY(-6px) scale(1.06);
@@ -121,20 +160,30 @@
     color: white;
     background: rgba(255, 255, 255, 0.14);
   }
+  /* pinned but not running: dim */
+  .icon.idle {
+    opacity: 0.55;
+  }
   .icon.minimized {
     opacity: 0.5;
   }
-  /* running/active indicator dot */
-  .icon.active::after {
+  /* running indicator dot */
+  .icon.running::after {
     content: '';
     position: absolute;
     left: 50%;
     bottom: -5px;
-    width: 5px;
-    height: 5px;
+    width: 4px;
+    height: 4px;
     border-radius: 50%;
-    background: rgba(120, 170, 255, 0.95);
+    background: rgba(255, 255, 255, 0.45);
     transform: translateX(-50%);
+  }
+  /* brighter/wider dot for the focused app */
+  .icon.active::after {
+    width: 6px;
+    height: 6px;
+    background: rgba(120, 170, 255, 0.95);
   }
   /* window-count badge */
   .count {

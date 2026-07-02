@@ -67,6 +67,7 @@
   function magnify(e) {
     cursorX = e.clientX;
     if (!raf) raf = requestAnimationFrame(recompute);
+    kickPlate(220); // keep the plate window tracking the spread
   }
   function recompute() {
     raf = 0;
@@ -83,6 +84,7 @@
   function resetZoom() {
     if (raf) cancelAnimationFrame(raf), (raf = 0);
     scales = [];
+    kickPlate(320); // track the settle back to resting width
   }
 
   // Derive each icon's translateX (spread) + the pill width from the scales.
@@ -108,6 +110,38 @@
   const iconStyle = (i) =>
     `transform: translateX(${(view.tx[i] ?? 0).toFixed(2)}px) scale(${(scales[i] ?? 1).toFixed(3)});`;
 
+  // --- frosted plate window sync ---
+  // The plate is a SEPARATE Rust window (so the compositor can blur it). Report
+  // its width from the ACTUAL (CSS-animated) icon spread so it tracks the eased
+  // icons exactly. Runs for a short window after each interaction.
+  const PLATE_H = BASE + 2 * PADY;
+  let btns = [];
+  let plateRaf = 0;
+  let runPlateUntil = 0;
+  let lastPlateW = -1;
+
+  function measurePlateW() {
+    const n = tiles.length;
+    if (n === 0) return 2 * PADX;
+    const first = btns[0]?.getBoundingClientRect();
+    const last = btns[n - 1]?.getBoundingClientRect();
+    if (!first || !last) return null;
+    return Math.ceil(last.right - first.left) + 2 * PADX;
+  }
+  function pumpPlate() {
+    plateRaf = 0;
+    const w = measurePlateW();
+    if (w != null && Math.abs(w - lastPlateW) > 0.5) {
+      lastPlateW = w;
+      toRust({ type: 'plate', w, h: PLATE_H });
+    }
+    if (performance.now() < runPlateUntil) plateRaf = requestAnimationFrame(pumpPlate);
+  }
+  function kickPlate(ms) {
+    runPlateUntil = performance.now() + ms;
+    if (!plateRaf) plateRaf = requestAnimationFrame(pumpPlate);
+  }
+
   // Reserve a fixed window big enough for full zoom; exclusive zone = resting
   // height only. Recomputed on tile-count changes only (never while hovering).
   $effect(() => {
@@ -131,6 +165,11 @@
       h: maxH,
       zone: Math.ceil(restingH) + MARGIN_BOTTOM,
     });
+
+    // set the plate window to its resting size for this tile count
+    const restingPlateW = n * BASE + Math.max(0, n - 1) * GAP + 2 * PADX;
+    lastPlateW = restingPlateW;
+    toRust({ type: 'plate', w: restingPlateW, h: restingH });
   });
 
   // left-click: activate the app (cycle its windows) or launch it if not running
@@ -157,7 +196,6 @@
 </script>
 
 <div class="dock" onmousemove={magnify} onmouseleave={resetZoom}>
-  <div class="plate" style="width:{view.plateW}px"></div>
   <div class="row">
     {#each tiles as g, i (keyOf(g))}
       <button
@@ -168,6 +206,7 @@
         class:idle={!isRunning(g)}
         title={g.name}
         style={iconStyle(i)}
+        bind:this={btns[i]}
         onclick={() => primary(g)}
         oncontextmenu={(e) => togglePin(g, e)}
         onauxclick={(e) => auxclick(g, e)}
@@ -196,20 +235,7 @@
     justify-content: center;
     overflow: visible;
   }
-  /* the frosted background; widens with the icons, height stays at rest */
-  .plate {
-    position: absolute;
-    bottom: 0;
-    left: 50%;
-    transform: translateX(-50%);
-    height: 60px; /* BASE + 2*PADY */
-    background: rgba(30, 30, 40, 0.55);
-    backdrop-filter: blur(18px);
-    border-radius: 18px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    z-index: 0;
-    transition: width 140ms ease-out;
-  }
+  /* the frosted plate is a separate compositor-blurred window, not drawn here */
   .row {
     position: relative;
     z-index: 1;

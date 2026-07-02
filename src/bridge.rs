@@ -20,9 +20,12 @@ pub enum Command {
     Activate { uuid: String },
     Minimize { uuid: String },
     Close { uuid: String },
-    /// Frontend reports the window size to reserve (max zoom) and the
-    /// exclusive-zone height (resting). Sent on tile-count changes only.
+    /// Icon window size to reserve (max zoom) + exclusive-zone height
+    /// (resting, applied to the plate window). Sent on tile-count changes only.
     Layout { w: f64, h: f64, zone: f64 },
+    /// Current frosted-plate size (follows the live icon spread). Sent per frame
+    /// while hovering; resizes the separate plate window.
+    Plate { w: f64, h: f64 },
 }
 
 pub fn parse(raw: &str) -> Option<Command> {

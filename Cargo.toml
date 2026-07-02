@@ -5,6 +5,9 @@ edition = "2021"
 
 [dependencies]
 async-channel = "2.5.0"
+base64 = "0.22.1"
+freedesktop-desktop-entry = "0.8.1"
+freedesktop-icons = "0.4.0"
 gtk4 = "0.9"
 gtk4-layer-shell = "0.5"
 serde = { version = "1.0.228", features = ["derive"] }

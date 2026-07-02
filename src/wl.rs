@@ -68,7 +68,16 @@ pub fn check() -> Result<(u32, usize), Box<dyn std::error::Error>> {
         tx,
         dirty: false,
     };
-    queue.roundtrip(&mut state)?;
+    // first roundtrip discovers windows; a few more let per-window
+    // title/app_id/state events arrive.
+    for _ in 0..4 {
+        queue.roundtrip(&mut state)?;
+    }
+    for uuid in &state.order {
+        if let Some(e) = state.map.get(uuid) {
+            println!("  app_id={:?} title={:?}", e.app_id, e.title);
+        }
+    }
     Ok((version, state.order.len()))
 }
 

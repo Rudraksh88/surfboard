@@ -10,9 +10,9 @@
   // ask the host for the current list once we're mounted
   $effect(() => toRust({ type: 'ready' }));
 
-  const label = (t) => t.title || t.app_id || 'window';
+  const label = (t) => t.name || t.title || t.app_id || 'window';
   const initial = (t) =>
-    ((t.app_id || t.title || '?').trim()[0] || '?').toUpperCase();
+    ((t.name || t.app_id || t.title || '?').trim()[0] || '?').toUpperCase();
 
   const activate = (t) => toRust({ type: 'activate', uuid: t.uuid });
   const close = (t, e) => {
@@ -31,7 +31,11 @@
       onclick={() => activate(t)}
       oncontextmenu={(e) => close(t, e)}
     >
-      {initial(t)}
+      {#if t.icon}
+        <img class="ico" src={t.icon} alt={label(t)} draggable="false" />
+      {:else}
+        <span class="fallback">{initial(t)}</span>
+      {/if}
     </button>
   {/each}
   {#if tasks.length === 0}
@@ -41,34 +45,56 @@
 
 <style>
   .dock {
-    height: 100%;
+    /* hug the icons instead of filling the window */
+    width: fit-content;
+    max-width: 100vw;
     display: flex;
     gap: 10px;
     align-items: center;
-    justify-content: center;
     padding: 8px 14px;
     box-sizing: border-box;
     background: rgba(30, 30, 40, 0.55);
     backdrop-filter: blur(18px);
     border-radius: 18px;
     border: 1px solid rgba(255, 255, 255, 0.08);
+    overflow-x: auto;
   }
   .icon {
     position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     width: 52px;
     height: 52px;
+    padding: 0;
     border-radius: 14px;
     border: none;
-    font-size: 20px;
-    font-weight: 600;
-    color: white;
-    background: rgba(255, 255, 255, 0.1);
+    background: transparent;
     cursor: pointer;
-    transition: transform 0.12s ease, background 0.12s ease;
+    transition: transform 0.12s ease;
   }
   .icon:hover {
     transform: translateY(-6px) scale(1.06);
-    background: rgba(255, 255, 255, 0.2);
+  }
+  .ico {
+    width: 44px;
+    height: 44px;
+    object-fit: contain;
+    -webkit-user-select: none;
+    user-select: none;
+    pointer-events: none;
+  }
+  .fallback {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    font-size: 20px;
+    font-weight: 600;
+    color: white;
+    background: rgba(255, 255, 255, 0.14);
   }
   .icon.active {
     background: rgba(120, 170, 255, 0.35);

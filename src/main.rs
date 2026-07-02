@@ -1,3 +1,4 @@
+mod apps;
 mod bridge;
 mod wl;
 
@@ -18,8 +19,32 @@ const APP_ID: &str = "org.dock.svelte";
 type ProxyMap = Rc<RefCell<HashMap<String, OrgKdePlasmaWindow>>>;
 
 fn main() -> glib::ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+
+    // Headless icon-resolution probe: `--resolve <app_id>...`
+    if let Some(pos) = args.iter().position(|a| a == "--resolve") {
+        let mut r = apps::Resolver::new();
+        for id in &args[pos + 1..] {
+            let t = wl::Task {
+                uuid: String::new(),
+                title: String::new(),
+                app_id: id.clone(),
+                active: false,
+                minimized: false,
+            };
+            let u = r.enrich(&t);
+            let icon = u
+                .icon
+                .as_ref()
+                .map(|s| format!("{} B data-uri", s.len()))
+                .unwrap_or_else(|| "NONE".into());
+            println!("{id} -> name={:?} icon={icon}", u.name);
+        }
+        return glib::ExitCode::SUCCESS;
+    }
+
     // Headless permission probe: no GTK window, just try to bind the manager.
-    if std::env::args().any(|a| a == "--check-wm") {
+    if args.iter().any(|a| a == "--check-wm") {
         match wl::check() {
             Ok((ver, count)) => {
                 println!("OK: bound org_kde_plasma_window_management v{ver}, {count} windows");
@@ -47,7 +72,10 @@ fn build_dock(app: &Application) {
     // --- turn the window into a dock via layer-shell ---
     window.init_layer_shell();
     window.set_layer(Layer::Top);
+    // full-width bottom strip; the Svelte pill hugs its content and centres itself
     window.set_anchor(Edge::Bottom, true);
+    window.set_anchor(Edge::Left, true);
+    window.set_anchor(Edge::Right, true);
     window.set_margin(Edge::Bottom, 8);
     window.auto_exclusive_zone_enable(); // reserve screen space
     window.set_namespace(Some("svelte-dock"));
@@ -95,14 +123,15 @@ fn build_dock(app: &Application) {
 
         let webview = webview.clone();
         glib::spawn_future_local(async move {
+            let mut resolver = apps::Resolver::new();
             while let Ok(snapshot) = rx.recv().await {
                 let mut map = proxies.borrow_mut();
                 map.clear();
-                let tasks: Vec<wl::Task> = snapshot
+                let tasks: Vec<apps::UiTask> = snapshot
                     .iter()
                     .map(|(t, p)| {
                         map.insert(t.uuid.clone(), p.clone());
-                        t.clone()
+                        resolver.enrich(t)
                     })
                     .collect();
                 drop(map);

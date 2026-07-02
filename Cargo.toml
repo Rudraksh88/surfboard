@@ -2,6 +2,7 @@
 name = "svelte-dock"
 version = "0.1.0"
 edition = "2021"
+default-run = "svelte-dock"
 
 [dependencies]
 async-channel = "2.5.0"

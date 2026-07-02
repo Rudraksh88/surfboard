@@ -122,6 +122,10 @@
   let tooltipVisible = $state(false);
   let launchingKeys = $state({});
   let bounceLinger = $state({});
+  // launch-bounce style: 'a' double-hop (default) · 'c' squash & stretch. The
+  // config UI (later) will switch between them; flip live now with __bounce('c').
+  let bounceVariant = $state('a');
+  window.__bounce = (v) => (bounceVariant = v);
   let hoverInside = false;
   let hoverActive = false;
   let hoverIntentTimer = 0;
@@ -578,7 +582,7 @@
 
 <div
   bind:this={dockEl}
-  class="dock"
+  class={`dock b-${bounceVariant}`}
   style={`--base: ${BASE}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM}px;`}
   use:dockPointer
 >
@@ -758,7 +762,13 @@
   .icon-bounce.bouncing {
     transform-origin: center bottom;
     will-change: transform;
-    animation: launch-bounce 900ms cubic-bezier(0.35, 0, 0.2, 1) infinite;
+  }
+  /* launch-bounce variants — see `bounceVariant` in the script */
+  .dock.b-a .icon-bounce.bouncing {
+    animation: launch-bounce-a 900ms cubic-bezier(0.35, 0, 0.2, 1) infinite;
+  }
+  .dock.b-c .icon-bounce.bouncing {
+    animation: launch-bounce-c 940ms cubic-bezier(0.3, 0, 0.3, 1) infinite;
   }
   .ico {
     width: 100%;
@@ -862,7 +872,8 @@
       transform: translate3d(0, 20px, 0) scale(0.3);
     }
   }
-  @keyframes launch-bounce {
+  /* A — current double-hop (big hop, then a small one) */
+  @keyframes launch-bounce-a {
     0%,
     100% {
       transform: translate3d(0, 0, 0);
@@ -876,6 +887,27 @@
     }
     60% {
       transform: translate3d(0, calc(var(--icon-size, var(--base)) * -0.1), 0);
+    }
+  }
+  /* C — squash & stretch: anticipate, launch stretched, land squashed */
+  @keyframes launch-bounce-c {
+    0% {
+      transform: translate3d(0, 0, 0) scale(1, 1);
+    }
+    12% {
+      transform: translate3d(0, 0, 0) scale(1.09, 0.9);
+    }
+    40% {
+      transform: translate3d(0, calc(var(--icon-size, var(--base)) * -0.3), 0) scale(0.93, 1.12);
+    }
+    62% {
+      transform: translate3d(0, 0, 0) scale(1.1, 0.88);
+    }
+    78% {
+      transform: translate3d(0, 0, 0) scale(0.98, 1.03);
+    }
+    100% {
+      transform: translate3d(0, 0, 0) scale(1, 1);
     }
   }
 </style>

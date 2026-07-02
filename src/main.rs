@@ -108,6 +108,11 @@ fn build_dock(app: &Application) {
 
     let webview = WebView::builder().user_content_manager(&ucm).build();
     webview.set_background_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
+    // dev tools: right-click a gap between icons -> Inspect Element (console has
+    // __bounce('a'|'c') etc.)
+    if let Some(settings) = webkit6::prelude::WebViewExt::settings(&webview) {
+        settings.set_enable_developer_extras(true);
+    }
 
     // one Wayland connection, shared: dispatched on the wl thread, requests
     // (activate/close) sent from this thread. None if not on Wayland.

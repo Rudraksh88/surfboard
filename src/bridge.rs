@@ -20,6 +20,8 @@ pub enum Command {
     Activate { uuid: String },
     Minimize { uuid: String },
     Close { uuid: String },
+    /// Frontend reports its content size so the window can hug it.
+    Resize { w: f64, h: f64 },
 }
 
 pub fn parse(raw: &str) -> Option<Command> {

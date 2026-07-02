@@ -13,6 +13,20 @@
 
   $effect(() => toRust({ type: 'ready' }));
 
+  // report the pill's size so the host window hugs it (no full-width strip)
+  let dockEl = $state(null);
+  $effect(() => {
+    if (!dockEl) return;
+    const report = () => {
+      const r = dockEl.getBoundingClientRect();
+      toRust({ type: 'resize', w: Math.ceil(r.width) + 2, h: Math.ceil(r.height) + 2 });
+    };
+    const ro = new ResizeObserver(report);
+    ro.observe(dockEl);
+    report();
+    return () => ro.disconnect();
+  });
+
   // Merge pinned apps with running windows into the displayed tile list:
   // pinned apps first (in pin order, adopting their running windows), then any
   // remaining running apps.
@@ -79,7 +93,7 @@
   }
 </script>
 
-<div class="dock">
+<div class="dock" bind:this={dockEl}>
   {#each tiles as g (keyOf(g))}
     <button
       class="icon"
@@ -138,7 +152,8 @@
     transition: transform 0.12s ease, opacity 0.12s ease;
   }
   .icon:hover {
-    transform: translateY(-6px) scale(1.06);
+    /* scale only — a translate lift would clip against the tight window */
+    transform: scale(1.12);
   }
   .ico {
     width: 44px;

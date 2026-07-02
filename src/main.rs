@@ -65,17 +65,17 @@ fn main() -> glib::ExitCode {
 fn build_dock(app: &Application) {
     let window = ApplicationWindow::builder()
         .application(app)
-        .default_height(80)
-        .default_width(900)
+        .default_height(72)
+        .default_width(200)
         .build();
 
     // --- turn the window into a dock via layer-shell ---
     window.init_layer_shell();
     window.set_layer(Layer::Top);
-    // full-width bottom strip; the Svelte pill hugs its content and centres itself
+    // anchor to the bottom edge only; the compositor centres us horizontally.
+    // the window is sized to hug its content (see the Resize command handler),
+    // so no full-width transparent strip for the blur effect to catch.
     window.set_anchor(Edge::Bottom, true);
-    window.set_anchor(Edge::Left, true);
-    window.set_anchor(Edge::Right, true);
     window.set_margin(Edge::Bottom, 8);
     window.auto_exclusive_zone_enable(); // reserve screen space
     window.set_namespace(Some("svelte-dock"));
@@ -115,6 +115,7 @@ fn build_dock(app: &Application) {
         let webview = webview.clone();
         let resolver = resolver.clone();
         let pins = pins.clone();
+        let win = window.clone();
         ucm.connect_script_message_received(Some("dock"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(cmd) = bridge::parse(&raw) else {
@@ -124,6 +125,9 @@ fn build_dock(app: &Application) {
                 bridge::Command::Ready => {
                     push_tasks(&webview, &last_json.borrow());
                     send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                }
+                bridge::Command::Resize { w, h } => {
+                    win.set_size_request((*w as i32).max(1), (*h as i32).max(1));
                 }
                 bridge::Command::Launch { app_id } => launch_app(app_id),
                 bridge::Command::Pin { app_id } => {

@@ -2,11 +2,12 @@ mod apps;
 mod bridge;
 mod wl;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use base64::prelude::*;
+use gdk::prelude::SurfaceExt;
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib, Application, ApplicationWindow};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
@@ -126,6 +127,8 @@ fn build_dock(app: &Application) {
         let pins = pins.clone();
         let win = window.clone();
         let plate = plate.clone();
+        // last icon-window size (from Layout), so Input can centre its rect
+        let icon_size = Rc::new(Cell::new((0i32, 0i32)));
         ucm.connect_script_message_received(Some("dock"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(cmd) = bridge::parse(&raw) else {
@@ -138,11 +141,16 @@ fn build_dock(app: &Application) {
                 }
                 bridge::Command::Layout { w, h, zone } => {
                     // fixed icon window (max zoom); the plate reserves the space
-                    win.set_size_request((*w as i32).max(1), (*h as i32).max(1));
+                    let (iw, ih) = ((*w as i32).max(1), (*h as i32).max(1));
+                    win.set_size_request(iw, ih);
+                    icon_size.set((iw, ih));
                     plate_send(&plate, &format!("zone {}", *zone as i32));
                 }
                 bridge::Command::Plate { w, h } => {
                     plate_send(&plate, &format!("size {} {}", *w as i32, *h as i32));
+                }
+                bridge::Command::Input { w, h } => {
+                    apply_input_region(&win, *w as i32, *h as i32, icon_size.get());
                 }
                 bridge::Command::Tooltip {
                     visible,
@@ -231,6 +239,24 @@ fn build_dock(app: &Application) {
     webview.load_uri(&url);
     window.set_child(Some(&webview));
     window.present();
+}
+
+/// Restrict the icon window's input to the dock silhouette (given width x height,
+/// centred on the bottom of the `win_w` x `win_h` window) so clicks in the
+/// transparent margins fall through to whatever is behind the dock.
+fn apply_input_region(win: &ApplicationWindow, w: i32, h: i32, (win_w, win_h): (i32, i32)) {
+    if win_w <= 0 || win_h <= 0 {
+        return;
+    }
+    let Some(surface) = win.surface() else {
+        return;
+    };
+    let iw = w.clamp(1, win_w);
+    let ih = h.clamp(1, win_h);
+    let x = ((win_w - iw) / 2).max(0);
+    let y = (win_h - ih).max(0);
+    let rect = gtk4::cairo::RectangleInt::new(x, y, iw, ih);
+    surface.set_input_region(&gtk4::cairo::Region::create_rectangle(&rect));
 }
 
 /// Push a task-list JSON array into the frontend.

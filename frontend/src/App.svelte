@@ -92,6 +92,8 @@
   const BUMP = .9; // max extra scale directly under the cursor
   const RADIUS = 120; // px falloff radius
   const PLATE_H = BASE + 2 * PADY; // plate height stays at rest
+  const ENVELOPE_H = PLATE_H + Math.ceil(BUMP * BASE); // interactive height incl. zoom rise
+  const INPUT_STEP = 4; // px: quantize the input-region rect to avoid churn
   const PLATE_STEP = 28; // px: quantize target widths without visible stepping
   const PLATE_HYSTERESIS = 16; // px: ignore tiny pointer-width noise
   const HOVER_INTENT_MS = 45; // ignore fast pass-through events
@@ -112,6 +114,7 @@
   let restingPlateW = 0;
   let lastPlateW = -1;
   let lastLayoutKey = '';
+  let lastInputKey = '';
   let tooltipName = $state('');
   let tooltipX = $state(0);
   let tooltipVisible = $state(false);
@@ -165,6 +168,16 @@
     lastPlateW = iw;
     toRust({ type: 'plate', w: iw, h: PLATE_H });
   }
+  // Restrict the icon window's clickable region to the dock silhouette so the
+  // transparent margins fall through. Quantized + deduped to avoid churn.
+  function sendInput(w, h) {
+    const iw = Math.max(INPUT_STEP, Math.round(w / INPUT_STEP) * INPUT_STEP);
+    const ih = Math.max(INPUT_STEP, Math.round(h / INPUT_STEP) * INPUT_STEP);
+    const key = `${iw}:${ih}`;
+    if (key === lastInputKey) return;
+    lastInputKey = key;
+    toRust({ type: 'input', w: iw, h: ih });
+  }
   function recompute() {
     raf = 0;
     const center = window.innerWidth / 2;
@@ -174,6 +187,7 @@
       scales = [];
       setTooltip(-1);
       sendPlateW(2 * PADX);
+      sendInput(2 * PADX, PLATE_H);
       return;
     }
 
@@ -205,6 +219,7 @@
     scales = s;
     setTooltip(nearest, nearestX);
     sendPlateW(total + 2 * PADX);
+    sendInput(total + 2 * PADX, ENVELOPE_H); // zoom envelope while hovering
   }
   function setTooltip(index, x = 0) {
     if (index < 0 || !displayTiles[index]) {
@@ -228,6 +243,7 @@
     tooltipVisible = false;
     scales = [];
     sendPlateW(restingPlateW, true);
+    sendInput(restingPlateW, PLATE_H); // shrink hit area back to the resting pill
   }
 
   function sendTooltipPlateHidden() {
@@ -471,6 +487,8 @@
     });
     restingPlateW = plateRestingW;
     sendPlateW(restingPlateW, true);
+    lastInputKey = ''; // window size just changed; force the input rect to re-centre
+    sendInput(restingPlateW, PLATE_H);
   });
 
   // left-click: activate the app (cycle its windows) or launch it if not running

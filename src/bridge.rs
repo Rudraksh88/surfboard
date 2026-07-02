@@ -46,6 +46,13 @@ pub enum Command {
         w: f64,
         h: f64,
     },
+    /// Interactive silhouette of the dock (pill width x zoom-envelope height),
+    /// centred on the bottom of the icon window. Applied as the layer-shell
+    /// input region so clicks in the transparent margins fall through.
+    Input {
+        w: f64,
+        h: f64,
+    },
     /// Current tooltip blur rect, measured by the frontend and drawn by the
     /// native plate process so compositor blur applies behind the label.
     Tooltip {

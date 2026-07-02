@@ -125,7 +125,10 @@ fn snapshot(state: &AppData) -> Snapshot {
         .iter()
         .filter_map(|uuid| {
             let e = state.map.get(uuid)?;
-            if e.state & STATE_SKIPTASKBAR != 0 || IGNORED_APP_IDS.contains(&e.app_id.as_str()) {
+            if e.app_id.is_empty()
+                || e.state & STATE_SKIPTASKBAR != 0
+                || IGNORED_APP_IDS.contains(&e.app_id.as_str())
+            {
                 return None;
             }
             Some((

@@ -1,4 +1,6 @@
 <script>
+  import { flip } from 'svelte/animate';
+
   // Svelte -> Rust bridge (host injects window.webkit.messageHandlers.dock)
   const toRust = (msg) =>
     window.webkit?.messageHandlers?.dock?.postMessage(JSON.stringify(msg));
@@ -17,7 +19,8 @@
   let tiles = $derived.by(() => {
     const running = new Map(); // app_id -> { app_id, name, icon, windows }
     for (const t of tasks) {
-      const key = t.app_id || t.uuid;
+      if (!t.app_id) continue;
+      const key = t.app_id;
       let g = running.get(key);
       if (!g) {
         g = { app_id: t.app_id, name: t.name, icon: t.icon, windows: [] };
@@ -48,23 +51,30 @@
   const isRunning = (g) => g.windows.length > 0;
   const isActive = (g) => g.windows.some((w) => w.active);
   const allMinimized = (g) => isRunning(g) && g.windows.every((w) => w.minimized);
+  const isLaunching = (g) => Boolean(launchingKeys[keyOf(g)]);
+  const isEntering = (g) => Boolean(g.entering);
+  const isExiting = (g) => Boolean(g.exiting);
 
   // --- parabolic magnification (macOS-style, GPU only) ---
   const BASE = 50; // resting icon size (px)
-  const GAP = 16; // gap between icons at rest
+  const GAP = 18; // gap between icons at rest
   const PADX = 22; // pill horizontal padding
-  const PADY = 13; // pill vertical padding
-  const MARGIN_BOTTOM = 0; // window bottom margin (matches Rust)
-  const BUMP = 0.8; // max extra scale directly under the cursor
-  const RADIUS = 160; // px falloff radius
+  const PADY = 12; // pill vertical padding
+  const MARGIN_BOTTOM = 8; // window bottom margin (matches Rust)
+  const BUMP = .9; // max extra scale directly under the cursor
+  const RADIUS = 120; // px falloff radius
   const PLATE_H = BASE + 2 * PADY; // plate height stays at rest
-  const PLATE_STEP = 8; // px: quantize target widths without visible stepping
-  const PLATE_HYSTERESIS = 1; // px: ignore tiny pointer-width noise
-  const HOVER_INTENT_MS = 30; // ignore fast pass-through events
+  const PLATE_STEP = 28; // px: quantize target widths without visible stepping
+  const PLATE_HYSTERESIS = 16; // px: ignore tiny pointer-width noise
+  const HOVER_INTENT_MS = 45; // ignore fast pass-through events
   const TOOLTIP_H = 32;
   const TOOLTIP_GAP = 12;
   const TOOLTIP_BOTTOM = PADY + BASE * (1 + BUMP) + TOOLTIP_GAP;
+  const LAUNCH_TIMEOUT_MS = 15000;
+  const ENTER_MS = 320;
+  const EXIT_MS = 260;
 
+  let displayTiles = $state([]);
   let scales = $state([]);
   // The plate itself breathes with hover magnification. Since the blur effect is
   // tied to the layer-shell window rect, we quantize and add hysteresis so KWin
@@ -75,9 +85,14 @@
   let tooltipName = $state('');
   let tooltipX = $state(0);
   let tooltipVisible = $state(false);
+  let launchingKeys = $state({});
   let hoverInside = false;
   let hoverActive = false;
   let hoverIntentTimer = 0;
+  let displayTilesReady = false;
+  const launchTimers = new Map();
+  const enterTimers = new Map();
+  const exitTimers = new Map();
 
   // rAF-throttled: compute a scale per tile from cursor x vs a FIXED grid
   // (the pill is viewport-centred in a fixed window, centre = innerWidth/2).
@@ -96,7 +111,7 @@
     if (hoverIntentTimer || hoverActive) return;
     hoverIntentTimer = window.setTimeout(() => {
       hoverIntentTimer = 0;
-      if (!hoverInside || tiles.length === 0) return;
+      if (!hoverInside || displayTiles.length === 0) return;
       hoverActive = true;
       scheduleRecompute();
     }, HOVER_INTENT_MS);
@@ -118,7 +133,7 @@
   function recompute() {
     raf = 0;
     const center = window.innerWidth / 2;
-    const n = tiles.length;
+    const n = displayTiles.length;
     const pitch = BASE + GAP;
     if (n === 0) {
       scales = [];
@@ -157,12 +172,12 @@
     sendPlateW(total + 2 * PADX);
   }
   function setTooltip(index, x = 0) {
-    if (index < 0 || !tiles[index]) {
+    if (index < 0 || !displayTiles[index]) {
       tooltipVisible = false;
       return;
     }
 
-    const g = tiles[index];
+    const g = displayTiles[index];
     tooltipName = g?.name ?? '';
     tooltipX = x;
     tooltipVisible = Boolean(tooltipName);
@@ -180,11 +195,152 @@
     sendPlateW(restingPlateW, true);
   }
 
+  function setKeyFlag(map, key, value) {
+    if (!key) return map;
+    if (value) return map[key] ? map : { ...map, [key]: true };
+    if (!map[key]) return map;
+    const next = { ...map };
+    delete next[key];
+    return next;
+  }
+
+  function markLaunching(g) {
+    const key = keyOf(g);
+    if (!key) return;
+    const next = setKeyFlag(launchingKeys, key, true);
+    if (next !== launchingKeys) launchingKeys = next;
+
+    if (launchTimers.has(key)) clearTimeout(launchTimers.get(key));
+    launchTimers.set(
+      key,
+      window.setTimeout(() => {
+        launchTimers.delete(key);
+        const next = setKeyFlag(launchingKeys, key, false);
+        if (next !== launchingKeys) launchingKeys = next;
+      }, LAUNCH_TIMEOUT_MS),
+    );
+  }
+
+  function clearLaunching(key) {
+    if (!key) return;
+    if (launchTimers.has(key)) {
+      clearTimeout(launchTimers.get(key));
+      launchTimers.delete(key);
+    }
+    const next = setKeyFlag(launchingKeys, key, false);
+    if (next !== launchingKeys) launchingKeys = next;
+  }
+
+  function windowSignature(w) {
+    return `${w.uuid}:${w.active ? 1 : 0}:${w.minimized ? 1 : 0}`;
+  }
+
+  function sameDisplayTile(a, b) {
+    if (keyOf(a) !== keyOf(b)) return false;
+    if (a.name !== b.name || a.icon !== b.icon || a.pinned !== b.pinned) return false;
+    if (Boolean(a.entering) !== Boolean(b.entering)) return false;
+    if (Boolean(a.exiting) !== Boolean(b.exiting)) return false;
+    if (a.windows.length !== b.windows.length) return false;
+    for (let i = 0; i < a.windows.length; i++) {
+      if (windowSignature(a.windows[i]) !== windowSignature(b.windows[i])) return false;
+    }
+    return true;
+  }
+
+  function sameDisplayTiles(a, b) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!sameDisplayTile(a[i], b[i])) return false;
+    }
+    return true;
+  }
+
+  function clearEnterTimer(key) {
+    if (!enterTimers.has(key)) return;
+    clearTimeout(enterTimers.get(key));
+    enterTimers.delete(key);
+  }
+
+  function clearExitTimer(key) {
+    if (!exitTimers.has(key)) return;
+    clearTimeout(exitTimers.get(key));
+    exitTimers.delete(key);
+  }
+
+  function scheduleEnterDone(key) {
+    clearEnterTimer(key);
+    enterTimers.set(
+      key,
+      window.setTimeout(() => {
+        enterTimers.delete(key);
+        const next = displayTiles.map((g) =>
+          keyOf(g) === key ? { ...g, entering: false } : g,
+        );
+        if (!sameDisplayTiles(displayTiles, next)) displayTiles = next;
+      }, ENTER_MS),
+    );
+  }
+
+  function scheduleExitRemoval(key) {
+    if (exitTimers.has(key)) return;
+    clearEnterTimer(key);
+    exitTimers.set(
+      key,
+      window.setTimeout(() => {
+        exitTimers.delete(key);
+        clearLaunching(key);
+        const next = displayTiles.filter((g) => keyOf(g) !== key);
+        if (!sameDisplayTiles(displayTiles, next)) displayTiles = next;
+      }, EXIT_MS),
+    );
+  }
+
+  $effect(() => {
+    const animateNewTiles = displayTilesReady;
+    const incoming = new Map(tiles.map((g) => [keyOf(g), g]).filter(([key]) => Boolean(key)));
+    const sourceKeys = new Set(incoming.keys());
+    const used = new Set();
+    const next = [];
+
+    for (const old of displayTiles) {
+      const key = keyOf(old);
+      const fresh = incoming.get(key);
+      if (fresh) {
+        used.add(key);
+        clearExitTimer(key);
+        next.push({ ...fresh, entering: Boolean(old.entering), exiting: false });
+      } else if (old.exiting) {
+        next.push(old);
+      } else {
+        const exiting = { ...old, entering: false, exiting: true };
+        next.push(exiting);
+        scheduleExitRemoval(key);
+      }
+    }
+
+    for (const fresh of tiles) {
+      const key = keyOf(fresh);
+      if (!key || used.has(key)) continue;
+      next.push({ ...fresh, entering: animateNewTiles, exiting: false });
+      if (animateNewTiles) scheduleEnterDone(key);
+    }
+
+    for (const g of tiles) {
+      if (isRunning(g)) clearLaunching(keyOf(g));
+    }
+    for (const key of Object.keys(launchingKeys)) {
+      if (!sourceKeys.has(key)) clearLaunching(key);
+    }
+
+    if (!sameDisplayTiles(displayTiles, next)) displayTiles = next;
+    displayTilesReady = true;
+  });
+
   // Derive each icon's translateX (spread) from the scales. Button layout boxes
   // stay fixed while the inner icon face renders at its current visual size, so
   // SVG icons stay sharp instead of being enlarged as a composited texture.
   let view = $derived.by(() => {
-    const n = tiles.length;
+    const n = displayTiles.length;
     const s = (i) => scales[i] ?? 1;
     const w = Array.from({ length: n }, (_, i) => BASE * s(i));
     const total = w.reduce((a, b) => a + b, 0) + Math.max(0, n - 1) * GAP;
@@ -208,7 +364,7 @@
   // Reserve a fixed window big enough for full zoom; exclusive zone = resting
   // height only. Recomputed on tile-count changes only (never while hovering).
   $effect(() => {
-    const n = tiles.length;
+    const n = displayTiles.length;
     const restingH = BASE + 2 * PADY;
     const pitch = BASE + GAP;
     let maxW = n * BASE + Math.max(0, n - 1) * GAP + 2 * PADX;
@@ -223,6 +379,7 @@
     }
     maxW = Math.ceil(maxW) + 8;
     const maxH = restingH + Math.ceil(BUMP * BASE) + TOOLTIP_H + TOOLTIP_GAP + 8;
+    const plateRestingW = n * BASE + Math.max(0, n - 1) * GAP + 2 * PADX;
     const layoutKey = `${n}:${maxW}:${maxH}:${restingH}`;
     if (layoutKey === lastLayoutKey) return;
     lastLayoutKey = layoutKey;
@@ -233,14 +390,17 @@
       h: maxH,
       zone: Math.ceil(restingH) + MARGIN_BOTTOM,
     });
-    restingPlateW = n * BASE + Math.max(0, n - 1) * GAP + 2 * PADX;
+    restingPlateW = plateRestingW;
     sendPlateW(restingPlateW, true);
   });
 
   // left-click: activate the app (cycle its windows) or launch it if not running
   function primary(g) {
     if (!isRunning(g)) {
-      if (g.app_id) toRust({ type: 'launch', app_id: g.app_id });
+      if (g.app_id) {
+        markLaunching(g);
+        toRust({ type: 'launch', app_id: g.app_id });
+      }
       return;
     }
     const ws = g.windows;
@@ -278,38 +438,47 @@
   use:dockPointer
 >
   <div class="row">
-    {#each tiles as g, i (keyOf(g))}
-      <button
-        class="icon"
-        class:active={isActive(g)}
-        class:running={isRunning(g)}
-        class:minimized={allMinimized(g)}
-        class:idle={!isRunning(g)}
-        aria-label={g.name}
-        style={iconStyle(i)}
-        onclick={() => primary(g)}
-        oncontextmenu={(e) => togglePin(g, e)}
-        onauxclick={(e) => auxclick(g, e)}
-      >
-        <span class="icon-face">
-          {#if g.icon}
-            <img class="ico" src={g.icon} alt={g.name} draggable="false" />
-          {:else}
-            <span class="fallback">{initial(g)}</span>
-          {/if}
-          {#if g.windows.length > 1}
-            <span class="count">{g.windows.length}</span>
-          {/if}
-        </span>
-      </button>
+    {#each displayTiles as g, i (keyOf(g))}
+      <span class="icon-slot" animate:flip={{ duration: 180 }}>
+        <button
+          class="icon"
+          class:active={isActive(g)}
+          class:running={isRunning(g)}
+          class:minimized={allMinimized(g)}
+          class:idle={!isRunning(g)}
+          class:launching={isLaunching(g)}
+          class:entering={isEntering(g)}
+          class:exiting={isExiting(g)}
+          aria-label={g.name}
+          style={iconStyle(i)}
+          onclick={() => !isExiting(g) && primary(g)}
+          oncontextmenu={(e) => togglePin(g, e)}
+          onauxclick={(e) => auxclick(g, e)}
+        >
+          <span class="icon-face">
+            <span class="icon-enter">
+              <span class="icon-bounce">
+                {#if g.icon}
+                  <img class="ico" src={g.icon} alt={g.name} draggable="false" />
+                {:else}
+                  <span class="fallback">{initial(g)}</span>
+                {/if}
+                {#if g.windows.length > 1}
+                  <span class="count">{g.windows.length}</span>
+                {/if}
+              </span>
+            </span>
+          </span>
+        </button>
+      </span>
     {/each}
-    {#if tiles.length === 0}
+    {#if displayTiles.length === 0}
       <span class="empty">no windows</span>
     {/if}
   </div>
   <div class="tooltip-track" style={`--tooltip-x: ${tooltipX.toFixed(2)}px;`} aria-hidden="true">
     <div class="tooltip" class:visible={tooltipVisible}>
-      {tooltipName}
+      <span class="tooltip-label">{tooltipName}</span>
     </div>
   </div>
 </div>
@@ -341,21 +510,21 @@
     will-change: transform;
   }
   .tooltip {
+    position: relative;
+    isolation: isolate;
     display: block;
     width: max-content;
     max-width: 220px;
     padding: 7px 13px;
     box-sizing: border-box;
     border-radius: 7px;
-    background: rgba(0, 0, 0, 0.6);
-    -webkit-backdrop-filter: blur(18px) saturate(1.35);
-    backdrop-filter: blur(18px) saturate(1.35);
+    background: rgba(5, 5, 5, .6);
     color: rgba(255, 255, 255, 0.85);
-    box-shadow: 0 8px 24px 12px rgb(0 0 0 / 16%), 0 2px 8px 0 rgb(0 0 0 / 43%), inset 0 0 0 1px rgb(0 0 0), inset 0 0 0 2px hsla(0, 0%, 100%, .14);
+    box-shadow: inset 0 0 0 1px rgb(0 0 0), inset 0 0 0 2px hsla(0, 0%, 100%, .22);
     font-size: 15px;
     corner-shape: superellipse(3);
     font-weight: 600;
-    letter-spacing: -.3px;
+    letter-spacing: -.48px;
     line-height: 16px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -366,9 +535,22 @@
       opacity 90ms ease-out,
       transform 90ms ease-out;
   }
+  .tooltip-label {
+    position: relative;
+    z-index: 1;
+  }
   .tooltip.visible {
     opacity: 1;
     transform: translateX(-50%) translateY(0);
+  }
+  .icon-slot {
+    position: relative;
+    display: flex;
+    flex: 0 0 var(--base);
+    align-items: center;
+    justify-content: center;
+    width: var(--base);
+    height: var(--base);
   }
   .icon {
     position: relative;
@@ -388,6 +570,9 @@
     transition: transform 140ms ease-out;
     will-change: transform;
   }
+  .icon.exiting {
+    pointer-events: none;
+  }
   .icon-face {
     position: absolute;
     left: 50%;
@@ -404,6 +589,26 @@
       width 140ms ease-out,
       height 140ms ease-out;
     will-change: width, height;
+  }
+  .icon-enter,
+  .icon-bounce {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+  }
+  .icon.entering .icon-enter {
+    animation: icon-enter 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  .icon.exiting .icon-enter {
+    animation: icon-exit 220ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  }
+  .icon.launching:not(.exiting) .icon-bounce {
+    transform-origin: center bottom;
+    will-change: transform;
+    animation: launch-bounce 900ms cubic-bezier(0.35, 0, 0.2, 1) infinite;
   }
   .ico {
     width: 100%;
@@ -443,6 +648,10 @@
     box-shadow: 0 0 16px 4px rgba(255, 255, 255, 0.6);
     background: rgba(255, 255, 255, 1);
   }
+  .icon.exiting::after {
+    opacity: 0;
+    transition: opacity 160ms ease-out;
+  }
   .count {
     position: absolute;
     top: -3px;
@@ -463,5 +672,50 @@
     color: rgba(255, 255, 255, 0.4);
     font-size: 13px;
     padding: 0 8px;
+  }
+  @keyframes icon-enter {
+    0% {
+      opacity: 0;
+      filter: blur(6px);
+      transform: translate3d(0, 8px, 0) scale(0.72);
+    }
+    70% {
+      opacity: 1;
+      filter: blur(0);
+      transform: translate3d(0, -1px, 0) scale(1.03);
+    }
+    100% {
+      opacity: 1;
+      filter: blur(0);
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+  }
+  @keyframes icon-exit {
+    0% {
+      opacity: 1;
+      filter: blur(0);
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+    100% {
+      opacity: 0;
+      filter: blur(5px);
+      transform: translate3d(0, 7px, 0) scale(0.7);
+    }
+  }
+  @keyframes launch-bounce {
+    0%,
+    100% {
+      transform: translate3d(0, 0, 0);
+    }
+    28% {
+      transform: translate3d(0, calc(var(--icon-size, var(--base)) * -0.16), 0);
+    }
+    48%,
+    72% {
+      transform: translate3d(0, 0, 0);
+    }
+    60% {
+      transform: translate3d(0, calc(var(--icon-size, var(--base)) * -0.055), 0);
+    }
   }
 </style>

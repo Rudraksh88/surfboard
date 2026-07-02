@@ -44,8 +44,9 @@ fn build(app: &Application) {
          box-shadow: none; border: none; outline: none; }}\n\
          decoration {{ background: transparent; border: none; box-shadow: none; }}\n\
          .plate-bg {{ \
-         background-color: rgba(30, 30, 40, 0.55); \
-         border-radius: {radius}px; }}"
+         background-color: rgba(0, 0, 0, 0.3); \
+         box-shadow: inset 0 0 0 1px rgb(0 0 0), inset 0 0 0 2px hsla(0, 0%, 100%, .14);
+         border-radius: 10px; }}"
     ));
     if let Some(display) = gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(

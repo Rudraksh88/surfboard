@@ -62,15 +62,20 @@
   const RADIUS = 140; // px falloff radius
   let scales = $state([]);
 
-  const size = (i) => Math.round(BASE * (scales[i] ?? 1));
+  const sc = (i) => scales[i] ?? 1;
+  // transform scale (GPU, smooth) + margin so neighbours spread and the pill
+  // widens; transform-origin bottom makes icons rise above the pill.
+  const style = (i) => {
+    const s = sc(i);
+    const m = (BASE * (s - 1)) / 2; // reserve the horizontal overflow
+    return `transform: scale(${s}); margin-left:${m}px; margin-right:${m}px`;
+  };
 
-  // Magnify against FIXED resting geometry (not live positions): the dock's
-  // centre is invariant (it expands symmetrically inside a fixed window), so
-  // scales depend only on the cursor x — no feedback, no shake.
+  // Magnify against FIXED geometry: the pill is viewport-centred in a fixed
+  // window, so its centre is exactly innerWidth/2 — a constant. Scales depend
+  // only on the cursor x, with no rect reads, so there's no feedback or shake.
   function magnify(e) {
-    if (!dockEl) return;
-    const rect = dockEl.getBoundingClientRect();
-    const center = rect.left + rect.width / 2;
+    const center = window.innerWidth / 2;
     const n = tiles.length;
     const pitch = BASE + GAP;
     scales = tiles.map((_, i) => {
@@ -99,11 +104,13 @@
       }
       maxW = Math.max(maxW, sum + Math.max(0, n - 1) * GAP + 2 * PADX);
     }
-    const maxH = BASE * (1 + BUMP) + 2 * PADY;
+    // pill height stays at rest; icons rise above it, so the window needs
+    // resting height plus the max rise as headroom.
+    const maxH = restingH + Math.ceil(BUMP * BASE) + 8;
     toRust({
       type: 'layout',
       w: Math.ceil(maxW) + 8,
-      h: Math.ceil(maxH) + 8,
+      h: maxH,
       zone: Math.ceil(restingH) + MARGIN_BOTTOM,
     });
   });
@@ -142,7 +149,7 @@
       class:minimized={allMinimized(g)}
       class:idle={!isRunning(g)}
       title={g.name}
-      style="width:{size(i)}px;height:{size(i)}px"
+      style={style(i)}
       onclick={() => primary(g)}
       oncontextmenu={(e) => togglePin(g, e)}
       onauxclick={(e) => auxclick(g, e)}
@@ -183,14 +190,17 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    width: 44px; /* fixed box (keep in sync with BASE); transform does the zoom */
+    height: 44px;
     padding: 0;
     border-radius: 12px;
     border: none;
     background: transparent;
     cursor: pointer;
-    /* eased size = smooth zoom while following the cursor and smooth settle */
-    transition: width 160ms ease-out, height 160ms ease-out;
-    will-change: width, height;
+    transform-origin: center bottom; /* rise above the pill */
+    /* GPU transform = smooth zoom; margin animates the spread */
+    transition: transform 160ms ease-out, margin 160ms ease-out;
+    will-change: transform;
   }
   .ico {
     width: 100%;

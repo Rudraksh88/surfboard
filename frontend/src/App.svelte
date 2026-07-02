@@ -13,8 +13,6 @@
 
   $effect(() => toRust({ type: 'ready' }));
 
-  let dockEl = $state(null);
-
   // Merge pinned apps with running windows into the displayed tile list.
   let tiles = $derived.by(() => {
     const running = new Map(); // app_id -> { app_id, name, icon, windows }
@@ -27,7 +25,6 @@
       }
       g.windows.push(t);
     }
-
     const out = [];
     const used = new Set();
     for (const p of pins) {
@@ -52,47 +49,70 @@
   const isActive = (g) => g.windows.some((w) => w.active);
   const allMinimized = (g) => isRunning(g) && g.windows.every((w) => w.minimized);
 
-  // --- parabolic magnification (macOS-style) ---
+  // --- parabolic magnification (macOS-style, GPU only) ---
   const BASE = 44; // resting icon size (px)
-  const GAP = 10; // gap between icons (keep in sync with .dock gap)
-  const PADX = 12; // dock horizontal padding
-  const PADY = 8; // dock vertical padding
+  const GAP = 10; // gap between icons at rest
+  const PADX = 12; // pill horizontal padding
+  const PADY = 8; // pill vertical padding
   const MARGIN_BOTTOM = 8; // window bottom margin (matches Rust)
   const BUMP = 0.9; // max extra scale directly under the cursor
   const RADIUS = 140; // px falloff radius
+
   let scales = $state([]);
 
-  const sc = (i) => scales[i] ?? 1;
-  // transform scale (GPU, smooth) + margin so neighbours spread and the pill
-  // widens; transform-origin bottom makes icons rise above the pill.
-  const style = (i) => {
-    const s = sc(i);
-    const m = (BASE * (s - 1)) / 2; // reserve the horizontal overflow
-    return `transform: scale(${s}); margin-left:${m}px; margin-right:${m}px`;
-  };
-
-  // Magnify against FIXED geometry: the pill is viewport-centred in a fixed
-  // window, so its centre is exactly innerWidth/2 — a constant. Scales depend
-  // only on the cursor x, with no rect reads, so there's no feedback or shake.
+  // rAF-throttled: compute a scale per tile from cursor x vs a FIXED grid
+  // (the pill is viewport-centred in a fixed window, centre = innerWidth/2).
+  let raf = 0;
+  let cursorX = 0;
   function magnify(e) {
+    cursorX = e.clientX;
+    if (!raf) raf = requestAnimationFrame(recompute);
+  }
+  function recompute() {
+    raf = 0;
     const center = window.innerWidth / 2;
     const n = tiles.length;
     const pitch = BASE + GAP;
-    scales = tiles.map((_, i) => {
+    scales = Array.from({ length: n }, (_, i) => {
       const restingCenter = center + (i - (n - 1) / 2) * pitch;
-      const d = Math.abs(e.clientX - restingCenter) / RADIUS;
-      const f = d < 1 ? 1 - d * d : 0; // parabola, 0 outside radius
+      const d = Math.abs(cursorX - restingCenter) / RADIUS;
+      const f = d < 1 ? 1 - d * d : 0;
       return 1 + BUMP * f;
     });
   }
-  const resetZoom = () => (scales = []);
+  function resetZoom() {
+    if (raf) cancelAnimationFrame(raf), (raf = 0);
+    scales = [];
+  }
 
-  // Reserve a fixed window big enough for full zoom; reserve only the resting
-  // height as exclusive zone. Recomputed on tile-count changes only.
+  // Derive each icon's translateX (spread) + the pill width from the scales.
+  // Icon layout boxes stay fixed (BASE), so this is pure GPU transform — no
+  // layout thrash — while the pill element widens on its own.
+  let view = $derived.by(() => {
+    const n = tiles.length;
+    const s = (i) => scales[i] ?? 1;
+    const w = Array.from({ length: n }, (_, i) => BASE * s(i));
+    const total = w.reduce((a, b) => a + b, 0) + Math.max(0, n - 1) * GAP;
+    const rest = n * BASE + Math.max(0, n - 1) * GAP;
+    const tx = [];
+    let x = -total / 2;
+    for (let i = 0; i < n; i++) {
+      const c = x + w[i] / 2; // magnified centre (row coords, 0 = centre)
+      const cRest = -rest / 2 + i * (BASE + GAP) + BASE / 2; // resting centre
+      tx[i] = c - cRest;
+      x += w[i] + GAP;
+    }
+    return { tx, plateW: total + 2 * PADX };
+  });
+
+  const iconStyle = (i) =>
+    `transform: translateX(${(view.tx[i] ?? 0).toFixed(2)}px) scale(${(scales[i] ?? 1).toFixed(3)});`;
+
+  // Reserve a fixed window big enough for full zoom; exclusive zone = resting
+  // height only. Recomputed on tile-count changes only (never while hovering).
   $effect(() => {
     const n = tiles.length;
     const restingH = BASE + 2 * PADY;
-    // widest plate: try the cursor centred over each icon, take the max
     const pitch = BASE + GAP;
     let maxW = n * BASE + Math.max(0, n - 1) * GAP + 2 * PADX;
     for (let c = 0; c < n; c++) {
@@ -104,8 +124,6 @@
       }
       maxW = Math.max(maxW, sum + Math.max(0, n - 1) * GAP + 2 * PADX);
     }
-    // pill height stays at rest; icons rise above it, so the window needs
-    // resting height plus the max rise as headroom.
     const maxH = restingH + Math.ceil(BUMP * BASE) + 8;
     toRust({
       type: 'layout',
@@ -126,13 +144,11 @@
     const target = i === -1 ? ws[0] : ws[(i + 1) % ws.length];
     toRust({ type: 'activate', uuid: target.uuid });
   }
-
   function togglePin(g, e) {
     e.preventDefault();
     if (!g.app_id) return;
     toRust({ type: g.pinned ? 'unpin' : 'pin', app_id: g.app_id });
   }
-
   function auxclick(g, e) {
     if (e.button !== 1) return;
     e.preventDefault();
@@ -140,66 +156,82 @@
   }
 </script>
 
-<div class="dock" bind:this={dockEl} onmousemove={magnify} onmouseleave={resetZoom}>
-  {#each tiles as g, i (keyOf(g))}
-    <button
-      class="icon"
-      class:active={isActive(g)}
-      class:running={isRunning(g)}
-      class:minimized={allMinimized(g)}
-      class:idle={!isRunning(g)}
-      title={g.name}
-      style={style(i)}
-      onclick={() => primary(g)}
-      oncontextmenu={(e) => togglePin(g, e)}
-      onauxclick={(e) => auxclick(g, e)}
-    >
-      {#if g.icon}
-        <img class="ico" src={g.icon} alt={g.name} draggable="false" />
-      {:else}
-        <span class="fallback">{initial(g)}</span>
-      {/if}
-      {#if g.windows.length > 1}
-        <span class="count">{g.windows.length}</span>
-      {/if}
-    </button>
-  {/each}
-  {#if tiles.length === 0}
-    <span class="empty">no windows</span>
-  {/if}
+<div class="dock" onmousemove={magnify} onmouseleave={resetZoom}>
+  <div class="plate" style="width:{view.plateW}px"></div>
+  <div class="row">
+    {#each tiles as g, i (keyOf(g))}
+      <button
+        class="icon"
+        class:active={isActive(g)}
+        class:running={isRunning(g)}
+        class:minimized={allMinimized(g)}
+        class:idle={!isRunning(g)}
+        title={g.name}
+        style={iconStyle(i)}
+        onclick={() => primary(g)}
+        oncontextmenu={(e) => togglePin(g, e)}
+        onauxclick={(e) => auxclick(g, e)}
+      >
+        {#if g.icon}
+          <img class="ico" src={g.icon} alt={g.name} draggable="false" />
+        {:else}
+          <span class="fallback">{initial(g)}</span>
+        {/if}
+        {#if g.windows.length > 1}
+          <span class="count">{g.windows.length}</span>
+        {/if}
+      </button>
+    {/each}
+    {#if tiles.length === 0}
+      <span class="empty">no windows</span>
+    {/if}
+  </div>
 </div>
 
 <style>
   .dock {
-    width: fit-content;
+    position: relative;
     display: flex;
-    gap: 10px;
-    align-items: flex-end; /* icons grow upward from a common baseline */
-    padding: 8px 12px;
-    box-sizing: border-box;
+    align-items: flex-end;
+    justify-content: center;
+    overflow: visible;
+  }
+  /* the frosted background; widens with the icons, height stays at rest */
+  .plate {
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    height: 60px; /* BASE + 2*PADY */
     background: rgba(30, 30, 40, 0.55);
     backdrop-filter: blur(18px);
     border-radius: 18px;
     border: 1px solid rgba(255, 255, 255, 0.08);
-    overflow: visible;
-    /* the pill widens as icons grow; ease it for a smooth expand/contract */
-    transition: padding 160ms ease-out;
+    z-index: 0;
+    transition: width 140ms ease-out;
+  }
+  .row {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    gap: 10px;
+    align-items: flex-end;
+    padding: 0 12px 8px; /* PADX / PADY */
   }
   .icon {
     position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 44px; /* fixed box (keep in sync with BASE); transform does the zoom */
+    width: 44px; /* fixed box = BASE; transform does the zoom + spread */
     height: 44px;
     padding: 0;
     border-radius: 12px;
     border: none;
     background: transparent;
     cursor: pointer;
-    transform-origin: center bottom; /* rise above the pill */
-    /* GPU transform = smooth zoom; margin animates the spread */
-    transition: transform 160ms ease-out, margin 160ms ease-out;
+    transform-origin: center bottom;
+    transition: transform 140ms ease-out;
     will-change: transform;
   }
   .ico {

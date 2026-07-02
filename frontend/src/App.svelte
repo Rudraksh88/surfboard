@@ -60,6 +60,9 @@
   const PLATE_H = BASE + 2 * PADY; // plate height stays at rest
   const PLATE_STEP = 2; // px: quantize target widths without visible stepping
   const PLATE_HYSTERESIS = 1; // px: ignore tiny pointer-width noise
+  const HOVER_INTENT_MS = 45; // ignore fast pass-through events
+  const TOOLTIP_H = 28;
+  const TOOLTIP_GAP = 8;
 
   let scales = $state([]);
   // The plate itself breathes with hover magnification. Since the blur effect is
@@ -68,6 +71,10 @@
   let restingPlateW = 0;
   let lastPlateW = -1;
   let lastLayoutKey = '';
+  let tooltipIndex = $state(-1);
+  let hoverInside = false;
+  let hoverActive = false;
+  let hoverIntentTimer = 0;
 
   // rAF-throttled: compute a scale per tile from cursor x vs a FIXED grid
   // (the pill is viewport-centred in a fixed window, centre = innerWidth/2).
@@ -75,6 +82,23 @@
   let cursorX = 0;
   function magnify(e) {
     cursorX = e.clientX;
+    hoverInside = true;
+    if (!hoverActive) {
+      scheduleHoverIntent();
+      return;
+    }
+    scheduleRecompute();
+  }
+  function scheduleHoverIntent() {
+    if (hoverIntentTimer || hoverActive) return;
+    hoverIntentTimer = window.setTimeout(() => {
+      hoverIntentTimer = 0;
+      if (!hoverInside || tiles.length === 0) return;
+      hoverActive = true;
+      scheduleRecompute();
+    }, HOVER_INTENT_MS);
+  }
+  function scheduleRecompute() {
     if (!raf) raf = requestAnimationFrame(recompute);
   }
   function sendPlateW(w, force = false) {
@@ -95,16 +119,38 @@
     const pitch = BASE + GAP;
     const s = Array.from({ length: n }, (_, i) => {
       const restingCenter = center + (i - (n - 1) / 2) * pitch;
-      const d = Math.abs(cursorX - restingCenter) / RADIUS;
+      const distance = Math.abs(cursorX - restingCenter);
+      const d = distance / RADIUS;
       const f = d < 1 ? 1 - d * d : 0;
       return 1 + BUMP * f;
     });
+    const widths = s.map((scale) => BASE * scale);
+    const total = widths.reduce((a, v) => a + v, 0) + Math.max(0, n - 1) * GAP;
+    let nearest = -1;
+    let nearestDistance = Infinity;
+    let x = -total / 2;
+    for (let i = 0; i < n; i++) {
+      const visualCenter = center + x + widths[i] / 2;
+      const distance = Math.abs(cursorX - visualCenter);
+      if (distance < nearestDistance) {
+        nearest = i;
+        nearestDistance = distance;
+      }
+      x += widths[i] + GAP;
+    }
     scales = s;
-    const total = s.reduce((a, v) => a + BASE * v, 0) + Math.max(0, n - 1) * GAP;
+    tooltipIndex = nearest;
     sendPlateW(total + 2 * PADX);
   }
   function resetZoom() {
+    if (hoverIntentTimer) {
+      clearTimeout(hoverIntentTimer);
+      hoverIntentTimer = 0;
+    }
+    hoverInside = false;
+    hoverActive = false;
     if (raf) cancelAnimationFrame(raf), (raf = 0);
+    tooltipIndex = -1;
     scales = [];
     sendPlateW(restingPlateW, true);
   }
@@ -132,6 +178,13 @@
   const iconStyle = (i) =>
     `transform: translateX(${(view.tx[i] ?? 0).toFixed(2)}px) scale(${(scales[i] ?? 1).toFixed(3)});`;
 
+  let tooltip = $derived.by(() => {
+    const g = tiles[tooltipIndex];
+    if (!g) return null;
+    const x = PADX + tooltipIndex * (BASE + GAP) + BASE / 2 + (view.tx[tooltipIndex] ?? 0);
+    return { name: g.name, style: `left: ${x.toFixed(2)}px;` };
+  });
+
   // Reserve a fixed window big enough for full zoom; exclusive zone = resting
   // height only. Recomputed on tile-count changes only (never while hovering).
   $effect(() => {
@@ -149,7 +202,7 @@
       maxW = Math.max(maxW, sum + Math.max(0, n - 1) * GAP + 2 * PADX);
     }
     maxW = Math.ceil(maxW) + 8;
-    const maxH = restingH + Math.ceil(BUMP * BASE) + 8;
+    const maxH = restingH + Math.ceil(BUMP * BASE) + TOOLTIP_H + TOOLTIP_GAP + 8;
     const layoutKey = `${n}:${maxW}:${maxH}:${restingH}`;
     if (layoutKey === lastLayoutKey) return;
     lastLayoutKey = layoutKey;
@@ -208,7 +261,7 @@
         class:running={isRunning(g)}
         class:minimized={allMinimized(g)}
         class:idle={!isRunning(g)}
-        title={g.name}
+        aria-label={g.name}
         style={iconStyle(i)}
         onclick={() => primary(g)}
         oncontextmenu={(e) => togglePin(g, e)}
@@ -228,6 +281,9 @@
       <span class="empty">no windows</span>
     {/if}
   </div>
+  {#if tooltip}
+    <div class="tooltip" style={tooltip.style} aria-hidden="true">{tooltip.name}</div>
+  {/if}
 </div>
 
 <style>
@@ -246,6 +302,26 @@
     gap: 10px;
     align-items: flex-end;
     padding: 0 12px 8px; /* PADX / PADY */
+  }
+  .tooltip {
+    position: absolute;
+    z-index: 2;
+    bottom: 104px;
+    max-width: 220px;
+    padding: 5px 9px;
+    box-sizing: border-box;
+    border-radius: 7px;
+    background: rgba(24, 24, 30, 0.88);
+    color: rgba(255, 255, 255, 0.94);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 16px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: none;
+    transform: translateX(-50%);
+    transition: left 140ms ease-out;
   }
   .icon {
     position: relative;

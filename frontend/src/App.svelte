@@ -616,6 +616,7 @@
   let dragX = $state(0); // follower position (clientX / clientY)
   let dragY = $state(0);
   let dragFalling = $state(false); // follower is animating home after an abandon
+  let dragFallMs = $state(DRAG_FALL_MS); // spring duration, scaled by travel distance
   let dragPending = null; // { key, g, startX, startY }
   let dragHomeIndex = -1; // the dragged tile's index at drag start (for revert)
   let dragFallTimer = 0;
@@ -748,11 +749,19 @@
     const n = displayTiles.length;
     const pitch = BASE + GAP;
     const idx = dragHomeIndex >= 0 ? dragHomeIndex : Math.max(0, from);
+    const homeX = window.innerWidth / 2 + (idx - (n - 1) / 2) * pitch;
+    const homeY = window.innerHeight - PADY - BASE / 2; // resting icon centre
+    // spring feel scales with how far the icon has to travel home: a short flick
+    // barely bounces, a long haul springs harder (the easeOutBack overshoot is a
+    // fixed % of the delta, so its magnitude already tracks distance; scale the
+    // duration too so the timing matches).
+    const dist = Math.hypot(homeX - dragX, homeY - dragY);
+    dragFallMs = Math.round(Math.max(200, Math.min(560, 200 + dist * 0.55)));
     dragFalling = true;
-    dragX = window.innerWidth / 2 + (idx - (n - 1) / 2) * pitch;
-    dragY = window.innerHeight - PADY - BASE / 2; // resting icon centre
+    dragX = homeX;
+    dragY = homeY;
     if (dragFallTimer) clearTimeout(dragFallTimer);
-    dragFallTimer = window.setTimeout(endFall, DRAG_FALL_MS);
+    dragFallTimer = window.setTimeout(endFall, dragFallMs);
   }
 
   function endFall() {
@@ -902,7 +911,7 @@
     <div
       class="drag-follower"
       class:falling={dragFalling}
-      style={`transform: translate3d(${dragX}px, ${dragY}px, 0) translate(-50%, -50%) scale(${dragFalling ? 0.8 : 1});`}
+      style={`--drag-fall: ${dragFallMs}ms; transform: translate3d(${dragX}px, ${dragY}px, 0) translate(-50%, -50%) scale(${dragFalling ? 0.8 : 1});`}
       aria-hidden="true"
     >
       {#if dragIcon.icon}
@@ -1052,9 +1061,10 @@
     /* moved via transform on its own layer so it doesn't relayout/leave trails */
     will-change: transform;
   }
-  /* abandon: ease the follower down into its home slot (shrinking to icon size) */
+  /* abandon: spring the follower home (overshoots past the slot then settles,
+     shrinking to icon size). easeOutBack — a "lil bouncy" snap. */
   .drag-follower.falling {
-    transition: transform var(--drag-fall, 320ms) cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform var(--drag-fall, 320ms) cubic-bezier(0.34, 1.45, 0.5, 1);
   }
   .drag-follower img,
   .drag-follower .fallback {

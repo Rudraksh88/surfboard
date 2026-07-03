@@ -5,18 +5,19 @@ as items land or shift.
 
 ## Backlog
 
-1. **Right-click context menu on apps** _(medium)_
-   Match the default Plasma taskmanager plasmoid's per-app menu: new window,
-   close, pin/unpin, minimize/maximize, move to desktop/activity, etc.
-   - Also the home for a **window chooser** popup (thumbnails/list of the
-     group's windows). That's the "proper" answer to granular per-window
-     restore/raise on click — avoids the ambiguity of overloading left-click.
-     Left-click stays bulk (restore-all / minimize-cascade), scroll steps
-     windows one-by-one.
+1. **Drag to PIN** _(medium — in progress)_
+   Drag a running-unpinned icon (the tail after the pinned band) leftward into
+   the pinned band to pin it at that slot. Pairs with drag-to-reorder (done):
+   today unpinned tiles always render after pinned, so a pinned icon can't sit
+   past the unpinned tail — pinning the tail app is the real fix for "can't
+   place at the very last slot".
 
-2. **Drag to reorder icons** _(medium)_
-   Drag icons to organize; persist positions across restarts (extend the pins
-   store with an explicit order).
+2. **Native right-click context menu** _(medium)_
+   Current menu is a DOM overlay in the icon layer, so it clips at the plate
+   boundary. Re-do as a native menu (QStyle / Kvantum widgets) so it can extend
+   beyond the dock surface. Keep the per-app actions (new window, close,
+   pin/unpin, minimize/maximize, move to desktop/activity) and the window
+   chooser popup (thumbnails/list) for granular per-window raise/restore.
 
 3. **Dock behaviour modes** _(meaty)_
    Dodge-windows, always-on-top, auto-hide, fixed (current). Plus edge-trigger
@@ -35,6 +36,12 @@ as items land or shift.
 
 ## Done (recent)
 
+- Drag to reorder pinned icons: pointer-drag (native DnD images don't composite
+  over the transparent layer-shell surface) with a transform-driven follower,
+  animate:flip neighbours, rAF-coalesced moves + deadzone. `reorder` bridge cmd
+  rewrites pins.json. Reconcile now follows canonical `tiles` order off-drag so
+  running-pinned apps honor pins.json across restarts (was inheriting window
+  creation order). Right-click context menu MVP (DOM overlay — clips at plate).
 - Full-icon hit target, punchier launch/close anims, frosted native tooltip.
 - Animation decoupling from the window-event stream (frontend + Rust coalescing);
   launch bounce finishes its cycle before stopping.

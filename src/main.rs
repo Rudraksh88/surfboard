@@ -125,6 +125,10 @@ fn build_dock(app: &Application) {
     let last_json: Rc<RefCell<String>> = Rc::new(RefCell::new("[]".into()));
     let resolver = Rc::new(RefCell::new(apps::Resolver::new()));
     let pins: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(load_pins()));
+    // the currently-open native menu helper (only one at a time) + a generation
+    // so a superseded/killed menu's result can't act on the newer menu.
+    let menu_child: Rc<RefCell<Option<std::process::Child>>> = Rc::new(RefCell::new(None));
+    let menu_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
 
     // Svelte -> Rust
     {
@@ -136,6 +140,8 @@ fn build_dock(app: &Application) {
         let pins = pins.clone();
         let win = window.clone();
         let plate = plate.clone();
+        let menu_child = menu_child.clone();
+        let menu_gen = menu_gen.clone();
         // last icon-window size (from Layout), so Input can centre its rect
         let icon_size = Rc::new(Cell::new((0i32, 0i32)));
         ucm.connect_script_message_received(Some("dock"), move |_, value| {
@@ -182,6 +188,9 @@ fn build_dock(app: &Application) {
                             encoded_name
                         ),
                     );
+                }
+                bridge::Command::Menu { spec } => {
+                    show_native_menu(&webview, spec, &menu_child, &menu_gen)
                 }
                 bridge::Command::Launch { app_id } => launch_app(app_id),
                 bridge::Command::Pin { app_id } => {
@@ -369,6 +378,90 @@ fn launch_app(app_id: &str) {
         }
         None => eprintln!("[launch] no desktop entry for {app_id}"),
     }
+}
+
+/// Spawn the native Qt/Kvantum context-menu helper for one right-click. Forwards
+/// the frontend's menu spec on stdin, then reads the chosen action id back on a
+/// worker thread and hands it to window.__dock.menuResult (empty = dismissed).
+///
+/// Only one menu is up at a time: opening a new one kills the previous helper and
+/// bumps a generation, so the killed helper's (empty) result is dropped instead
+/// of dismissing the menu that just replaced it.
+fn show_native_menu(
+    webview: &WebView,
+    spec: &serde_json::Value,
+    menu_child: &Rc<RefCell<Option<std::process::Child>>>,
+    menu_gen: &Rc<Cell<u64>>,
+) {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+
+    let Some(path) = menu_bin_path() else {
+        eprintln!("[menu] could not locate svelte-dock-menu binary");
+        return;
+    };
+    let spec_line = serde_json::to_string(spec).unwrap_or_else(|_| "{}".into());
+
+    // supersede any menu that's still open
+    let gen = menu_gen.get().wrapping_add(1);
+    menu_gen.set(gen);
+    if let Some(mut old) = menu_child.borrow_mut().take() {
+        let _ = old.kill();
+        let _ = old.wait(); // reap it (dropping a Child would leave a zombie)
+    }
+
+    let mut child = match std::process::Command::new(&path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("[menu] spawn {path:?} failed: {e}");
+            return;
+        }
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = writeln!(stdin, "{spec_line}");
+    }
+    let stdout = child.stdout.take();
+    *menu_child.borrow_mut() = Some(child);
+
+    let (tx, rx) = async_channel::bounded::<String>(1);
+    std::thread::spawn(move || {
+        let mut out = String::new();
+        if let Some(mut so) = stdout {
+            let _ = so.read_to_string(&mut out);
+        }
+        let _ = tx.send_blocking(out.lines().next().unwrap_or("").trim().to_string());
+    });
+
+    let webview = webview.clone();
+    let menu_child = menu_child.clone();
+    let menu_gen = menu_gen.clone();
+    glib::spawn_future_local(async move {
+        if let Ok(id) = rx.recv().await {
+            // ignore results from a menu that's since been superseded/killed
+            if menu_gen.get() != gen {
+                return;
+            }
+            if let Some(mut c) = menu_child.borrow_mut().take() {
+                let _ = c.wait(); // helper already exited; reap it
+            }
+            let esc = id.replace('\\', "\\\\").replace('\'', "\\'");
+            let js = format!(
+                "window.__dock && window.__dock.menuResult && window.__dock.menuResult('{esc}');"
+            );
+            webview.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+        }
+    });
+}
+
+/// Locate the sibling context-menu binary (built by build.rs next to us).
+fn menu_bin_path() -> Option<std::path::PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("svelte-dock-menu")))
 }
 
 type PlateChild = Rc<RefCell<Option<std::process::Child>>>;

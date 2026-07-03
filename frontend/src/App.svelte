@@ -44,6 +44,8 @@
       if (Array.isArray(already)) for (const id of already) flashPinned(id);
       if (!added) closeDropGap(); // nothing new — release the held gap immediately
     },
+    // the native context menu closed: `id` = chosen action ('' if dismissed)
+    menuResult: (id) => runMenuAction(id),
   };
 
   $effect(() => toRust({ type: 'ready' }));
@@ -99,8 +101,9 @@
   const PLATE_H = BASE + 2 * PADY; // plate height stays at rest
   const ENVELOPE_H = PLATE_H + Math.ceil(BUMP * BASE); // interactive height incl. zoom rise
   const INPUT_STEP = 4; // px: quantize the input-region rect to avoid churn
-  const MENU_HEADROOM = 320; // extra icon-window height above the dock for menus
-  const MENU_BOTTOM = MARGIN_BOTTOM + PLATE_H + 6; // menu sits just above the icons
+  // The context menu is now a separate native (Qt) surface, so the icon window
+  // no longer needs extra upward headroom to host a DOM menu.
+  const MENU_HEADROOM = 0;
   const PLATE_STEP = 28; // px: quantize target widths without visible stepping
   const PLATE_HYSTERESIS = 16; // px: ignore tiny pointer-width noise
   const HOVER_INTENT_MS = 45; // ignore fast pass-through events
@@ -129,7 +132,7 @@
   let tooltipName = $state('');
   let tooltipX = $state(0);
   let tooltipVisible = $state(false);
-  let menu = $state(null); // { g, x } while a right-click context menu is open
+  let menu = $state(null); // { g, key } while the native right-click menu is open
   let launchingKeys = $state({});
   let bounceLinger = $state({});
   // launch-bounce style: 'a' double-hop (default) · 'c' squash & stretch. The
@@ -156,7 +159,7 @@
   let raf = 0;
   let cursorX = 0;
   function magnify(e) {
-    if (menu || dragKey || dropActive) return; // frozen while menu/drag/ext-drop
+    if (dragKey || dropActive) return; // frozen while drag/ext-drop (menu stays live)
     cursorX = e.clientX;
     hoverInside = true;
     if (!hoverActive) {
@@ -242,8 +245,8 @@
     sendInput(total + 2 * PADX, ENVELOPE_H); // zoom envelope while hovering
   }
   function setTooltip(index, x = 0) {
-    if (index < 0 || !displayTiles[index]) {
-      tooltipVisible = false;
+    if (menu || index < 0 || !displayTiles[index]) {
+      tooltipVisible = false; // no tooltip while the context menu is open
       return;
     }
 
@@ -262,7 +265,6 @@
     if (raf) cancelAnimationFrame(raf), (raf = 0);
     tooltipVisible = false;
     scales = [];
-    if (menu) return; // keep the full-window input region while the menu is open
     sendPlateW(restingPlateW, true);
     sendInput(restingPlateW, PLATE_H); // shrink hit area back to the resting pill
   }
@@ -573,46 +575,79 @@
     for (const w of g.windows) toRust({ type: 'close', uuid: w.uuid });
   }
 
-  // --- right-click context menu (DOM overlay in the icon webview) ---
+  // --- right-click context menu (native Qt/Kvantum via the svelte-dock-menu
+  // helper). A DOM menu clips at the plate boundary, so we hand a spec to the
+  // host, which pops a real QMenu and reports back the chosen action id.
+  // Magnification stays live while the menu is open (the menu is a separate
+  // surface that doesn't cover the dock), so hovering another icon and
+  // right-clicking it magnifies it — the usual per-icon feedback. ---
   function openMenu(g, e) {
     e.preventDefault();
-    menu = { g, x: e.clientX };
-    tooltipVisible = false;
-    scales = []; // unzoom while the menu is open
-    if (raf) cancelAnimationFrame(raf), (raf = 0);
-    // expand the input region to the whole window so the menu + its backdrop are
-    // clickable (and clicking the backdrop dismisses)
-    lastInputKey = '';
-    sendInput(winW, winH);
+    if (dragKey != null || dragFalling || dropActive) return;
+    const idx = displayTiles.findIndex((t) => keyOf(t) === keyOf(g));
+    if (idx < 0) return;
+    menu = { g, key: keyOf(g) };
+    tooltipVisible = false; // the menu header already names the app
+
+    const items = [{ type: 'header', label: g.name }];
+    if (g.windows.length) {
+      items.push({ type: 'sep' });
+      for (const w of g.windows) {
+        items.push({ id: `activate:${w.uuid}`, label: w.title || g.name, dot: Boolean(w.active) });
+      }
+    }
+    if (g.app_id) {
+      items.push({ type: 'sep' });
+      items.push({ id: 'newwindow', label: 'New Window' });
+      items.push({ id: 'togglepin', label: g.pinned ? 'Unpin from Dock' : 'Pin to Dock' });
+    }
+    if (g.windows.length) {
+      items.push({ type: 'sep' });
+      items.push({ id: 'minimize', label: 'Minimize' });
+      items.push({ id: 'close', label: g.windows.length > 1 ? 'Close All' : 'Close', danger: true });
+    }
+
+    const n = displayTiles.length;
+    const pitch = BASE + GAP;
+    toRust({
+      type: 'menu',
+      spec: {
+        // icon centre as px offset from the (screen-centred) icon window centre
+        offsetX: (idx - (n - 1) / 2) * pitch,
+        // menu bottom sits just above the raised icon
+        bottom: MARGIN_BOTTOM + ENVELOPE_H + 8,
+        name: g.name,
+        items,
+      },
+    });
   }
+
   function closeMenu() {
     if (!menu) return;
     menu = null;
-    lastInputKey = '';
-    sendInput(restingPlateW, PLATE_H); // revert to the resting hit area
+    // don't force a zoom reset: if the cursor is still on an icon (e.g. Escape),
+    // leave it magnified; the normal hover/leave handlers keep the dock in sync.
   }
-  function menuActivate(uuid) {
-    toRust({ type: 'activate', uuid });
+
+  // Dispatch the action the native menu returned, against the icon it opened on.
+  function runMenuAction(id) {
+    const g = menu?.g;
     closeMenu();
-  }
-  function menuNewWindow(g) {
-    if (g.app_id) {
-      if (!isRunning(g)) markLaunching(g);
-      toRust({ type: 'launch', app_id: g.app_id });
+    if (!g || !id) return; // dismissed
+    if (id.startsWith('activate:')) {
+      toRust({ type: 'activate', uuid: id.slice('activate:'.length) });
+    } else if (id === 'newwindow') {
+      if (g.app_id) {
+        if (!isRunning(g)) markLaunching(g);
+        toRust({ type: 'launch', app_id: g.app_id });
+      }
+    } else if (id === 'togglepin') {
+      if (g.app_id) toRust({ type: g.pinned ? 'unpin' : 'pin', app_id: g.app_id });
+    } else if (id === 'minimize') {
+      for (const w of g.windows) if (!w.minimized) toRust({ type: 'minimize', uuid: w.uuid });
+    } else if (id === 'close') {
+      for (const w of g.windows) toRust({ type: 'close', uuid: w.uuid });
     }
-    closeMenu();
-  }
-  function menuTogglePin(g) {
-    if (g.app_id) toRust({ type: g.pinned ? 'unpin' : 'pin', app_id: g.app_id });
-    closeMenu();
-  }
-  function menuMinimize(g) {
-    for (const w of g.windows) if (!w.minimized) toRust({ type: 'minimize', uuid: w.uuid });
-    closeMenu();
-  }
-  function menuClose(g) {
-    for (const w of g.windows) toRust({ type: 'close', uuid: w.uuid });
-    closeMenu();
   }
 
   // --- drag to reorder pinned icons (pointer drag + Svelte animate:flip) ---
@@ -834,8 +869,8 @@
 
   function onKeydown(e) {
     if (e.key !== 'Escape') return;
-    if (menu) closeMenu();
-    else if (dragKey != null) abandonDrag();
+    // the native menu owns its own Escape/dismiss; only drag is ours to abandon
+    if (dragKey != null) abandonDrag();
   }
 
   // --- drop-to-pin: an external .desktop dragged onto the dock from the desktop
@@ -1155,41 +1190,6 @@
     </div>
   {/if}
 </div>
-
-{#if menu}
-  <button
-    class="menu-backdrop"
-    aria-label="Close menu"
-    onclick={closeMenu}
-    oncontextmenu={(e) => (e.preventDefault(), closeMenu())}
-  ></button>
-  <div class="menu" style={`left: ${menu.x}px; bottom: ${MENU_BOTTOM}px;`}>
-    <div class="menu-name">{menu.g.name}</div>
-    {#if menu.g.windows.length}
-      <div class="menu-sep"></div>
-      {#each menu.g.windows as w (w.uuid)}
-        <button class="menu-item" onclick={() => menuActivate(w.uuid)}>
-          <span class="menu-dot" class:lit={w.active}></span>
-          <span class="menu-text">{w.title || menu.g.name}</span>
-        </button>
-      {/each}
-    {/if}
-    <div class="menu-sep"></div>
-    {#if menu.g.app_id}
-      <button class="menu-item" onclick={() => menuNewWindow(menu.g)}>New Window</button>
-      <button class="menu-item" onclick={() => menuTogglePin(menu.g)}>
-        {menu.g.pinned ? 'Unpin from Dock' : 'Pin to Dock'}
-      </button>
-    {/if}
-    {#if menu.g.windows.length}
-      <div class="menu-sep"></div>
-      <button class="menu-item" onclick={() => menuMinimize(menu.g)}>Minimize</button>
-      <button class="menu-item danger" onclick={() => menuClose(menu.g)}>
-        {menu.g.windows.length > 1 ? 'Close All' : 'Close'}
-      </button>
-    {/if}
-  </div>
-{/if}
 
 <style>
   .dock {
@@ -1535,90 +1535,4 @@
     }
   }
 
-  /* --- right-click context menu --- */
-  .menu-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 50;
-    padding: 0;
-    border: none;
-    background: transparent;
-    cursor: default;
-  }
-  .menu {
-    position: fixed;
-    z-index: 51;
-    transform: translateX(-50%);
-    min-width: 200px;
-    max-width: 320px;
-    max-height: 320px;
-    overflow-y: auto;
-    padding: 6px;
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    border-radius: 12px;
-    background: rgba(28, 28, 34, 0.96);
-    box-shadow:
-      0 12px 40px 8px rgba(0, 0, 0, 0.45),
-      inset 0 0 0 1px rgba(255, 255, 255, 0.08);
-    color: rgba(255, 255, 255, 0.92);
-    font-size: 13px;
-    -webkit-user-select: none;
-    user-select: none;
-  }
-  .menu-name {
-    padding: 6px 10px 4px;
-    font-weight: 700;
-    color: rgba(255, 255, 255, 0.5);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .menu-sep {
-    height: 1px;
-    margin: 4px 6px;
-    background: rgba(255, 255, 255, 0.1);
-  }
-  .menu-item {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    padding: 7px 10px;
-    border: none;
-    border-radius: 7px;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    text-align: left;
-    cursor: default;
-    white-space: nowrap;
-  }
-  .menu-item:hover {
-    background: rgba(120, 170, 255, 0.9);
-    color: #0b1020;
-  }
-  .menu-item.danger:hover {
-    background: rgba(255, 90, 90, 0.92);
-    color: #fff;
-  }
-  .menu-text {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .menu-dot {
-    flex: 0 0 auto;
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: transparent;
-  }
-  .menu-dot.lit {
-    background: rgba(120, 170, 255, 0.95);
-  }
-  .menu-item:hover .menu-dot.lit {
-    background: #0b1020;
-  }
 </style>

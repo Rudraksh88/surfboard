@@ -27,6 +27,12 @@ pub enum Command {
     Reorder {
         order: Vec<String>,
     },
+    /// Open the native (Qt/Kvantum) right-click context menu. `spec` (offsetX /
+    /// bottom / items) is forwarded verbatim to the svelte-dock-menu helper; the
+    /// chosen action id comes back via window.__dock.menuResult.
+    Menu {
+        spec: serde_json::Value,
+    },
     /// URIs dropped onto the dock from another app; pin any that resolve to a
     /// valid installed .desktop application.
     PinDrop {

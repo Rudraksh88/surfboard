@@ -895,6 +895,11 @@
     dropActive = false;
     const x = e.clientX; // captured now; the getAsString callbacks fire later
     closeDropGap();
+    // pre-arm hover so magnification resumes immediately under the cursor instead
+    // of sitting flat for the intent delay before popping in
+    cursorX = x;
+    hoverInside = true;
+    hoverActive = true;
     const dt = e.dataTransfer;
     if (!dt) return;
 

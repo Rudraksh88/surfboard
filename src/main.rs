@@ -72,7 +72,11 @@ fn build_dock(app: &Application) {
         "window, window.background, window.csd, window.solid-csd { \
          background-color: transparent; background-image: none; \
          box-shadow: none; border: none; outline: none; }\n\
-         decoration { background: transparent; border: none; box-shadow: none; }",
+         decoration { background: transparent; border: none; box-shadow: none; }\n\
+         /* kill the theme's accent drop-target highlight during external DnD */\n\
+         *:drop(active), window:drop(active) { \
+         outline-style: none; outline-width: 0; box-shadow: none; \
+         background-image: none; border-color: transparent; }",
     );
     if let Some(display) = gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(

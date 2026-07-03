@@ -198,6 +198,23 @@ fn build_dock(app: &Application) {
                     }
                     send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
                 }
+                bridge::Command::Reorder { order } => {
+                    {
+                        let mut p = pins.borrow_mut();
+                        // reorder by the given app_ids, but only ones still pinned;
+                        // append any currently-pinned id the frontend didn't list
+                        let mut next: Vec<String> =
+                            order.iter().filter(|id| p.contains(*id)).cloned().collect();
+                        for id in p.iter() {
+                            if !next.contains(id) {
+                                next.push(id.clone());
+                            }
+                        }
+                        *p = next;
+                        save_pins(&p);
+                    }
+                    send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                }
                 _ => {
                     if let Some(conn) = &conn {
                         bridge::control(&cmd, &proxies.borrow(), conn);
@@ -240,7 +257,9 @@ fn build_dock(app: &Application) {
         });
     }
 
-    let url = std::env::var("DOCK_URL").unwrap_or_else(|_| "http://localhost:5173".into());
+    // 127.0.0.1 (not localhost) so we always hit the same vite server rather than
+    // whichever IP stack `localhost` happens to resolve to.
+    let url = std::env::var("DOCK_URL").unwrap_or_else(|_| "http://127.0.0.1:5173".into());
     webview.load_uri(&url);
     window.set_child(Some(&webview));
     window.present();

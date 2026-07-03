@@ -23,6 +23,10 @@ pub enum Command {
     Unpin {
         app_id: String,
     },
+    /// New pinned-app order (app_ids, left to right) from a drag-reorder.
+    Reorder {
+        order: Vec<String>,
+    },
     Activate {
         uuid: String,
     },

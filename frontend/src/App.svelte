@@ -151,7 +151,7 @@
   let raf = 0;
   let cursorX = 0;
   function magnify(e) {
-    if (menu) return; // freeze zoom while the context menu is open
+    if (menu || dragKey) return; // freeze zoom while a menu is open or dragging
     cursorX = e.clientX;
     hoverInside = true;
     if (!hoverActive) {
@@ -410,30 +410,47 @@
     const animateNewTiles = displayTilesReady;
     const incoming = new Map(tiles.map((g) => [keyOf(g), g]).filter(([key]) => Boolean(key)));
     const sourceKeys = new Set(incoming.keys());
-    const used = new Set();
-    const next = [];
 
-    for (const old of displayTiles) {
-      const key = keyOf(old);
-      const fresh = incoming.get(key);
-      if (fresh) {
-        used.add(key);
-        clearExitTimer(key);
-        next.push({ ...fresh, entering: Boolean(old.entering), exiting: false });
-      } else if (old.exiting) {
-        next.push(old);
-      } else {
-        const exiting = { ...old, entering: false, exiting: true };
-        next.push(exiting);
-        scheduleExitRemoval(key);
-      }
+    // Mid-drag: hold the user's in-progress arrangement, only refresh tile data.
+    // Task/pin churn must not resort the row while an icon is being dragged.
+    if (dragKey != null) {
+      const next = displayTiles.map((old) => {
+        const fresh = incoming.get(keyOf(old));
+        return fresh ? { ...fresh, entering: old.entering, exiting: old.exiting } : old;
+      });
+      if (!sameDisplayTiles(displayTiles, next)) displayTiles = next;
+      return;
     }
+
+    // Otherwise the canonical `tiles` order is authoritative: pins order for
+    // pinned tiles, window order for the unpinned tail. Following it — rather
+    // than preserving the previous on-screen order — is what makes a saved
+    // reorder actually stick for RUNNING apps across a restart (their windows
+    // stream in creation order, which must NOT override pins.json).
+    const prev = new Map(displayTiles.map((g) => [keyOf(g), g]));
+    const next = [];
 
     for (const fresh of tiles) {
       const key = keyOf(fresh);
-      if (!key || used.has(key)) continue;
-      next.push({ ...fresh, entering: animateNewTiles, exiting: false });
-      if (animateNewTiles) scheduleEnterDone(key);
+      if (!key) continue;
+      const old = prev.get(key);
+      clearExitTimer(key);
+      if (old && !old.exiting) {
+        next.push({ ...fresh, entering: Boolean(old.entering), exiting: false });
+      } else {
+        next.push({ ...fresh, entering: animateNewTiles, exiting: false });
+        if (animateNewTiles) scheduleEnterDone(key);
+      }
+    }
+
+    // Tiles that vanished from `tiles` keep animating out near their old slot.
+    for (let i = 0; i < displayTiles.length; i++) {
+      const old = displayTiles[i];
+      const key = keyOf(old);
+      if (sourceKeys.has(key)) continue;
+      const exiting = old.exiting ? old : { ...old, entering: false, exiting: true };
+      if (!old.exiting) scheduleExitRemoval(key);
+      next.splice(Math.min(i, next.length), 0, exiting);
     }
 
     for (const g of tiles) {
@@ -583,6 +600,150 @@
     closeMenu();
   }
 
+  // --- drag to reorder pinned icons (pointer drag + Svelte animate:flip) ---
+  // Native HTML5 drag images don't composite over the transparent layer-shell
+  // surface, so we run our own pointer drag: hide the source tile, float a
+  // follower under the cursor, and splice-move within the pinned band. Only
+  // pinned tiles drag (they own a persisted slot); unpinned stay to the right.
+  const DRAG_THRESHOLD = 6; // px of travel before a press becomes a drag
+  let dragKey = $state(null); // key of the tile being dragged (null = idle)
+  let dragIcon = $state(null); // { icon, initial } for the follower
+  let dragX = $state(0); // follower position (clientX / clientY)
+  let dragY = $state(0);
+  let dragPending = null; // { key, g, startX, startY, pointerId, node }
+  let justDragged = false; // swallow the click that trails a drag
+  let dragRaf = 0; // rAF handle: coalesce pointermove to one apply per frame
+  let dragPX = 0; // latest pointer position awaiting apply
+  let dragPY = 0;
+
+  const tileIndex = (key) => displayTiles.findIndex((g) => keyOf(g) === key);
+  const pinnedCount = () => displayTiles.reduce((a, g) => a + (g.pinned ? 1 : 0), 0);
+
+  function onIconPointerDown(g, e) {
+    justDragged = false;
+    if (e.button !== 0 || !g.pinned) return; // left-drag pinned tiles only
+    dragPending = {
+      key: keyOf(g),
+      g,
+      startX: e.clientX,
+      startY: e.clientY,
+      pointerId: e.pointerId,
+      node: e.currentTarget,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+  }
+
+  function startDrag(p, e) {
+    dragKey = p.key;
+    dragIcon = { icon: p.g.icon, initial: initial(p.g) };
+    dragX = e.clientX;
+    dragY = e.clientY;
+    // still the row: freeze magnification + tooltip, plate back to rest
+    tooltipVisible = false;
+    scales = [];
+    if (raf) cancelAnimationFrame(raf), (raf = 0);
+    sendPlateW(restingPlateW, true);
+    // full-window input so the drag survives lifting the icon off the pill
+    lastInputKey = '';
+    sendInput(winW, winH);
+  }
+
+  function onIconPointerMove(e) {
+    const p = dragPending;
+    if (!p) return;
+    if (dragKey == null) {
+      if (Math.hypot(e.clientX - p.startX, e.clientY - p.startY) < DRAG_THRESHOLD) return;
+      startDrag(p, e);
+    }
+    // coalesce: pointermove fires many times per frame — apply once in rAF so
+    // the follower moves and the row reorders at most once per displayed frame
+    dragPX = e.clientX;
+    dragPY = e.clientY;
+    if (!dragRaf) dragRaf = requestAnimationFrame(applyDrag);
+  }
+
+  function applyDrag() {
+    dragRaf = 0;
+    if (dragKey == null) return;
+    dragX = dragPX;
+    dragY = dragPY;
+
+    const n = displayTiles.length;
+    if (n === 0) return;
+    const from = tileIndex(dragKey);
+    if (from < 0) return;
+    // nearest slot from the fixed resting grid (row is viewport-centred)
+    const pitch = BASE + GAP;
+    const raw = (dragPX - window.innerWidth / 2) / pitch + (n - 1) / 2;
+    // small deadzone so boundary jitter doesn't thrash animate:flip
+    if (Math.abs(raw - from) < 0.5) return;
+    const target = Math.max(0, Math.min(pinnedCount() - 1, Math.round(raw)));
+    if (target === from) return;
+    const next = displayTiles.slice();
+    const [moved] = next.splice(from, 1);
+    next.splice(target, 0, moved);
+    displayTiles = next;
+  }
+
+  function endDrag(node, pointerId) {
+    if (node) {
+      try {
+        node.releasePointerCapture(pointerId);
+      } catch {}
+    }
+  }
+
+  // persist the pinned order reached during the drag (Rust rewrites pins.json)
+  function persistOrder() {
+    const order = displayTiles.filter((g) => g.pinned && g.app_id).map((g) => g.app_id);
+    // optimistically adopt the new order locally so the reconcile (now driven by
+    // canonical `tiles` order) doesn't snap back in the frame before Rust echoes
+    const byId = new Map(pins.map((p) => [p.app_id, p]));
+    const reordered = order.map((id) => byId.get(id)).filter(Boolean);
+    for (const p of pins) if (!order.includes(p.app_id)) reordered.push(p);
+    pins = reordered;
+    toRust({ type: 'reorder', order });
+  }
+
+  function onIconPointerUp(e) {
+    const p = dragPending;
+    dragPending = null;
+    if (dragRaf) cancelAnimationFrame(dragRaf), (dragRaf = 0);
+    if (p) endDrag(p.node, p.pointerId);
+    if (dragKey == null) return; // was a click, not a drag
+    justDragged = true;
+    dragKey = null;
+    dragIcon = null;
+    persistOrder();
+    // resume magnification under the cursor (this also reverts the input region)
+    cursorX = e.clientX;
+    hoverInside = true;
+    hoverActive = true;
+    scheduleRecompute();
+  }
+
+  function onIconPointerCancel() {
+    const p = dragPending;
+    dragPending = null;
+    if (dragRaf) cancelAnimationFrame(dragRaf), (dragRaf = 0);
+    if (p) endDrag(p.node, p.pointerId);
+    if (dragKey == null) return;
+    dragKey = null;
+    dragIcon = null;
+    persistOrder(); // a cancelled drag already moved tiles — don't lose the order
+    resetZoom();
+  }
+
+  function onIconClick(g) {
+    if (justDragged) {
+      justDragged = false;
+      return;
+    }
+    if (!isExiting(g)) primary(g);
+  }
+
   // Scroll over a grouped icon to cycle through its windows. Accumulate wheel
   // delta so one notch = one step (and trackpad jitter doesn't over-cycle).
   function cycleWindows(g, e) {
@@ -641,9 +802,9 @@
   style={`--base: ${BASE}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM}px;`}
   use:dockPointer
 >
-  <div class="row">
+  <div class="row" role="list">
     {#each displayTiles as g, i (keyOf(g))}
-      <span class="icon-slot" animate:flip={{ duration: 180 }}>
+      <span class="icon-slot" role="listitem" animate:flip={{ duration: 180 }}>
         <button
           class="icon"
           class:active={isActive(g)}
@@ -653,12 +814,17 @@
           class:launching={isLaunching(g)}
           class:entering={isEntering(g)}
           class:exiting={isExiting(g)}
+          class:dragging={dragKey === keyOf(g)}
           aria-label={g.name}
           style={iconStyle(i)}
-          onclick={() => !isExiting(g) && primary(g)}
+          onclick={() => onIconClick(g)}
           oncontextmenu={(e) => openMenu(g, e)}
           onauxclick={(e) => auxclick(g, e)}
           onwheel={(e) => cycleWindows(g, e)}
+          onpointerdown={(e) => onIconPointerDown(g, e)}
+          onpointermove={onIconPointerMove}
+          onpointerup={onIconPointerUp}
+          onpointercancel={onIconPointerCancel}
         >
           <span class="icon-face">
             <span class="icon-enter">
@@ -690,6 +856,19 @@
       <span class="tooltip-label">{tooltipName}</span>
     </div>
   </div>
+  {#if dragKey && dragIcon}
+    <div
+      class="drag-follower"
+      style={`transform: translate3d(${dragX}px, ${dragY}px, 0) translate(-50%, -50%);`}
+      aria-hidden="true"
+    >
+      {#if dragIcon.icon}
+        <img src={dragIcon.icon} alt="" draggable="false" />
+      {:else}
+        <span class="fallback">{dragIcon.initial}</span>
+      {/if}
+    </div>
+  {/if}
 </div>
 
 {#if menu}
@@ -813,6 +992,28 @@
   }
   .icon.exiting {
     pointer-events: none;
+  }
+  /* real tile hidden mid-drag; the floating follower stands in for it */
+  .icon.dragging {
+    opacity: 0;
+  }
+  .drag-follower {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 60;
+    width: calc(var(--base) * 1.25);
+    height: calc(var(--base) * 1.25);
+    pointer-events: none;
+    filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.5));
+    /* moved via transform on its own layer so it doesn't relayout/leave trails */
+    will-change: transform;
+  }
+  .drag-follower img,
+  .drag-follower .fallback {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
   }
   .icon-face {
     position: absolute;

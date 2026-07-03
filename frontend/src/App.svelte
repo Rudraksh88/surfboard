@@ -1,6 +1,7 @@
 <script>
   import { tick } from 'svelte';
   import { flip } from 'svelte/animate';
+  import { animate } from 'motion';
 
   // Svelte -> Rust bridge (host injects window.webkit.messageHandlers.dock)
   const toRust = (msg) =>
@@ -650,6 +651,27 @@
     }
   }
 
+  // Icon entry animation (Motion). A new tile springs in (scale + fade); Motion
+  // samples the spring into WAAPI keyframes so it runs on the compositor. Gated
+  // by the same `entering` flag the reconcile sets, so only genuinely-new tiles
+  // animate (not the initial fill). Inline styles are cleared on finish so the
+  // element hands back to plain CSS (and the exit keyframe).
+  function enterSpring(node, entering) {
+    if (!entering) return {};
+    const anim = animate(
+      node,
+      { scale: [0.4, 1], opacity: [0, 1] },
+      { type: 'spring', stiffness: 520, damping: 20, mass: 1 },
+    );
+    anim.finished
+      .then(() => {
+        node.style.transform = '';
+        node.style.opacity = '';
+      })
+      .catch(() => {}); // cancelled (tile removed mid-enter) — ignore
+    return {};
+  }
+
   // --- drag to reorder pinned icons (pointer drag + Svelte animate:flip) ---
   // Native HTML5 drag images don't composite over the transparent layer-shell
   // surface, so we run our own pointer drag: hide the source tile, float a
@@ -1140,7 +1162,7 @@
           onpointerdown={(e) => onIconPointerDown(g, e)}
         >
           <span class="icon-face">
-            <span class="icon-enter">
+            <span class="icon-enter" use:enterSpring={isEntering(g)}>
               <span
                 class="icon-bounce"
                 class:bouncing={shouldBounce(g)}
@@ -1363,9 +1385,7 @@
     height: 100%;
     will-change: transform, opacity;
   }
-  .icon.entering .icon-enter {
-    animation: icon-enter 460ms linear both;
-  }
+  /* enter is now a Motion spring (see enterSpring action); exit stays CSS */
   .icon.exiting .icon-enter {
     animation: icon-exit 300ms cubic-bezier(0.4, 0, 0.6, 1) both;
   }

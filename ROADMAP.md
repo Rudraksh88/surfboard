@@ -5,37 +5,37 @@ as items land or shift.
 
 ## Backlog
 
-1. **Drag to PIN** _(medium — in progress)_
-   Drag a running-unpinned icon (the tail after the pinned band) leftward into
-   the pinned band to pin it at that slot. Pairs with drag-to-reorder (done):
-   today unpinned tiles always render after pinned, so a pinned icon can't sit
-   past the unpinned tail — pinning the tail app is the real fix for "can't
-   place at the very last slot".
-
-2. **Native right-click context menu** _(medium)_
+1. **Native right-click context menu** _(medium)_
    Current menu is a DOM overlay in the icon layer, so it clips at the plate
    boundary. Re-do as a native menu (QStyle / Kvantum widgets) so it can extend
    beyond the dock surface. Keep the per-app actions (new window, close,
    pin/unpin, minimize/maximize, move to desktop/activity) and the window
    chooser popup (thumbnails/list) for granular per-window raise/restore.
 
-3. **Dock behaviour modes** _(meaty)_
+2. **Dock behaviour modes** _(meaty)_
    Dodge-windows, always-on-top, auto-hide, fixed (current). Plus edge-trigger
    to reveal the dock when auto-hidden (a thin always-present hot strip).
 
-4. **Settings UI** _(meaty)_
+3. **Settings UI** _(meaty)_
    In-dock surface to configure the tunables/knobs (sizes, gaps, radius, blur,
    behaviour mode, etc.) and persist them.
    - Includes the **launch-bounce A/C toggle** (already wired as `bounceVariant`
      + `.dock.b-*`, just needs a control).
 
-5. **Pin anything** _(meaty — needs design)_
+4. **Pin anything** _(meaty — needs design)_
    Pin arbitrary links / shortcuts, not just app_ids. E.g. a **Trash** item with
    its own dock slot (today Trash groups under Dolphin, which is unwanted).
    Requires a richer pin model than app_id-only.
 
 ## Done (recent)
 
+- Drop-to-pin: drag a .desktop from the desktop / a file manager onto the dock
+  to pin it. HTML5 drop in the webview (read items via async getAsString — WebKit
+  returns '' from getData for external uri-list; parse file:// out of the payload),
+  Rust validates each is a real installed app (gio::DesktopAppInfo) and inserts at
+  the drop-x index. The row opens a make-way gap (window/plate/input sized off
+  renderTiles so no overflow/snap), a redundant drop zoom-flashes the existing
+  icon, orange native drop highlight suppressed via *:drop(active) GTK CSS.
 - Drag to reorder pinned icons: pointer-drag (native DnD images don't composite
   over the transparent layer-shell surface) with a transform-driven follower,
   animate:flip neighbours, rAF-coalesced moves + deadzone. `reorder` bridge cmd

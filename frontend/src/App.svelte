@@ -625,16 +625,19 @@
   // window-level listeners, and leaving the dock zone abandons it (drops home).
   const DRAG_THRESHOLD = 6; // px of travel before a press becomes a drag
   const DRAG_ABANDON_TOL = 48; // px the icon may rise above the dock before abandon
-  const DRAG_FALL_MS = 320; // fall-home animation on abandon
+  // abandon spring (under-damped): lower zeta = more settling bounce
+  const DRAG_SPRING_ZETA = 0.45;
+  const DRAG_SPRING_OMEGA = 20; // rad/s natural frequency (settle speed)
   let dragKey = $state(null); // key of the tile being dragged (null = idle)
   let dragIcon = $state(null); // { icon, initial } for the follower
   let dragX = $state(0); // follower position (clientX / clientY)
   let dragY = $state(0);
-  let dragFalling = $state(false); // follower is animating home after an abandon
-  let dragFallMs = $state(DRAG_FALL_MS); // spring duration, scaled by travel distance
+  let dragScale = $state(1); // follower scale (1 while dragging -> 0.8 landed)
+  let dragFalling = $state(false); // follower is spring-settling home after abandon
   let dragPending = null; // { key, g, startX, startY }
   let dragHomeIndex = -1; // the dragged tile's index at drag start (for revert)
-  let dragFallTimer = 0;
+  let dragFallAnim = null; // WAAPI spring-settle animation (runs on the compositor)
+  let followerEl; // the drag-follower element (for element.animate)
   let justDragged = false; // swallow the click that trails a drag
   let dragRaf = 0; // rAF handle: coalesce pointermove to one apply per frame
   let dragPX = 0; // latest pointer position awaiting apply
@@ -655,6 +658,7 @@
     dragHomeIndex = tileIndex(p.key);
     dragIcon = { icon: p.g.icon, initial: initial(p.g) };
     dragFalling = false;
+    dragScale = 1;
     dragX = e.clientX;
     dragY = e.clientY;
     // still the row: freeze magnification + tooltip, plate back to rest
@@ -766,24 +770,51 @@
     const idx = dragHomeIndex >= 0 ? dragHomeIndex : Math.max(0, from);
     const homeX = window.innerWidth / 2 + (idx - (n - 1) / 2) * pitch;
     const homeY = window.innerHeight - PADY - BASE / 2; // resting icon centre
-    // spring feel scales with how far the icon has to travel home: a short flick
-    // barely bounces, a long haul springs harder (the easeOutBack overshoot is a
-    // fixed % of the delta, so its magnitude already tracks distance; scale the
-    // duration too so the timing matches).
-    const dist = Math.hypot(homeX - dragX, homeY - dragY);
-    dragFallMs = Math.round(Math.max(200, Math.min(560, 200 + dist * 0.55)));
-    dragFalling = true;
-    dragX = homeX;
-    dragY = homeY;
-    if (dragFallTimer) clearTimeout(dragFallTimer);
-    dragFallTimer = window.setTimeout(endFall, dragFallMs);
+    const startX = dragX;
+    const startY = dragY;
+    const startScale = dragScale;
+
+    dragFalling = true; // enables the shadow-fade CSS
+
+    // Under-damped spring settle sampled into keyframes and run via the Web
+    // Animations API, so the transform animates on the compositor (immune to the
+    // main-thread flip/reconcile work) instead of a stuttery rAF loop. `resp` is
+    // the normalized displacement from home (1 at release -> 0 settled,
+    // overshooting/oscillating on the way); a lower zeta leaves more settle bounce.
+    const el = followerEl;
+    if (!el) {
+      endFall();
+      return;
+    }
+    const zeta = DRAG_SPRING_ZETA;
+    const omega = DRAG_SPRING_OMEGA;
+    const wd = omega * Math.sqrt(1 - zeta * zeta);
+    const durMs = 650;
+    const steps = 60;
+    const frames = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = (i / steps) * (durMs / 1000);
+      const env = Math.exp(-zeta * omega * t);
+      const resp = env * (Math.cos(wd * t) + ((zeta * omega) / wd) * Math.sin(wd * t));
+      const x = homeX + (startX - homeX) * resp;
+      const y = homeY + (startY - homeY) * resp;
+      const s = 0.8 + (startScale - 0.8) * resp;
+      frames.push({ transform: `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%) scale(${s})` });
+    }
+    if (dragFallAnim) dragFallAnim.cancel();
+    dragFallAnim = el.animate(frames, { duration: durMs, easing: 'linear', fill: 'forwards' });
+    dragFallAnim.onfinish = endFall;
   }
 
   function endFall() {
-    if (dragFallTimer) clearTimeout(dragFallTimer), (dragFallTimer = 0);
+    if (dragFallAnim) {
+      dragFallAnim.cancel();
+      dragFallAnim = null;
+    }
     dragKey = null; // real icon reappears in its home slot; row is already reverted
     dragIcon = null;
     dragFalling = false;
+    dragScale = 1;
     dragHomeIndex = -1;
     lastInputKey = '';
     sendInput(restingPlateW, PLATE_H);
@@ -1110,9 +1141,10 @@
   {/if}
   {#if dragIcon}
     <div
+      bind:this={followerEl}
       class="drag-follower"
       class:falling={dragFalling}
-      style={`--drag-fall: ${dragFallMs}ms; transform: translate3d(${dragX}px, ${dragY}px, 0) translate(-50%, -50%) scale(${dragFalling ? 0.8 : 1});`}
+      style={`transform: translate3d(${dragX}px, ${dragY}px, 0) translate(-50%, -50%) scale(${dragScale});`}
       aria-hidden="true"
     >
       {#if dragIcon.icon}
@@ -1259,7 +1291,7 @@
     border-radius: 12px;
     border: none;
     background: transparent;
-    cursor: pointer;
+    cursor: default;
     overflow: visible;
     transform: translate3d(var(--tx, 0px), 0, 0);
     transform-origin: center bottom;
@@ -1285,10 +1317,12 @@
     /* moved via transform on its own layer so it doesn't relayout/leave trails */
     will-change: transform;
   }
-  /* abandon: spring the follower home (overshoots past the slot then settles,
-     shrinking to icon size). easeOutBack — a "lil bouncy" snap. */
+  /* abandon: the transform is driven by a JS under-damped spring (see abandonDrag)
+     so it can bounce/settle; here we only fade the lift shadow out as it lands
+     (ease-in: lingers, then fades). */
   .drag-follower.falling {
-    transition: transform var(--drag-fall, 320ms) cubic-bezier(0.34, 1.45, 0.5, 1);
+    transition: filter 340ms ease-in;
+    filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0));
   }
   .drag-follower img,
   .drag-follower .fallback {
@@ -1559,7 +1593,7 @@
     color: inherit;
     font: inherit;
     text-align: left;
-    cursor: pointer;
+    cursor: default;
     white-space: nowrap;
   }
   .menu-item:hover {

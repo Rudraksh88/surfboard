@@ -5,29 +5,42 @@ as items land or shift.
 
 ## Backlog
 
-1. **Native right-click context menu** _(medium)_
-   Current menu is a DOM overlay in the icon layer, so it clips at the plate
-   boundary. Re-do as a native menu (QStyle / Kvantum widgets) so it can extend
-   beyond the dock surface. Keep the per-app actions (new window, close,
-   pin/unpin, minimize/maximize, move to desktop/activity) and the window
-   chooser popup (thumbnails/list) for granular per-window raise/restore.
-
-2. **Dock behaviour modes** _(meaty)_
+1. **Dock behaviour modes** _(meaty)_
    Dodge-windows, always-on-top, auto-hide, fixed (current). Plus edge-trigger
    to reveal the dock when auto-hidden (a thin always-present hot strip).
 
-3. **Settings UI** _(meaty)_
+2. **Settings UI** _(meaty)_
    In-dock surface to configure the tunables/knobs (sizes, gaps, radius, blur,
    behaviour mode, etc.) and persist them.
    - Includes the **launch-bounce A/C toggle** (already wired as `bounceVariant`
      + `.dock.b-*`, just needs a control).
 
-4. **Pin anything** _(meaty — needs design)_
+3. **Pin anything** _(meaty — needs design)_
    Pin arbitrary links / shortcuts, not just app_ids. E.g. a **Trash** item with
    its own dock slot (today Trash groups under Dolphin, which is unwanted).
    Requires a richer pin model than app_id-only.
 
+4. **Context-menu follow-ups** _(small–medium)_
+   Window-chooser thumbnails, move-to-desktop/activity + maximize (new
+   plasma-window protocol calls), .desktop Actions, red "danger" styling on
+   Close. For a uniform open feel across machines, consider making the menu a
+   true xdg-popup (see the note below) instead of a layer surface.
+
 ## Done (recent)
+
+- **Native right-click context menu** (Qt/Kvantum). Separate C++/Qt helper
+  `svelte-dock-menu` (`menu/`, built by `build.rs` via CMake, spawned per
+  right-click like the plate) renders a real QMenu → picks up the user's
+  QStyle/Kvantum theme and extends past the plate. It's its own top-level
+  LayerShellQt surface (a QMenu xdg-popup can't grab without a pointer serial,
+  which lives in the dock process), anchored by margins above the icon,
+  keyboard-exclusive so it self-dismisses on focus-out / Escape / item pick — no
+  backdrop (a fullscreen one flashed on teardown). Translucent (Kvantum-frosted);
+  the blur is kicked from the first `paintEvent` so KWin applies it on frame one,
+  not first hover. Rust `Menu{spec}` forwards the frontend spec and returns the
+  pick via `window.__dock.menuResult`; opening a new menu kills the previous
+  helper (generation-guarded) so menus never stack. Magnification stays live
+  while open.
 
 - Drop-to-pin: drag a .desktop from the desktop / a file manager onto the dock
   to pin it. HTML5 drop in the webview (read items via async getAsString — WebKit
@@ -53,6 +66,16 @@ as items land or shift.
 
 ## Notes / decided
 
+- **Context-menu open animation is the compositor's, not ours.** The menu is a
+  layer surface, so KWin plays its window-open animation on it (real menus are
+  xdg-popups, which the Scale effect skips → instant). Nothing client-side opts
+  out of that. So the intro speed/feel varies per machine (stock KWin Scale
+  ~200ms, or instant if animations are off) — not a dealbreaker. A uniform feel
+  needs the popup route (needs the pointer-serial grab). The dev machine locally
+  special-cases `kinetic_scale` to 160ms for `svelte-dock-menu`; that's user
+  config, not shipped. **Blur wiring:** `svelte-dock-menu` must be left OUT of
+  the better-blur-dx exclude list (so it IS frosted) but IN Round-Corners
+  Exclusions.
 - **Click vs scroll for grouped windows:** left-click = bulk (restore-all /
   minimize which cascades one-by-one via KWin refocus). Scroll = step through
   windows one at a time (each restores the next). One-by-one restore on *click*

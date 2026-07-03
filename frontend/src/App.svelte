@@ -151,7 +151,7 @@
   let raf = 0;
   let cursorX = 0;
   function magnify(e) {
-    if (menu || dragKey) return; // freeze zoom while a menu is open or dragging
+    if (menu || dragKey || dropActive) return; // frozen while menu/drag/ext-drop
     cursorX = e.clientX;
     hoverInside = true;
     if (!hoverActive) {
@@ -796,25 +796,67 @@
   // or a file manager. WebKit surfaces cross-app file drops as HTML5 drop events;
   // we forward the URIs to Rust, which validates + pins the installed ones.
   let dropActive = $state(false);
+  let dropGapIndex = $state(null); // where the incoming icon lands (row parts here)
   let dropDepth = 0; // dragenter/leave depth so the glow persists while held still
-  // width of the resting plate, to align the drop ring with the dock geometry
-  let dropRingW = $derived(
-    displayTiles.length * BASE + Math.max(0, displayTiles.length - 1) * GAP + 2 * PADX,
-  );
+
+  const plateWidthFor = (count) => count * BASE + Math.max(0, count - 1) * GAP + 2 * PADX;
+
+  // Row with a gap spliced in at the live drop position, so the icons slide to
+  // make way for the incoming icon (animate:flip does the sliding). Ring + plate
+  // grow to fit the extra slot.
+  let renderTiles = $derived.by(() => {
+    if (dropGapIndex == null) return displayTiles;
+    const list = displayTiles.slice();
+    list.splice(Math.max(0, Math.min(list.length, dropGapIndex)), 0, { placeholder: true });
+    return list;
+  });
+  const renderKey = (g) => (g.placeholder ? '__dropgap__' : keyOf(g));
+  let dropRingW = $derived(plateWidthFor(renderTiles.length));
+
+  function freezeForDrop() {
+    tooltipVisible = false;
+    scales = []; // no cursor magnification during an external drag
+    if (raf) cancelAnimationFrame(raf), (raf = 0);
+  }
+
+  function openDropGap(clientX) {
+    const grew = dropGapIndex == null;
+    dropGapIndex = dropIndex(clientX);
+    if (grew) {
+      // widen the plate + input region to fit the opening gap
+      sendPlateW(plateWidthFor(displayTiles.length + 1), true);
+      lastInputKey = '';
+      sendInput(winW, winH);
+    }
+  }
+
+  function closeDropGap() {
+    if (dropGapIndex == null) return;
+    dropGapIndex = null;
+    sendPlateW(restingPlateW, true);
+    lastInputKey = '';
+    sendInput(restingPlateW, PLATE_H);
+  }
 
   function onExtDragEnter(e) {
     e.preventDefault();
     dropDepth += 1;
     dropActive = true;
+    freezeForDrop();
+    openDropGap(e.clientX);
   }
   function onExtDragOver(e) {
     // must preventDefault to allow the drop (and stop WebKit navigating to it)
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    openDropGap(e.clientX);
   }
   function onExtDragLeave() {
     dropDepth = Math.max(0, dropDepth - 1);
-    if (dropDepth === 0) dropActive = false;
+    if (dropDepth === 0) {
+      dropActive = false;
+      closeDropGap();
+    }
   }
 
   // Pull file:// URIs out of a uri-list / plain / html payload.
@@ -851,9 +893,10 @@
     e.preventDefault();
     dropDepth = 0;
     dropActive = false;
+    const x = e.clientX; // captured now; the getAsString callbacks fire later
+    closeDropGap();
     const dt = e.dataTransfer;
     if (!dt) return;
-    const x = e.clientX; // captured now; the getAsString callbacks fire later
 
     // WebKitGTK frequently returns '' from getData() for external uri-list drops
     // even though the type is advertised. Read the string items asynchronously —
@@ -944,8 +987,16 @@
   use:dockPointer
 >
   <div class="row" role="list">
-    {#each displayTiles as g, i (keyOf(g))}
-      <span class="icon-slot" role="listitem" animate:flip={{ duration: 180 }}>
+    {#each renderTiles as g, i (renderKey(g))}
+      <span
+        class="icon-slot"
+        class:drop-gap={g.placeholder}
+        role="listitem"
+        animate:flip={{ duration: 180 }}
+      >
+        {#if g.placeholder}
+          <span class="drop-gap-mark"></span>
+        {:else}
         <button
           class="icon"
           class:active={isActive(g)}
@@ -983,6 +1034,7 @@
             </span>
           </span>
         </button>
+        {/if}
       </span>
     {/each}
     {#if displayTiles.length === 0}
@@ -1131,6 +1183,15 @@
     justify-content: center;
     width: var(--base);
     height: var(--base);
+  }
+  /* placeholder slot the icons part around to reveal where the drop lands */
+  .drop-gap-mark {
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
+    border-radius: 12px;
+    border: 2px dashed rgba(130, 180, 255, 0.7);
+    background: rgba(130, 180, 255, 0.12);
   }
   .icon {
     position: relative;

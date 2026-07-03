@@ -220,7 +220,8 @@ fn build_dock(app: &Application) {
                     send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
                 }
                 bridge::Command::PinDrop { uris, at } => {
-                    let mut changed = false;
+                    let mut added = 0usize;
+                    let mut already: Vec<String> = Vec::new();
                     {
                         let mut p = pins.borrow_mut();
                         // insert at the drop position (advancing for multiple drops);
@@ -232,27 +233,31 @@ fn build_dock(app: &Application) {
                             let Some(id) = desktop_id_from_uri(uri) else {
                                 continue;
                             };
-                            let installed =
-                                gio::DesktopAppInfo::new(&format!("{id}.desktop")).is_some();
-                            if installed && !p.iter().any(|x| x == &id) {
-                                match pos {
-                                    Some(i) => {
-                                        let i = i.min(p.len());
-                                        p.insert(i, id);
-                                        pos = Some(i + 1);
-                                    }
-                                    None => p.push(id),
-                                }
-                                changed = true;
+                            if gio::DesktopAppInfo::new(&format!("{id}.desktop")).is_none() {
+                                continue;
                             }
+                            if p.iter().any(|x| x == &id) {
+                                already.push(id); // already pinned -> flash it, don't add
+                                continue;
+                            }
+                            match pos {
+                                Some(i) => {
+                                    let i = i.min(p.len());
+                                    p.insert(i, id);
+                                    pos = Some(i + 1);
+                                }
+                                None => p.push(id),
+                            }
+                            added += 1;
                         }
-                        if changed {
+                        if added > 0 {
                             save_pins(&p);
                         }
                     }
-                    if changed {
+                    if added > 0 {
                         send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
                     }
+                    send_drop_result(&webview, added, &already);
                 }
                 _ => {
                     if let Some(conn) = &conn {
@@ -325,6 +330,16 @@ fn apply_input_region(win: &ApplicationWindow, w: i32, h: i32, (win_w, win_h): (
 /// Push a task-list JSON array into the frontend.
 fn push_tasks(webview: &WebView, json: &str) {
     let script = format!("window.__dock && window.__dock.setTasks({json});");
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+/// Tell the frontend how a drop resolved: how many were newly pinned, and which
+/// were already pinned (so it can flash them + release the held drop gap).
+fn send_drop_result(webview: &WebView, added: usize, already: &[String]) {
+    let json = serde_json::to_string(already).unwrap_or_else(|_| "[]".into());
+    let script = format!(
+        "window.__dock && window.__dock.dropResult && window.__dock.dropResult({added}, {json});"
+    );
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
 

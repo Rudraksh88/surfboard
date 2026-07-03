@@ -39,6 +39,11 @@
       pendingPins = p;
       scheduleFlush();
     },
+    // how a drop resolved: `added` newly pinned, `already` pinned before
+    dropResult: (added, already) => {
+      if (Array.isArray(already)) for (const id of already) flashPinned(id);
+      if (!added) closeDropGap(); // nothing new — release the held gap immediately
+    },
   };
 
   $effect(() => toRust({ type: 'ready' }));
@@ -461,6 +466,13 @@
     }
 
     if (!sameDisplayTiles(displayTiles, next)) displayTiles = next;
+    // an external drop is settling and its pinned tile just arrived — drop the
+    // placeholder in this SAME update so the row doesn't slam shut then re-open
+    if (dropSettling && next.length > dropSettleLen) {
+      dropSettling = false;
+      if (dropSettleTimer) clearTimeout(dropSettleTimer), (dropSettleTimer = 0);
+      dropGapIndex = null;
+    }
     displayTilesReady = true;
   });
 
@@ -492,7 +504,10 @@
   // Reserve a fixed window big enough for full zoom; exclusive zone = resting
   // height only. Recomputed on tile-count changes only (never while hovering).
   $effect(() => {
-    const n = displayTiles.length;
+    // sized off renderTiles (includes the drop-gap placeholder) so the window +
+    // plate grow with the opening gap — the row never overflows the window and a
+    // drop that fills the gap needs no resize (no snap).
+    const n = renderTiles.length;
     const restingH = BASE + 2 * PADY;
     const pitch = BASE + GAP;
     let maxW = n * BASE + Math.max(0, n - 1) * GAP + 2 * PADX;
@@ -798,6 +813,28 @@
   let dropActive = $state(false);
   let dropGapIndex = $state(null); // where the incoming icon lands (row parts here)
   let dropDepth = 0; // dragenter/leave depth so the glow persists while held still
+  let dropSettling = false; // holding the gap open until the dropped tile arrives
+  let dropSettleLen = 0;
+  let dropSettleTimer = 0;
+  let flashKeys = $state({}); // app_ids to zoom-flash (already-pinned feedback)
+  const flashTimers = new Map();
+
+  // Quick zoom-flash on an already-pinned icon so a redundant drop is acknowledged.
+  function flashPinned(appId) {
+    if (!appId) return;
+    flashKeys = setKeyFlag(flashKeys, appId, false); // restart if mid-flash
+    requestAnimationFrame(() => {
+      flashKeys = setKeyFlag(flashKeys, appId, true);
+      if (flashTimers.has(appId)) clearTimeout(flashTimers.get(appId));
+      flashTimers.set(
+        appId,
+        window.setTimeout(() => {
+          flashTimers.delete(appId);
+          flashKeys = setKeyFlag(flashKeys, appId, false);
+        }, 460),
+      );
+    });
+  }
 
   const plateWidthFor = (count) => count * BASE + Math.max(0, count - 1) * GAP + 2 * PADX;
 
@@ -820,22 +857,28 @@
   }
 
   function openDropGap(clientX) {
-    const grew = dropGapIndex == null;
+    // the layout effect (keyed on renderTiles.length) grows the window + plate to
+    // fit the opening slot, so we only track where the gap goes.
     dropGapIndex = dropIndex(clientX);
-    if (grew) {
-      // widen the plate + input region to fit the opening gap
-      sendPlateW(plateWidthFor(displayTiles.length + 1), true);
-      lastInputKey = '';
-      sendInput(winW, winH);
-    }
   }
 
   function closeDropGap() {
-    if (dropGapIndex == null) return;
-    dropGapIndex = null;
-    sendPlateW(restingPlateW, true);
-    lastInputKey = '';
-    sendInput(restingPlateW, PLATE_H);
+    if (dropSettleTimer) clearTimeout(dropSettleTimer), (dropSettleTimer = 0);
+    dropSettling = false;
+    dropGapIndex = null; // layout effect shrinks the window + plate back
+  }
+
+  // Hold the gap open (as an empty reserved slot) after a drop until the pinned
+  // tile arrives to fill it; a fallback closes it if nothing pins.
+  function beginDropSettle() {
+    dropSettling = true;
+    dropSettleLen = displayTiles.length;
+    if (dropSettleTimer) clearTimeout(dropSettleTimer);
+    dropSettleTimer = window.setTimeout(() => {
+      dropSettleTimer = 0;
+      dropSettling = false;
+      closeDropGap();
+    }, 400);
   }
 
   function onExtDragEnter(e) {
@@ -876,11 +919,14 @@
     return [...out];
   }
 
-  // insert position among the pinned tiles for a drop at clientX (0..pinnedCount)
+  // insert position among the pinned tiles for a drop at clientX (0..pinnedCount).
+  // While dragging, the row shows n+1 slots (the gap included) centred in the
+  // grown window, so the centre index is n/2 — using (n-1)/2 would land the gap
+  // half a slot left of the cursor.
   function dropIndex(clientX) {
     const n = displayTiles.length;
     const pitch = BASE + GAP;
-    const raw = (clientX - window.innerWidth / 2) / pitch + (n - 1) / 2;
+    const raw = (clientX - window.innerWidth / 2) / pitch + n / 2;
     return Math.max(0, Math.min(pinnedCount(), Math.round(raw)));
   }
 
@@ -892,16 +938,19 @@
   function onExtDrop(e) {
     e.preventDefault();
     dropDepth = 0;
-    dropActive = false;
+    dropActive = false; // glow/mark off, but hold the reserved slot till the tile lands
     const x = e.clientX; // captured now; the getAsString callbacks fire later
-    closeDropGap();
     // pre-arm hover so magnification resumes immediately under the cursor instead
     // of sitting flat for the intent delay before popping in
     cursorX = x;
     hoverInside = true;
     hoverActive = true;
     const dt = e.dataTransfer;
-    if (!dt) return;
+    if (!dt) {
+      closeDropGap();
+      return;
+    }
+    beginDropSettle();
 
     // WebKitGTK frequently returns '' from getData() for external uri-list drops
     // even though the type is advertised. Read the string items asynchronously —
@@ -1000,7 +1049,7 @@
         animate:flip={{ duration: 180 }}
       >
         {#if g.placeholder}
-          <span class="drop-gap-mark"></span>
+          {#if dropActive}<span class="drop-gap-mark"></span>{/if}
         {:else}
         <button
           class="icon"
@@ -1025,6 +1074,7 @@
               <span
                 class="icon-bounce"
                 class:bouncing={shouldBounce(g)}
+                class:flashing={flashKeys[keyOf(g)]}
                 onanimationiteration={() => onBounceIteration(g)}
               >
                 {#if g.icon}
@@ -1284,6 +1334,24 @@
   .icon-bounce.bouncing {
     transform-origin: center bottom;
     will-change: transform;
+  }
+  /* already-pinned feedback: a quick zoom pulse when a redundant drop lands */
+  .icon-bounce.flashing {
+    animation: pin-flash 460ms cubic-bezier(0.3, 0, 0.2, 1);
+  }
+  @keyframes pin-flash {
+    0% {
+      transform: scale(1);
+    }
+    30% {
+      transform: scale(1.28);
+    }
+    62% {
+      transform: scale(0.94);
+    }
+    100% {
+      transform: scale(1);
+    }
   }
   /* launch-bounce variants — see `bounceVariant` in the script */
   .dock.b-a .icon-bounce.bouncing {

@@ -659,7 +659,7 @@
   // the surface, so the drag never releases). Instead the drag is driven by
   // window-level listeners, and leaving the dock zone abandons it (drops home).
   const DRAG_THRESHOLD = 6; // px of travel before a press becomes a drag
-  const DRAG_ABANDON_TOL = 48; // px the icon may rise above the dock before abandon
+  const DRAG_EDGE_SLACK = 4; // px past the icon half-width before an edge abandon
   // abandon spring (under-damped): lower zeta = more settling bounce
   const DRAG_SPRING_ZETA = 0.45;
   const DRAG_SPRING_OMEGA = 20; // rad/s natural frequency (settle speed)
@@ -706,11 +706,15 @@
     sendInput(winW, winH);
   }
 
-  // The dock is the bottom band of the (tall) icon window; leaving it upward or
-  // off the sides means the user isn't dropping here — abandon.
+  // Abandon the moment the dragged icon would clip against the icon-window
+  // surface (which the compositor cuts off at its bounds) rather than after the
+  // cursor has already dragged it past the edge. The follower is centred on the
+  // cursor at scale 1, so it stays fully visible up to half its width from any
+  // edge — release there and let it spring home. There's ample side margin
+  // (the window is wider than the pill), so every slot is still reachable.
   function outsideDragZone(x, y) {
-    const zoneTop = window.innerHeight - MARGIN_BOTTOM - ENVELOPE_H - DRAG_ABANDON_TOL;
-    return y < zoneTop || x < -DRAG_ABANDON_TOL || x > window.innerWidth + DRAG_ABANDON_TOL;
+    const m = BASE / 2 + DRAG_EDGE_SLACK;
+    return y < m || x < m || x > window.innerWidth - m;
   }
 
   function onWinPointerMove(e) {
@@ -1425,6 +1429,8 @@
     border-radius: 50%;
     background: rgba(255, 255, 255, 0.45);
     transform: translateX(-50%);
+    /* fade the active<->inactive change (brightness + glow) instead of snapping */
+    transition: background 220ms ease, box-shadow 220ms ease;
   }
   .icon.active::after {
     width: 4px;

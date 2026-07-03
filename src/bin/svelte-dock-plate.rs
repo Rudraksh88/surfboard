@@ -277,6 +277,16 @@ fn build(app: &Application) {
                     tooltip_window.set_size_request(w, h);
                     tooltip_window.set_margin(Edge::Left, left.max(0));
                     tooltip_window.set_margin(Edge::Bottom, bottom.max(0));
+                    // A freshly-repositioned translucent surface can show a
+                    // stale/edge-artifacted blur on its first frame — it clears on
+                    // the next damage, which is why nudging the mouse fixes it.
+                    // Force follow-up frames so better-blur-dx settles immediately.
+                    for delay in [16u64, 48] {
+                        let tw = tooltip_window.clone();
+                        glib::timeout_add_local_once(Duration::from_millis(delay), move || {
+                            tw.queue_draw();
+                        });
+                    }
                 }
                 Msg::Quit => {
                     app.quit();

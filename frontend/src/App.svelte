@@ -792,6 +792,89 @@
     else if (dragKey != null) abandonDrag();
   }
 
+  // --- drop-to-pin: an external .desktop dragged onto the dock from the desktop
+  // or a file manager. WebKit surfaces cross-app file drops as HTML5 drop events;
+  // we forward the URIs to Rust, which validates + pins the installed ones.
+  let dropActive = $state(false);
+  let dropDepth = 0; // dragenter/leave depth so the glow persists while held still
+  // width of the resting plate, to align the drop ring with the dock geometry
+  let dropRingW = $derived(
+    displayTiles.length * BASE + Math.max(0, displayTiles.length - 1) * GAP + 2 * PADX,
+  );
+
+  function onExtDragEnter(e) {
+    e.preventDefault();
+    dropDepth += 1;
+    dropActive = true;
+  }
+  function onExtDragOver(e) {
+    // must preventDefault to allow the drop (and stop WebKit navigating to it)
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  }
+  function onExtDragLeave() {
+    dropDepth = Math.max(0, dropDepth - 1);
+    if (dropDepth === 0) dropActive = false;
+  }
+
+  // Pull file:// URIs out of a uri-list / plain / html payload.
+  function extractUris(text) {
+    const out = new Set();
+    if (text) {
+      for (const line of text.split(/\r?\n/)) {
+        const s = line.trim();
+        if (s && !s.startsWith('#') && /^[a-z][a-z0-9+.-]*:\/\//i.test(s)) out.add(s);
+      }
+      // html representation (Dolphin/Plasma include <a href="file://...">); the
+      // uri can appear as link text too, so stop at < and > (not just >)
+      const re = /file:\/\/[^"'\s<>)]+/gi;
+      let m;
+      while ((m = re.exec(text))) out.add(m[0]);
+    }
+    return [...out];
+  }
+
+  // insert position among the pinned tiles for a drop at clientX (0..pinnedCount)
+  function dropIndex(clientX) {
+    const n = displayTiles.length;
+    const pitch = BASE + GAP;
+    const raw = (clientX - window.innerWidth / 2) / pitch + (n - 1) / 2;
+    return Math.max(0, Math.min(pinnedCount(), Math.round(raw)));
+  }
+
+  function submitDrop(uris, clientX) {
+    if (!uris.length) return;
+    toRust({ type: 'pindrop', uris, at: dropIndex(clientX) });
+  }
+
+  function onExtDrop(e) {
+    e.preventDefault();
+    dropDepth = 0;
+    dropActive = false;
+    const dt = e.dataTransfer;
+    if (!dt) return;
+    const x = e.clientX; // captured now; the getAsString callbacks fire later
+
+    // WebKitGTK frequently returns '' from getData() for external uri-list drops
+    // even though the type is advertised. Read the string items asynchronously —
+    // a different path that does deliver the data.
+    const items = Array.from(dt.items || []).filter((it) => it.kind === 'string');
+    if (items.length === 0) {
+      const raw =
+        dt.getData('text/uri-list') || dt.getData('text/html') || dt.getData('text/plain') || '';
+      submitDrop(extractUris(raw), x);
+      return;
+    }
+    let pending = items.length;
+    let combined = '';
+    for (const it of items) {
+      it.getAsString((s) => {
+        if (s) combined += s + '\n';
+        if (--pending === 0) submitDrop(extractUris(combined), x);
+      });
+    }
+  }
+
   // Scroll over a grouped icon to cycle through its windows. Accumulate wheel
   // delta so one notch = one step (and trackpad jitter doesn't over-cycle).
   function cycleWindows(g, e) {
@@ -848,6 +931,10 @@
   onpointerup={onWinPointerUp}
   onpointercancel={onWinPointerLeave}
   onpointerleave={onWinPointerLeave}
+  ondragenter={onExtDragEnter}
+  ondragover={onExtDragOver}
+  ondragleave={onExtDragLeave}
+  ondrop={onExtDrop}
 />
 
 <div
@@ -907,6 +994,13 @@
       <span class="tooltip-label">{tooltipName}</span>
     </div>
   </div>
+  {#if dropActive}
+    <div
+      class="drop-ring"
+      style={`width: ${dropRingW}px; height: ${PLATE_H}px;`}
+      aria-hidden="true"
+    ></div>
+  {/if}
   {#if dragIcon}
     <div
       class="drag-follower"
@@ -974,6 +1068,20 @@
     gap: var(--gap);
     align-items: flex-end;
     padding: 0 var(--pad-x) var(--pad-y);
+  }
+  /* an external .desktop is hovering the dock — a ring matching the plate
+     footprint invites the drop-to-pin (sized to the resting plate width) */
+  .drop-ring {
+    position: fixed;
+    left: 50%;
+    bottom: 0;
+    transform: translateX(-50%);
+    z-index: 0;
+    pointer-events: none;
+    border-radius: 16px;
+    box-shadow:
+      0 0 0 2px rgba(130, 180, 255, 0.6),
+      0 0 22px 6px rgba(130, 180, 255, 0.3);
   }
   .tooltip-track {
     position: absolute;

@@ -27,6 +27,14 @@ pub enum Command {
     Reorder {
         order: Vec<String>,
     },
+    /// URIs dropped onto the dock from another app; pin any that resolve to a
+    /// valid installed .desktop application.
+    PinDrop {
+        uris: Vec<String>,
+        /// insert position among the pinned apps (from the drop x); None = append.
+        #[serde(default)]
+        at: Option<usize>,
+    },
     Activate {
         uuid: String,
     },

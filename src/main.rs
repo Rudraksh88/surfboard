@@ -215,6 +215,41 @@ fn build_dock(app: &Application) {
                     }
                     send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
                 }
+                bridge::Command::PinDrop { uris, at } => {
+                    let mut changed = false;
+                    {
+                        let mut p = pins.borrow_mut();
+                        // insert at the drop position (advancing for multiple drops);
+                        // None -> append.
+                        let mut pos = at.map(|a| a.min(p.len()));
+                        for uri in uris {
+                            // only pin .desktop files that resolve to an installed
+                            // application (validates it's a real desktop entry)
+                            let Some(id) = desktop_id_from_uri(uri) else {
+                                continue;
+                            };
+                            let installed =
+                                gio::DesktopAppInfo::new(&format!("{id}.desktop")).is_some();
+                            if installed && !p.iter().any(|x| x == &id) {
+                                match pos {
+                                    Some(i) => {
+                                        let i = i.min(p.len());
+                                        p.insert(i, id);
+                                        pos = Some(i + 1);
+                                    }
+                                    None => p.push(id),
+                                }
+                                changed = true;
+                            }
+                        }
+                        if changed {
+                            save_pins(&p);
+                        }
+                    }
+                    if changed {
+                        send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                    }
+                }
                 _ => {
                     if let Some(conn) = &conn {
                         bridge::control(&cmd, &proxies.borrow(), conn);
@@ -295,6 +330,13 @@ fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[String]) 
     let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
     let script = format!("window.__dock && window.__dock.setPins({json});");
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+/// `file:///path/App.desktop` -> `Some("App")` if the URI names a .desktop file.
+/// gio::File handles uri parsing + percent-decoding.
+fn desktop_id_from_uri(uri: &str) -> Option<String> {
+    let name = gio::File::for_uri(uri).basename()?;
+    name.to_str()?.strip_suffix(".desktop").map(str::to_string)
 }
 
 /// Launch an app by desktop id (handles Exec field codes / DBus activation).

@@ -27,6 +27,7 @@
 #include <QSize>
 #include <QRect>
 #include <QEvent>
+#include <QPaintEvent>
 #include <QByteArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -49,8 +50,22 @@ class DockMenu : public QMenu
 {
 public:
     bool seenActive = false;
+    int paints = 0;
 
 protected:
+    void paintEvent(QPaintEvent *e) override
+    {
+        QMenu::paintEvent(e);
+        // The first paint means the layer surface is mapped on screen. KWin's
+        // blur only registers a translucent surface once it damages *after*
+        // being mapped, so force a couple of follow-up repaints now — tying this
+        // to the real first frame (not a fixed delay from show()) keeps the blur
+        // reliable even when the map lands on a slow frame.
+        if (++paints == 1) {
+            QTimer::singleShot(0, this, [this]() { update(); });
+            QTimer::singleShot(48, this, [this]() { update(); });
+        }
+    }
     bool event(QEvent *e) override
     {
         if (e->type() == QEvent::WindowActivate) {
@@ -148,15 +163,7 @@ int main(int argc, char **argv)
     QObject::connect(&menu, &QMenu::aboutToHide, &app,
                      []() { QTimer::singleShot(0, qApp, &QApplication::quit); });
 
-    menu.show();
-
-    // KWin's blur effect doesn't frost a freshly-mapped translucent layer surface
-    // until it next repaints (otherwise the frost only appears once the cursor
-    // damages the menu by hovering an item). Nudge a repaint over the first few
-    // frames so the blur is applied immediately.
-    for (int delay : {0, 40, 100}) {
-        QTimer::singleShot(delay, &menu, [&menu]() { menu.update(); });
-    }
+    menu.show(); // blur is kicked from DockMenu::paintEvent (first real frame)
 
     const int rc = app.exec();
     std::cout << chosen.toStdString() << std::endl;

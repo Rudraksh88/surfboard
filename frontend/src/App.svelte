@@ -605,12 +605,20 @@
   // surface, so we run our own pointer drag: hide the source tile, float a
   // follower under the cursor, and splice-move within the pinned band. Only
   // pinned tiles drag (they own a persisted slot); unpinned stay to the right.
+  // No pointer capture — capture behaves like a grab (keeps routing events off
+  // the surface, so the drag never releases). Instead the drag is driven by
+  // window-level listeners, and leaving the dock zone abandons it (drops home).
   const DRAG_THRESHOLD = 6; // px of travel before a press becomes a drag
+  const DRAG_ABANDON_TOL = 48; // px the icon may rise above the dock before abandon
+  const DRAG_FALL_MS = 320; // fall-home animation on abandon
   let dragKey = $state(null); // key of the tile being dragged (null = idle)
   let dragIcon = $state(null); // { icon, initial } for the follower
   let dragX = $state(0); // follower position (clientX / clientY)
   let dragY = $state(0);
-  let dragPending = null; // { key, g, startX, startY, pointerId, node }
+  let dragFalling = $state(false); // follower is animating home after an abandon
+  let dragPending = null; // { key, g, startX, startY }
+  let dragHomeIndex = -1; // the dragged tile's index at drag start (for revert)
+  let dragFallTimer = 0;
   let justDragged = false; // swallow the click that trails a drag
   let dragRaf = 0; // rAF handle: coalesce pointermove to one apply per frame
   let dragPX = 0; // latest pointer position awaiting apply
@@ -621,23 +629,16 @@
 
   function onIconPointerDown(g, e) {
     justDragged = false;
+    if (dragFalling) endFall(); // interrupt an in-flight fall so the press is clean
     if (e.button !== 0 || !g.pinned) return; // left-drag pinned tiles only
-    dragPending = {
-      key: keyOf(g),
-      g,
-      startX: e.clientX,
-      startY: e.clientY,
-      pointerId: e.pointerId,
-      node: e.currentTarget,
-    };
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {}
+    dragPending = { key: keyOf(g), g, startX: e.clientX, startY: e.clientY };
   }
 
   function startDrag(p, e) {
     dragKey = p.key;
+    dragHomeIndex = tileIndex(p.key);
     dragIcon = { icon: p.g.icon, initial: initial(p.g) };
+    dragFalling = false;
     dragX = e.clientX;
     dragY = e.clientY;
     // still the row: freeze magnification + tooltip, plate back to rest
@@ -650,12 +651,23 @@
     sendInput(winW, winH);
   }
 
-  function onIconPointerMove(e) {
+  // The dock is the bottom band of the (tall) icon window; leaving it upward or
+  // off the sides means the user isn't dropping here — abandon.
+  function outsideDragZone(x, y) {
+    const zoneTop = window.innerHeight - MARGIN_BOTTOM - ENVELOPE_H - DRAG_ABANDON_TOL;
+    return y < zoneTop || x < -DRAG_ABANDON_TOL || x > window.innerWidth + DRAG_ABANDON_TOL;
+  }
+
+  function onWinPointerMove(e) {
     const p = dragPending;
     if (!p) return;
     if (dragKey == null) {
       if (Math.hypot(e.clientX - p.startX, e.clientY - p.startY) < DRAG_THRESHOLD) return;
       startDrag(p, e);
+    }
+    if (outsideDragZone(e.clientX, e.clientY)) {
+      abandonDrag(); // cursor left the dock — release instead of click-locking
+      return;
     }
     // coalesce: pointermove fires many times per frame — apply once in rAF so
     // the follower moves and the row reorders at most once per displayed frame
@@ -687,14 +699,6 @@
     displayTiles = next;
   }
 
-  function endDrag(node, pointerId) {
-    if (node) {
-      try {
-        node.releasePointerCapture(pointerId);
-      } catch {}
-    }
-  }
-
   // persist the pinned order reached during the drag (Rust rewrites pins.json)
   function persistOrder() {
     const order = displayTiles.filter((g) => g.pinned && g.app_id).map((g) => g.app_id);
@@ -707,15 +711,16 @@
     toRust({ type: 'reorder', order });
   }
 
-  function onIconPointerUp(e) {
-    const p = dragPending;
+  function onWinPointerUp(e) {
+    if (dragFalling) return; // a fall is completing — don't hijack it
+    const wasDragging = dragKey != null;
     dragPending = null;
     if (dragRaf) cancelAnimationFrame(dragRaf), (dragRaf = 0);
-    if (p) endDrag(p.node, p.pointerId);
-    if (dragKey == null) return; // was a click, not a drag
+    if (!wasDragging) return; // was a click/press, not a drag
     justDragged = true;
     dragKey = null;
     dragIcon = null;
+    dragHomeIndex = -1;
     persistOrder();
     // resume magnification under the cursor (this also reverts the input region)
     cursorX = e.clientX;
@@ -724,16 +729,44 @@
     scheduleRecompute();
   }
 
-  function onIconPointerCancel() {
-    const p = dragPending;
+  // Abandon a drag without committing: revert to the pre-drag order and let the
+  // follower fall into its home slot, then hand off to the real icon.
+  function abandonDrag() {
+    if (dragFalling) return; // already falling home
     dragPending = null;
     if (dragRaf) cancelAnimationFrame(dragRaf), (dragRaf = 0);
-    if (p) endDrag(p.node, p.pointerId);
     if (dragKey == null) return;
-    dragKey = null;
+
+    const from = tileIndex(dragKey);
+    if (from >= 0 && dragHomeIndex >= 0 && from !== dragHomeIndex) {
+      const next = displayTiles.slice();
+      const [moved] = next.splice(from, 1);
+      next.splice(Math.min(dragHomeIndex, next.length), 0, moved);
+      displayTiles = next; // flips back to the original arrangement
+    }
+
+    const n = displayTiles.length;
+    const pitch = BASE + GAP;
+    const idx = dragHomeIndex >= 0 ? dragHomeIndex : Math.max(0, from);
+    dragFalling = true;
+    dragX = window.innerWidth / 2 + (idx - (n - 1) / 2) * pitch;
+    dragY = window.innerHeight - PADY - BASE / 2; // resting icon centre
+    if (dragFallTimer) clearTimeout(dragFallTimer);
+    dragFallTimer = window.setTimeout(endFall, DRAG_FALL_MS);
+  }
+
+  function endFall() {
+    if (dragFallTimer) clearTimeout(dragFallTimer), (dragFallTimer = 0);
+    dragKey = null; // real icon reappears in its home slot; row is already reverted
     dragIcon = null;
-    persistOrder(); // a cancelled drag already moved tiles — don't lose the order
-    resetZoom();
+    dragFalling = false;
+    dragHomeIndex = -1;
+    lastInputKey = '';
+    sendInput(restingPlateW, PLATE_H);
+  }
+
+  function onWinPointerLeave() {
+    if (dragKey != null) abandonDrag(); // cursor left the whole surface
   }
 
   function onIconClick(g) {
@@ -742,6 +775,12 @@
       return;
     }
     if (!isExiting(g)) primary(g);
+  }
+
+  function onKeydown(e) {
+    if (e.key !== 'Escape') return;
+    if (menu) closeMenu();
+    else if (dragKey != null) abandonDrag();
   }
 
   // Scroll over a grouped icon to cycle through its windows. Accumulate wheel
@@ -794,7 +833,13 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && menu && closeMenu()} />
+<svelte:window
+  onkeydown={onKeydown}
+  onpointermove={onWinPointerMove}
+  onpointerup={onWinPointerUp}
+  onpointercancel={onWinPointerLeave}
+  onpointerleave={onWinPointerLeave}
+/>
 
 <div
   bind:this={dockEl}
@@ -822,9 +867,6 @@
           onauxclick={(e) => auxclick(g, e)}
           onwheel={(e) => cycleWindows(g, e)}
           onpointerdown={(e) => onIconPointerDown(g, e)}
-          onpointermove={onIconPointerMove}
-          onpointerup={onIconPointerUp}
-          onpointercancel={onIconPointerCancel}
         >
           <span class="icon-face">
             <span class="icon-enter">
@@ -856,10 +898,11 @@
       <span class="tooltip-label">{tooltipName}</span>
     </div>
   </div>
-  {#if dragKey && dragIcon}
+  {#if dragIcon}
     <div
       class="drag-follower"
-      style={`transform: translate3d(${dragX}px, ${dragY}px, 0) translate(-50%, -50%);`}
+      class:falling={dragFalling}
+      style={`transform: translate3d(${dragX}px, ${dragY}px, 0) translate(-50%, -50%) scale(${dragFalling ? 0.8 : 1});`}
       aria-hidden="true"
     >
       {#if dragIcon.icon}
@@ -1008,6 +1051,10 @@
     filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.5));
     /* moved via transform on its own layer so it doesn't relayout/leave trails */
     will-change: transform;
+  }
+  /* abandon: ease the follower down into its home slot (shrinking to icon size) */
+  .drag-follower.falling {
+    transition: transform var(--drag-fall, 320ms) cubic-bezier(0.22, 1, 0.36, 1);
   }
   .drag-follower img,
   .drag-follower .fallback {

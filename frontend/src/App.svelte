@@ -115,6 +115,7 @@
   // The context menu is now a separate native (Qt) surface, so the icon window
   // no longer needs extra upward headroom to host a DOM menu.
   const MENU_HEADROOM = 0;
+  const PLATE_TARGET_EPS = 3; // px: ignore 1px plate flutter without step-bucketing
   const HOVER_INTENT_MS = 45; // ignore fast pass-through events
   const WHEEL_STEP = 40; // wheel delta accumulated before cycling one window
   const WHEEL_COOLDOWN_MS = 150; // min time between cycles (rate-limits trackpads)
@@ -229,6 +230,7 @@
   }
   function sendPlateW(w, force = false) {
     const iw = Math.max(1, Math.round(w));
+    if (!force && lastPlateW > 0 && Math.abs(iw - lastPlateW) < PLATE_TARGET_EPS) return;
     if (iw === lastPlateW) return;
     lastPlateW = iw;
     toRust({ type: 'plate', w: iw, h: PLATE_H });

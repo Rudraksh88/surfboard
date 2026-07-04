@@ -3,7 +3,7 @@ mod bridge;
 mod wl;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use base64::prelude::*;
@@ -123,6 +123,11 @@ fn build_dock(app: &Application) {
     let conn = Connection::connect_to_env().ok();
     let proxies: ProxyMap = Rc::new(RefCell::new(HashMap::new()));
     let last_json: Rc<RefCell<String>> = Rc::new(RefCell::new("[]".into()));
+    // app_ids of the last task snapshot (to reship meta on a frontend reload) and
+    // the set of app_ids whose name+icon the frontend already holds. Icons are
+    // shipped ONCE per app_id via setAppMeta, kept off the per-window hot path.
+    let last_ids: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let sent_meta: Rc<RefCell<HashSet<String>>> = Rc::new(RefCell::new(HashSet::new()));
     let resolver = Rc::new(RefCell::new(apps::Resolver::new()));
     let pins: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(load_pins()));
     // the currently-open native menu helper (only one at a time) + a generation
@@ -134,6 +139,8 @@ fn build_dock(app: &Application) {
     {
         let proxies = proxies.clone();
         let last_json = last_json.clone();
+        let last_ids = last_ids.clone();
+        let sent_meta = sent_meta.clone();
         let conn = conn.clone();
         let webview = webview.clone();
         let resolver = resolver.clone();
@@ -151,6 +158,14 @@ fn build_dock(app: &Application) {
             };
             match &cmd {
                 bridge::Command::Ready => {
+                    // frontend (re)loaded -> it has forgotten all meta; reship it
+                    sent_meta.borrow_mut().clear();
+                    send_app_meta(
+                        &webview,
+                        &mut resolver.borrow_mut(),
+                        &mut sent_meta.borrow_mut(),
+                        &last_ids.borrow(),
+                    );
                     push_tasks(&webview, &last_json.borrow());
                     send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
                 }
@@ -287,25 +302,44 @@ fn build_dock(app: &Application) {
             while let Ok(mut snapshot) = rx.recv().await {
                 // A heavy app map fires a burst of window events; only the newest
                 // state matters. Collapse anything already queued so we do ONE
-                // enrich + serialize + evaluate_javascript instead of N interrupts
-                // into the WebKit render process while an animation is playing.
+                // serialize + evaluate_javascript instead of N interrupts into the
+                // WebKit render process while an animation is playing.
                 while let Ok(newer) = rx.try_recv() {
                     snapshot = newer;
                 }
                 let mut map = proxies.borrow_mut();
                 map.clear();
-                let tasks: Vec<apps::UiTask> = snapshot
+                let mut ids: Vec<String> = Vec::with_capacity(snapshot.len());
+                // The hot per-window payload is the light `Task` itself (no name /
+                // icon) — those are shipped once per app_id via setAppMeta below, so
+                // a launch burst never re-marshals base64 icons through the bridge.
+                let tasks: Vec<wl::Task> = snapshot
                     .iter()
                     .map(|(t, p)| {
                         map.insert(t.uuid.clone(), p.clone());
-                        resolver.borrow_mut().enrich(t)
+                        ids.push(t.app_id.clone());
+                        t.clone()
                     })
                     .collect();
                 drop(map);
 
+                send_app_meta(
+                    &webview,
+                    &mut resolver.borrow_mut(),
+                    &mut sent_meta.borrow_mut(),
+                    &ids,
+                );
+                *last_ids.borrow_mut() = ids;
+
                 let json = serde_json::to_string(&tasks).unwrap_or_else(|_| "[]".into());
-                *last_json.borrow_mut() = json.clone();
-                push_tasks(&webview, &json);
+                // Dedup: a filtered portal/picker window still flips `dirty` on the
+                // wl thread, producing a snapshot identical to the last one. Skip
+                // the (otherwise wasted) evaluate_javascript so the render process
+                // isn't interrupted for a no-op update.
+                if *last_json.borrow() != json {
+                    *last_json.borrow_mut() = json.clone();
+                    push_tasks(&webview, &json);
+                }
             }
         });
     }
@@ -349,6 +383,37 @@ fn send_drop_result(webview: &WebView, added: usize, already: &[String]) {
     let script = format!(
         "window.__dock && window.__dock.dropResult && window.__dock.dropResult({added}, {json});"
     );
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+/// Ship name+icon for any app_id the frontend hasn't been told about yet
+/// (additive; `sent` remembers what's already gone across). This keeps the fat
+/// base64 icons OFF the per-window update path — they cross the bridge once per
+/// app_id, not on every window event during a launch burst.
+fn send_app_meta(
+    webview: &WebView,
+    resolver: &mut apps::Resolver,
+    sent: &mut HashSet<String>,
+    ids: &[String],
+) {
+    let mut fresh = serde_json::Map::new();
+    for id in ids {
+        if id.is_empty() || sent.contains(id) {
+            continue;
+        }
+        let info = resolver.pin_info(id);
+        fresh.insert(
+            id.clone(),
+            serde_json::json!({ "name": info.name, "icon": info.icon }),
+        );
+        sent.insert(id.clone());
+    }
+    if fresh.is_empty() {
+        return;
+    }
+    let json =
+        serde_json::to_string(&serde_json::Value::Object(fresh)).unwrap_or_else(|_| "{}".into());
+    let script = format!("window.__dock && window.__dock.setAppMeta({json});");
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
 

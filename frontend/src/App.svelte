@@ -8,8 +8,12 @@
     window.webkit?.messageHandlers?.dock?.postMessage(JSON.stringify(msg));
 
   // live state, fed by the Rust host
-  let tasks = $state([]); // one entry per window
+  let tasks = $state([]); // one entry per window: { uuid, title, app_id, active, minimized }
   let pins = $state([]); // [{ app_id, name, icon }]
+  // app_id -> { name, icon }. The fat base64 icons live here, shipped once per
+  // app_id (setAppMeta), so the per-window task stream stays light and a launch
+  // burst never re-marshals icons across the bridge. tiles join tasks -> meta.
+  let appMeta = $state({});
   // A launch streams many window events (created -> activated -> titled ...),
   // and each host push is its own synchronous JS flush. Coalesce them into one
   // apply per frame so the reconcile/animation work never runs mid-frame against
@@ -36,6 +40,12 @@
       pendingTasks = t;
       scheduleFlush();
     },
+    // additive icon/name map (app_id -> { name, icon }). Applied immediately (not
+    // rAF-deferred) and always shipped before the setTasks that references a new
+    // app_id, so a tile's meta is present the frame its light task lands.
+    setAppMeta: (m) => {
+      appMeta = { ...appMeta, ...m };
+    },
     setPins: (p) => {
       pendingPins = p;
       scheduleFlush();
@@ -59,7 +69,8 @@
       const key = t.app_id;
       let g = running.get(key);
       if (!g) {
-        g = { app_id: t.app_id, name: t.name, icon: t.icon, windows: [] };
+        const meta = appMeta[key];
+        g = { app_id: t.app_id, name: meta?.name ?? t.app_id, icon: meta?.icon ?? null, windows: [] };
         running.set(key, g);
       }
       g.windows.push(t);

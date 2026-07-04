@@ -559,8 +559,15 @@
     // tile count on EVERY change (both self-dedupe; neither reflows the webview).
     const plateRestingW = n * BASE + Math.max(0, n - 1) * GAP + 2 * PADX;
     restingPlateW = plateRestingW;
-    sendPlateW(restingPlateW, true);
-    sendInput(restingPlateW, PLATE_H);
+    if (hoverActive && dragKey == null && !dropActive) {
+      // Task/menu/app-focus churn can refresh renderTiles without changing the
+      // visible row. Do not force the native plate back to rest while the icons
+      // are still magnified; recompute against the current cursor instead.
+      scheduleRecompute();
+    } else {
+      sendPlateW(restingPlateW, true);
+      sendInput(restingPlateW, PLATE_H);
+    }
 
     // centre the row on the live viewport (== window centre == screen centre, where
     // the plate + magnification grid sit). A CSS transition on this makes tiles
@@ -581,7 +588,11 @@
     lastLayoutKey = layoutKey;
     toRust({ type: 'layout', w: maxW, h: maxH, zone: Math.ceil(restingH) + MARGIN_BOTTOM });
     lastInputKey = ''; // window sized; re-centre the input rect for the new width
-    sendInput(restingPlateW, PLATE_H);
+    if (hoverActive && dragKey == null && !dropActive) {
+      scheduleRecompute();
+    } else {
+      sendInput(restingPlateW, PLATE_H);
+    }
   });
 
   // left-click: activate the app (cycle its windows) or launch it if not running

@@ -20,11 +20,12 @@ const APP_ID: &str = "org.dock.svelte.plate";
 const EDGE_BLEED: i32 = 0;
 const WINDOW_MARGIN_BOTTOM: i32 = 8;
 const TOOLTIP_PAD_X: i32 = 10;
-const TOOLTIP_PAD_Y: i32 = 5;
+const TOOLTIP_PAD_Y: i32 = 4;
+const TOOLTIP_OUTLINE_GAP: i32 = 0;
 // The tooltip shares the plate's executable name, so better-blur-dx blurs it at
 // the plate's corner radius (kwinrc CornerRadius / WindowOverrides = 10). Keep
 // the tint radius <= that so the blur never pokes past the visible chip corners.
-const TOOLTIP_RADIUS: f64 = 5.0;
+const TOOLTIP_RADIUS: f64 = 7.0;
 
 enum Msg {
     Size(i32, i32),
@@ -58,6 +59,7 @@ fn build(app: &Application) {
         _ => 2.0,
     };
     let tip_radius = TOOLTIP_RADIUS;
+    let inner_tip_radius = (tip_radius - 1.0 - TOOLTIP_OUTLINE_GAP as f64).max(0.0);
     let provider = gtk4::CssProvider::new();
     provider.load_from_data(&format!(
         "window, window.background, window.csd, window.solid-csd {{ \
@@ -68,10 +70,14 @@ fn build(app: &Application) {
          background-color: rgba(0, 0, 0, 0.3); \
          box-shadow: inset 0 0 0 1px rgb(0 0 0), inset 0 0 0 2px hsla(0, 0%, 100%, .14); \
          border-radius: {radius}px; }}\n\
+         .tooltip-frame {{ \
+         background-color: transparent; \
+         border: 1px solid #121212; \
+         border-radius: {tip_radius}px; }}\n\
          .tooltip-bg {{ \
          background-color: rgba(5, 5, 5, 0.5); \
-         corner-shape: superellipse(2); \
-         border-radius: {tip_radius}px; }}\n\
+         border: 1px solid rgba(255, 255, 255, 0.2); \
+         border-radius: {inner_tip_radius}px; }}\n\
          .tooltip-label {{ \
          color: rgba(255, 255, 255, 0.85); \
          font-family: system-ui, sans-serif; \
@@ -121,13 +127,24 @@ fn build(app: &Application) {
     tooltip_window.set_exclusive_zone(0);
     tooltip_window.set_namespace(Some("svelte-dock-tooltip"));
 
+    let tooltip_frame = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    tooltip_frame.add_css_class("tooltip-frame");
+    tooltip_frame.set_halign(gtk4::Align::Center);
+    tooltip_frame.set_valign(gtk4::Align::Center);
+    tooltip_frame.set_hexpand(true);
+    tooltip_frame.set_vexpand(true);
+    tooltip_frame.set_visible(false);
+
     let tooltip_bg = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
     tooltip_bg.add_css_class("tooltip-bg");
     tooltip_bg.set_halign(gtk4::Align::Center);
     tooltip_bg.set_valign(gtk4::Align::Center);
     tooltip_bg.set_hexpand(true);
     tooltip_bg.set_vexpand(true);
-    tooltip_bg.set_visible(false);
+    tooltip_bg.set_margin_start(TOOLTIP_OUTLINE_GAP);
+    tooltip_bg.set_margin_end(TOOLTIP_OUTLINE_GAP);
+    tooltip_bg.set_margin_top(TOOLTIP_OUTLINE_GAP);
+    tooltip_bg.set_margin_bottom(TOOLTIP_OUTLINE_GAP);
 
     let tooltip_label = gtk4::Label::new(None);
     tooltip_label.add_css_class("tooltip-label");
@@ -142,13 +159,14 @@ fn build(app: &Application) {
     tooltip_label.set_valign(gtk4::Align::Center);
     tooltip_label.set_hexpand(true);
     tooltip_bg.append(&tooltip_label);
-    tooltip_window.set_child(Some(&tooltip_bg));
+    tooltip_frame.append(&tooltip_bg);
+    tooltip_window.set_child(Some(&tooltip_frame));
 
     // Map the tooltip ONCE, parked offscreen. We never hide()/present() it again:
     // the unmap->map churn is what makes better-blur-dx flash a stale/cached blur
     // on entry/exit. "Hiding" is just parking it off the right edge — a plain move
     // of a mapped window, which the compositor blurs cleanly.
-    tooltip_bg.set_visible(true);
+    tooltip_frame.set_visible(true);
     let park_x = monitor_width() + 64;
     tooltip_window.set_margin(Edge::Left, park_x);
     tooltip_window.set_margin(Edge::Bottom, 0);
@@ -267,11 +285,14 @@ fn build(app: &Application) {
 
                     let w = w.max(1);
                     let h = h.max(1);
+                    let inner_w = (w - TOOLTIP_OUTLINE_GAP * 2).max(1);
+                    let inner_h = (h - TOOLTIP_OUTLINE_GAP * 2).max(1);
                     tooltip_label.set_label(&name);
-                    tooltip_bg.set_size_request(w, h);
+                    tooltip_frame.set_size_request(w, h);
+                    tooltip_bg.set_size_request(inner_w, inner_h);
                     tooltip_label.set_size_request(
-                        (w - TOOLTIP_PAD_X * 2).max(1),
-                        (h - TOOLTIP_PAD_Y * 2).max(1),
+                        (inner_w - TOOLTIP_PAD_X * 2).max(1),
+                        (inner_h - TOOLTIP_PAD_Y * 2).max(1),
                     );
                     let left = monitor_width() / 2 + cx - w / 2;
                     let bottom = bottom - current_zone;

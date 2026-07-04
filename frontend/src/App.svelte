@@ -124,7 +124,7 @@
   const TOOLTIP_GAP = 6;
   const TOOLTIP_MAX_W = 340;
   const TOOLTIP_PAD_X = 10;
-  const TOOLTIP_PAD_Y = 5;
+  const TOOLTIP_PAD_Y = 4;
   const TOOLTIP_WIDTH_FUDGE = 4;
   const TOOLTIP_BOTTOM = PADY + BASE * (1 + BUMP) + TOOLTIP_GAP;
   const LAUNCH_TIMEOUT_MS = 15000;

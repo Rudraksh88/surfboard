@@ -19,6 +19,7 @@ use gtk4_layer_shell::{Edge, Layer, LayerShell};
 const APP_ID: &str = "org.dock.svelte.plate";
 const EDGE_BLEED: i32 = 0;
 const WINDOW_MARGIN_BOTTOM: i32 = 8;
+const PLATE_OUTLINE_GAP: i32 = 0;
 const TOOLTIP_PAD_X: i32 = 10;
 const TOOLTIP_PAD_Y: i32 = 4;
 const TOOLTIP_OUTLINE_GAP: i32 = 0;
@@ -59,6 +60,7 @@ fn build(app: &Application) {
         _ => 2.0,
     };
     let tip_radius = TOOLTIP_RADIUS;
+    let inner_plate_radius = (radius - 1.0 - PLATE_OUTLINE_GAP as f64).max(0.0);
     let inner_tip_radius = (tip_radius - 1.0 - TOOLTIP_OUTLINE_GAP as f64).max(0.0);
     let provider = gtk4::CssProvider::new();
     provider.load_from_data(&format!(
@@ -66,10 +68,14 @@ fn build(app: &Application) {
          background-color: transparent; background-image: none; \
          box-shadow: none; border: none; outline: none; }}\n\
          decoration {{ background: transparent; border: none; box-shadow: none; }}\n\
+         .plate-frame {{ \
+         background-color: transparent; \
+         border: 1px solid #121212; \
+         border-radius: {radius}px; }}\n\
          .plate-bg {{ \
          background-color: rgba(0, 0, 0, 0.3); \
-         box-shadow: inset 0 0 0 1px rgb(0 0 0), inset 0 0 0 2px hsla(0, 0%, 100%, .14); \
-         border-radius: {radius}px; }}\n\
+         border: 1px solid rgba(255, 255, 255, 0.2); \
+         border-radius: {inner_plate_radius}px; }}\n\
          .tooltip-frame {{ \
          background-color: transparent; \
          border: 1px solid #121212; \
@@ -106,13 +112,23 @@ fn build(app: &Application) {
     window.set_exclusive_zone(60);
     window.set_namespace(Some("svelte-dock-plate"));
 
-    let bg = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-    bg.add_css_class("plate-bg");
-    bg.set_margin_start(EDGE_BLEED);
-    bg.set_margin_end(EDGE_BLEED);
-    bg.set_hexpand(true);
-    bg.set_vexpand(true);
-    window.set_child(Some(&bg));
+    let plate_frame = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    plate_frame.add_css_class("plate-frame");
+    plate_frame.set_margin_start(EDGE_BLEED);
+    plate_frame.set_margin_end(EDGE_BLEED);
+    plate_frame.set_hexpand(true);
+    plate_frame.set_vexpand(true);
+
+    let plate_bg = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    plate_bg.add_css_class("plate-bg");
+    plate_bg.set_hexpand(true);
+    plate_bg.set_vexpand(true);
+    plate_bg.set_margin_start(PLATE_OUTLINE_GAP);
+    plate_bg.set_margin_end(PLATE_OUTLINE_GAP);
+    plate_bg.set_margin_top(PLATE_OUTLINE_GAP);
+    plate_bg.set_margin_bottom(PLATE_OUTLINE_GAP);
+    plate_frame.append(&plate_bg);
+    window.set_child(Some(&plate_frame));
     window.present();
 
     let tooltip_window = ApplicationWindow::builder()

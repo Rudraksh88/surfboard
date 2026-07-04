@@ -281,7 +281,10 @@ fn build(app: &Application) {
                     // stale/edge-artifacted blur on its first frame — it clears on
                     // the next damage, which is why nudging the mouse fixes it.
                     // Force follow-up frames so better-blur-dx settles immediately.
-                    for delay in [16u64, 48] {
+                    // The nudges run long enough (>300ms) to outlast a plate
+                    // resize-ease still re-blurring behind a just-arrived icon,
+                    // which otherwise leaves the tooltip artifacted until hover.
+                    for delay in [16u64, 48, 100, 180, 320] {
                         let tw = tooltip_window.clone();
                         glib::timeout_add_local_once(Duration::from_millis(delay), move || {
                             tw.queue_draw();

@@ -115,8 +115,6 @@
   // The context menu is now a separate native (Qt) surface, so the icon window
   // no longer needs extra upward headroom to host a DOM menu.
   const MENU_HEADROOM = 0;
-  const PLATE_STEP = 28; // px: quantize target widths without visible stepping
-  const PLATE_HYSTERESIS = 16; // px: ignore tiny pointer-width noise
   const HOVER_INTENT_MS = 45; // ignore fast pass-through events
   const WHEEL_STEP = 40; // wheel delta accumulated before cycling one window
   const WHEEL_COOLDOWN_MS = 150; // min time between cycles (rate-limits trackpads)
@@ -157,9 +155,8 @@
     rowCx = Math.round((window.innerWidth - restingPlateW) / 2);
     armSlideWhenStable();
   };
-  // The plate itself breathes with hover magnification. Since the blur effect is
-  // tied to the layer-shell window rect, we quantize and add hysteresis so KWin
-  // does not rebuild the blur area for every sub-pixel cursor movement.
+  // The plate itself breathes with hover magnification. Send rounded pixel targets
+  // only when they actually change; the native plate process eases between them.
   let restingPlateW = 0;
   let lastPlateW = -1;
   let lastLayoutKey = '';
@@ -231,12 +228,7 @@
     sendInput(restingPlateW, PLATE_H);
   }
   function sendPlateW(w, force = false) {
-    const raw = Math.max(PLATE_STEP, w);
-    if (!force && lastPlateW > 0 && Math.abs(raw - lastPlateW) < PLATE_HYSTERESIS) return;
-
-    const iw = force
-      ? Math.max(1, Math.round(raw))
-      : Math.max(PLATE_STEP, Math.round(raw / PLATE_STEP) * PLATE_STEP);
+    const iw = Math.max(1, Math.round(w));
     if (iw === lastPlateW) return;
     lastPlateW = iw;
     toRust({ type: 'plate', w: iw, h: PLATE_H });

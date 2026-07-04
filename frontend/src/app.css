@@ -13,7 +13,9 @@ body {
   height: 100%;
   width: 100%;
   display: flex;
-  /* pill sits at the bottom of the fixed (tall) window, centred horizontally */
+  /* pill sits at the bottom; horizontal centring is done by a transitioned
+     transform on .row (--row-cx) — NOT here — so tiles slide when the row width
+     changes instead of the flex box re-centring with an instant jump */
   align-items: flex-end;
-  justify-content: center;
+  justify-content: flex-start;
 }

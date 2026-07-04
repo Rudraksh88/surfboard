@@ -1,7 +1,6 @@
 <script>
   import { tick } from 'svelte';
   import { flip } from 'svelte/animate';
-  import { animate } from 'motion';
 
   // Svelte -> Rust bridge (host injects window.webkit.messageHandlers.dock)
   const toRust = (msg) =>
@@ -132,6 +131,20 @@
 
   let displayTiles = $state([]);
   let scales = $state([]);
+  // The row is centred by a JS-driven translateX with a CSS transition (--row-cx),
+  // so tiles SLIDE — not teleport — when the row grows/shrinks. #app is left-aligned
+  // (does NOT centre) so this transform is the SOLE horizontal placement; that
+  // avoids double-centring and, unlike animate:flip (which only fires on an index
+  // change and so can't slide an appended tile's neighbours), a transitioned
+  // transform slides on any width change. `slideReady` holds the transition off
+  // until the first fill + window resize settle so startup snaps into place.
+  let rowCx = $state(0);
+  let slideReady = $state(false);
+  const recenterRow = () => (rowCx = Math.round((window.innerWidth - restingPlateW) / 2));
+  $effect(() => {
+    const t = setTimeout(() => (slideReady = true), 250);
+    return () => clearTimeout(t);
+  });
   // The plate itself breathes with hover magnification. Since the blur effect is
   // tied to the layer-shell window rect, we quantize and add hysteresis so KWin
   // does not rebuild the blur area for every sub-pixel cursor movement.
@@ -293,8 +306,11 @@
       return;
     }
 
-    const dockRect = dockEl.getBoundingClientRect();
-    const cx = Math.round(dockRect.left + tooltipX - window.innerWidth / 2);
+    // tooltipX is the icon centre relative to the (logical) pill left; the pill is
+    // centred on screen, so its offset from screen centre is tooltipX - pillW/2.
+    // Keyed off the pill — NOT dockEl's box — since #app no longer centres the dock
+    // (the row is placed by transform), so dockEl.left no longer tracks the icons.
+    const cx = Math.round(tooltipX - restingPlateW / 2);
     const w = Math.min(TOOLTIP_MAX_W, Math.max(1, Math.ceil(tooltipEl.offsetWidth + TOOLTIP_WIDTH_FUDGE)));
     const h = Math.max(1, Math.ceil(tooltipEl.offsetHeight));
     const bottom = Math.round(TOOLTIP_BOTTOM + MARGIN_BOTTOM);
@@ -523,37 +539,32 @@
     // drop that fills the gap needs no resize (no snap).
     const n = renderTiles.length;
     const restingH = BASE + 2 * PADY;
-    const pitch = BASE + GAP;
-    let maxW = n * BASE + Math.max(0, n - 1) * GAP + 2 * PADX;
-    for (let c = -0.5; c <= n - 0.5; c += 0.25) {
-      let sum = 0;
-      for (let i = 0; i < n; i++) {
-        const d = (Math.abs(i - c) * pitch) / RADIUS;
-        const f = d < 1 ? 1 - d * d : 0;
-        sum += BASE * (1 + BUMP * f);
-      }
-      maxW = Math.max(maxW, sum + Math.max(0, n - 1) * GAP + 2 * PADX);
-    }
-    maxW = Math.ceil(maxW) + 8;
+
+    // exact pill width — the plate + clickable input silhouette track the real
+    // tile count on EVERY change (both self-dedupe; neither reflows the webview).
+    const plateRestingW = n * BASE + Math.max(0, n - 1) * GAP + 2 * PADX;
+    restingPlateW = plateRestingW;
+    sendPlateW(restingPlateW, true);
+    sendInput(restingPlateW, PLATE_H);
+
+    // centre the row on the live viewport (== window centre == screen centre, where
+    // the plate + magnification grid sit). A CSS transition on this makes tiles
+    // slide when the row width changes.
+    rowCx = Math.round((window.innerWidth - plateRestingW) / 2);
+
+    // FIXED full-monitor-width window, sized ONCE — never resized as tiles come
+    // and go (a resize would shift the viewport under animate:flip and jitter it).
+    const maxW = Math.round(window.screen?.width || 1920);
+
     // extra headroom above the dock so context menus have room to open upward
-    // (transparent + click-through via the input region until a menu opens)
     const maxH = restingH + Math.ceil(BUMP * BASE) + TOOLTIP_H + TOOLTIP_GAP + 8 + MENU_HEADROOM;
     winW = maxW;
     winH = maxH;
-    const plateRestingW = n * BASE + Math.max(0, n - 1) * GAP + 2 * PADX;
-    const layoutKey = `${n}:${maxW}:${maxH}:${restingH}`;
+    const layoutKey = `${maxW}:${maxH}`;
     if (layoutKey === lastLayoutKey) return;
     lastLayoutKey = layoutKey;
-
-    toRust({
-      type: 'layout',
-      w: maxW,
-      h: maxH,
-      zone: Math.ceil(restingH) + MARGIN_BOTTOM,
-    });
-    restingPlateW = plateRestingW;
-    sendPlateW(restingPlateW, true);
-    lastInputKey = ''; // window size just changed; force the input rect to re-centre
+    toRust({ type: 'layout', w: maxW, h: maxH, zone: Math.ceil(restingH) + MARGIN_BOTTOM });
+    lastInputKey = ''; // window sized; re-centre the input rect for the new width
     sendInput(restingPlateW, PLATE_H);
   });
 
@@ -662,27 +673,6 @@
     }
   }
 
-  // Icon entry animation (Motion). A new tile springs in (scale + fade); Motion
-  // samples the spring into WAAPI keyframes so it runs on the compositor. Gated
-  // by the same `entering` flag the reconcile sets, so only genuinely-new tiles
-  // animate (not the initial fill). Inline styles are cleared on finish so the
-  // element hands back to plain CSS (and the exit keyframe).
-  function enterSpring(node, entering) {
-    if (!entering) return {};
-    const anim = animate(
-      node,
-      { scale: [0.4, 1], opacity: [0, 1] },
-      { type: 'spring', stiffness: 520, damping: 20, mass: 1 },
-    );
-    anim.finished
-      .then(() => {
-        node.style.transform = '';
-        node.style.opacity = '';
-      })
-      .catch(() => {}); // cancelled (tile removed mid-enter) — ignore
-    return {};
-  }
-
   // --- drag to reorder pinned icons (pointer drag + Svelte animate:flip) ---
   // Native HTML5 drag images don't composite over the transparent layer-shell
   // surface, so we run our own pointer drag: hide the source tile, float a
@@ -747,7 +737,11 @@
   // (the window is wider than the pill), so every slot is still reachable.
   function outsideDragZone(x, y) {
     const m = BASE / 2 + DRAG_EDGE_SLACK;
-    return y < m || x < m || x > window.innerWidth - m;
+    // the interactive dock is the CENTRED pill, not the full-width window — abandon
+    // once the cursor leaves the pill band (+ slack) or lifts above it.
+    const center = window.innerWidth / 2;
+    const half = restingPlateW / 2 + m;
+    return y < m || x < center - half || x > center + half;
   }
 
   function onWinPointerMove(e) {
@@ -1131,6 +1125,7 @@
   onpointerup={onWinPointerUp}
   onpointercancel={onWinPointerLeave}
   onpointerleave={onWinPointerLeave}
+  onresize={recenterRow}
   ondragenter={onExtDragEnter}
   ondragover={onExtDragOver}
   ondragleave={onExtDragLeave}
@@ -1143,7 +1138,7 @@
   style={`--base: ${BASE}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM}px;`}
   use:dockPointer
 >
-  <div class="row" role="list">
+  <div class="row" class:sliding={slideReady} role="list" style={`--row-cx: ${rowCx}px;`}>
     {#each renderTiles as g, i (renderKey(g))}
       <span
         class="icon-slot"
@@ -1173,7 +1168,7 @@
           onpointerdown={(e) => onIconPointerDown(g, e)}
         >
           <span class="icon-face">
-            <span class="icon-enter" use:enterSpring={isEntering(g)}>
+            <span class="icon-enter">
               <span
                 class="icon-bounce"
                 class:bouncing={shouldBounce(g)}
@@ -1244,6 +1239,13 @@
     gap: var(--gap);
     align-items: flex-end;
     padding: 0 var(--pad-x) var(--pad-y);
+    /* #app does NOT centre — this transform is the sole horizontal placement, so a
+       width change slides the row (transition below) instead of teleporting it */
+    transform: translateX(var(--row-cx, 0px));
+    will-change: transform;
+  }
+  .row.sliding {
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   /* an external .desktop is hovering the dock — a ring matching the plate
      footprint invites the drop-to-pin (sized to the resting plate width) */
@@ -1396,7 +1398,9 @@
     height: 100%;
     will-change: transform, opacity;
   }
-  /* enter is now a Motion spring (see enterSpring action); exit stays CSS */
+  .icon.entering .icon-enter {
+    animation: icon-enter 460ms linear both;
+  }
   .icon.exiting .icon-enter {
     animation: icon-exit 300ms cubic-bezier(0.4, 0, 0.6, 1) both;
   }

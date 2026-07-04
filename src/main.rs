@@ -207,7 +207,13 @@ fn build_dock(app: &Application) {
                 bridge::Command::Menu { spec } => {
                     show_native_menu(&webview, spec, &menu_child, &menu_gen)
                 }
-                bridge::Command::Launch { app_id } => launch_app(app_id),
+                bridge::Command::CloseMenu => {
+                    dismiss_native_menu(&menu_child, &menu_gen);
+                }
+                bridge::Command::Launch { app_id } => {
+                    dismiss_native_menu(&menu_child, &menu_gen);
+                    launch_app(app_id);
+                }
                 bridge::Command::Pin { app_id } => {
                     {
                         let mut p = pins.borrow_mut();
@@ -283,7 +289,10 @@ fn build_dock(app: &Application) {
                     }
                     send_drop_result(&webview, added, &already);
                 }
-                _ => {
+                bridge::Command::Activate { .. }
+                | bridge::Command::Minimize { .. }
+                | bridge::Command::Close { .. } => {
+                    dismiss_native_menu(&menu_child, &menu_gen);
                     if let Some(conn) = &conn {
                         bridge::control(&cmd, &proxies.borrow(), conn);
                     }
@@ -470,10 +479,7 @@ fn show_native_menu(
     // supersede any menu that's still open
     let gen = menu_gen.get().wrapping_add(1);
     menu_gen.set(gen);
-    if let Some(mut old) = menu_child.borrow_mut().take() {
-        let _ = old.kill();
-        let _ = old.wait(); // reap it (dropping a Child would leave a zombie)
-    }
+    kill_native_menu_child(menu_child);
 
     let mut child = match std::process::Command::new(&path)
         .stdin(Stdio::piped())
@@ -520,6 +526,23 @@ fn show_native_menu(
             webview.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
         }
     });
+}
+
+/// Dismiss the open native menu, if any, and invalidate the helper thread's
+/// eventual result so it cannot close or act on a later menu.
+fn dismiss_native_menu(
+    menu_child: &Rc<RefCell<Option<std::process::Child>>>,
+    menu_gen: &Rc<Cell<u64>>,
+) {
+    menu_gen.set(menu_gen.get().wrapping_add(1));
+    kill_native_menu_child(menu_child);
+}
+
+fn kill_native_menu_child(menu_child: &Rc<RefCell<Option<std::process::Child>>>) {
+    if let Some(mut child) = menu_child.borrow_mut().take() {
+        let _ = child.kill();
+        let _ = child.wait(); // reap it (dropping a Child would leave a zombie)
+    }
 }
 
 /// Locate the sibling context-menu binary (built by build.rs next to us).

@@ -123,7 +123,9 @@
   const TOOLTIP_H = 32;
   const TOOLTIP_GAP = 6;
   const TOOLTIP_MAX_W = 340;
-  const TOOLTIP_WIDTH_FUDGE = 18;
+  const TOOLTIP_PAD_X = 10;
+  const TOOLTIP_PAD_Y = 5;
+  const TOOLTIP_WIDTH_FUDGE = 4;
   const TOOLTIP_BOTTOM = PADY + BASE * (1 + BUMP) + TOOLTIP_GAP;
   const LAUNCH_TIMEOUT_MS = 15000;
   const ENTER_MS = 460;
@@ -194,7 +196,7 @@
   let raf = 0;
   let cursorX = 0;
   function magnify(e) {
-    if (dragKey || dropActive) return; // frozen while drag/ext-drop (menu stays live)
+    if (dragKey || dropActive) return; // frozen while drag/ext-drop
     cursorX = e.clientX;
     hoverInside = true;
     if (!hoverActive) {
@@ -214,6 +216,19 @@
   }
   function scheduleRecompute() {
     if (!raf) raf = requestAnimationFrame(recompute);
+  }
+  function resetZoomState() {
+    if (hoverIntentTimer) {
+      clearTimeout(hoverIntentTimer);
+      hoverIntentTimer = 0;
+    }
+    hoverInside = false;
+    hoverActive = false;
+    if (raf) cancelAnimationFrame(raf), (raf = 0);
+    tooltipVisible = false;
+    scales = [];
+    sendPlateW(restingPlateW, true);
+    sendInput(restingPlateW, PLATE_H);
   }
   function sendPlateW(w, force = false) {
     const raw = Math.max(PLATE_STEP, w);
@@ -280,8 +295,8 @@
     sendInput(total + 2 * PADX, ENVELOPE_H); // zoom envelope while hovering
   }
   function setTooltip(index, x = 0) {
-    if (menu || index < 0 || !displayTiles[index]) {
-      tooltipVisible = false; // no tooltip while the context menu is open
+    if (index < 0 || !displayTiles[index]) {
+      tooltipVisible = false;
       return;
     }
 
@@ -291,17 +306,7 @@
     tooltipVisible = Boolean(tooltipName);
   }
   function resetZoom() {
-    if (hoverIntentTimer) {
-      clearTimeout(hoverIntentTimer);
-      hoverIntentTimer = 0;
-    }
-    hoverInside = false;
-    hoverActive = false;
-    if (raf) cancelAnimationFrame(raf), (raf = 0);
-    tooltipVisible = false;
-    scales = [];
-    sendPlateW(restingPlateW, true);
-    sendInput(restingPlateW, PLATE_H); // shrink hit area back to the resting pill
+    resetZoomState(); // shrink hit area back to the resting pill
   }
 
   function sendTooltipPlateHidden() {
@@ -612,16 +617,14 @@
   // --- right-click context menu (native Qt/Kvantum via the svelte-dock-menu
   // helper). A DOM menu clips at the plate boundary, so we hand a spec to the
   // host, which pops a real QMenu and reports back the chosen action id.
-  // Magnification stays live while the menu is open (the menu is a separate
-  // surface that doesn't cover the dock), so hovering another icon and
-  // right-clicking it magnifies it — the usual per-icon feedback. ---
+  // The dock keeps handling hover/tooltip/magnification while the menu is open;
+  // clicks back into the dock surface dismiss the native menu first. ---
   function openMenu(g, e) {
     e.preventDefault();
     if (dragKey != null || dragFalling || dropActive) return;
     const idx = displayTiles.findIndex((t) => keyOf(t) === keyOf(g));
     if (idx < 0) return;
     menu = { g, key: keyOf(g) };
-    tooltipVisible = false; // the menu header already names the app
 
     const items = [{ type: 'header', label: g.name }];
     if (g.windows.length) {
@@ -661,6 +664,15 @@
     menu = null;
     // don't force a zoom reset: if the cursor is still on an icon (e.g. Escape),
     // leave it magnified; the normal hover/leave handlers keep the dock in sync.
+  }
+
+  function dismissNativeMenu() {
+    closeMenu();
+    toRust({ type: 'closemenu' });
+  }
+
+  function onDockPointerDown() {
+    dismissNativeMenu();
   }
 
   // Dispatch the action the native menu returned, against the icon it opened on.
@@ -906,6 +918,7 @@
       justDragged = false;
       return;
     }
+    dismissNativeMenu();
     if (!isExiting(g)) primary(g);
   }
 
@@ -1120,11 +1133,13 @@
   function dockPointer(node) {
     node.addEventListener('mousemove', magnify, { passive: true });
     node.addEventListener('mouseleave', resetZoom);
+    node.addEventListener('pointerdown', onDockPointerDown);
 
     return {
       destroy() {
         node.removeEventListener('mousemove', magnify);
         node.removeEventListener('mouseleave', resetZoom);
+        node.removeEventListener('pointerdown', onDockPointerDown);
       },
     };
   }
@@ -1157,7 +1172,7 @@
 <div
   bind:this={dockEl}
   class={`dock b-${bounceVariant}`}
-  style={`--base: ${BASE}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM}px;`}
+  style={`--base: ${BASE}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px;`}
   use:dockPointer
 >
   <div class="row" class:sliding={slideReady} role="list" style={`--row-cx: ${rowCx}px;`}>
@@ -1298,17 +1313,18 @@
     display: block;
     width: max-content;
     max-width: 340px;
-    padding: 8px 7px;
+    padding: var(--tooltip-pad-y) var(--tooltip-pad-x);
     box-sizing: border-box;
     border-radius: 6px;
     background: transparent;
     color: rgba(255, 255, 255, 0.85);
     box-shadow: none;
-    font-size: 15px;
+    font-size: 14px;
+    font-variation-settings: 'opsz' 19;
     corner-shape: superellipse(3);
-    font-weight: 600;
-    letter-spacing: -.48px;
-    line-height: 16px;
+    font-weight: 660;
+    letter-spacing: -0.2px;
+    line-height: 18px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

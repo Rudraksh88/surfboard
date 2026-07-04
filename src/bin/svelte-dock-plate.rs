@@ -19,12 +19,12 @@ use gtk4_layer_shell::{Edge, Layer, LayerShell};
 const APP_ID: &str = "org.dock.svelte.plate";
 const EDGE_BLEED: i32 = 0;
 const WINDOW_MARGIN_BOTTOM: i32 = 8;
-const TOOLTIP_PAD_X: i32 = 5;
+const TOOLTIP_PAD_X: i32 = 10;
 const TOOLTIP_PAD_Y: i32 = 5;
 // The tooltip shares the plate's executable name, so better-blur-dx blurs it at
 // the plate's corner radius (kwinrc CornerRadius / WindowOverrides = 10). Keep
 // the tint radius <= that so the blur never pokes past the visible chip corners.
-const TOOLTIP_RADIUS: f64 = 8.0;
+const TOOLTIP_RADIUS: f64 = 5.0;
 
 enum Msg {
     Size(i32, i32),
@@ -70,14 +70,15 @@ fn build(app: &Application) {
          border-radius: {radius}px; }}\n\
          .tooltip-bg {{ \
          background-color: rgba(5, 5, 5, 0.5); \
-         box-shadow: inset 0 0 0 1px rgb(0 0 0), inset 0 0 0 2px hsla(0, 0%, 100%, .14); \
+         corner-shape: superellipse(2); \
          border-radius: {tip_radius}px; }}\n\
          .tooltip-label {{ \
          color: rgba(255, 255, 255, 0.85); \
          font-family: system-ui, sans-serif; \
-         font-size: 15px; \
-         letter-spacing: -0.3px; \
-         font-weight: 600; }}"
+         font-variation-settings: 'opsz' 19; \
+         font-size: 14px; \
+         letter-spacing: -0.2px; \
+         font-weight: 660; }}"
     ));
     if let Some(display) = gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(

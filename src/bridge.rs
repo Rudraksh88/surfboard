@@ -33,6 +33,8 @@ pub enum Command {
     Menu {
         spec: serde_json::Value,
     },
+    /// Dismiss any currently-open native context menu without running an action.
+    CloseMenu,
     /// URIs dropped onto the dock from another app; pin any that resolve to a
     /// valid installed .desktop application.
     PinDrop {

@@ -19,8 +19,23 @@ const STATE_ACTIVE: u32 = 0x1;
 const STATE_MINIMIZED: u32 = 0x2;
 const STATE_SKIPTASKBAR: u32 = 0x1000;
 
-/// app_ids that are part of the shell, never shown as tasks.
-const IGNORED_APP_IDS: &[&str] = &["org.kde.plasmashell"];
+/// app_ids that are part of the shell/dock plumbing, never shown as tasks.
+const IGNORED_APP_IDS: &[&str] = &[
+    "org.kde.plasmashell",
+    "org.dock.svelte",
+    "org.dock.svelte.plate",
+    "svelte-dock",
+    "svelte-dock-menu",
+    "svelte-dock-plate",
+    "svelte_dock_menu",
+];
+
+fn is_ignored_app_id(app_id: &str) -> bool {
+    IGNORED_APP_IDS.contains(&app_id)
+        || app_id.starts_with("org.dock.svelte")
+        || app_id.contains("svelte-dock")
+        || app_id.contains("svelte_dock")
+}
 
 /// A window entry surfaced to the frontend.
 #[derive(Clone, serde::Serialize)]
@@ -40,6 +55,10 @@ struct WinEntry {
     title: String,
     app_id: String,
     state: u32,
+    // AppIdChanged can arrive before StateChanged. Until the state is known, a
+    // skip-taskbar helper/portal can briefly look like a normal task and make
+    // the dock grow for a window that should never get a tile.
+    state_known: bool,
 }
 
 /// Per-window proxy user data: remembers which uuid an event belongs to.
@@ -125,9 +144,10 @@ fn snapshot(state: &AppData) -> Snapshot {
         .iter()
         .filter_map(|uuid| {
             let e = state.map.get(uuid)?;
-            if e.app_id.is_empty()
+            if !e.state_known
+                || e.app_id.is_empty()
                 || e.state & STATE_SKIPTASKBAR != 0
-                || IGNORED_APP_IDS.contains(&e.app_id.as_str())
+                || is_ignored_app_id(&e.app_id)
             {
                 return None;
             }
@@ -176,6 +196,7 @@ impl Dispatch<OrgKdePlasmaWindowManagement, ()> for AppData {
                     title: String::new(),
                     app_id: String::new(),
                     state: 0,
+                    state_known: false,
                 },
             );
             state.order.push(uuid);
@@ -208,6 +229,7 @@ impl Dispatch<OrgKdePlasmaWindow, WinUData> for AppData {
             Event::StateChanged { flags } => {
                 if let Some(e) = state.map.get_mut(&data.uuid) {
                     e.state = flags;
+                    e.state_known = true;
                 }
             }
             Event::Unmapped => {

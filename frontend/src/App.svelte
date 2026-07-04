@@ -140,11 +140,21 @@
   // until the first fill + window resize settle so startup snaps into place.
   let rowCx = $state(0);
   let slideReady = $state(false);
-  const recenterRow = () => (rowCx = Math.round((window.innerWidth - restingPlateW) / 2));
-  $effect(() => {
-    const t = setTimeout(() => (slideReady = true), 250);
-    return () => clearTimeout(t);
-  });
+  let stabilizeTimer = 0;
+  // Arm the slide transition only once rowCx has held steady for a beat. Startup
+  // both streams tiles in (the initial fill) and resizes the window to full width
+  // — all of which move rowCx; transitioning through that reads as a glitchy
+  // fly-in (half slide, then snap). So SNAP until it settles, then slide genuine
+  // post-startup enter/exit. Driven by every rowCx change, not just resize.
+  function armSlideWhenStable() {
+    if (slideReady) return;
+    if (stabilizeTimer) clearTimeout(stabilizeTimer);
+    stabilizeTimer = window.setTimeout(() => (slideReady = true), 300);
+  }
+  const recenterRow = () => {
+    rowCx = Math.round((window.innerWidth - restingPlateW) / 2);
+    armSlideWhenStable();
+  };
   // The plate itself breathes with hover magnification. Since the blur effect is
   // tied to the layer-shell window rect, we quantize and add hysteresis so KWin
   // does not rebuild the blur area for every sub-pixel cursor movement.
@@ -551,6 +561,7 @@
     // the plate + magnification grid sit). A CSS transition on this makes tiles
     // slide when the row width changes.
     rowCx = Math.round((window.innerWidth - plateRestingW) / 2);
+    armSlideWhenStable();
 
     // FIXED full-monitor-width window, sized ONCE — never resized as tiles come
     // and go (a resize would shift the viewport under animate:flip and jitter it).
@@ -946,6 +957,17 @@
   });
   const renderKey = (g) => (g.placeholder ? '__dropgap__' : keyOf(g));
   let dropRingW = $derived(plateWidthFor(renderTiles.length));
+
+  // When the tile set changes WHILE hovering, the `scales` array is stale for the
+  // new count: a newly-entered icon isn't zoomed, the plate doesn't extend, and
+  // the shifted row's icons stay frozen at their old magnification until the
+  // cursor moves. Re-run magnification against the (unchanged) cursor position so
+  // it tracks the new layout immediately. Skipped during drag/ext-drop, where
+  // magnification is intentionally frozen.
+  $effect(() => {
+    renderTiles.length; // track tile-count changes
+    if (hoverActive && dragKey == null && !dropActive) scheduleRecompute();
+  });
 
   function freezeForDrop() {
     tooltipVisible = false;

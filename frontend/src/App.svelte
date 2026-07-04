@@ -1439,7 +1439,7 @@
     background: rgba(255, 255, 255, 0.14);
   }
   /* all apps full opacity; the dot alone signals running/active */
-  .icon.running::after {
+  .icon::after {
     content: '';
     position: absolute;
     left: 50%;
@@ -1448,9 +1448,18 @@
     height: 4px;
     border-radius: 50%;
     background: rgba(255, 255, 255, 0.45);
-    transform: translateX(-50%);
-    /* fade the active<->inactive change (brightness + glow) instead of snapping */
-    transition: background 220ms ease, box-shadow 220ms ease;
+    opacity: 0;
+    transform: translateX(-50%) scale(0.35);
+    transform-origin: center;
+    transition:
+      opacity 180ms ease,
+      transform 220ms cubic-bezier(0.2, 0.9, 0.25, 1.35),
+      background 220ms ease,
+      box-shadow 220ms ease;
+  }
+  .icon.running::after {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
   }
   .icon.active::after {
     width: 4px;
@@ -1460,7 +1469,10 @@
   }
   .icon.exiting::after {
     opacity: 0;
-    transition: opacity 160ms ease-out;
+    transform: translateX(-50%) scale(0.35);
+    transition:
+      opacity 160ms ease-out,
+      transform 180ms ease-out;
   }
   .count {
     position: absolute;

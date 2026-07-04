@@ -22,6 +22,7 @@
 #include <QScreen>
 #include <QAction>
 #include <QFont>
+#include <QFontMetrics>
 #include <QTimer>
 #include <QMargins>
 #include <QSize>
@@ -42,6 +43,18 @@
 // Test hook: SDM_NO_FOCUS_DISMISS=1 keeps the menu up when it loses focus (so a
 // screenshot tool grabbing focus doesn't dismiss it). Off in normal use.
 static bool g_noFocusDismiss = false;
+
+constexpr int kMenuMaxWidth = 420;
+constexpr int kMenuLabelMaxWidth = 280;
+
+static void setElidedActionText(QAction *action, const QString &label)
+{
+    const QString elided =
+        QFontMetrics(action->font()).elidedText(label, Qt::ElideRight, kMenuLabelMaxWidth);
+    action->setText(elided);
+    if (elided != label)
+        action->setToolTip(label);
+}
 
 // A QMenu that dismisses itself when its window loses activation (i.e. the user
 // clicked/focused something else). We only act after it has been activated once,
@@ -103,6 +116,7 @@ int main(int argc, char **argv)
 
     DockMenu menu;
     menu.setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
+    menu.setMaximumWidth(kMenuMaxWidth);
     // Kvantum paints the menu frame translucent by design; KWin's blur effect
     // frosts any translucent surface, giving the native look. (The dock excludes
     // this class from blur *inversion* lists so it IS blurred.)
@@ -116,15 +130,19 @@ int main(int argc, char **argv)
             continue;
         }
         if (type == QLatin1String("header")) {
-            QAction *a = menu.addAction(o.value(QStringLiteral("label")).toString());
+            const QString label = o.value(QStringLiteral("label")).toString();
+            QAction *a = menu.addAction(QString());
             a->setEnabled(false);
             QFont f = a->font();
             f.setBold(true);
             a->setFont(f);
+            setElidedActionText(a, label);
             continue;
         }
         const QString id = o.value(QStringLiteral("id")).toString();
-        QAction *a = menu.addAction(o.value(QStringLiteral("label")).toString());
+        const QString label = o.value(QStringLiteral("label")).toString();
+        QAction *a = menu.addAction(QString());
+        setElidedActionText(a, label);
         if (o.value(QStringLiteral("dot")).toBool()) {
             a->setCheckable(true);
             a->setChecked(true); // running/active window indicator
@@ -142,7 +160,7 @@ int main(int argc, char **argv)
     // `bottom` px above the screen bottom and it's centred on the icon (opens up).
     menu.ensurePolished();
     menu.adjustSize();
-    const QSize sz = menu.sizeHint();
+    const QSize sz = menu.size();
     int left = sr.width() / 2 + static_cast<int>(offsetX) - sz.width() / 2;
     left = std::clamp(left, 4, std::max(4, sr.width() - sz.width() - 4));
     int bottomMargin = std::clamp(static_cast<int>(bottom), 4, sr.height() - sz.height() - 4);

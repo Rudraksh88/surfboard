@@ -1571,17 +1571,19 @@
     position: absolute;
     top: -3px;
     right: -3px;
-    min-width: 16px;
-    height: 16px;
+    min-width: 20px;
+    height: 20px;
     padding: 0 4px;
     box-sizing: border-box;
-    border-radius: 8px;
-    background: rgba(120, 170, 255, 0.95);
-    color: #0b1020;
+    border-radius: 100px;
+    border: 1px solid rgba(88, 88, 88, 1);
+    background: rgba(0, 0, 0, 1);
+    color: #ececec;
     font-size: 11px;
     font-weight: 700;
     line-height: 16px;
     text-align: center;
+    align-content: center;
   }
   .empty {
     color: rgba(255, 255, 255, 0.4);

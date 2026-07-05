@@ -41,11 +41,11 @@ as items land or shift.
 ## Done (recent)
 
 - Drag rearrangement landing feedback: committed pinned-icon drops now play a
-  compositor-driven spring snap from the release/follower position into the
-  final slot. Moved-slot drops get a stronger direction-aware squash/skew; same
-  slot drops get a smaller settle. Both are sampled from the same damped response
-  style as drag-abandon springback and run on the inner icon wrapper so they
-  compose with row flip, hover transforms, launch bounce, and running-dot state.
+  compositor-driven follower spring from the release position into the final
+  slot, then hand off to the real icon at rest. Moved-slot drops get a stronger
+  direction-aware squash/skew; same-slot drops get a smaller settle. The motion
+  is sampled from the same damped response style as drag-abandon springback and
+  avoids changing plate/input geometry or reorder math.
 - Drag abandon polish: the hidden source tile no longer hides its running dot by
   parent opacity. Only the icon face disappears during drag, letting the dot fade
   out/in via its existing transition when the springback hands off to the real

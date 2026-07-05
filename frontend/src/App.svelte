@@ -755,6 +755,7 @@
   let dragY = $state(0);
   let dragScale = $state(1); // follower scale (1 while dragging -> 0.8 landed)
   let dragFalling = $state(false); // follower is spring-settling home after abandon
+  let dragCommitting = $state(false); // follower is spring-settling into the committed slot
   let dragPending = null; // { key, g, startX, startY }
   let dragHomeIndex = -1; // the dragged tile's index at drag start (for revert)
   let dragFallAnim = null; // WAAPI spring-settle animation (runs on the compositor)
@@ -763,9 +764,6 @@
   let dragRaf = 0; // rAF handle: coalesce pointermove to one apply per frame
   let dragPX = 0; // latest pointer position awaiting apply
   let dragPY = 0;
-  const landingEls = new Map(); // key -> .icon-enter element
-  const landingAnims = new Map();
-  const landingGenerations = new Map();
 
   const tileIndex = (key) => displayTiles.findIndex((g) => keyOf(g) === key);
   const pinnedCount = () => displayTiles.reduce((a, g) => a + (g.pinned ? 1 : 0), 0);
@@ -778,6 +776,7 @@
 
   function onIconPointerDown(g, e) {
     justDragged = false;
+    if (dragCommitting) endCommit();
     if (dragFalling) endFall(); // interrupt an in-flight fall so the press is clean
     if (e.button !== 0 || !g.pinned) return; // left-drag pinned tiles only
     dragPending = { key: keyOf(g), g, startX: e.clientX, startY: e.clientY };
@@ -869,29 +868,6 @@
     toRust({ type: 'reorder', order });
   }
 
-  function landingNode(node, key) {
-    landingEls.set(key, node);
-    return {
-      update(nextKey) {
-        if (nextKey === key) return;
-        if (landingEls.get(key) === node) landingEls.delete(key);
-        key = nextKey;
-        landingEls.set(key, node);
-      },
-      destroy() {
-        if (landingEls.get(key) === node) landingEls.delete(key);
-        cancelLanding(key);
-      },
-    };
-  }
-
-  function cancelLanding(key) {
-    const anim = landingAnims.get(key);
-    if (!anim) return;
-    anim.cancel();
-    landingAnims.delete(key);
-  }
-
   function springFrames({ durationMs, steps, zeta, omega, frame }) {
     const frames = [];
     for (let i = 0; i <= steps; i++) {
@@ -900,39 +876,6 @@
       frames.push({ offset: p, ...frame(dampedSpring(t, zeta, omega), p) });
     }
     return frames;
-  }
-
-  function landingFrames({ variant, dx, dy, dir }) {
-    const moved = variant === 'moved';
-    const durationMs = moved ? 680 : 540;
-    const maxX = moved ? 92 : 30;
-    const maxY = moved ? 46 : 20;
-    const fromX = Math.max(-maxX, Math.min(maxX, dx));
-    const fromY = Math.max(-maxY, Math.min(maxY, dy));
-    const snapDir = dir || Math.sign(fromX) || 1;
-
-    return {
-      durationMs,
-      frames: springFrames({
-        durationMs,
-        steps: moved ? 82 : 66,
-        zeta: moved ? 0.38 : 0.46,
-        omega: moved ? 18.5 : 19,
-        frame(resp) {
-          const x = fromX * resp;
-          const y = fromY * resp;
-          const pull = Math.min(1, Math.hypot(fromX, fromY) / 92);
-          const intensity = moved ? Math.max(0.45, pull) : Math.max(0.22, pull);
-          const stretch = (moved ? 0.14 : 0.055) * intensity * resp;
-          const scaleX = 1 + stretch;
-          const scaleY = 1 - 0.72 * stretch;
-          const skew = (moved ? 5.5 : 1.5) * snapDir * intensity * resp;
-          return {
-            transform: `translate3d(${x}px, ${y}px, 0) scaleX(${scaleX}) scaleY(${scaleY}) skewX(${skew}deg)`,
-          };
-        },
-      }),
-    };
   }
 
   function finalSlotCenter(index) {
@@ -944,60 +887,62 @@
     };
   }
 
-  async function playLanding(key, options) {
-    if (!key) return;
-    const generation = (landingGenerations.get(key) ?? 0) + 1;
-    landingGenerations.set(key, generation);
-    cancelLanding(key);
+  function commitFrames({ variant, startX, startY, endX, endY, startScale, dir }) {
+    const moved = variant === 'moved';
+    const durationMs = moved ? 680 : 540;
+    const pull = Math.min(1, Math.hypot(startX - endX, startY - endY) / 110);
+    const intensity = moved ? Math.max(0.45, pull) : Math.max(0.22, pull);
+    const snapDir = dir || Math.sign(startX - endX) || 1;
 
-    await tick();
-    if (landingGenerations.get(key) !== generation) return;
-    const el = landingEls.get(key);
-    if (!el) return;
-
-    const { durationMs, frames } = landingFrames(options);
-    const anim = el.animate(frames, { duration: durationMs, easing: 'linear', fill: 'none' });
-    landingAnims.set(key, anim);
-    anim.onfinish = () => {
-      if (landingAnims.get(key) === anim) landingAnims.delete(key);
-    };
-    anim.oncancel = () => {
-      if (landingAnims.get(key) === anim) landingAnims.delete(key);
+    return {
+      durationMs,
+      frames: springFrames({
+        durationMs,
+        steps: moved ? 82 : 66,
+        zeta: moved ? 0.38 : 0.46,
+        omega: moved ? 18.5 : 19,
+        frame(resp) {
+          const x = endX + (startX - endX) * resp;
+          const y = endY + (startY - endY) * resp;
+          const baseScale = 0.8 + (startScale - 0.8) * resp;
+          const stretch = (moved ? 0.14 : 0.055) * intensity * resp;
+          const scaleX = 1 + stretch;
+          const scaleY = 1 - 0.72 * stretch;
+          const skew = (moved ? 5.5 : 1.5) * snapDir * intensity * resp;
+          return {
+            transform: `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%) scale(${baseScale}) scaleX(${scaleX}) scaleY(${scaleY}) skewX(${skew}deg)`,
+          };
+        },
+      }),
     };
   }
 
   function onWinPointerUp(e) {
-    if (dragFalling) return; // a fall is completing — don't hijack it
+    if (dragFalling || dragCommitting) return; // a settle is completing — don't hijack it
     const wasDragging = dragKey != null;
     const landedKey = dragKey;
     const landedIndex = landedKey ? tileIndex(landedKey) : -1;
     const homeIndex = dragHomeIndex;
+    const startX = dragX;
+    const startY = dragY;
+    const startScale = dragScale;
     dragPending = null;
     if (dragRaf) cancelAnimationFrame(dragRaf), (dragRaf = 0);
     if (!wasDragging) return; // was a click/press, not a drag
     justDragged = true;
-    dragKey = null;
-    dragIcon = null;
-    dragHomeIndex = -1;
     persistOrder();
     const slot = landedIndex >= 0 ? finalSlotCenter(landedIndex) : { x: e.clientX, y: e.clientY };
     const moved = landedIndex !== homeIndex;
     const dir = moved ? (landedIndex > homeIndex ? 1 : -1) : Math.sign(e.clientX - slot.x) || 1;
-    if (landedIndex !== homeIndex) {
-      playLanding(landedKey, {
-        variant: 'moved',
-        dx: e.clientX - slot.x,
-        dy: e.clientY - slot.y,
-        dir,
-      });
-    } else {
-      playLanding(landedKey, {
-        variant: 'same',
-        dx: e.clientX - slot.x,
-        dy: e.clientY - slot.y,
-        dir,
-      });
-    }
+    commitDrag({
+      variant: moved ? 'moved' : 'same',
+      startX,
+      startY,
+      endX: slot.x,
+      endY: slot.y,
+      startScale,
+      dir,
+    });
     // Let the row settle at rest after release; normal hover resumes from the
     // next real pointer move instead of jumping in immediately.
     cursorX = e.clientX;
@@ -1008,6 +953,36 @@
     scales = [];
     sendPlateW(restingPlateW, true);
     sendInput(restingPlateW, PLATE_H);
+  }
+
+  function commitDrag(options) {
+    const el = followerEl;
+    if (!el) {
+      endCommit();
+      return;
+    }
+
+    dragCommitting = true;
+    const { durationMs, frames } = commitFrames(options);
+    if (dragFallAnim) dragFallAnim.cancel();
+    dragFallAnim = el.animate(frames, { duration: durationMs, easing: 'linear', fill: 'forwards' });
+    dragFallAnim.onfinish = endCommit;
+  }
+
+  function endCommit() {
+    if (dragFallAnim) {
+      const anim = dragFallAnim;
+      dragFallAnim = null;
+      anim.cancel();
+    }
+    dragKey = null; // real icon reappears in the committed slot
+    dragIcon = null;
+    dragCommitting = false;
+    dragScale = 1;
+    dragHomeIndex = -1;
+    lastInputKey = '';
+    sendInput(restingPlateW, PLATE_H);
+    sendMinGeom();
   }
 
   // Abandon a drag without committing: revert to the pre-drag order and let the
@@ -1080,7 +1055,7 @@
   }
 
   function onWinPointerLeave() {
-    if (dragKey != null) abandonDrag(); // cursor left the whole surface
+    if (dragKey != null && !dragCommitting) abandonDrag(); // cursor left the whole surface
   }
 
   function onIconClick(g) {
@@ -1095,7 +1070,7 @@
   function onKeydown(e) {
     if (e.key !== 'Escape') return;
     // the native menu owns its own Escape/dismiss; only drag is ours to abandon
-    if (dragKey != null) abandonDrag();
+    if (dragKey != null && !dragCommitting) abandonDrag();
   }
 
   // --- drop-to-pin: an external .desktop dragged onto the dock from the desktop
@@ -1375,10 +1350,7 @@
           onpointerdown={(e) => onIconPointerDown(g, e)}
         >
           <span class="icon-face">
-            <span
-              class="icon-enter"
-              use:landingNode={keyOf(g)}
-            >
+            <span class="icon-enter">
               <span
                 class="icon-bounce"
                 class:bouncing={shouldBounce(g)}
@@ -1420,7 +1392,7 @@
     <div
       bind:this={followerEl}
       class="drag-follower"
-      class:falling={dragFalling}
+      class:falling={dragFalling || dragCommitting}
       style={`transform: translate3d(${dragX}px, ${dragY}px, 0) translate(-50%, -50%) scale(${dragScale});`}
       aria-hidden="true"
     >
@@ -1570,9 +1542,8 @@
     /* moved via transform on its own layer so it doesn't relayout/leave trails */
     will-change: transform;
   }
-  /* abandon: the transform is driven by a JS under-damped spring (see abandonDrag)
-     so it can bounce/settle; here we only fade the lift shadow out as it lands
-     (ease-in: lingers, then fades). */
+  /* spring settle: the transform is driven by JS-sampled keyframes; here we only
+     fade the lift shadow out as it lands (ease-in: lingers, then fades). */
   .drag-follower.falling {
     transition: filter 340ms ease-in;
     filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0));

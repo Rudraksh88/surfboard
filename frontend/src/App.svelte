@@ -136,6 +136,8 @@
   const STARTUP_ICON_MS = 760;
   const STARTUP_STAGGER_MS = 22;
   const STARTUP_STAGGER_CAP = 100;
+  const STARTUP_PLATE_LEAD_MS = 55;
+  const STARTUP_DECODE_TIMEOUT_MS = 90;
   const STARTUP_SETTLE_MS = 90;
 
   let displayTiles = $state([]);
@@ -152,6 +154,7 @@
   let stabilizeTimer = 0;
   let startupReveal = $state(false);
   let startupDone = $state(false);
+  let startupPlateShown = false;
   let startupRevealPending = false;
   let startupRevealTimer = 0;
   let startupRevealRaf = 0;
@@ -199,7 +202,7 @@
         startupDecodeTimer = window.setTimeout(() => {
           startupDecodeTimer = 0;
           resolve();
-        }, 180);
+        }, STARTUP_DECODE_TIMEOUT_MS);
       }),
     ]).finally(() => {
       if (startupDecodeTimer) clearTimeout(startupDecodeTimer), (startupDecodeTimer = 0);
@@ -245,6 +248,13 @@
     });
   }
 
+  function showStartupPlate() {
+    if (startupPlateShown) return;
+    startupPlateShown = true;
+    sendPlateW(restingPlateW, true);
+    sendInput(restingPlateW, PLATE_H);
+  }
+
   function scheduleStartupReveal() {
     if (startupReveal || startupDone || startupRevealPending || startupRevealRaf) return;
     startupRevealPending = true;
@@ -253,41 +263,48 @@
         startupRevealPending = false;
         return;
       }
-      startupRevealRaf = requestAnimationFrame(() => {
-        startupRevealRaf = 0;
-        requestAnimationFrame(async () => {
-          const revealKeys = displayTiles.map(keyOf).filter(Boolean);
+      showStartupPlate();
+      window.setTimeout(() => {
+        if (startupDone || startupReveal) {
           startupRevealPending = false;
-          startupRevealKeys = revealKeys;
-          startupReveal = true;
-          await tick();
-          runStartupIconSprings();
-          const lastDelay =
-            Math.min(Math.max(0, revealKeys.length - 1), STARTUP_STAGGER_CAP) *
-            STARTUP_STAGGER_MS;
-          if (startupRevealTimer) clearTimeout(startupRevealTimer);
-          startupRevealTimer = window.setTimeout(() => {
-            startupRevealTimer = 0;
-            const revealed = new Set(startupRevealKeys ?? []);
-            const lateKeys = displayTiles.map(keyOf).filter((key) => key && !revealed.has(key));
-            if (lateKeys.length) {
-              const late = new Set(lateKeys);
-              const next = displayTiles.map((g) =>
-                late.has(keyOf(g)) ? { ...g, entering: true, exiting: false } : g,
-              );
-              if (!sameDisplayTiles(displayTiles, next)) displayTiles = next;
-              for (const key of lateKeys) scheduleEnterDone(key);
-            }
-            startupDone = true;
-            startupReveal = false;
-            startupRevealKeys = null;
-            requestAnimationFrame(() => {
-              for (const anim of startupIconAnims) anim.cancel();
-              startupIconAnims = [];
-            });
-          }, STARTUP_ICON_MS + lastDelay + STARTUP_SETTLE_MS);
+          return;
+        }
+        startupRevealRaf = requestAnimationFrame(() => {
+          startupRevealRaf = 0;
+          requestAnimationFrame(async () => {
+            const revealKeys = displayTiles.map(keyOf).filter(Boolean);
+            startupRevealPending = false;
+            startupRevealKeys = revealKeys;
+            startupReveal = true;
+            await tick();
+            runStartupIconSprings();
+            const lastDelay =
+              Math.min(Math.max(0, revealKeys.length - 1), STARTUP_STAGGER_CAP) *
+              STARTUP_STAGGER_MS;
+            if (startupRevealTimer) clearTimeout(startupRevealTimer);
+            startupRevealTimer = window.setTimeout(() => {
+              startupRevealTimer = 0;
+              const revealed = new Set(startupRevealKeys ?? []);
+              const lateKeys = displayTiles.map(keyOf).filter((key) => key && !revealed.has(key));
+              if (lateKeys.length) {
+                const late = new Set(lateKeys);
+                const next = displayTiles.map((g) =>
+                  late.has(keyOf(g)) ? { ...g, entering: true, exiting: false } : g,
+                );
+                if (!sameDisplayTiles(displayTiles, next)) displayTiles = next;
+                for (const key of lateKeys) scheduleEnterDone(key);
+              }
+              startupDone = true;
+              startupReveal = false;
+              startupRevealKeys = null;
+              requestAnimationFrame(() => {
+                for (const anim of startupIconAnims) anim.cancel();
+                startupIconAnims = [];
+              });
+            }, STARTUP_ICON_MS + lastDelay + STARTUP_SETTLE_MS);
+          });
         });
-      });
+      }, STARTUP_PLATE_LEAD_MS);
     });
   }
   const recenterRow = () => {
@@ -775,7 +792,7 @@
       // are still magnified; recompute against the current cursor instead.
       scheduleRecompute();
     } else {
-      sendPlateW(restingPlateW, true);
+      if (startupDone || startupPlateShown) sendPlateW(restingPlateW, true);
       sendInput(restingPlateW, PLATE_H);
     }
 

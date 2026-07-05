@@ -197,6 +197,9 @@
       `drop-shadow(${iconShadow.keyX}px ${iconShadow.keyY}px ${iconShadow.keyBlur}px ${iconShadow.keyColor})`,
     ].join(' ');
   });
+  let dragFollowerLiftFilter = $derived.by(() =>
+    iconShadow.enabled ? 'none' : 'drop-shadow(0 10px 18px rgba(0, 0, 0, 0.5))',
+  );
   window.__iconShadow = (patch = {}) => {
     if (typeof patch === 'boolean') {
       iconShadow = { ...iconShadow, enabled: patch };
@@ -1354,7 +1357,7 @@
 <div
   bind:this={dockEl}
   class={`dock b-${bounceVariant}`}
-  style={`--base: ${BASE}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter};`}
+  style={`--base: ${BASE}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --drag-follower-lift-filter: ${dragFollowerLiftFilter};`}
   use:dockPointer
 >
   <div class="row" class:sliding={slideReady} role="list" style={`--row-cx: ${rowCx}px;`}>
@@ -1575,7 +1578,7 @@
     width: calc(var(--base) * 1.25);
     height: calc(var(--base) * 1.25);
     pointer-events: none;
-    filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.5));
+    filter: var(--drag-follower-lift-filter, none);
     /* moved via transform on its own layer so it doesn't relayout/leave trails */
     will-change: transform;
   }
@@ -1583,13 +1586,16 @@
      fade the lift shadow out as it lands (ease-in: lingers, then fades). */
   .drag-follower.falling {
     transition: filter 340ms ease-in;
-    filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0));
+    filter: none;
   }
   .drag-follower img,
   .drag-follower .fallback {
     width: 100%;
     height: 100%;
     object-fit: contain;
+  }
+  .drag-follower img {
+    filter: var(--icon-shadow-filter, none);
   }
   .icon-face {
     position: absolute;
@@ -1666,8 +1672,7 @@
     user-select: none;
     pointer-events: none;
   }
-  .icon .ico,
-  .icon .fallback {
+  .icon .ico {
     filter: var(--icon-shadow-filter, none);
   }
   .fallback {

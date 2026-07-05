@@ -111,6 +111,10 @@
   const RADIUS = 120; // px falloff radius
   const PLATE_H = BASE + 2 * PADY; // plate height stays at rest
   const ENVELOPE_H = PLATE_H + Math.ceil(BUMP * BASE); // interactive height incl. zoom rise
+  // Height of the invisible anchor surface KWin animates minimize/restore toward.
+  // It's anchored to the true screen bottom, so an icon's y within it is
+  // ANCHOR_H - MARGIN_BOTTOM - PADY - BASE. MUST match ANCHOR_H in wl.rs.
+  const ANCHOR_H = 128;
   const INPUT_STEP = 4; // px: quantize the input-region rect to avoid churn
   // The context menu is now a separate native (Qt) surface, so the icon window
   // no longer needs extra upward headroom to host a DOM menu.
@@ -155,6 +159,7 @@
   const recenterRow = () => {
     rowCx = Math.round((window.innerWidth - restingPlateW) / 2);
     armSlideWhenStable();
+    sendMinGeom(); // icon x depends on innerWidth
   };
   // The plate itself breathes with hover magnification. Send rounded pixel targets
   // only when they actually change; the native plate process eases between them.
@@ -244,6 +249,28 @@
     if (key === lastInputKey) return;
     lastInputKey = key;
     toRust({ type: 'input', w: iw, h: ih });
+  }
+  // Tell the host each app's RESTING dock-icon rect (anchor-surface coords: x ==
+  // screen x since the anchor is full-width; y measured from its top) so KWin
+  // animates minimize/restore toward our icon via set_minimized_geometry. Deduped;
+  // skipped mid-drag (positions are shuffling — resent on drop).
+  let lastMinGeomKey = '';
+  function sendMinGeom() {
+    if (dragKey != null) return;
+    const n = displayTiles.length;
+    const pitch = BASE + GAP;
+    const y = ANCHOR_H - MARGIN_BOTTOM - PADY - BASE;
+    const rects = [];
+    for (let i = 0; i < n; i++) {
+      const g = displayTiles[i];
+      if (!g.app_id) continue;
+      const cx = window.innerWidth / 2 + (i - (n - 1) / 2) * pitch;
+      rects.push({ app_id: g.app_id, x: Math.round(cx - BASE / 2), y, w: BASE, h: BASE });
+    }
+    const key = JSON.stringify(rects);
+    if (key === lastMinGeomKey) return;
+    lastMinGeomKey = key;
+    toRust({ type: 'mingeom', rects });
   }
   function recompute() {
     raf = 0;
@@ -587,6 +614,14 @@
     } else {
       sendInput(restingPlateW, PLATE_H);
     }
+  });
+
+  // Resend minimize-geometry whenever the resting row changes (tile add/remove/
+  // reorder). The x also depends on innerWidth — that path is covered by
+  // recenterRow on resize. Deduped in sendMinGeom, so redundant fires are cheap.
+  $effect(() => {
+    displayTiles; // track any reassignment
+    sendMinGeom();
   });
 
   // left-click: activate the app (cycle its windows) or launch it if not running

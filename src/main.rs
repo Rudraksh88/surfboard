@@ -11,6 +11,7 @@ use gdk::prelude::SurfaceExt;
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib, Application, ApplicationWindow};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
+use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::Connection;
 use wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_window::OrgKdePlasmaWindow;
 use webkit6::prelude::*;
@@ -134,6 +135,14 @@ fn build_dock(app: &Application) {
     // so a superseded/killed menu's result can't act on the newer menu.
     let menu_child: Rc<RefCell<Option<std::process::Child>>> = Rc::new(RefCell::new(None));
     let menu_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    // Minimize-geometry: the invisible anchor surface (published by the wl thread)
+    // used as the panel reference, the frontend's resting icon rects (app_id ->
+    // x,y,w,h), and the live windows (uuid -> app_id) so a rect can be applied per
+    // window via org_kde_plasma_window.set_minimized_geometry.
+    let anchor: Rc<RefCell<Option<WlSurface>>> = Rc::new(RefCell::new(None));
+    let min_geoms: Rc<RefCell<HashMap<String, (i32, i32, i32, i32)>>> =
+        Rc::new(RefCell::new(HashMap::new()));
+    let win_apps: Rc<RefCell<Vec<(String, String)>>> = Rc::new(RefCell::new(Vec::new()));
 
     // Svelte -> Rust
     {
@@ -149,6 +158,9 @@ fn build_dock(app: &Application) {
         let plate = plate.clone();
         let menu_child = menu_child.clone();
         let menu_gen = menu_gen.clone();
+        let anchor = anchor.clone();
+        let min_geoms = min_geoms.clone();
+        let win_apps = win_apps.clone();
         // last icon-window size (from Layout), so Input can centre its rect
         let icon_size = Rc::new(Cell::new((0i32, 0i32)));
         ucm.connect_script_message_received(Some("dock"), move |_, value| {
@@ -289,6 +301,24 @@ fn build_dock(app: &Application) {
                     }
                     send_drop_result(&webview, added, &already);
                 }
+                bridge::Command::MinGeom { rects } => {
+                    {
+                        let mut g = min_geoms.borrow_mut();
+                        g.clear();
+                        for r in rects {
+                            g.insert(r.app_id.clone(), (r.x, r.y, r.w, r.h));
+                        }
+                    }
+                    if let Some(conn) = &conn {
+                        apply_min_geoms(
+                            &anchor.borrow(),
+                            &proxies.borrow(),
+                            &win_apps.borrow(),
+                            &min_geoms.borrow(),
+                            conn,
+                        );
+                    }
+                }
                 bridge::Command::Activate { .. }
                 | bridge::Command::Minimize { .. }
                 | bridge::Command::Close { .. } => {
@@ -304,9 +334,34 @@ fn build_dock(app: &Application) {
     // Rust -> Svelte: stream window snapshots from the wl thread
     if let Some(conn) = conn {
         let (tx, rx) = async_channel::unbounded::<wl::Snapshot>();
-        wl::spawn(conn, tx);
+        let (anchor_tx, anchor_rx) = async_channel::bounded::<WlSurface>(1);
+        let conn_apply = conn.clone();
+        wl::spawn(conn, tx, anchor_tx);
+
+        // The wl thread publishes the mapped anchor surface once; store it and
+        // apply any geometry already known to the windows already present.
+        {
+            let anchor = anchor.clone();
+            let proxies = proxies.clone();
+            let win_apps = win_apps.clone();
+            let min_geoms = min_geoms.clone();
+            let conn = conn_apply.clone();
+            glib::spawn_future_local(async move {
+                if let Ok(surface) = anchor_rx.recv().await {
+                    *anchor.borrow_mut() = Some(surface);
+                    apply_min_geoms(
+                        &anchor.borrow(),
+                        &proxies.borrow(),
+                        &win_apps.borrow(),
+                        &min_geoms.borrow(),
+                        &conn,
+                    );
+                }
+            });
+        }
 
         let webview = webview.clone();
+        let conn = conn_apply;
         glib::spawn_future_local(async move {
             while let Ok(mut snapshot) = rx.recv().await {
                 // A heavy app map fires a burst of window events; only the newest
@@ -331,6 +386,20 @@ fn build_dock(app: &Application) {
                     })
                     .collect();
                 drop(map);
+
+                // remember uuid -> app_id and (re)point each live window's minimize
+                // animation at its dock icon (no-op until the anchor + rects exist)
+                *win_apps.borrow_mut() = snapshot
+                    .iter()
+                    .map(|(t, _)| (t.uuid.clone(), t.app_id.clone()))
+                    .collect();
+                apply_min_geoms(
+                    &anchor.borrow(),
+                    &proxies.borrow(),
+                    &win_apps.borrow(),
+                    &min_geoms.borrow(),
+                    &conn,
+                );
 
                 send_app_meta(
                     &webview,
@@ -383,6 +452,35 @@ fn apply_input_region(win: &ApplicationWindow, w: i32, h: i32, (win_w, win_h): (
 fn push_tasks(webview: &WebView, json: &str) {
     let script = format!("window.__dock && window.__dock.setTasks({json});");
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+/// Point KWin's minimize/restore animation at our dock icons: for each live window
+/// whose app has a known dock-icon rect, set that rect (relative to the invisible
+/// anchor surface) as the window's taskbar geometry. No-op until the anchor
+/// surface has been published by the wl thread.
+fn apply_min_geoms(
+    anchor: &Option<WlSurface>,
+    proxies: &HashMap<String, OrgKdePlasmaWindow>,
+    win_apps: &[(String, String)],
+    geoms: &HashMap<String, (i32, i32, i32, i32)>,
+    conn: &Connection,
+) {
+    let Some(anchor) = anchor else { return };
+    for (uuid, app_id) in win_apps {
+        let Some(&(x, y, w, h)) = geoms.get(app_id) else {
+            continue;
+        };
+        if let Some(p) = proxies.get(uuid) {
+            p.set_minimized_geometry(
+                anchor,
+                x.max(0) as u32,
+                y.max(0) as u32,
+                w.max(1) as u32,
+                h.max(1) as u32,
+            );
+        }
+    }
+    let _ = conn.flush();
 }
 
 /// Tell the frontend how a drop resolved: how many were newly pinned, and which

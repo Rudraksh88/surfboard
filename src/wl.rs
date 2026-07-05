@@ -4,15 +4,34 @@
 //! streams task snapshots (task info + control proxy) to the GTK main thread.
 
 use std::collections::HashMap;
+use std::os::fd::AsFd;
 
 use async_channel::Sender;
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
-use wayland_client::protocol::wl_registry;
+use wayland_client::protocol::{
+    wl_buffer::{self, WlBuffer},
+    wl_compositor::{self, WlCompositor},
+    wl_region::{self, WlRegion},
+    wl_registry,
+    wl_shm::{self, WlShm},
+    wl_shm_pool::{self, WlShmPool},
+    wl_surface::{self, WlSurface},
+};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 use wayland_protocols_plasma::plasma_window_management::client::{
     org_kde_plasma_window::{self, OrgKdePlasmaWindow},
     org_kde_plasma_window_management::{self, OrgKdePlasmaWindowManagement},
 };
+use wayland_protocols_wlr::layer_shell::v1::client::{
+    zwlr_layer_shell_v1::{self, Layer, ZwlrLayerShellV1},
+    zwlr_layer_surface_v1::{self, Anchor, ZwlrLayerSurfaceV1},
+};
+
+/// Height (px) of the invisible anchor surface used as the panel reference for
+/// minimize-geometry. Anchored to the true screen bottom (margin 0), so the
+/// frontend derives each icon's y within it as ANCHOR_H - MARGIN_BOTTOM - PADY -
+/// BASE. MUST stay in sync with ANCHOR_H in App.svelte.
+const ANCHOR_H: i32 = 128;
 
 // state bitfield (org_kde_plasma_window_management.state)
 const STATE_ACTIVE: u32 = 0x1;
@@ -71,6 +90,14 @@ struct AppData {
     order: Vec<String>,
     tx: Sender<Snapshot>,
     dirty: bool,
+    // Invisible layer-shell anchor surface + plumbing. It exists solely to be a
+    // positioned `panel` reference for org_kde_plasma_window.set_minimized_geometry
+    // — so minimize/restore animate toward our dock icons, not the taskmanager.
+    shm: Option<WlShm>,
+    anchor_surface: Option<WlSurface>,
+    anchor_size: (i32, i32),
+    anchor_configured: bool,
+    anchor_tx: Option<Sender<WlSurface>>,
 }
 
 /// Headless check: connect, bind the manager, roundtrip once. Returns the bound
@@ -89,6 +116,11 @@ pub fn check() -> Result<(u32, usize), Box<dyn std::error::Error>> {
         order: Vec::new(),
         tx,
         dirty: false,
+        shm: None,
+        anchor_surface: None,
+        anchor_size: (0, 0),
+        anchor_configured: false,
+        anchor_tx: None,
     };
     // first roundtrip discovers windows; a few more let per-window
     // title/app_id/state events arrive.
@@ -105,15 +137,19 @@ pub fn check() -> Result<(u32, usize), Box<dyn std::error::Error>> {
 
 /// Spawn the Wayland thread. Silently no-ops (logs) if the compositor does not
 /// offer plasma-window-management, so the dock still runs elsewhere.
-pub fn spawn(conn: Connection, tx: Sender<Snapshot>) {
+pub fn spawn(conn: Connection, tx: Sender<Snapshot>, anchor_tx: Sender<WlSurface>) {
     std::thread::spawn(move || {
-        if let Err(e) = run(conn, tx) {
+        if let Err(e) = run(conn, tx, anchor_tx) {
             eprintln!("[wl] window management unavailable: {e}");
         }
     });
 }
 
-fn run(conn: Connection, tx: Sender<Snapshot>) -> Result<(), Box<dyn std::error::Error>> {
+fn run(
+    conn: Connection,
+    tx: Sender<Snapshot>,
+    anchor_tx: Sender<WlSurface>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let (globals, mut queue) = registry_queue_init::<AppData>(&conn)?;
     let qh = queue.handle();
     // v13+ gives get_window_by_uuid + window_with_uuid
@@ -124,7 +160,17 @@ fn run(conn: Connection, tx: Sender<Snapshot>) -> Result<(), Box<dyn std::error:
         order: Vec::new(),
         tx,
         dirty: false,
+        shm: None,
+        anchor_surface: None,
+        anchor_size: (0, 0),
+        anchor_configured: false,
+        anchor_tx: Some(anchor_tx),
     };
+
+    // Create the invisible full-width anchor surface (best-effort: if any of the
+    // globals are missing the dock still runs, just without retargeted minimize
+    // animations). Kept as locals for the lifetime of this (infinitely looping) fn.
+    let _anchor_keepalive = setup_anchor(&globals, &qh, &mut state);
 
     loop {
         queue.blocking_dispatch(&mut state)?;
@@ -163,6 +209,65 @@ fn snapshot(state: &AppData) -> Snapshot {
             ))
         })
         .collect()
+}
+
+/// Set up the invisible anchor layer-surface used as the minimize-geometry panel:
+/// a full-width, ANCHOR_H-tall surface anchored to the true screen bottom, fully
+/// click-through (empty input region) and transparent (zero-filled buffer attached
+/// on configure). Returns the proxies to keep alive; best-effort — if a global is
+/// missing it no-ops and the retargeting feature is simply inactive.
+fn setup_anchor(
+    globals: &wayland_client::globals::GlobalList,
+    qh: &QueueHandle<AppData>,
+    state: &mut AppData,
+) -> Option<(WlCompositor, ZwlrLayerShellV1, ZwlrLayerSurfaceV1)> {
+    let compositor: WlCompositor = globals.bind(qh, 1..=6, ()).ok()?;
+    let shm: WlShm = globals.bind(qh, 1..=1, ()).ok()?;
+    let layer_shell: ZwlrLayerShellV1 = globals.bind(qh, 1..=4, ()).ok()?;
+
+    let surface = compositor.create_surface(qh, ());
+    let layer = layer_shell.get_layer_surface(
+        &surface,
+        None,
+        Layer::Background,
+        "svelte-dock-anchor".to_string(),
+        qh,
+        (),
+    );
+    layer.set_anchor(Anchor::Bottom | Anchor::Left | Anchor::Right);
+    layer.set_size(0, ANCHOR_H as u32); // 0 width + left/right anchor = full output width
+    layer.set_exclusive_zone(-1); // sit at the true screen edge, reserve nothing
+    let region = compositor.create_region(qh, ()); // empty -> click-through
+    surface.set_input_region(Some(&region));
+    surface.commit(); // triggers the first configure
+
+    state.shm = Some(shm);
+    state.anchor_surface = Some(surface);
+    Some((compositor, layer_shell, layer))
+}
+
+/// A zero-filled (fully transparent) ARGB8888 wl_buffer of w x h, backed by a
+/// tmpfs file in XDG_RUNTIME_DIR (unlinked immediately; the open fd keeps it).
+fn make_transparent_buffer(shm: &WlShm, qh: &QueueHandle<AppData>, w: i32, h: i32) -> Option<WlBuffer> {
+    let w = w.max(1);
+    let h = h.max(1);
+    let stride = w * 4;
+    let size = stride * h;
+    let dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
+    let path = format!("{dir}/svelte-dock-anchor-{}", std::process::id());
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&path)
+        .ok()?;
+    let _ = std::fs::remove_file(&path); // unlink; the open fd keeps the storage alive
+    file.set_len(size as u64).ok()?; // fresh file -> zero-filled -> fully transparent
+    let pool = shm.create_pool(file.as_fd(), size, qh, ());
+    let buffer = pool.create_buffer(0, w, h, stride, wl_shm::Format::Argb8888, qh, ());
+    pool.destroy(); // buffer retains the backing until released
+    Some(buffer)
 }
 
 // registry_queue_init requires this; we don't track dynamic globals.
@@ -240,4 +345,71 @@ impl Dispatch<OrgKdePlasmaWindow, WinUData> for AppData {
         }
         state.dirty = true;
     }
+}
+
+// --- anchor surface: on configure, (re)attach a transparent buffer sized to the
+// surface, then hand the mapped surface to the main thread the first time. ---
+impl Dispatch<ZwlrLayerSurfaceV1, ()> for AppData {
+    fn event(
+        state: &mut Self,
+        layer: &ZwlrLayerSurfaceV1,
+        event: zwlr_layer_surface_v1::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let zwlr_layer_surface_v1::Event::Configure {
+            serial,
+            width,
+            height,
+        } = event
+        {
+            layer.ack_configure(serial);
+            let w = if width == 0 { 1920 } else { width as i32 };
+            let h = if height == 0 { ANCHOR_H } else { height as i32 };
+            if state.anchor_size == (w, h) {
+                return; // already mapped at this size; nothing to redraw
+            }
+            let (Some(shm), Some(surface)) = (state.shm.clone(), state.anchor_surface.clone()) else {
+                return;
+            };
+            let Some(buffer) = make_transparent_buffer(&shm, qh, w, h) else {
+                return;
+            };
+            surface.attach(Some(&buffer), 0, 0);
+            surface.damage_buffer(0, 0, w, h);
+            surface.commit();
+            state.anchor_size = (w, h);
+            // first successful map -> publish the surface as the minimize panel
+            if !state.anchor_configured {
+                state.anchor_configured = true;
+                if let Some(tx) = state.anchor_tx.as_ref() {
+                    let _ = tx.send_blocking(surface);
+                }
+            }
+        }
+    }
+}
+
+// The remaining anchor-surface objects have no events we act on.
+impl Dispatch<WlCompositor, ()> for AppData {
+    fn event(_: &mut Self, _: &WlCompositor, _: wl_compositor::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<WlSurface, ()> for AppData {
+    fn event(_: &mut Self, _: &WlSurface, _: wl_surface::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<WlRegion, ()> for AppData {
+    fn event(_: &mut Self, _: &WlRegion, _: wl_region::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<WlShm, ()> for AppData {
+    fn event(_: &mut Self, _: &WlShm, _: wl_shm::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<WlShmPool, ()> for AppData {
+    fn event(_: &mut Self, _: &WlShmPool, _: wl_shm_pool::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<WlBuffer, ()> for AppData {
+    fn event(_: &mut Self, _: &WlBuffer, _: wl_buffer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<ZwlrLayerShellV1, ()> for AppData {
+    fn event(_: &mut Self, _: &ZwlrLayerShellV1, _: zwlr_layer_shell_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }

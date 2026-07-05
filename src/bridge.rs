@@ -73,6 +73,13 @@ pub enum Command {
         w: f64,
         h: f64,
     },
+    /// Resting on-screen rectangles of each app's dock icon (in anchor-surface
+    /// coordinates), so the host can call org_kde_plasma_window.set_minimized_geometry
+    /// per window — minimize/restore then animate toward our dock icon rather than
+    /// the taskmanager entry. Sent on tile-set / layout changes.
+    MinGeom {
+        rects: Vec<MinRect>,
+    },
     /// Current tooltip blur rect, measured by the frontend and drawn by the
     /// native plate process so compositor blur applies behind the label.
     Tooltip {
@@ -84,6 +91,16 @@ pub enum Command {
         #[serde(default)]
         name: String,
     },
+}
+
+/// One app's dock-icon rectangle (anchor-surface coords) for minimize-geometry.
+#[derive(serde::Deserialize)]
+pub struct MinRect {
+    pub app_id: String,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
 }
 
 pub fn parse(raw: &str) -> Option<Command> {

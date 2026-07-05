@@ -763,9 +763,18 @@
   let dragRaf = 0; // rAF handle: coalesce pointermove to one apply per frame
   let dragPX = 0; // latest pointer position awaiting apply
   let dragPY = 0;
+  const landingEls = new Map(); // key -> .icon-enter element
+  const landingAnims = new Map();
+  const landingGenerations = new Map();
 
   const tileIndex = (key) => displayTiles.findIndex((g) => keyOf(g) === key);
   const pinnedCount = () => displayTiles.reduce((a, g) => a + (g.pinned ? 1 : 0), 0);
+
+  function dampedSpring(t, zeta, omega) {
+    const wd = omega * Math.sqrt(1 - zeta * zeta);
+    const env = Math.exp(-zeta * omega * t);
+    return env * (Math.cos(wd * t) + ((zeta * omega) / wd) * Math.sin(wd * t));
+  }
 
   function onIconPointerDown(g, e) {
     justDragged = false;
@@ -860,9 +869,109 @@
     toRust({ type: 'reorder', order });
   }
 
+  function landingNode(node, key) {
+    landingEls.set(key, node);
+    return {
+      update(nextKey) {
+        if (nextKey === key) return;
+        if (landingEls.get(key) === node) landingEls.delete(key);
+        key = nextKey;
+        landingEls.set(key, node);
+      },
+      destroy() {
+        if (landingEls.get(key) === node) landingEls.delete(key);
+        cancelLanding(key);
+      },
+    };
+  }
+
+  function cancelLanding(key) {
+    const anim = landingAnims.get(key);
+    if (!anim) return;
+    anim.cancel();
+    landingAnims.delete(key);
+  }
+
+  function springFrames({ durationMs, steps, zeta, omega, frame }) {
+    const frames = [];
+    for (let i = 0; i <= steps; i++) {
+      const p = i / steps;
+      const t = p * (durationMs / 1000);
+      frames.push({ offset: p, ...frame(dampedSpring(t, zeta, omega), p) });
+    }
+    return frames;
+  }
+
+  function landingFrames({ variant, dx, dy, dir }) {
+    const moved = variant === 'moved';
+    const durationMs = moved ? 680 : 540;
+    const maxX = moved ? 92 : 30;
+    const maxY = moved ? 46 : 20;
+    const fromX = Math.max(-maxX, Math.min(maxX, dx));
+    const fromY = Math.max(-maxY, Math.min(maxY, dy));
+    const snapDir = dir || Math.sign(fromX) || 1;
+
+    return {
+      durationMs,
+      frames: springFrames({
+        durationMs,
+        steps: moved ? 82 : 66,
+        zeta: moved ? 0.38 : 0.46,
+        omega: moved ? 18.5 : 19,
+        frame(resp) {
+          const x = fromX * resp;
+          const y = fromY * resp;
+          const pull = Math.min(1, Math.hypot(fromX, fromY) / 92);
+          const intensity = moved ? Math.max(0.45, pull) : Math.max(0.22, pull);
+          const stretch = (moved ? 0.14 : 0.055) * intensity * resp;
+          const scaleX = 1 + stretch;
+          const scaleY = 1 - 0.72 * stretch;
+          const skew = (moved ? 5.5 : 1.5) * snapDir * intensity * resp;
+          return {
+            transform: `translate3d(${x}px, ${y}px, 0) scaleX(${scaleX}) scaleY(${scaleY}) skewX(${skew}deg)`,
+          };
+        },
+      }),
+    };
+  }
+
+  function finalSlotCenter(index) {
+    const n = displayTiles.length;
+    const pitch = BASE + GAP;
+    return {
+      x: window.innerWidth / 2 + (index - (n - 1) / 2) * pitch,
+      y: window.innerHeight - PADY - BASE / 2,
+    };
+  }
+
+  async function playLanding(key, options) {
+    if (!key) return;
+    const generation = (landingGenerations.get(key) ?? 0) + 1;
+    landingGenerations.set(key, generation);
+    cancelLanding(key);
+
+    await tick();
+    if (landingGenerations.get(key) !== generation) return;
+    const el = landingEls.get(key);
+    if (!el) return;
+
+    const { durationMs, frames } = landingFrames(options);
+    const anim = el.animate(frames, { duration: durationMs, easing: 'linear', fill: 'none' });
+    landingAnims.set(key, anim);
+    anim.onfinish = () => {
+      if (landingAnims.get(key) === anim) landingAnims.delete(key);
+    };
+    anim.oncancel = () => {
+      if (landingAnims.get(key) === anim) landingAnims.delete(key);
+    };
+  }
+
   function onWinPointerUp(e) {
     if (dragFalling) return; // a fall is completing — don't hijack it
     const wasDragging = dragKey != null;
+    const landedKey = dragKey;
+    const landedIndex = landedKey ? tileIndex(landedKey) : -1;
+    const homeIndex = dragHomeIndex;
     dragPending = null;
     if (dragRaf) cancelAnimationFrame(dragRaf), (dragRaf = 0);
     if (!wasDragging) return; // was a click/press, not a drag
@@ -871,11 +980,34 @@
     dragIcon = null;
     dragHomeIndex = -1;
     persistOrder();
-    // resume magnification under the cursor (this also reverts the input region)
+    const slot = landedIndex >= 0 ? finalSlotCenter(landedIndex) : { x: e.clientX, y: e.clientY };
+    const moved = landedIndex !== homeIndex;
+    const dir = moved ? (landedIndex > homeIndex ? 1 : -1) : Math.sign(e.clientX - slot.x) || 1;
+    if (landedIndex !== homeIndex) {
+      playLanding(landedKey, {
+        variant: 'moved',
+        dx: e.clientX - slot.x,
+        dy: e.clientY - slot.y,
+        dir,
+      });
+    } else {
+      playLanding(landedKey, {
+        variant: 'same',
+        dx: e.clientX - slot.x,
+        dy: e.clientY - slot.y,
+        dir,
+      });
+    }
+    // Let the row settle at rest after release; normal hover resumes from the
+    // next real pointer move instead of jumping in immediately.
     cursorX = e.clientX;
     hoverInside = true;
-    hoverActive = true;
-    scheduleRecompute();
+    hoverActive = false;
+    if (hoverIntentTimer) clearTimeout(hoverIntentTimer), (hoverIntentTimer = 0);
+    tooltipVisible = false;
+    scales = [];
+    sendPlateW(restingPlateW, true);
+    sendInput(restingPlateW, PLATE_H);
   }
 
   // Abandon a drag without committing: revert to the pre-drag order and let the
@@ -917,14 +1049,12 @@
     }
     const zeta = DRAG_SPRING_ZETA;
     const omega = DRAG_SPRING_OMEGA;
-    const wd = omega * Math.sqrt(1 - zeta * zeta);
     const durMs = 650;
     const steps = 60;
     const frames = [];
     for (let i = 0; i <= steps; i++) {
       const t = (i / steps) * (durMs / 1000);
-      const env = Math.exp(-zeta * omega * t);
-      const resp = env * (Math.cos(wd * t) + ((zeta * omega) / wd) * Math.sin(wd * t));
+      const resp = dampedSpring(t, zeta, omega);
       const x = homeX + (startX - homeX) * resp;
       const y = homeY + (startY - homeY) * resp;
       const s = 0.8 + (startScale - 0.8) * resp;
@@ -1245,7 +1375,10 @@
           onpointerdown={(e) => onIconPointerDown(g, e)}
         >
           <span class="icon-face">
-            <span class="icon-enter">
+            <span
+              class="icon-enter"
+              use:landingNode={keyOf(g)}
+            >
               <span
                 class="icon-bounce"
                 class:bouncing={shouldBounce(g)}
@@ -1478,6 +1611,9 @@
     width: 100%;
     height: 100%;
     will-change: transform, opacity;
+  }
+  .icon-enter {
+    transform-origin: center;
   }
   .icon.entering .icon-enter {
     animation: icon-enter 460ms linear both;

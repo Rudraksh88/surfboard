@@ -179,6 +179,32 @@
   // config UI (later) will switch between them; flip live now with __bounce('c').
   let bounceVariant = $state('a');
   window.__bounce = (v) => (bounceVariant = v);
+  let iconShadow = $state({
+    enabled: true,
+    keyColor: 'rgba(0, 0, 0, 0.46)',
+    keyX: 0,
+    keyY: 7,
+    keyBlur: 10,
+    ambientColor: 'rgba(0, 0, 0, 0.2)',
+    ambientX: 0,
+    ambientY: 2,
+    ambientBlur: 3,
+  });
+  let iconShadowFilter = $derived.by(() => {
+    if (!iconShadow.enabled) return 'none';
+    return [
+      `drop-shadow(${iconShadow.ambientX}px ${iconShadow.ambientY}px ${iconShadow.ambientBlur}px ${iconShadow.ambientColor})`,
+      `drop-shadow(${iconShadow.keyX}px ${iconShadow.keyY}px ${iconShadow.keyBlur}px ${iconShadow.keyColor})`,
+    ].join(' ');
+  });
+  window.__iconShadow = (patch = {}) => {
+    if (typeof patch === 'boolean') {
+      iconShadow = { ...iconShadow, enabled: patch };
+    } else {
+      iconShadow = { ...iconShadow, ...patch };
+    }
+    return iconShadow;
+  };
   let hoverInside = false;
   let hoverActive = false;
   let hoverIntentTimer = 0;
@@ -1328,7 +1354,7 @@
 <div
   bind:this={dockEl}
   class={`dock b-${bounceVariant}`}
-  style={`--base: ${BASE}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px;`}
+  style={`--base: ${BASE}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter};`}
   use:dockPointer
 >
   <div class="row" class:sliding={slideReady} role="list" style={`--row-cx: ${rowCx}px;`}>
@@ -1639,6 +1665,10 @@
     -webkit-user-select: none;
     user-select: none;
     pointer-events: none;
+  }
+  .icon .ico,
+  .icon .fallback {
+    filter: var(--icon-shadow-filter, none);
   }
   .fallback {
     display: flex;

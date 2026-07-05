@@ -40,6 +40,10 @@ as items land or shift.
 
 ## Done (recent)
 
+- Configurable app icon shadows: dock icons now use a CSS-variable drop-shadow
+  filter with a runtime toggle and tunable key/ambient color, offset, and blur.
+  The shadow is scoped to the icon image/fallback only, so it does not affect
+  layout, plate sizing, badges, drag follower shadow, or reorder math.
 - Drag rearrangement landing feedback: committed pinned-icon drops now play a
   compositor-driven follower spring from the release position into the final
   slot, then hand off to the real icon at rest. Moved-slot drops get a stronger

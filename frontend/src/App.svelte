@@ -596,19 +596,19 @@
     return { tx };
   });
 
-  const iconStyle = (i) => {
+  const iconStyle = (i, g = null) => {
     const scale = scales[i] ?? 1;
-    return `--tx: ${(view.tx[i] ?? 0).toFixed(2)}px; --icon-size: ${(BASE * scale).toFixed(2)}px;`;
+    return `--tx: ${(view.tx[i] ?? 0).toFixed(2)}px; --drag-shift: ${dragShiftFor(i, g).toFixed(2)}px; --icon-size: ${(BASE * scale).toFixed(2)}px;`;
   };
 
   // Reserve a fixed window big enough for full zoom and reorder-drag headroom;
   // exclusive zone = resting height only. Recomputed on tile-count changes only
   // (never while hovering).
   $effect(() => {
-    // sized off renderTiles (includes the drop-gap placeholder) so the window +
-    // plate grow with the opening gap — the row never overflows the window and a
-    // drop that fills the gap needs no resize (no snap).
-    const n = renderTiles.length;
+    // sized off the visual tile count (including an external drop gap) so the
+    // window + plate grow for incoming pins, but do not recalc while an internal
+    // reorder gap moves through an unchanged row.
+    const n = layoutTileCount;
     const restingH = BASE + 2 * PADY;
 
     // exact pill width — the plate + clickable input silhouette track the real
@@ -773,11 +773,12 @@
     }
   }
 
-  // --- drag to reorder pinned icons (pointer drag + Svelte animate:flip) ---
+  // --- drag to reorder pinned icons (pointer drag + compositor slot shifts) ---
   // Native HTML5 drag images don't composite over the transparent layer-shell
   // surface, so we run our own pointer drag: hide the source tile, float a
-  // follower under the cursor, and splice-move within the pinned band. Only
-  // pinned tiles drag (they own a persisted slot); unpinned stay to the right.
+  // follower under the cursor, preview neighbour slots with transforms, and
+  // splice once on release. Only pinned tiles drag (they own a persisted slot);
+  // unpinned stay to the right.
   // No pointer capture — capture behaves like a grab (keeps routing events off
   // the surface, so the drag never releases). Instead the drag is driven by
   // window-level listeners, and leaving the dock zone abandons it (drops home).
@@ -797,15 +798,44 @@
   let dragCommitting = $state(false); // follower is spring-settling into the committed slot
   let dragPending = null; // { key, g, startX, startY }
   let dragHomeIndex = -1; // the dragged tile's index at drag start (for revert)
+  let dragTargetIndex = $state(-1); // live slot where the dragged tile would land
   let dragFallAnim = null; // WAAPI spring-settle animation (runs on the compositor)
-  let followerEl; // the drag-follower element (for element.animate)
+  let followerEl = $state(null); // the drag-follower element (for element.animate)
   let justDragged = false; // swallow the click that trails a drag
   let dragRaf = 0; // rAF handle: coalesce pointermove to one apply per frame
   let dragPX = 0; // latest pointer position awaiting apply
   let dragPY = 0;
+  let lastDragX = 0; // latest follower position, updated outside Svelte renders
+  let lastDragY = 0;
 
   const tileIndex = (key) => displayTiles.findIndex((g) => keyOf(g) === key);
   const pinnedCount = () => displayTiles.reduce((a, g) => a + (g.pinned ? 1 : 0), 0);
+
+  function dragShiftFor(i, g) {
+    if (dragKey == null || dragCommitting || g?.placeholder) return 0;
+    if (keyOf(g) === dragKey) return 0;
+    const from = dragHomeIndex;
+    const to = dragTargetIndex;
+    if (from < 0 || to < 0 || from === to) return 0;
+
+    const pitch = BASE + GAP;
+    if (to > from && i > from && i <= to) return -pitch;
+    if (to < from && i >= to && i < from) return pitch;
+    return 0;
+  }
+
+  function reorderDisplayTile(key, target) {
+    const from = tileIndex(key);
+    if (from < 0) return -1;
+    const to = Math.max(0, Math.min(pinnedCount() - 1, target));
+    if (to === from) return to;
+
+    const next = displayTiles.slice();
+    const [moved] = next.splice(from, 1);
+    next.splice(Math.min(to, next.length), 0, moved);
+    displayTiles = next;
+    return to;
+  }
 
   function dampedSpring(t, zeta, omega) {
     const wd = omega * Math.sqrt(1 - zeta * zeta);
@@ -818,17 +848,30 @@
     if (dragCommitting) endCommit();
     if (dragFalling) endFall(); // interrupt an in-flight fall so the press is clean
     if (e.button !== 0 || !g.pinned) return; // left-drag pinned tiles only
+    e.preventDefault(); // suppress WebKit's native image/button drag ghost
     dragPending = { key: keyOf(g), g, startX: e.clientX, startY: e.clientY };
+  }
+
+  function followerTransform(x, y, scale = dragScale) {
+    return `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%) scale(${scale})`;
+  }
+
+  function placeFollower(x, y, scale = dragScale) {
+    lastDragX = x;
+    lastDragY = y;
+    if (followerEl) followerEl.style.transform = followerTransform(x, y, scale);
   }
 
   function startDrag(p, e) {
     dragKey = p.key;
     dragHomeIndex = tileIndex(p.key);
+    dragTargetIndex = dragHomeIndex;
     dragIcon = { icon: p.g.icon, initial: initial(p.g) };
     dragFalling = false;
     dragScale = 1;
     dragX = e.clientX;
     dragY = e.clientY;
+    placeFollower(e.clientX, e.clientY, 1);
     // still the row: freeze magnification + tooltip, plate back to rest
     if (hoverIntentTimer) {
       clearTimeout(hoverIntentTimer);
@@ -872,7 +915,7 @@
       return;
     }
     // coalesce: pointermove fires many times per frame — apply once in rAF so
-    // the follower moves and the row reorders at most once per displayed frame
+    // the follower moves and the target slot retargets at most once per frame
     dragPX = e.clientX;
     dragPY = e.clientY;
     if (!dragRaf) dragRaf = requestAnimationFrame(applyDrag);
@@ -881,24 +924,21 @@
   function applyDrag() {
     dragRaf = 0;
     if (dragKey == null) return;
-    dragX = dragPX;
-    dragY = dragPY;
+    placeFollower(dragPX, dragPY);
 
     const n = displayTiles.length;
     if (n === 0) return;
-    const from = tileIndex(dragKey);
+    const from = dragHomeIndex >= 0 ? dragHomeIndex : tileIndex(dragKey);
     if (from < 0) return;
     // nearest slot from the fixed resting grid (row is viewport-centred)
     const pitch = BASE + GAP;
     const raw = (dragPX - window.innerWidth / 2) / pitch + (n - 1) / 2;
-    // small deadzone so boundary jitter doesn't thrash animate:flip
-    if (Math.abs(raw - from) < 0.5) return;
+    // small deadzone so boundary jitter doesn't thrash the preview slot.
+    const current = dragTargetIndex >= 0 ? dragTargetIndex : from;
+    if (Math.abs(raw - current) < 0.5) return;
     const target = Math.max(0, Math.min(pinnedCount() - 1, Math.round(raw)));
-    if (target === from) return;
-    const next = displayTiles.slice();
-    const [moved] = next.splice(from, 1);
-    next.splice(target, 0, moved);
-    displayTiles = next;
+    if (target === current) return;
+    dragTargetIndex = target;
   }
 
   // persist the pinned order reached during the drag (Rust rewrites pins.json)
@@ -966,15 +1006,21 @@
     if (dragFalling || dragCommitting) return; // a settle is completing — don't hijack it
     const wasDragging = dragKey != null;
     const landedKey = dragKey;
-    const landedIndex = landedKey ? tileIndex(landedKey) : -1;
+    const requestedIndex = landedKey && dragTargetIndex >= 0 ? dragTargetIndex : -1;
     const homeIndex = dragHomeIndex;
-    const startX = dragX;
-    const startY = dragY;
-    const startScale = dragScale;
     dragPending = null;
-    if (dragRaf) cancelAnimationFrame(dragRaf), (dragRaf = 0);
+    if (wasDragging && dragRaf) {
+      cancelAnimationFrame(dragRaf);
+      dragRaf = 0;
+      placeFollower(dragPX, dragPY);
+    }
+    const startX = lastDragX;
+    const startY = lastDragY;
+    const startScale = dragScale;
     if (!wasDragging) return; // was a click/press, not a drag
     justDragged = true;
+    const landedIndex = landedKey && requestedIndex >= 0 ? reorderDisplayTile(landedKey, requestedIndex) : -1;
+    dragTargetIndex = -1;
     persistOrder();
     const slot = landedIndex >= 0 ? finalSlotCenter(landedIndex) : { x: e.clientX, y: e.clientY };
     const moved = landedIndex !== homeIndex;
@@ -1025,6 +1071,7 @@
     dragCommitting = false;
     dragScale = 1;
     dragHomeIndex = -1;
+    dragTargetIndex = -1;
     lastInputKey = '';
     sendInput(restingPlateW, PLATE_H);
     sendMinGeom();
@@ -1035,24 +1082,23 @@
   function abandonDrag() {
     if (dragFalling) return; // already falling home
     dragPending = null;
-    if (dragRaf) cancelAnimationFrame(dragRaf), (dragRaf = 0);
+    if (dragRaf) {
+      cancelAnimationFrame(dragRaf);
+      dragRaf = 0;
+      placeFollower(dragPX, dragPY);
+    }
     if (dragKey == null) return;
 
     const from = tileIndex(dragKey);
-    if (from >= 0 && dragHomeIndex >= 0 && from !== dragHomeIndex) {
-      const next = displayTiles.slice();
-      const [moved] = next.splice(from, 1);
-      next.splice(Math.min(dragHomeIndex, next.length), 0, moved);
-      displayTiles = next; // flips back to the original arrangement
-    }
+    dragTargetIndex = dragHomeIndex; // shifted neighbours slide back home
 
     const n = displayTiles.length;
     const pitch = BASE + GAP;
     const idx = dragHomeIndex >= 0 ? dragHomeIndex : Math.max(0, from);
     const homeX = window.innerWidth / 2 + (idx - (n - 1) / 2) * pitch;
     const homeY = window.innerHeight - PADY - BASE / 2; // resting icon centre
-    const startX = dragX;
-    const startY = dragY;
+    const startX = lastDragX;
+    const startY = lastDragY;
     const startScale = dragScale;
 
     dragFalling = true; // enables the shadow-fade CSS
@@ -1095,6 +1141,7 @@
     dragFalling = false;
     dragScale = 1;
     dragHomeIndex = -1;
+    dragTargetIndex = -1;
     lastInputKey = '';
     sendInput(restingPlateW, PLATE_H);
   }
@@ -1110,6 +1157,10 @@
     }
     dismissNativeMenu();
     if (!isExiting(g)) primary(g);
+  }
+
+  function preventNativeDrag(e) {
+    e.preventDefault();
   }
 
   function onKeydown(e) {
@@ -1148,10 +1199,11 @@
   }
 
   const plateWidthFor = (count) => count * BASE + Math.max(0, count - 1) * GAP + 2 * PADX;
+  let layoutTileCount = $derived(displayTiles.length + (dropGapIndex == null ? 0 : 1));
 
-  // Row with a gap spliced in at the live drop position, so the icons slide to
-  // make way for the incoming icon (animate:flip does the sliding). Ring + plate
-  // grow to fit the extra slot.
+  // External drops add a real placeholder slot. Internal reorders keep this row
+  // stable and preview the target with compositor transforms, then commit the
+  // actual display order once on release.
   let renderTiles = $derived.by(() => {
     if (dropGapIndex == null) return displayTiles;
     const list = displayTiles.slice();
@@ -1168,7 +1220,7 @@
   // it tracks the new layout immediately. Skipped during drag/ext-drop, where
   // magnification is intentionally frozen.
   $effect(() => {
-    renderTiles.length; // track tile-count changes
+    layoutTileCount; // track tile-count changes
     if (hoverActive && dragKey == null && !dropActive) scheduleRecompute();
   });
 
@@ -1179,7 +1231,7 @@
   }
 
   function openDropGap(clientX) {
-    // the layout effect (keyed on renderTiles.length) grows the window + plate to
+    // the layout effect (keyed on visual tile count) grows the window + plate to
     // fit the opening slot, so we only track where the gap goes.
     dropGapIndex = dropIndex(clientX);
   }
@@ -1324,12 +1376,14 @@
     node.addEventListener('mousemove', magnify, { passive: true });
     node.addEventListener('mouseleave', resetZoom);
     node.addEventListener('pointerdown', onDockPointerDown);
+    node.addEventListener('dragstart', preventNativeDrag);
 
     return {
       destroy() {
         node.removeEventListener('mousemove', magnify);
         node.removeEventListener('mouseleave', resetZoom);
         node.removeEventListener('pointerdown', onDockPointerDown);
+        node.removeEventListener('dragstart', preventNativeDrag);
       },
     };
   }
@@ -1338,7 +1392,9 @@
   // appears mid-bounce, `bounceLinger` keeps the class on until the next
   // animation-iteration boundary (the rest pose), so it never snaps mid-air.
   const shouldBounce = (g) =>
-    (isLaunching(g) || Boolean(bounceLinger[keyOf(g)])) && !isExiting(g);
+    (isLaunching(g) || Boolean(bounceLinger[keyOf(g)])) &&
+    !isExiting(g) &&
+    dragKey !== keyOf(g);
 
   function onBounceIteration(g) {
     const key = keyOf(g);
@@ -1365,13 +1421,18 @@
   style={`--base: ${BASE}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --drag-follower-lift-filter: ${dragFollowerLiftFilter};`}
   use:dockPointer
 >
-  <div class="row" class:sliding={slideReady} role="list" style={`--row-cx: ${rowCx}px;`}>
+  <div
+    class="row"
+    class:sliding={slideReady}
+    role="list"
+    style={`--row-cx: ${rowCx}px;`}
+  >
     {#each renderTiles as g, i (renderKey(g))}
       <span
         class="icon-slot"
         class:drop-gap={g.placeholder}
         role="listitem"
-        animate:flip={{ duration: 180 }}
+        animate:flip={{ duration: dragKey != null ? 0 : 180 }}
       >
         {#if g.placeholder}
           {#if dropActive}<span class="drop-gap-mark"></span>{/if}
@@ -1387,7 +1448,7 @@
           class:exiting={isExiting(g)}
           class:dragging={dragKey === keyOf(g)}
           aria-label={g.name}
-          style={iconStyle(i)}
+          style={iconStyle(i, g)}
           onclick={() => onIconClick(g)}
           oncontextmenu={(e) => openMenu(g, e)}
           onauxclick={(e) => auxclick(g, e)}
@@ -1438,7 +1499,7 @@
       bind:this={followerEl}
       class="drag-follower"
       class:falling={dragFalling || dragCommitting}
-      style={`transform: translate3d(${dragX}px, ${dragY}px, 0) translate(-50%, -50%) scale(${dragScale});`}
+      style={`transform: ${followerTransform(dragX, dragY, dragScale)};`}
       aria-hidden="true"
     >
       {#if dragIcon.icon}
@@ -1457,6 +1518,9 @@
     align-items: flex-end;
     justify-content: center;
     overflow: visible;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-user-drag: none;
   }
   /* the frosted plate is a separate compositor-blurred window, not drawn here */
   .row {
@@ -1560,10 +1624,13 @@
     background: transparent;
     cursor: default;
     overflow: visible;
-    transform: translate3d(var(--tx, 0px), 0, 0);
+    transform: translate3d(calc(var(--tx, 0px) + var(--drag-shift, 0px)), 0, 0);
     transform-origin: center bottom;
     transition: transform 140ms ease-out;
     will-change: transform;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-user-drag: none;
   }
   .icon.exiting {
     pointer-events: none;
@@ -1598,6 +1665,7 @@
     width: 100%;
     height: 100%;
     object-fit: contain;
+    -webkit-user-drag: none;
   }
   .drag-follower img {
     filter: var(--icon-shadow-filter, none);
@@ -1629,9 +1697,14 @@
     justify-content: center;
     width: 100%;
     height: 100%;
+    pointer-events: none;
     will-change: transform, opacity;
+    -webkit-user-drag: none;
   }
   .icon-enter {
+    box-sizing: content-box;
+    padding: 20px;
+    margin: -20px;
     transform-origin: center;
   }
   .icon.entering .icon-enter {
@@ -1670,11 +1743,15 @@
     animation: launch-bounce-c 940ms cubic-bezier(0.3, 0, 0.3, 1) infinite;
   }
   .ico {
-    width: 100%;
-    height: 100%;
+    box-sizing: border-box;
+    width: calc(100% + 44px);
+    height: calc(100% + 44px);
+    margin: -22px;
+    padding: 22px;
     object-fit: contain;
     -webkit-user-select: none;
     user-select: none;
+    -webkit-user-drag: none;
     pointer-events: none;
   }
   .icon .ico {

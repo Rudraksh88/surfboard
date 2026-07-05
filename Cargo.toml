@@ -16,4 +16,6 @@ serde_json = "1.0.150"
 wayland-client = "0.31.14"
 wayland-protocols-plasma = { version = "0.3.12", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
-webkit6 = "0.4"
+# v2_46 gates the WebKitFeature API (Settings::all_features / set_feature_enabled),
+# used to disable the default 60fps rendering-update clamp for high-refresh displays.
+webkit6 = { version = "0.4", features = ["v2_46"] }

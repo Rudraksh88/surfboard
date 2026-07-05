@@ -17,6 +17,11 @@ fn main() {
     println!("cargo:rerun-if-changed=menu/CMakeLists.txt");
     println!("cargo:rerun-if-changed=build.rs");
 
+    // Export the dock binary's dynamic symbols so its gdk_monitor_get_{width,height}_mm
+    // definitions (src/monitor_shim.rs) preempt libgtk's for WebKit's vblank monitor.
+    // Scoped to the main bin; the plate/menu helpers don't need it.
+    println!("cargo:rustc-link-arg-bin=svelte-dock=-rdynamic");
+
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let build_dir = out.join("menu-build");
     let _ = std::fs::create_dir_all(&build_dir);

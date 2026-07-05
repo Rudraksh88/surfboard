@@ -3,8 +3,11 @@
   import { flip } from 'svelte/animate';
 
   // Svelte -> Rust bridge (host injects window.webkit.messageHandlers.dock)
-  const toRust = (msg) =>
-    window.webkit?.messageHandlers?.dock?.postMessage(JSON.stringify(msg));
+  let bridgeMuted = false; // profiler mutes host IPC to isolate webview render cost
+  const toRust = (msg) => {
+    if (bridgeMuted) return;
+    return window.webkit?.messageHandlers?.dock?.postMessage(JSON.stringify(msg));
+  };
 
   // live state, fed by the Rust host
   let tasks = $state([]); // one entry per window: { uuid, title, app_id, active, minimized }
@@ -107,10 +110,15 @@
   const PADX = 16; // pill horizontal padding
   const PADY = 12; // pill vertical padding
   const MARGIN_BOTTOM = 8; // window bottom margin (matches Rust)
-  const BUMP = .9; // max extra scale directly under the cursor
+  const BUMP = 0.8; // max extra scale directly under the cursor
   const RADIUS = 120; // px falloff radius
   const PLATE_H = BASE + 2 * PADY; // plate height stays at rest
   const ENVELOPE_H = PLATE_H + Math.ceil(BUMP * BASE); // interactive height incl. zoom rise
+  // Fixed pixel size the icon image + its drop-shadow are rasterized at (the max-zoom
+  // size). Magnification then GPU-scales the icon DOWN from this (factor always <= 1, so
+  // it stays crisp) instead of resizing width/height each frame — which re-rasterizes the
+  // SVG and, expensively, re-blurs the drop-shadow every frame. See `.ico` in the styles.
+  const FACE_MAX = BASE * (1 + BUMP); // 50 * 1.9 = 95
   // Height of the invisible anchor surface KWin animates minimize/restore toward.
   // It's anchored to the true screen bottom, so an icon's y within it is
   // ANCHOR_H - MARGIN_BOTTOM - PADY - BASE. MUST match ANCHOR_H in wl.rs.
@@ -341,13 +349,19 @@
     ambientY: 2,
     ambientBlur: 3,
   });
-  let iconShadowFilter = $derived.by(() => {
-    if (!iconShadow.enabled) return 'none';
-    return [
-      `drop-shadow(${iconShadow.ambientX}px ${iconShadow.ambientY}px ${iconShadow.ambientBlur}px ${iconShadow.ambientColor})`,
-      `drop-shadow(${iconShadow.keyX}px ${iconShadow.keyY}px ${iconShadow.keyBlur}px ${iconShadow.keyColor})`,
+  const shadowFilterFor = (s, scale = 1) =>
+    [
+      `drop-shadow(${s.ambientX * scale}px ${s.ambientY * scale}px ${s.ambientBlur * scale}px ${s.ambientColor})`,
+      `drop-shadow(${s.keyX * scale}px ${s.keyY * scale}px ${s.keyBlur * scale}px ${s.keyColor})`,
     ].join(' ');
-  });
+  // Follower (rendered at its visual size): unscaled shadow.
+  let iconShadowFilter = $derived(iconShadow.enabled ? shadowFilterFor(iconShadow) : 'none');
+  // Magnified dock icons are rasterized at FACE_MAX then GPU-scaled by 1/(1+BUMP) at
+  // rest, so pre-multiply the shadow lengths by (1+BUMP) to keep the resting shadow
+  // visually identical to before (it now grows with the icon on zoom, which is desired).
+  let iconShadowFilterMag = $derived(
+    iconShadow.enabled ? shadowFilterFor(iconShadow, 1 + BUMP) : 'none',
+  );
   let dragFollowerLiftFilter = $derived.by(() =>
     iconShadow.enabled ? 'none' : 'drop-shadow(0 10px 18px rgba(0, 0, 0, 0.5))',
   );
@@ -534,6 +548,95 @@
   function resetZoom() {
     resetZoomState(); // shrink hit area back to the resting pill
   }
+
+  // --- dev: magnification frame profiler --------------------------------------
+  // A synthetic cursor sweep across the dock that drives the REAL magnify path
+  // (recompute -> scales -> Svelte flush -> style/layout/paint) and measures the
+  // realized frame cadence. rAF is vsync-locked, so an inter-frame dt spiking past
+  // the 120Hz budget (8.33ms) means that frame's work overran and a vsync slot was
+  // missed. `recompute` self-time is measured separately, so a tiny recompute with
+  // big dt spikes localizes the cost to render/composite (layout/raster/blur), not
+  // JS. Isolation knobs:
+  //   __magProfile()                 full path (IPC on)
+  //   __magProfile({ ipc:false })    webview render only (plate/input/tooltip muted)
+  //   __iconShadow(false)            drop the drop-shadow filter, then re-run
+  // Run from the icon-webview inspector console (right-click a gap -> Inspect).
+  // Returns a Promise that resolves with the stats object once the 2s sweep finishes.
+  function magProfile({ durationMs = 2000, passes = 4, ipc = true, label = '' } = {}) {
+    return new Promise((resolve) => {
+      if (!startupDone || displayTiles.length === 0) {
+        console.warn('[magprofile] dock not ready (need startupDone + tiles)');
+        resolve(null);
+        return;
+      }
+      if (raf) cancelAnimationFrame(raf), (raf = 0);
+      const center = window.innerWidth / 2;
+      const span = Math.max(2 * RADIUS, restingPlateW * 0.92);
+      const prev = { hoverActive, hoverInside };
+      hoverInside = true;
+      hoverActive = true;
+      bridgeMuted = !ipc;
+
+      const dts = [];
+      const rcs = [];
+      let start = null;
+      let last = null;
+
+      const step = (now) => {
+        if (start == null) {
+          start = now;
+          last = now;
+          requestAnimationFrame(step);
+          return;
+        }
+        dts.push(now - last);
+        last = now;
+        const p = (now - start) / durationMs;
+        const ph = (p * passes) % 1; // 0..1 within each out-and-back pass
+        const tri = 1 - Math.abs(ph * 2 - 1); // triangle sweep 0 -> 1 -> 0
+        cursorX = center - span / 2 + tri * span;
+        const t0 = performance.now();
+        recompute(); // drive the real path; sets scales -> Svelte flush -> layout
+        rcs.push(performance.now() - t0);
+        if (now - start < durationMs) {
+          requestAnimationFrame(step);
+        } else {
+          bridgeMuted = false;
+          hoverActive = prev.hoverActive;
+          hoverInside = prev.hoverInside;
+          resetZoomState();
+          resolve(magProfileReport(label || (ipc ? 'full' : 'render-only'), dts, rcs));
+        }
+      };
+      requestAnimationFrame(step);
+    });
+  }
+
+  function magProfileReport(label, dts, rcs) {
+    const f = dts.slice(1); // drop the warmup interval
+    if (!f.length) return null;
+    const sorted = [...f].sort((a, b) => a - b);
+    const rcSorted = [...rcs].sort((a, b) => a - b);
+    const pct = (arr, p) => arr[Math.min(arr.length - 1, Math.floor(p * arr.length))];
+    const mean = (arr) => arr.reduce((a, b) => a + b, 0) / arr.length;
+    const dropped = f.filter((d) => d > 12.5).length; // missed a 120Hz slot
+    const stats = {
+      label,
+      frames: f.length,
+      avgFps: +(1000 / mean(f)).toFixed(1),
+      p50: +pct(sorted, 0.5).toFixed(2),
+      p95: +pct(sorted, 0.95).toFixed(2),
+      p99: +pct(sorted, 0.99).toFixed(2),
+      max: +sorted[sorted.length - 1].toFixed(2),
+      'dropped%': +((100 * dropped) / f.length).toFixed(1),
+      rcP50: +pct(rcSorted, 0.5).toFixed(3),
+      rcMax: +rcSorted[rcSorted.length - 1].toFixed(3),
+      shadow: iconShadow.enabled,
+    };
+    console.log(`%c[magprofile] ${label}`, 'font-weight:bold', stats);
+    return stats;
+  }
+  window.__magProfile = magProfile;
 
   function sendTooltipPlateHidden() {
     if (lastTooltipPlateKey === '0') return;
@@ -769,7 +872,9 @@
 
   const iconStyle = (i, g = null) => {
     const scale = scales[i] ?? 1;
-    return `--tx: ${(view.tx[i] ?? 0).toFixed(2)}px; --drag-shift: ${dragShiftFor(i, g).toFixed(2)}px; --icon-size: ${(BASE * scale).toFixed(2)}px;`;
+    // --icon-size: visual box size (drives .icon-face width/height, badge, bounce math).
+    // --ico-scale: factor to scale the fixed FACE_MAX-rasterized icon down to that size.
+    return `--tx: ${(view.tx[i] ?? 0).toFixed(2)}px; --drag-shift: ${dragShiftFor(i, g).toFixed(2)}px; --icon-size: ${(BASE * scale).toFixed(2)}px; --ico-scale: ${(scale / (1 + BUMP)).toFixed(4)};`;
   };
 
   // Reserve a fixed window big enough for full zoom and reorder-drag headroom;
@@ -1633,7 +1738,7 @@
   class={`dock b-${bounceVariant}`}
   class:startup-done={startupDone}
   class:startup-reveal={startupReveal}
-  style={`--base: ${BASE}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --drag-follower-lift-filter: ${dragFollowerLiftFilter};`}
+  style={`--base: ${BASE}px; --face-max: ${FACE_MAX}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --ico-shadow-filter: ${iconShadowFilterMag}; --drag-follower-lift-filter: ${dragFollowerLiftFilter};`}
   use:dockPointer
 >
   <div
@@ -2000,20 +2105,32 @@
   .dock.b-c .icon-bounce.bouncing {
     animation: launch-bounce-c 940ms cubic-bezier(0.3, 0, 0.3, 1) infinite;
   }
+  /* Rasterize the icon (and its drop-shadow filter) ONCE at the fixed max-zoom size
+     (--face-max), then GPU-scale it DOWN to the current magnified size via --ico-scale
+     (always <= 1, so it stays crisp). This avoids resizing width/height every frame,
+     which re-rasterizes the SVG and re-blurs the two drop-shadows per frame — the cost
+     that capped magnification well under the display refresh. Absolute + bottom-anchored
+     so the icon sits on the shelf; .icon-face still tracks the visual size (for badge,
+     spread, enter/bounce), but with no re-rastering content the box reflow is cheap. */
   .ico {
     box-sizing: border-box;
-    width: calc(100% + 44px);
-    height: calc(100% + 44px);
-    margin: -22px;
-    padding: 22px;
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    width: var(--face-max);
+    height: var(--face-max);
     object-fit: contain;
+    transform: translateX(-50%) scale(var(--ico-scale, 1));
+    transform-origin: center bottom;
+    transition: transform 140ms ease-out;
+    will-change: transform;
     -webkit-user-select: none;
     user-select: none;
     -webkit-user-drag: none;
     pointer-events: none;
   }
   .icon .ico {
-    filter: var(--icon-shadow-filter, none);
+    filter: var(--ico-shadow-filter, none);
   }
   .fallback {
     display: flex;

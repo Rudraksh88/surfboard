@@ -157,6 +157,7 @@
   let startupRevealRaf = 0;
   let startupDecodeTimer = 0;
   let startupIconAnims = [];
+  let startupRevealKeys = $state(null);
   let startupRenderIcons = $derived(startupReveal || startupDone);
   // Arm the slide transition only once rowCx has held steady for a beat. Startup
   // both streams tiles in (the initial fill) and resizes the window to full width
@@ -255,18 +256,31 @@
       startupRevealRaf = requestAnimationFrame(() => {
         startupRevealRaf = 0;
         requestAnimationFrame(async () => {
+          const revealKeys = displayTiles.map(keyOf).filter(Boolean);
           startupRevealPending = false;
+          startupRevealKeys = revealKeys;
           startupReveal = true;
           await tick();
           runStartupIconSprings();
           const lastDelay =
-            Math.min(Math.max(0, displayTiles.length - 1), STARTUP_STAGGER_CAP) *
+            Math.min(Math.max(0, revealKeys.length - 1), STARTUP_STAGGER_CAP) *
             STARTUP_STAGGER_MS;
           if (startupRevealTimer) clearTimeout(startupRevealTimer);
           startupRevealTimer = window.setTimeout(() => {
             startupRevealTimer = 0;
+            const revealed = new Set(startupRevealKeys ?? []);
+            const lateKeys = displayTiles.map(keyOf).filter((key) => key && !revealed.has(key));
+            if (lateKeys.length) {
+              const late = new Set(lateKeys);
+              const next = displayTiles.map((g) =>
+                late.has(keyOf(g)) ? { ...g, entering: true, exiting: false } : g,
+              );
+              if (!sameDisplayTiles(displayTiles, next)) displayTiles = next;
+              for (const key of lateKeys) scheduleEnterDone(key);
+            }
             startupDone = true;
             startupReveal = false;
+            startupRevealKeys = null;
             requestAnimationFrame(() => {
               for (const anim of startupIconAnims) anim.cancel();
               startupIconAnims = [];
@@ -347,7 +361,23 @@
   // (the pill is viewport-centred in a fixed window, centre = innerWidth/2).
   let raf = 0;
   let cursorX = 0;
+  function suppressStartupHover(e = null) {
+    if (e) cursorX = e.clientX;
+    if (hoverIntentTimer) {
+      clearTimeout(hoverIntentTimer);
+      hoverIntentTimer = 0;
+    }
+    hoverInside = false;
+    hoverActive = false;
+    if (raf) cancelAnimationFrame(raf), (raf = 0);
+    tooltipVisible = false;
+    scales = [];
+  }
   function magnify(e) {
+    if (!startupDone) {
+      suppressStartupHover(e);
+      return;
+    }
     if (dragKey || dropActive) return; // frozen while drag/ext-drop
     cursorX = e.clientX;
     hoverInside = true;
@@ -361,7 +391,7 @@
     if (hoverIntentTimer || hoverActive) return;
     hoverIntentTimer = window.setTimeout(() => {
       hoverIntentTimer = 0;
-      if (!hoverInside || dragKey != null || dropActive || displayTiles.length === 0) return;
+      if (!startupDone || !hoverInside || dragKey != null || dropActive || displayTiles.length === 0) return;
       hoverActive = true;
       scheduleRecompute();
     }, HOVER_INTENT_MS);
@@ -423,6 +453,10 @@
   }
   function recompute() {
     raf = 0;
+    if (!startupDone) {
+      suppressStartupHover();
+      return;
+    }
     if (dragKey != null || dragFalling || dragCommitting || dropActive) {
       tooltipVisible = false;
       scales = [];
@@ -470,7 +504,7 @@
     sendInput(total + 2 * PADX, ENVELOPE_H); // zoom envelope while hovering
   }
   function setTooltip(index, x = 0) {
-    if (index < 0 || !displayTiles[index]) {
+    if (!startupDone || index < 0 || !displayTiles[index]) {
       tooltipVisible = false;
       return;
     }
@@ -491,7 +525,7 @@
   }
 
   function sendTooltipPlate() {
-    if (!tooltipVisible || !tooltipName || !dockEl || !tooltipEl) {
+    if (!startupDone || !tooltipVisible || !tooltipName || !dockEl || !tooltipEl) {
       sendTooltipPlateHidden();
       return;
     }
@@ -632,7 +666,7 @@
   }
 
   $effect(() => {
-    const animateNewTiles = displayTilesReady;
+    const animateNewTiles = displayTilesReady && startupDone;
     const incoming = new Map(tiles.map((g) => [keyOf(g), g]).filter(([key]) => Boolean(key)));
     const sourceKeys = new Set(incoming.keys());
 
@@ -1350,14 +1384,19 @@
   }
 
   const plateWidthFor = (count) => count * BASE + Math.max(0, count - 1) * GAP + 2 * PADX;
-  let layoutTileCount = $derived(displayTiles.length + (dropGapIndex == null ? 0 : 1));
+  let visualTiles = $derived.by(() => {
+    if (startupDone || !startupRevealKeys) return displayTiles;
+    const byKey = new Map(displayTiles.map((g) => [keyOf(g), g]));
+    return startupRevealKeys.map((key) => byKey.get(key)).filter(Boolean);
+  });
+  let layoutTileCount = $derived(visualTiles.length + (dropGapIndex == null ? 0 : 1));
 
   // External drops add a real placeholder slot. Internal reorders keep this row
   // stable and preview the target with compositor transforms, then commit the
   // actual display order once on release.
   let renderTiles = $derived.by(() => {
-    if (dropGapIndex == null) return displayTiles;
-    const list = displayTiles.slice();
+    if (dropGapIndex == null) return visualTiles;
+    const list = visualTiles.slice();
     list.splice(Math.max(0, Math.min(list.length, dropGapIndex)), 0, { placeholder: true });
     return list;
   });

@@ -5,34 +5,28 @@ as items land or shift.
 
 ## Backlog
 
-1. **Larger drag-safe icon window during rearrangement** _(medium)_
-   During pinned-icon rearrangement, temporarily expand the icon layer/input
-   boundary so the follower is not auto-abandoned during normal drag arcs. This
-   needs to avoid layout thrash: grow once at drag start, restore once at drag
-   end/abandon, and keep the visual row/plate stable.
-
-2. **Dock startup animation** _(meaty)_
+1. **Dock startup animation** _(meaty)_
    Add an intentional startup sequence instead of icons appearing as one batch.
    It should mask the initial centering/setup phase, likely by holding the row
    offscreen or visually hidden until the first layout/window sizing settles,
    then animating icons/plate in with a polished stagger or reveal.
 
-3. **Dock behaviour modes** _(meaty)_
+2. **Dock behaviour modes** _(meaty)_
    Dodge-windows, always-on-top, auto-hide, fixed (current). Plus edge-trigger
    to reveal the dock when auto-hidden (a thin always-present hot strip).
 
-4. **Settings UI** _(meaty)_
+3. **Settings UI** _(meaty)_
    In-dock surface to configure the tunables/knobs (sizes, gaps, radius, blur,
    behaviour mode, etc.) and persist them.
    - Includes the **launch-bounce A/C toggle** (already wired as `bounceVariant`
      + `.dock.b-*`, just needs a control).
 
-5. **Pin anything** _(meaty — needs design)_
+4. **Pin anything** _(meaty — needs design)_
    Pin arbitrary links / shortcuts, not just app_ids. E.g. a **Trash** item with
    its own dock slot (today Trash groups under Dolphin, which is unwanted).
    Requires a richer pin model than app_id-only.
 
-6. **Context-menu follow-ups** _(small–medium)_
+5. **Context-menu follow-ups** _(small–medium)_
    Window-chooser thumbnails, move-to-desktop/activity + maximize (new
    plasma-window protocol calls), .desktop Actions, red "danger" styling on
    Close. For a uniform open feel across machines, consider making the menu a
@@ -40,6 +34,11 @@ as items land or shift.
 
 ## Done (recent)
 
+- Larger drag-safe rearrangement boundary: the icon layer now reserves enough
+  invisible vertical headroom for normal drag arcs and the reorder abandon test
+  allows extra horizontal slack beyond the resting pill. Drag still expands input
+  only once at start and restores it at commit/abandon; the visual row, plate,
+  reorder grid, and target-index math stay fixed.
 - Configurable app icon shadows: dock icons now use a CSS-variable drop-shadow
   filter with a runtime toggle and tunable key/ambient color, offset, and blur.
   The shadow is scoped to the icon image/fallback only, so it does not affect

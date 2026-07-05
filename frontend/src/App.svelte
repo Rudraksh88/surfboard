@@ -601,8 +601,9 @@
     return `--tx: ${(view.tx[i] ?? 0).toFixed(2)}px; --icon-size: ${(BASE * scale).toFixed(2)}px;`;
   };
 
-  // Reserve a fixed window big enough for full zoom; exclusive zone = resting
-  // height only. Recomputed on tile-count changes only (never while hovering).
+  // Reserve a fixed window big enough for full zoom and reorder-drag headroom;
+  // exclusive zone = resting height only. Recomputed on tile-count changes only
+  // (never while hovering).
   $effect(() => {
     // sized off renderTiles (includes the drop-gap placeholder) so the window +
     // plate grow with the opening gap — the row never overflows the window and a
@@ -635,7 +636,9 @@
     const maxW = Math.round(window.screen?.width || 1920);
 
     // extra headroom above the dock so context menus have room to open upward
-    const maxH = restingH + Math.ceil(BUMP * BASE) + TOOLTIP_H + TOOLTIP_GAP + 8 + MENU_HEADROOM;
+    const hoverHeadroomH = restingH + Math.ceil(BUMP * BASE) + TOOLTIP_H + TOOLTIP_GAP + 8 + MENU_HEADROOM;
+    const dragSafeH = DRAG_SAFE_UP + PADY + BASE + DRAG_EDGE_SLACK;
+    const maxH = Math.ceil(Math.max(hoverHeadroomH, dragSafeH));
     winW = maxW;
     winH = maxH;
     const layoutKey = `${maxW}:${maxH}`;
@@ -780,6 +783,8 @@
   // window-level listeners, and leaving the dock zone abandons it (drops home).
   const DRAG_THRESHOLD = 6; // px of travel before a press becomes a drag
   const DRAG_EDGE_SLACK = 4; // px past the icon half-width before an edge abandon
+  const DRAG_SAFE_SIDE = 120; // extra horizontal px beyond the resting pill while reordering
+  const DRAG_SAFE_UP = 150; // upward px above the resting icon centre before surface leave
   // abandon spring (under-damped): lower zeta = more settling bounce
   const DRAG_SPRING_ZETA = 0.45;
   const DRAG_SPRING_OMEGA = 20; // rad/s natural frequency (settle speed)
@@ -851,7 +856,7 @@
     // the interactive dock is the CENTRED pill, not the full-width window — abandon
     // once the cursor leaves the pill band (+ slack) or lifts above it.
     const center = window.innerWidth / 2;
-    const half = restingPlateW / 2 + m;
+    const half = restingPlateW / 2 + m + DRAG_SAFE_SIDE;
     return y < m || x < center - half || x > center + half;
   }
 

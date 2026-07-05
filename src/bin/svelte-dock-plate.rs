@@ -19,6 +19,11 @@ use gtk4_layer_shell::{Edge, Layer, LayerShell};
 const APP_ID: &str = "org.dock.svelte.plate";
 const EDGE_BLEED: i32 = 0;
 const WINDOW_MARGIN_BOTTOM: i32 = 8;
+// Matches the frontend's resting plate height (BASE + 2 * PADY). The frontend
+// still owns the authoritative size; this only avoids a short 60px-tall first
+// paint before the first "size" command arrives.
+const INITIAL_PLATE_H: i32 = 74;
+const STARTUP_PLATE_Y_OFFSET: i32 = 24;
 const PLATE_OUTLINE_GAP: i32 = 0;
 const TOOLTIP_PAD_X: i32 = 10;
 const TOOLTIP_PAD_Y: i32 = 4;
@@ -46,6 +51,10 @@ struct SizeAnim {
     current: (f64, f64),
     target: (f64, f64),
     applied: (i32, i32),
+    bottom_current: f64,
+    bottom_target: f64,
+    bottom_applied: i32,
+    startup_slide_started: bool,
 }
 
 fn main() -> glib::ExitCode {
@@ -102,13 +111,13 @@ fn build(app: &Application) {
 
     let window = ApplicationWindow::builder()
         .application(app)
-        .default_width(300 + EDGE_BLEED * 2)
-        .default_height(60)
+        .default_width(1 + EDGE_BLEED * 2)
+        .default_height(INITIAL_PLATE_H)
         .build();
     window.init_layer_shell();
     window.set_layer(Layer::Top);
     window.set_anchor(Edge::Bottom, true);
-    window.set_margin(Edge::Bottom, WINDOW_MARGIN_BOTTOM);
+    window.set_margin(Edge::Bottom, WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET);
     window.set_exclusive_zone(60);
     window.set_namespace(Some("svelte-dock-plate"));
 
@@ -129,7 +138,6 @@ fn build(app: &Application) {
     plate_bg.set_margin_bottom(PLATE_OUTLINE_GAP);
     plate_frame.append(&plate_bg);
     window.set_child(Some(&plate_frame));
-    window.present();
 
     let tooltip_window = ApplicationWindow::builder()
         .application(app)
@@ -189,31 +197,48 @@ fn build(app: &Application) {
     tooltip_window.present();
 
     let size = Rc::new(RefCell::new(SizeAnim {
-        current: (300.0, 60.0),
-        target: (300.0, 60.0),
-        applied: (300, 60),
+        current: (1.0, INITIAL_PLATE_H as f64),
+        target: (1.0, INITIAL_PLATE_H as f64),
+        applied: (1, INITIAL_PLATE_H),
+        bottom_current: (WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET) as f64,
+        bottom_target: (WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET) as f64,
+        bottom_applied: WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET,
+        startup_slide_started: false,
     }));
     {
         let window = window.clone();
         let size = size.clone();
         glib::timeout_add_local(Duration::from_millis(16), move || {
             const EASE: f64 = 0.42;
+            const Y_EASE: f64 = 0.22;
             const SNAP: f64 = 0.7;
 
             let mut s = size.borrow_mut();
             let dx = s.target.0 - s.current.0;
-            let dy = s.target.1 - s.current.1;
-            if dx.abs() < SNAP && dy.abs() < SNAP {
-                s.current = s.target;
+            if dx.abs() < SNAP {
+                s.current.0 = s.target.0;
             } else {
                 s.current.0 += dx * EASE;
-                s.current.1 += dy * EASE;
+            }
+            // Height changes are rare and visually read as a plate pop; keep
+            // resize animation horizontal so startup is a clean width reveal.
+            s.current.1 = s.target.1;
+            let dy = s.bottom_target - s.bottom_current;
+            if dy.abs() < SNAP {
+                s.bottom_current = s.bottom_target;
+            } else {
+                s.bottom_current += dy * Y_EASE;
             }
 
             let next = (s.current.0.round() as i32, s.current.1.round() as i32);
             if next != s.applied {
                 window.set_size_request((next.0 + EDGE_BLEED * 2).max(1), next.1.max(1));
                 s.applied = next;
+            }
+            let next_bottom = s.bottom_current.round() as i32;
+            if next_bottom != s.bottom_applied {
+                window.set_margin(Edge::Bottom, next_bottom);
+                s.bottom_applied = next_bottom;
             }
 
             glib::ControlFlow::Continue
@@ -271,13 +296,35 @@ fn build(app: &Application) {
     let app = app.clone();
     glib::spawn_future_local(async move {
         let mut current_zone = 60;
+        let mut plate_presented = false;
 
         while let Ok(msg) = rx.recv().await {
             match msg {
                 Msg::Size(w, h) => {
                     let next = (w.max(1), h.max(1));
-                    let mut s = size.borrow_mut();
-                    s.target = (next.0 as f64, next.1 as f64);
+                    if !plate_presented {
+                        {
+                            let mut s = size.borrow_mut();
+                            s.current = (next.0 as f64, next.1 as f64);
+                            s.target = s.current;
+                            s.applied = next;
+                            s.bottom_current =
+                                (WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET) as f64;
+                            s.bottom_target = WINDOW_MARGIN_BOTTOM as f64;
+                            s.bottom_applied = WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET;
+                            s.startup_slide_started = true;
+                        }
+                        window.set_size_request((next.0 + EDGE_BLEED * 2).max(1), next.1.max(1));
+                        window.set_margin(
+                            Edge::Bottom,
+                            WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET,
+                        );
+                        window.present();
+                        plate_presented = true;
+                    } else {
+                        let mut s = size.borrow_mut();
+                        s.target = (next.0 as f64, next.1 as f64);
+                    }
                 }
                 Msg::Zone(z) => {
                     if z != current_zone {

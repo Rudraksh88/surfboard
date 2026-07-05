@@ -5,28 +5,22 @@ as items land or shift.
 
 ## Backlog
 
-1. **Dock startup animation** _(meaty)_
-   Add an intentional startup sequence instead of icons appearing as one batch.
-   It should mask the initial centering/setup phase, likely by holding the row
-   offscreen or visually hidden until the first layout/window sizing settles,
-   then animating icons/plate in with a polished stagger or reveal.
-
-2. **Dock behaviour modes** _(meaty)_
+1. **Dock behaviour modes** _(meaty)_
    Dodge-windows, always-on-top, auto-hide, fixed (current). Plus edge-trigger
    to reveal the dock when auto-hidden (a thin always-present hot strip).
 
-3. **Settings UI** _(meaty)_
+2. **Settings UI** _(meaty)_
    In-dock surface to configure the tunables/knobs (sizes, gaps, radius, blur,
    behaviour mode, etc.) and persist them.
    - Includes the **launch-bounce A/C toggle** (already wired as `bounceVariant`
      + `.dock.b-*`, just needs a control).
 
-4. **Pin anything** _(meaty — needs design)_
+3. **Pin anything** _(meaty — needs design)_
    Pin arbitrary links / shortcuts, not just app_ids. E.g. a **Trash** item with
    its own dock slot (today Trash groups under Dolphin, which is unwanted).
    Requires a richer pin model than app_id-only.
 
-5. **Context-menu follow-ups** _(small–medium)_
+4. **Context-menu follow-ups** _(small–medium)_
    Window-chooser thumbnails, move-to-desktop/activity + maximize (new
    plasma-window protocol calls), .desktop Actions, red "danger" styling on
    Close. For a uniform open feel across machines, consider making the menu a
@@ -34,6 +28,15 @@ as items land or shift.
 
 ## Done (recent)
 
+- Dock startup animation: startup now holds invisible sizing slots until the
+  first tile reconcile and row-centering settle, preloads icon images offscreen,
+  then reveals the real icons with a per-icon opacity/lift/scale stagger sampled
+  from the same damped-spring helper used by drag settle/reorder release. The
+  native plate is not mapped until the first real size arrives, so its first
+  visible frame already has the correct width and height; startup then only
+  slides it up from a small bottom offset. The reveal is scoped to startup and
+  leaves hover, reorder, launch, drop, and normal enter/exit animation paths
+  unchanged.
 - Larger drag-safe rearrangement boundary: the icon layer now reserves enough
   invisible vertical headroom for normal drag arcs and the reorder abandon test
   allows extra horizontal slack beyond the resting pill. Drag still expands input
@@ -76,10 +79,13 @@ as items land or shift.
   icon, orange native drop highlight suppressed via *:drop(active) GTK CSS.
 - Drag to reorder pinned icons: pointer-drag (native DnD images don't composite
   over the transparent layer-shell surface) with a transform-driven follower,
-  animate:flip neighbours, rAF-coalesced moves + deadzone. `reorder` bridge cmd
-  rewrites pins.json. Reconcile now follows canonical `tiles` order off-drag so
-  running-pinned apps honor pins.json across restarts (was inheriting window
-  creation order). Right-click context menu MVP (DOM overlay — clips at plate).
+  compositor-only neighbour shifts while dragging, rAF-coalesced moves +
+  deadzone, and a one-frame release handoff that avoids a preview-to-layout snap.
+  The real order is committed once on release via the `reorder` bridge command,
+  which rewrites pins.json. Reconcile now follows canonical `tiles` order
+  off-drag so running-pinned apps honor pins.json across restarts (was inheriting
+  window creation order). Right-click context menu MVP (DOM overlay — clips at
+  plate).
 - Full-icon hit target, punchier launch/close anims, frosted native tooltip.
 - Animation decoupling from the window-event stream (frontend + Rust coalescing);
   launch bounce finishes its cycle before stopping.

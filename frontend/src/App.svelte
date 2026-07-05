@@ -133,6 +133,10 @@
   const LAUNCH_TIMEOUT_MS = 15000;
   const ENTER_MS = 460;
   const EXIT_MS = 300;
+  const STARTUP_ICON_MS = 760;
+  const STARTUP_STAGGER_MS = 22;
+  const STARTUP_STAGGER_CAP = 100;
+  const STARTUP_SETTLE_MS = 90;
 
   let displayTiles = $state([]);
   let scales = $state([]);
@@ -146,6 +150,14 @@
   let rowCx = $state(0);
   let slideReady = $state(false);
   let stabilizeTimer = 0;
+  let startupReveal = $state(false);
+  let startupDone = $state(false);
+  let startupRevealPending = false;
+  let startupRevealTimer = 0;
+  let startupRevealRaf = 0;
+  let startupDecodeTimer = 0;
+  let startupIconAnims = [];
+  let startupRenderIcons = $derived(startupReveal || startupDone);
   // Arm the slide transition only once rowCx has held steady for a beat. Startup
   // both streams tiles in (the initial fill) and resizes the window to full width
   // — all of which move rowCx; transitioning through that reads as a glitchy
@@ -155,6 +167,114 @@
     if (slideReady) return;
     if (stabilizeTimer) clearTimeout(stabilizeTimer);
     stabilizeTimer = window.setTimeout(() => (slideReady = true), 300);
+  }
+  function decodeStartupIcons() {
+    const srcs = [...new Set(displayTiles.map((g) => g.icon).filter(Boolean))];
+    if (srcs.length === 0 || typeof Image === 'undefined') return Promise.resolve();
+
+    const decodes = Promise.allSettled(
+      srcs.map(
+        (src) =>
+          new Promise((resolve) => {
+            const img = new Image();
+            img.decoding = 'async';
+            img.onload = () => {
+              if (img.decode) img.decode().then(resolve, resolve);
+              else resolve();
+            };
+            img.onerror = resolve;
+            img.src = src;
+            if (img.complete) {
+              if (img.decode) img.decode().then(resolve, resolve);
+              else resolve();
+            }
+          }),
+      ),
+    );
+
+    return Promise.race([
+      decodes,
+      new Promise((resolve) => {
+        startupDecodeTimer = window.setTimeout(() => {
+          startupDecodeTimer = 0;
+          resolve();
+        }, 180);
+      }),
+    ]).finally(() => {
+      if (startupDecodeTimer) clearTimeout(startupDecodeTimer), (startupDecodeTimer = 0);
+    });
+  }
+
+  function startupIconFrames() {
+    return springFrames({
+      durationMs: STARTUP_ICON_MS,
+      steps: 76,
+      zeta: 0.43,
+      omega: 18.5,
+      frame(resp, p) {
+        const y = 18 * resp;
+        const baseScale = 1 + (0.9 - 1) * resp;
+        // Same-slot reorder uses a small spring-driven squash/stretch. Keep that
+        // language here, just without x/y travel or skew.
+        const stretch = 0.035 * resp;
+        const scaleX = 1 + stretch;
+        const scaleY = 1 - 0.72 * stretch;
+        return {
+          opacity: p < 0.18 ? p / 0.18 : 1,
+          transform: `translate3d(0, ${y.toFixed(3)}px, 0) scale(${baseScale.toFixed(4)}) scaleX(${scaleX.toFixed(4)}) scaleY(${scaleY.toFixed(4)})`,
+        };
+      },
+    });
+  }
+
+  function runStartupIconSprings() {
+    if (!dockEl) return;
+    for (const anim of startupIconAnims) anim.cancel();
+    startupIconAnims = [];
+    const frames = startupIconFrames();
+    const els = dockEl.querySelectorAll('.startup-reveal-icon');
+    els.forEach((el, i) => {
+      const anim = el.animate(frames, {
+        duration: STARTUP_ICON_MS,
+        delay: Math.min(i, STARTUP_STAGGER_CAP) * STARTUP_STAGGER_MS,
+        easing: 'linear',
+        fill: 'both',
+      });
+      startupIconAnims.push(anim);
+    });
+  }
+
+  function scheduleStartupReveal() {
+    if (startupReveal || startupDone || startupRevealPending || startupRevealRaf) return;
+    startupRevealPending = true;
+    decodeStartupIcons().finally(() => {
+      if (startupDone || startupReveal) {
+        startupRevealPending = false;
+        return;
+      }
+      startupRevealRaf = requestAnimationFrame(() => {
+        startupRevealRaf = 0;
+        requestAnimationFrame(async () => {
+          startupRevealPending = false;
+          startupReveal = true;
+          await tick();
+          runStartupIconSprings();
+          const lastDelay =
+            Math.min(Math.max(0, displayTiles.length - 1), STARTUP_STAGGER_CAP) *
+            STARTUP_STAGGER_MS;
+          if (startupRevealTimer) clearTimeout(startupRevealTimer);
+          startupRevealTimer = window.setTimeout(() => {
+            startupRevealTimer = 0;
+            startupDone = true;
+            startupReveal = false;
+            requestAnimationFrame(() => {
+              for (const anim of startupIconAnims) anim.cancel();
+              startupIconAnims = [];
+            });
+          }, STARTUP_ICON_MS + lastDelay + STARTUP_SETTLE_MS);
+        });
+      });
+    });
   }
   const recenterRow = () => {
     rowCx = Math.round((window.innerWidth - restingPlateW) / 2);
@@ -659,6 +779,18 @@
   $effect(() => {
     displayTiles; // track any reassignment
     sendMinGeom();
+  });
+
+  $effect(() => {
+    displayTiles.length;
+    displayTilesReady;
+    slideReady;
+    if (!displayTilesReady || !slideReady) return;
+    if (displayTiles.length === 0) {
+      startupDone = true;
+      return;
+    }
+    scheduleStartupReveal();
   });
 
   // left-click: activate the app (cycle its windows) or launch it if not running
@@ -1437,6 +1569,8 @@
 <div
   bind:this={dockEl}
   class={`dock b-${bounceVariant}`}
+  class:startup-done={startupDone}
+  class:startup-reveal={startupReveal}
   style={`--base: ${BASE}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --drag-follower-lift-filter: ${dragFollowerLiftFilter};`}
   use:dockPointer
 >
@@ -1452,11 +1586,11 @@
         class="icon-slot"
         class:drop-gap={g.placeholder}
         role="listitem"
-        animate:flip={{ duration: dragKey != null ? 0 : 180 }}
+        animate:flip={{ duration: startupDone && dragKey == null ? 180 : 0 }}
       >
         {#if g.placeholder}
           {#if dropActive}<span class="drop-gap-mark"></span>{/if}
-        {:else}
+        {:else if startupRenderIcons}
         <button
           class="icon"
           class:active={isActive(g)}
@@ -1476,7 +1610,7 @@
           onpointerdown={(e) => onIconPointerDown(g, e)}
         >
           <span class="icon-face">
-            <span class="icon-enter">
+            <span class="icon-enter startup-reveal-icon">
               <span
                 class="icon-bounce"
                 class:bouncing={shouldBounce(g)}
@@ -1495,13 +1629,24 @@
             </span>
           </span>
         </button>
+        {:else}
+          <span class="startup-slot" aria-hidden="true"></span>
         {/if}
       </span>
     {/each}
-    {#if displayTiles.length === 0}
+    {#if displayTiles.length === 0 && startupDone}
       <span class="empty">no windows</span>
     {/if}
   </div>
+  {#if !startupDone}
+    <div class="startup-preload" aria-hidden="true">
+      {#each displayTiles as g (keyOf(g))}
+        {#if g.icon}
+          <img src={g.icon} alt="" draggable="false" />
+        {/if}
+      {/each}
+    </div>
+  {/if}
   <div class="tooltip-track" style={`--tooltip-x: ${tooltipX.toFixed(2)}px;`} aria-hidden="true">
     <div class="tooltip" class:visible={tooltipVisible} bind:this={tooltipEl}>
       <span class="tooltip-label">{tooltipName}</span>
@@ -1554,6 +1699,10 @@
        width change slides the row (transition below) instead of teleporting it */
     transform: translateX(var(--row-cx, 0px));
     will-change: transform;
+  }
+  .dock:not(.startup-done) .row {
+    pointer-events: none;
+    transition: none;
   }
   .row.sliding {
     transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -1624,6 +1773,26 @@
     justify-content: center;
     width: var(--base);
     height: var(--base);
+  }
+  .startup-slot {
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+  }
+  .startup-preload {
+    position: fixed;
+    left: -10000px;
+    bottom: 0;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .startup-preload img {
+    width: var(--base);
+    height: var(--base);
+    object-fit: contain;
   }
   /* placeholder slot the icons part around to reveal where the drop lands */
   .drop-gap-mark {
@@ -1730,6 +1899,10 @@
     margin: -20px;
     transform-origin: center;
   }
+  .dock:not(.startup-done) .icon-enter {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.82);
+  }
   .icon.entering .icon-enter {
     animation: icon-enter 460ms linear both;
   }
@@ -1820,6 +1993,10 @@
     height: 4px;
     box-shadow: 0 0 16px 4px rgba(255, 255, 255, 0.6);
     background: rgba(255, 255, 255, 1);
+  }
+  .dock:not(.startup-done) .icon::after {
+    opacity: 0;
+    transition: none;
   }
   .icon.dragging::after {
     opacity: 0;

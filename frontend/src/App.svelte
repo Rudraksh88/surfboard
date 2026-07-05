@@ -1420,6 +1420,9 @@
   }
   /* real tile hidden mid-drag; the floating follower stands in for it */
   .icon.dragging {
+    pointer-events: none;
+  }
+  .icon.dragging .icon-face {
     opacity: 0;
   }
   .drag-follower {
@@ -1559,6 +1562,13 @@
     height: 4px;
     box-shadow: 0 0 16px 4px rgba(255, 255, 255, 0.6);
     background: rgba(255, 255, 255, 1);
+  }
+  .icon.dragging::after {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.35);
+    transition:
+      opacity 160ms ease-out,
+      transform 180ms ease-out;
   }
   .icon.exiting::after {
     opacity: 0;

@@ -5,22 +5,39 @@ as items land or shift.
 
 ## Backlog
 
-1. **Dock behaviour modes** _(meaty)_
+1. **Drag rearrangement landing feedback** _(small–medium)_
+   After a pinned icon is rearranged, play a landing animation. Use different
+   feedback depending on outcome: one animation when it lands in the same slot,
+   and another when it commits to a different slot.
+
+2. **Larger drag-safe icon window during rearrangement** _(medium)_
+   During pinned-icon rearrangement, temporarily expand the icon layer/input
+   boundary so the follower is not auto-abandoned during normal drag arcs. This
+   needs to avoid layout thrash: grow once at drag start, restore once at drag
+   end/abandon, and keep the visual row/plate stable.
+
+3. **Dock startup animation** _(meaty)_
+   Add an intentional startup sequence instead of icons appearing as one batch.
+   It should mask the initial centering/setup phase, likely by holding the row
+   offscreen or visually hidden until the first layout/window sizing settles,
+   then animating icons/plate in with a polished stagger or reveal.
+
+4. **Dock behaviour modes** _(meaty)_
    Dodge-windows, always-on-top, auto-hide, fixed (current). Plus edge-trigger
    to reveal the dock when auto-hidden (a thin always-present hot strip).
 
-2. **Settings UI** _(meaty)_
+5. **Settings UI** _(meaty)_
    In-dock surface to configure the tunables/knobs (sizes, gaps, radius, blur,
    behaviour mode, etc.) and persist them.
    - Includes the **launch-bounce A/C toggle** (already wired as `bounceVariant`
      + `.dock.b-*`, just needs a control).
 
-3. **Pin anything** _(meaty — needs design)_
+6. **Pin anything** _(meaty — needs design)_
    Pin arbitrary links / shortcuts, not just app_ids. E.g. a **Trash** item with
    its own dock slot (today Trash groups under Dolphin, which is unwanted).
    Requires a richer pin model than app_id-only.
 
-4. **Context-menu follow-ups** _(small–medium)_
+7. **Context-menu follow-ups** _(small–medium)_
    Window-chooser thumbnails, move-to-desktop/activity + maximize (new
    plasma-window protocol calls), .desktop Actions, red "danger" styling on
    Close. For a uniform open feel across machines, consider making the menu a
@@ -28,6 +45,10 @@ as items land or shift.
 
 ## Done (recent)
 
+- Drag abandon polish: the hidden source tile no longer hides its running dot by
+  parent opacity. Only the icon face disappears during drag, letting the dot fade
+  out/in via its existing transition when the springback hands off to the real
+  icon.
 - **Native right-click context menu** (Qt/Kvantum). Separate C++/Qt helper
   `svelte-dock-menu` (`menu/`, built by `build.rs` via CMake, spawned per
   right-click like the plate) renders a real QMenu → picks up the user's

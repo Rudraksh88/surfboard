@@ -212,7 +212,7 @@
     if (hoverIntentTimer || hoverActive) return;
     hoverIntentTimer = window.setTimeout(() => {
       hoverIntentTimer = 0;
-      if (!hoverInside || displayTiles.length === 0) return;
+      if (!hoverInside || dragKey != null || dropActive || displayTiles.length === 0) return;
       hoverActive = true;
       scheduleRecompute();
     }, HOVER_INTENT_MS);
@@ -274,6 +274,11 @@
   }
   function recompute() {
     raf = 0;
+    if (dragKey != null || dragFalling || dragCommitting || dropActive) {
+      tooltipVisible = false;
+      scales = [];
+      return;
+    }
     const center = window.innerWidth / 2;
     const n = displayTiles.length;
     const pitch = BASE + GAP;
@@ -791,6 +796,12 @@
     dragX = e.clientX;
     dragY = e.clientY;
     // still the row: freeze magnification + tooltip, plate back to rest
+    if (hoverIntentTimer) {
+      clearTimeout(hoverIntentTimer);
+      hoverIntentTimer = 0;
+    }
+    hoverInside = false;
+    hoverActive = false;
     tooltipVisible = false;
     scales = [];
     if (raf) cancelAnimationFrame(raf), (raf = 0);

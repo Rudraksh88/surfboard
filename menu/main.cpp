@@ -26,6 +26,7 @@
 #include <QWidget>
 #include <QWidgetAction>
 #include <QAction>
+#include <QActionGroup>
 #include <QFont>
 #include <QFontMetrics>
 #include <QTimer>
@@ -86,11 +87,13 @@ static QWidgetAction *createHeaderAction(QMenu *menu, const QString &label, cons
     auto *layout = new QHBoxLayout(header);
     layout->setContentsMargins(12, 4, 12, 9);
     layout->setSpacing(6);
+    layout->setAlignment(Qt::AlignVCenter);
 
     const QPixmap pixmap = pixmapFromDataUri(iconUri);
     if (!pixmap.isNull()) {
         auto *icon = new QLabel(header);
         constexpr int iconSize = 18;
+        constexpr int iconBoxSize = 19;
         const qreal dpr = QGuiApplication::primaryScreen()
                               ? QGuiApplication::primaryScreen()->devicePixelRatio()
                               : 1.0;
@@ -99,22 +102,23 @@ static QWidgetAction *createHeaderAction(QMenu *menu, const QString &label, cons
                           Qt::KeepAspectRatio,
                           Qt::SmoothTransformation);
         scaled.setDevicePixelRatio(dpr);
-        icon->setFixedSize(iconSize, iconSize);
+        icon->setFixedSize(iconBoxSize, iconBoxSize);
         icon->setPixmap(scaled);
         icon->setAlignment(Qt::AlignCenter);
-        layout->addWidget(icon);
+        layout->addWidget(icon, 0, Qt::AlignVCenter);
     }
 
     auto *title = new QLabel(header);
     QFont f = title->font();
     f.setBold(true);
     title->setFont(f);
+    title->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     const QString elided =
         QFontMetrics(f).elidedText(label, Qt::ElideRight, kMenuLabelMaxWidth);
     title->setText(elided);
     if (elided != label)
         title->setToolTip(label);
-    layout->addWidget(title, 1);
+    layout->addWidget(title, 1, Qt::AlignVCenter);
 
     action->setDefaultWidget(header);
     action->setEnabled(false);
@@ -188,6 +192,8 @@ int main(int argc, char **argv)
     // frosts any translucent surface, giving the native look. (The dock excludes
     // this class from blur *inversion* lists so it IS blurred.)
     menu.setAttribute(Qt::WA_TranslucentBackground);
+    QActionGroup activeWindowIndicatorGroup(&menu);
+    activeWindowIndicatorGroup.setExclusive(true);
     QString chosen;
     for (const QJsonValue &v : items) {
         const QJsonObject o = v.toObject();
@@ -207,6 +213,7 @@ int main(int argc, char **argv)
         QAction *a = menu.addAction(QString());
         setElidedActionText(a, label);
         if (o.value(QStringLiteral("dot")).toBool()) {
+            activeWindowIndicatorGroup.addAction(a);
             a->setCheckable(true);
             a->setChecked(true); // running/active window indicator
         }

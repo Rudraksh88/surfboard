@@ -888,9 +888,13 @@
 
     const items = [{ type: 'header', label: g.name, icon: g.icon }];
     let hasBodyItems = false;
-    if (g.windows.length) {
+    if (g.windows.length > 1) {
       for (const w of g.windows) {
-        items.push({ id: `activate:${w.uuid}`, label: w.title || g.name, dot: Boolean(w.active) });
+        items.push({
+          id: `activate:${w.uuid}`,
+          label: w.title || g.name,
+          dot: Boolean(w.active),
+        });
       }
       hasBodyItems = true;
     }

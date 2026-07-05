@@ -18,8 +18,13 @@
 
 #include <QApplication>
 #include <QGuiApplication>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QMenu>
+#include <QPixmap>
 #include <QScreen>
+#include <QWidget>
+#include <QWidgetAction>
 #include <QAction>
 #include <QFont>
 #include <QFontMetrics>
@@ -45,6 +50,7 @@
 static bool g_noFocusDismiss = false;
 
 constexpr int kMenuMaxWidth = 420;
+constexpr int kMenuMinWidth = 260;
 constexpr int kMenuLabelMaxWidth = 280;
 
 static void setElidedActionText(QAction *action, const QString &label)
@@ -54,6 +60,66 @@ static void setElidedActionText(QAction *action, const QString &label)
     action->setText(elided);
     if (elided != label)
         action->setToolTip(label);
+}
+
+static QPixmap pixmapFromDataUri(const QString &uri)
+{
+    if (!uri.startsWith(QStringLiteral("data:")))
+        return {};
+
+    const int comma = uri.indexOf(QLatin1Char(','));
+    if (comma < 0)
+        return {};
+
+    const QByteArray bytes = QByteArray::fromBase64(uri.mid(comma + 1).toUtf8());
+    QPixmap pixmap;
+    if (!pixmap.loadFromData(bytes))
+        return {};
+
+    return pixmap;
+}
+
+static QWidgetAction *createHeaderAction(QMenu *menu, const QString &label, const QString &iconUri)
+{
+    auto *action = new QWidgetAction(menu);
+    auto *header = new QWidget(menu);
+    auto *layout = new QHBoxLayout(header);
+    layout->setContentsMargins(12, 4, 12, 9);
+    layout->setSpacing(6);
+
+    const QPixmap pixmap = pixmapFromDataUri(iconUri);
+    if (!pixmap.isNull()) {
+        auto *icon = new QLabel(header);
+        constexpr int iconSize = 18;
+        const qreal dpr = QGuiApplication::primaryScreen()
+                              ? QGuiApplication::primaryScreen()->devicePixelRatio()
+                              : 1.0;
+        QPixmap scaled =
+            pixmap.scaled(QSize(iconSize, iconSize) * dpr,
+                          Qt::KeepAspectRatio,
+                          Qt::SmoothTransformation);
+        scaled.setDevicePixelRatio(dpr);
+        icon->setFixedSize(iconSize, iconSize);
+        icon->setPixmap(scaled);
+        icon->setAlignment(Qt::AlignCenter);
+        layout->addWidget(icon);
+    }
+
+    auto *title = new QLabel(header);
+    QFont f = title->font();
+    f.setBold(true);
+    title->setFont(f);
+    const QString elided =
+        QFontMetrics(f).elidedText(label, Qt::ElideRight, kMenuLabelMaxWidth);
+    title->setText(elided);
+    if (elided != label)
+        title->setToolTip(label);
+    layout->addWidget(title, 1);
+
+    action->setDefaultWidget(header);
+    action->setEnabled(false);
+    header->setEnabled(true);
+    return action;
 }
 
 // A QMenu that dismisses itself when its window loses activation (i.e. the user
@@ -116,6 +182,7 @@ int main(int argc, char **argv)
 
     DockMenu menu;
     menu.setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
+    menu.setMinimumWidth(kMenuMinWidth);
     menu.setMaximumWidth(kMenuMaxWidth);
     // Kvantum paints the menu frame translucent by design; KWin's blur effect
     // frosts any translucent surface, giving the native look. (The dock excludes
@@ -131,12 +198,8 @@ int main(int argc, char **argv)
         }
         if (type == QLatin1String("header")) {
             const QString label = o.value(QStringLiteral("label")).toString();
-            QAction *a = menu.addAction(QString());
-            a->setEnabled(false);
-            QFont f = a->font();
-            f.setBold(true);
-            a->setFont(f);
-            setElidedActionText(a, label);
+            const QString icon = o.value(QStringLiteral("icon")).toString();
+            menu.addAction(createHeaderAction(&menu, label, icon));
             continue;
         }
         const QString id = o.value(QStringLiteral("id")).toString();

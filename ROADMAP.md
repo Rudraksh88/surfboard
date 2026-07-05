@@ -26,6 +26,18 @@ as items land or shift.
    Close. For a uniform open feel across machines, consider making the menu a
    true xdg-popup (see the note below) instead of a layer surface.
 
+## Far Future / On Demand
+
+- **Native startup readiness handshake**
+  The current startup sequence intentionally uses a frontend-controlled timing
+  handoff: wait for row centering, then show the native plate shortly before the
+  icon reveal. If real setups ever show plate/icon paint desync again, add an
+  explicit `svelte-dock-plate` → Rust host → Svelte readiness signal so the icon
+  reveal starts only after the native plate confirms its first painted frame.
+  This adds IPC, lifecycle handling, and timeout fallback, so defer it unless the
+  need is proven; it likely fits better once a plugin/extension framework or a
+  broader native orchestration layer exists.
+
 ## Done (recent)
 
 - Dock startup animation: startup now holds invisible sizing slots until the

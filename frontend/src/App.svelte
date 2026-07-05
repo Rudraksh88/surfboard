@@ -120,7 +120,7 @@
   // no longer needs extra upward headroom to host a DOM menu.
   const MENU_HEADROOM = 0;
   const PLATE_TARGET_EPS = 3; // px: ignore 1px plate flutter without step-bucketing
-  const HOVER_INTENT_MS = 45; // ignore fast pass-through events
+  const HOVER_INTENT_MS = 0; // ignore fast pass-through events
   const WHEEL_STEP = 40; // wheel delta accumulated before cycling one window
   const WHEEL_COOLDOWN_MS = 150; // min time between cycles (rate-limits trackpads)
   const TOOLTIP_H = 32;
@@ -886,20 +886,22 @@
     if (idx < 0) return;
     menu = { g, key: keyOf(g) };
 
-    const items = [{ type: 'header', label: g.name }];
+    const items = [{ type: 'header', label: g.name, icon: g.icon }];
+    let hasBodyItems = false;
     if (g.windows.length) {
-      items.push({ type: 'sep' });
       for (const w of g.windows) {
         items.push({ id: `activate:${w.uuid}`, label: w.title || g.name, dot: Boolean(w.active) });
       }
+      hasBodyItems = true;
     }
     if (g.app_id) {
-      items.push({ type: 'sep' });
+      if (hasBodyItems) items.push({ type: 'sep' });
       items.push({ id: 'newwindow', label: 'New Window' });
       items.push({ id: 'togglepin', label: g.pinned ? 'Unpin from Dock' : 'Pin to Dock' });
+      hasBodyItems = true;
     }
     if (g.windows.length) {
-      items.push({ type: 'sep' });
+      if (hasBodyItems) items.push({ type: 'sep' });
       items.push({ id: 'minimize', label: 'Minimize' });
       items.push({ id: 'close', label: g.windows.length > 1 ? 'Close All' : 'Close', danger: true });
     }

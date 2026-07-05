@@ -786,6 +786,8 @@
   const DRAG_EDGE_SLACK = 4; // px past the icon half-width before an edge abandon
   const DRAG_SAFE_SIDE = 120; // extra horizontal px beyond the resting pill while reordering
   const DRAG_SAFE_UP = 150; // upward px above the resting icon centre before surface leave
+  const DRAG_FOLLOWER_SCALE = 1.25; // lifted visual size while dragging
+  const DRAG_REST_SCALE = 1; // final follower size matches the real resting icon
   // abandon spring (under-damped): lower zeta = more settling bounce
   const DRAG_SPRING_ZETA = 0.45;
   const DRAG_SPRING_OMEGA = 20; // rad/s natural frequency (settle speed)
@@ -793,12 +795,13 @@
   let dragIcon = $state(null); // { icon, initial } for the follower
   let dragX = $state(0); // follower position (clientX / clientY)
   let dragY = $state(0);
-  let dragScale = $state(1); // follower scale (1 while dragging -> 0.8 landed)
+  let dragScale = $state(1); // follower scale (1.25 while dragging -> 1 landed)
   let dragFalling = $state(false); // follower is spring-settling home after abandon
   let dragCommitting = $state(false); // follower is spring-settling into the committed slot
   let dragPending = null; // { key, g, startX, startY }
   let dragHomeIndex = -1; // the dragged tile's index at drag start (for revert)
   let dragTargetIndex = $state(-1); // live slot where the dragged tile would land
+  let dragHandoff = $state(false); // disables icon transform transition during release layout handoff
   let dragFallAnim = null; // WAAPI spring-settle animation (runs on the compositor)
   let followerEl = $state(null); // the drag-follower element (for element.animate)
   let justDragged = false; // swallow the click that trails a drag
@@ -807,6 +810,8 @@
   let dragPY = 0;
   let lastDragX = 0; // latest follower position, updated outside Svelte renders
   let lastDragY = 0;
+  let dragHandoffRaf1 = 0;
+  let dragHandoffRaf2 = 0;
 
   const tileIndex = (key) => displayTiles.findIndex((g) => keyOf(g) === key);
   const pinnedCount = () => displayTiles.reduce((a, g) => a + (g.pinned ? 1 : 0), 0);
@@ -835,6 +840,19 @@
     next.splice(Math.min(to, next.length), 0, moved);
     displayTiles = next;
     return to;
+  }
+
+  function beginDragHandoff() {
+    dragHandoff = true;
+    if (dragHandoffRaf1) cancelAnimationFrame(dragHandoffRaf1);
+    if (dragHandoffRaf2) cancelAnimationFrame(dragHandoffRaf2);
+    dragHandoffRaf1 = requestAnimationFrame(() => {
+      dragHandoffRaf1 = 0;
+      dragHandoffRaf2 = requestAnimationFrame(() => {
+        dragHandoffRaf2 = 0;
+        dragHandoff = false;
+      });
+    });
   }
 
   function dampedSpring(t, zeta, omega) {
@@ -868,10 +886,10 @@
     dragTargetIndex = dragHomeIndex;
     dragIcon = { icon: p.g.icon, initial: initial(p.g) };
     dragFalling = false;
-    dragScale = 1;
+    dragScale = DRAG_FOLLOWER_SCALE;
     dragX = e.clientX;
     dragY = e.clientY;
-    placeFollower(e.clientX, e.clientY, 1);
+    placeFollower(e.clientX, e.clientY, DRAG_FOLLOWER_SCALE);
     // still the row: freeze magnification + tooltip, plate back to rest
     if (hoverIntentTimer) {
       clearTimeout(hoverIntentTimer);
@@ -989,7 +1007,7 @@
         frame(resp) {
           const x = endX + (startX - endX) * resp;
           const y = endY + (startY - endY) * resp;
-          const baseScale = 0.8 + (startScale - 0.8) * resp;
+          const baseScale = DRAG_REST_SCALE + (startScale - DRAG_REST_SCALE) * resp;
           const stretch = (moved ? 0.14 : 0.055) * intensity * resp;
           const scaleX = 1 + stretch;
           const scaleY = 1 - 0.72 * stretch;
@@ -1019,6 +1037,7 @@
     const startScale = dragScale;
     if (!wasDragging) return; // was a click/press, not a drag
     justDragged = true;
+    beginDragHandoff();
     const landedIndex = landedKey && requestedIndex >= 0 ? reorderDisplayTile(landedKey, requestedIndex) : -1;
     dragTargetIndex = -1;
     persistOrder();
@@ -1069,7 +1088,7 @@
     dragKey = null; // real icon reappears in the committed slot
     dragIcon = null;
     dragCommitting = false;
-    dragScale = 1;
+    dragScale = DRAG_REST_SCALE;
     dragHomeIndex = -1;
     dragTargetIndex = -1;
     lastInputKey = '';
@@ -1123,7 +1142,7 @@
       const resp = dampedSpring(t, zeta, omega);
       const x = homeX + (startX - homeX) * resp;
       const y = homeY + (startY - homeY) * resp;
-      const s = 0.8 + (startScale - 0.8) * resp;
+      const s = DRAG_REST_SCALE + (startScale - DRAG_REST_SCALE) * resp;
       frames.push({ transform: `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%) scale(${s})` });
     }
     if (dragFallAnim) dragFallAnim.cancel();
@@ -1139,7 +1158,7 @@
     dragKey = null; // real icon reappears in its home slot; row is already reverted
     dragIcon = null;
     dragFalling = false;
-    dragScale = 1;
+    dragScale = DRAG_REST_SCALE;
     dragHomeIndex = -1;
     dragTargetIndex = -1;
     lastInputKey = '';
@@ -1424,6 +1443,7 @@
   <div
     class="row"
     class:sliding={slideReady}
+    class:handoff={dragHandoff}
     role="list"
     style={`--row-cx: ${rowCx}px;`}
   >
@@ -1538,6 +1558,9 @@
   .row.sliding {
     transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
   }
+  .row.handoff .icon {
+    transition: none;
+  }
   /* an external .desktop is hovering the dock — a ring matching the plate
      footprint invites the drop-to-pin (sized to the resting plate width) */
   .drop-ring {
@@ -1647,8 +1670,8 @@
     left: 0;
     top: 0;
     z-index: 60;
-    width: calc(var(--base) * 1.25);
-    height: calc(var(--base) * 1.25);
+    width: var(--base);
+    height: var(--base);
     pointer-events: none;
     filter: var(--drag-follower-lift-filter, none);
     /* moved via transform on its own layer so it doesn't relayout/leave trails */

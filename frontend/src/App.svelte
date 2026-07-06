@@ -137,6 +137,7 @@
   const TOOLTIP_PAD_X = 10;
   const TOOLTIP_PAD_Y = 4;
   const TOOLTIP_WIDTH_FUDGE = 4;
+  const TOOLTIP_CX_NUDGE = -2; // px: tooltip horizontal centering correction (ZPR-27, calibrated by eye)
   const TOOLTIP_BOTTOM = PADY + BASE * (1 + BUMP) + TOOLTIP_GAP;
   const LAUNCH_TIMEOUT_MS = 15000;
   const ENTER_MS = 460;
@@ -654,7 +655,12 @@
     // centred on screen, so its offset from screen centre is tooltipX - pillW/2.
     // Keyed off the pill — NOT dockEl's box — since #app no longer centres the dock
     // (the row is placed by transform), so dockEl.left no longer tracks the icons.
-    const cx = Math.round(tooltipX - restingPlateW / 2);
+    // + ttNudge: small correction for the tooltip's horizontal centering. The cx math
+    // is symmetric, but the tooltip is an independent layer-shell surface positioned by
+    // an integer logical margin while the icon/plate surfaces are compositor-centered,
+    // so fractional scaling can round them a couple px apart (ZPR-27). Calibrated by eye
+    // via window.__ttNudge; TOOLTIP_CX_NUDGE holds the baked-in default.
+    const cx = Math.round(tooltipX - restingPlateW / 2) + ttNudge;
     const w = Math.min(TOOLTIP_MAX_W, Math.max(1, Math.ceil(tooltipEl.offsetWidth + TOOLTIP_WIDTH_FUDGE)));
     const h = Math.max(1, Math.ceil(tooltipEl.offsetHeight));
     const bottom = Math.round(TOOLTIP_BOTTOM + MARGIN_BOTTOM);
@@ -664,6 +670,15 @@
     lastTooltipPlateKey = key;
     toRust({ type: 'tooltip', visible: true, cx, w, h, bottom, name: tooltipName });
   }
+  // dev: dial the tooltip horizontal centering by eye, then bake the value into
+  // TOOLTIP_CX_NUDGE. e.g. __ttNudge(-2) nudges it 2px left.
+  let ttNudge = TOOLTIP_CX_NUDGE;
+  window.__ttNudge = (v = 0) => {
+    ttNudge = Math.round(v);
+    lastTooltipPlateKey = '';
+    scheduleTooltipPlate();
+    return ttNudge;
+  };
 
   function scheduleTooltipPlate() {
     if (tooltipPlateRaf) return;

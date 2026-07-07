@@ -40,6 +40,19 @@ as items land or shift.
 
 ## Done (recent)
 
+- Bottom hit edge for the floating dock (ZPR-10): the floating gap below the dock
+  is now a live hover/click/scroll/right-click target, so slamming the cursor to
+  the screen edge still drives the dock (Fitts's law). The icon window drops to the
+  screen edge (Rust bottom margin 0) and grows by the gap while its top stays fixed;
+  the row re-floats via bottom padding, which also extends its centred hit box
+  through the gap as one solid strip (no gaps → no hover jitter). Pointer events in
+  the strip below an icon route to that icon column (between-icon gaps stay no-op);
+  a `window.__dockDebug()` overlay draws the hit bounds.
+- Dock plate no longer floats over fullscreen windows (ZPR-25): the whole dock sits
+  on the Top layer (was: icons on Overlay, plate on Top → plate sank under
+  fullscreen while icons stayed). Both share Top and hide under fullscreen like a
+  Plasma panel; a `PLATE_MAPPED` readiness handshake re-maps the icon window once so
+  it stays stacked above the plate within the shared layer.
 - Dock startup animation: startup now holds invisible sizing slots until the
   first tile reconcile and row-centering settle, preloads icon images offscreen,
   then reveals the real icons with a per-icon opacity/lift/scale stagger sampled
@@ -125,4 +138,8 @@ as items land or shift.
   is intentionally not done — it's ambiguous against click-to-minimize; the
   window chooser (item 1) is the real fix.
 - **Dev:** WebKit inspector is enabled on the icon webview — right-click a gap
-  between icons -> Inspect Element. Console exposes `__bounce('a'|'c')`.
+  between icons -> Inspect Element. Console exposes `__bounce('a'|'c')` and
+  `__dockDebug(true|false)` (outlines the hit bounds: icon faces/slots, the row
+  strip, the last input region, and the routable bottom-edge strip). Kept as a
+  runtime console hook, not a compile-time flag, so it works on release builds
+  too; wire it to a menu item once the dev-options submenu (ZPR-11) lands.

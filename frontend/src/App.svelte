@@ -109,11 +109,19 @@
   const GAP = 18; // gap between icons at rest
   const PADX = 16; // pill horizontal padding
   const PADY = 12; // pill vertical padding
-  const MARGIN_BOTTOM = 8; // window bottom margin (matches Rust)
+  const MARGIN_BOTTOM = 8; // dock float above the screen edge (the plate window's
+  // bottom margin). The icon window now sits AT the edge and re-floats via padding.
   const BUMP = 0.8; // max extra scale directly under the cursor
   const RADIUS = 120; // px falloff radius
   const PLATE_H = BASE + 2 * PADY; // plate height stays at rest
   const ENVELOPE_H = PLATE_H + Math.ceil(BUMP * BASE); // interactive height incl. zoom rise
+  // ZPR-10: the floating gap below the dock, made a live hit target. The icon window
+  // drops to the screen edge (Rust bottom margin 0), the row is re-floated with this
+  // much bottom padding, and the input region + .dock hit box extend through the gap
+  // to the edge — so slamming the cursor to the screen edge still zooms/clicks the dock.
+  const BOTTOM_FILL = MARGIN_BOTTOM;
+  const INPUT_REST_H = PLATE_H + BOTTOM_FILL; // rest input reaches the screen edge
+  const INPUT_HOVER_H = ENVELOPE_H + BOTTOM_FILL; // hover input reaches the screen edge
   // Fixed pixel size the icon image + its drop-shadow are rasterized at (the max-zoom
   // size). Magnification then GPU-scales the icon DOWN from this (factor always <= 1, so
   // it stays crisp) instead of resizing width/height each frame — which re-rasterizes the
@@ -261,7 +269,7 @@
     if (startupPlateShown) return;
     startupPlateShown = true;
     sendPlateW(restingPlateW, true);
-    sendInput(restingPlateW, PLATE_H);
+    sendInput(restingPlateW, INPUT_REST_H);
   }
 
   function scheduleStartupReveal() {
@@ -393,6 +401,11 @@
   // (the pill is viewport-centred in a fixed window, centre = innerWidth/2).
   let raf = 0;
   let cursorX = 0;
+  // ZPR-10 debug: window.__dockDebug(true) outlines the hit bounds (row strip, icon
+  // faces, slots) and the last input-region rect + the routable edge strip.
+  let debug = $state(false);
+  let dbgInputW = $state(0);
+  let dbgInputH = $state(0);
   function suppressStartupHover(e = null) {
     if (e) cursorX = e.clientX;
     if (hoverIntentTimer) {
@@ -442,7 +455,7 @@
     tooltipVisible = false;
     scales = [];
     sendPlateW(restingPlateW, true);
-    sendInput(restingPlateW, PLATE_H);
+    sendInput(restingPlateW, INPUT_REST_H);
   }
   function sendPlateW(w, force = false) {
     const iw = Math.max(1, Math.round(w));
@@ -456,6 +469,7 @@
   function sendInput(w, h) {
     const iw = Math.max(INPUT_STEP, Math.round(w / INPUT_STEP) * INPUT_STEP);
     const ih = Math.max(INPUT_STEP, Math.round(h / INPUT_STEP) * INPUT_STEP);
+    if (debug) ((dbgInputW = iw), (dbgInputH = ih));
     const key = `${iw}:${ih}`;
     if (key === lastInputKey) return;
     lastInputKey = key;
@@ -501,7 +515,7 @@
       scales = [];
       setTooltip(-1);
       sendPlateW(2 * PADX);
-      sendInput(2 * PADX, PLATE_H);
+      sendInput(2 * PADX, INPUT_REST_H);
       return;
     }
 
@@ -533,7 +547,7 @@
     scales = s;
     setTooltip(nearest, nearestX);
     sendPlateW(total + 2 * PADX);
-    sendInput(total + 2 * PADX, ENVELOPE_H); // zoom envelope while hovering
+    sendInput(total + 2 * PADX, INPUT_HOVER_H); // zoom envelope while hovering, to the edge
   }
   function setTooltip(index, x = 0) {
     if (!startupDone || index < 0 || !displayTiles[index]) {
@@ -679,6 +693,7 @@
     scheduleTooltipPlate();
     return ttNudge;
   };
+  window.__dockDebug = (on = true) => (debug = Boolean(on));
 
   function scheduleTooltipPlate() {
     if (tooltipPlateRaf) return;
@@ -913,7 +928,7 @@
       scheduleRecompute();
     } else {
       if (startupDone || startupPlateShown) sendPlateW(restingPlateW, true);
-      sendInput(restingPlateW, PLATE_H);
+      sendInput(restingPlateW, INPUT_REST_H);
     }
 
     // centre the row on the live viewport (== window centre == screen centre, where
@@ -929,7 +944,10 @@
     // extra headroom above the dock so context menus have room to open upward
     const hoverHeadroomH = restingH + Math.ceil(BUMP * BASE) + TOOLTIP_H + TOOLTIP_GAP + 8 + MENU_HEADROOM;
     const dragSafeH = DRAG_SAFE_UP + PADY + BASE + DRAG_EDGE_SLACK;
-    const maxH = Math.ceil(Math.max(hoverHeadroomH, dragSafeH));
+    // + BOTTOM_FILL extends the window DOWN to the screen edge (the icon window's Rust
+    // margin is 0). The window top is unchanged, so top-anchored content doesn't move
+    // (ZPR-10). The row is re-floated by .dock's padding-bottom.
+    const maxH = Math.ceil(Math.max(hoverHeadroomH, dragSafeH)) + BOTTOM_FILL;
     winW = maxW;
     winH = maxH;
     const layoutKey = `${maxW}:${maxH}`;
@@ -940,7 +958,7 @@
     if (hoverActive && dragKey == null && !dropActive) {
       scheduleRecompute();
     } else {
-      sendInput(restingPlateW, PLATE_H);
+      sendInput(restingPlateW, INPUT_REST_H);
     }
   });
 
@@ -1059,6 +1077,61 @@
 
   function onDockPointerDown() {
     dismissNativeMenu();
+  }
+
+  // ZPR-10: which icon column a screen-x falls in, using the CURRENT magnified widths
+  // (so it matches what the cursor sees). `onColumn` is false in the gaps between
+  // icons, so a click there stays a no-op like the rest of the dock. Mirrors the
+  // center/width/visualCenter geometry in recompute().
+  function iconColumnAt(x) {
+    const n = displayTiles.length;
+    if (!n) return null;
+    const center = window.innerWidth / 2;
+    const widths = Array.from({ length: n }, (_, i) => BASE * (scales[i] ?? 1));
+    const total = widths.reduce((a, v) => a + v, 0) + Math.max(0, n - 1) * GAP;
+    let px = -total / 2;
+    let best = -1;
+    let bestDist = Infinity;
+    let bestHalf = 0;
+    for (let i = 0; i < n; i++) {
+      const visualCenter = center + px + widths[i] / 2;
+      const dist = Math.abs(x - visualCenter);
+      if (dist < bestDist) {
+        best = i;
+        bestDist = dist;
+        bestHalf = widths[i] / 2;
+      }
+      px += widths[i] + GAP;
+    }
+    if (best < 0) return null;
+    return { g: displayTiles[best], onColumn: bestDist <= bestHalf };
+  }
+
+  // ZPR-10: a pointer event in the interactive strip below an icon (the plate's
+  // bottom padding + the floating gap down to the screen edge) isn't on any icon
+  // button, so resolve which icon it belongs to. Returns the icon directly above the
+  // cursor, or null when off an icon column, up on the plate, or on a real icon
+  // (which handles its own events) — so click / scroll / right-click all behave there
+  // exactly as they do on the icon itself.
+  function edgeStripTarget(e) {
+    if (!startupDone || dragKey != null || dropActive) return null;
+    if (e.target.closest('.icon')) return null; // the icon handles its own events
+    if (e.clientY < window.innerHeight - (PADY + BOTTOM_FILL)) return null; // strip only
+    const hit = iconColumnAt(e.clientX);
+    return hit && hit.onColumn ? hit.g : null;
+  }
+  function onDockClick(e) {
+    if (e.button != null && e.button !== 0) return;
+    const g = edgeStripTarget(e);
+    if (g) onIconClick(g);
+  }
+  function onDockWheel(e) {
+    const g = edgeStripTarget(e);
+    if (g) cycleWindows(g, e);
+  }
+  function onDockContextMenu(e) {
+    const g = edgeStripTarget(e);
+    if (g) openMenu(g, e);
   }
 
   // Dispatch the action the native menu returned, against the icon it opened on.
@@ -1295,7 +1368,7 @@
     const pitch = BASE + GAP;
     return {
       x: window.innerWidth / 2 + (index - (n - 1) / 2) * pitch,
-      y: window.innerHeight - PADY - BASE / 2,
+      y: window.innerHeight - PADY - BOTTOM_FILL - BASE / 2,
     };
   }
 
@@ -1371,7 +1444,7 @@
     tooltipVisible = false;
     scales = [];
     sendPlateW(restingPlateW, true);
-    sendInput(restingPlateW, PLATE_H);
+    sendInput(restingPlateW, INPUT_REST_H);
   }
 
   function commitDrag(options) {
@@ -1401,7 +1474,7 @@
     dragHomeIndex = -1;
     dragTargetIndex = -1;
     lastInputKey = '';
-    sendInput(restingPlateW, PLATE_H);
+    sendInput(restingPlateW, INPUT_REST_H);
     sendMinGeom();
   }
 
@@ -1424,7 +1497,7 @@
     const pitch = BASE + GAP;
     const idx = dragHomeIndex >= 0 ? dragHomeIndex : Math.max(0, from);
     const homeX = window.innerWidth / 2 + (idx - (n - 1) / 2) * pitch;
-    const homeY = window.innerHeight - PADY - BASE / 2; // resting icon centre
+    const homeY = window.innerHeight - PADY - BOTTOM_FILL - BASE / 2; // resting icon centre
     const startX = lastDragX;
     const startY = lastDragY;
     const startScale = dragScale;
@@ -1471,7 +1544,7 @@
     dragHomeIndex = -1;
     dragTargetIndex = -1;
     lastInputKey = '';
-    sendInput(restingPlateW, PLATE_H);
+    sendInput(restingPlateW, INPUT_REST_H);
   }
 
   function onWinPointerLeave() {
@@ -1709,6 +1782,9 @@
     node.addEventListener('mousemove', magnify, { passive: true });
     node.addEventListener('mouseleave', resetZoom);
     node.addEventListener('pointerdown', onDockPointerDown);
+    node.addEventListener('click', onDockClick);
+    node.addEventListener('wheel', onDockWheel, { passive: false });
+    node.addEventListener('contextmenu', onDockContextMenu);
     node.addEventListener('dragstart', preventNativeDrag);
 
     return {
@@ -1716,6 +1792,9 @@
         node.removeEventListener('mousemove', magnify);
         node.removeEventListener('mouseleave', resetZoom);
         node.removeEventListener('pointerdown', onDockPointerDown);
+        node.removeEventListener('click', onDockClick);
+        node.removeEventListener('wheel', onDockWheel);
+        node.removeEventListener('contextmenu', onDockContextMenu);
         node.removeEventListener('dragstart', preventNativeDrag);
       },
     };
@@ -1753,7 +1832,8 @@
   class={`dock b-${bounceVariant}`}
   class:startup-done={startupDone}
   class:startup-reveal={startupReveal}
-  style={`--base: ${BASE}px; --face-max: ${FACE_MAX}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --ico-shadow-filter: ${iconShadowFilterMag}; --drag-follower-lift-filter: ${dragFollowerLiftFilter};`}
+  class:debug
+  style={`--base: ${BASE}px; --face-max: ${FACE_MAX}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --ico-shadow-filter: ${iconShadowFilterMag}; --drag-follower-lift-filter: ${dragFollowerLiftFilter}; --bottom-fill: ${BOTTOM_FILL}px;`}
   use:dockPointer
 >
   <div
@@ -1841,6 +1921,12 @@
       aria-hidden="true"
     ></div>
   {/if}
+  {#if debug}
+    <!-- ZPR-10 debug: red = last input region (captured pixels); blue = the strip
+         where a pointer routes to the icon column above it. -->
+    <div class="dbg dbg-input" style={`width: ${dbgInputW}px; height: ${dbgInputH}px;`} aria-hidden="true"></div>
+    <div class="dbg dbg-strip" style={`width: ${dbgInputW}px; height: ${PADY + BOTTOM_FILL}px;`} aria-hidden="true"></div>
+  {/if}
   {#if dragIcon}
     <div
       bind:this={followerEl}
@@ -1869,6 +1955,32 @@
     user-select: none;
     -webkit-user-drag: none;
   }
+  /* ZPR-10 debug overlays (window.__dockDebug(true)) */
+  .dbg {
+    position: fixed;
+    left: 50%;
+    bottom: 0;
+    transform: translateX(-50%);
+    pointer-events: none;
+    z-index: 90;
+  }
+  .dbg-input {
+    outline: 1px solid rgba(255, 60, 60, 0.9);
+    background: rgba(255, 60, 60, 0.08);
+  }
+  .dbg-strip {
+    outline: 1px dashed rgba(70, 150, 255, 0.95);
+    background: rgba(70, 150, 255, 0.14);
+  }
+  .dock.debug .row {
+    outline: 1px solid rgba(255, 0, 255, 0.7);
+  }
+  .dock.debug :global(.icon-slot) {
+    outline: 1px dashed rgba(0, 220, 220, 0.7);
+  }
+  .dock.debug :global(.icon-face) {
+    outline: 1px solid rgba(60, 255, 60, 0.9);
+  }
   /* the frosted plate is a separate compositor-blurred window, not drawn here */
   .row {
     position: relative;
@@ -1876,7 +1988,12 @@
     display: flex;
     gap: var(--gap);
     align-items: flex-end;
-    padding: 0 var(--pad-x) var(--pad-y);
+    /* ZPR-10: the extra bottom padding re-floats the icons to their resting height
+       (the window now reaches the screen edge) AND extends the row's hover/hit box
+       — which is centred by the transform below, unlike .dock's left-anchored box —
+       down through the floating gap to the edge, as one solid strip (no gaps → no
+       hover jitter). */
+    padding: 0 var(--pad-x) calc(var(--pad-y) + var(--bottom-fill));
     /* #app does NOT centre — this transform is the sole horizontal placement, so a
        width change slides the row (transition below) instead of teleporting it */
     transform: translateX(var(--row-cx, 0px));
@@ -1897,7 +2014,8 @@
   .drop-ring {
     position: fixed;
     left: 50%;
-    bottom: 0;
+    /* realign with the floating plate now that the viewport bottom is the screen edge */
+    bottom: var(--bottom-fill, 0px);
     transform: translateX(-50%);
     z-index: 0;
     pointer-events: none;

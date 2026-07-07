@@ -114,7 +114,12 @@ fn build_dock(app: &Application) {
     window.init_layer_shell();
     window.set_layer(Layer::Top);
     window.set_anchor(Edge::Bottom, true);
-    window.set_margin(Edge::Bottom, 8);
+    // Sit flush with the screen edge (not floated up 8px like the plate) so the
+    // floating gap below the dock is still inside the window and can capture
+    // hover/click — the frontend re-floats the row with padding and extends the
+    // input region down to here (ZPR-10). The window grows by that fill; its top is
+    // unchanged, so top-anchored content doesn't shift.
+    window.set_margin(Edge::Bottom, 0);
     window.set_exclusive_zone(-1);
     window.set_namespace(Some("svelte-dock-icons"));
 

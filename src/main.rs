@@ -96,17 +96,23 @@ fn build_dock(app: &Application) {
     // (KWin class "svelte-dock-plate") that better-blur-dx force-blurs, while
     // this process ("svelte-dock") is excluded. It takes size/zone on stdin.
     let plate = spawn_plate();
+    // The plate emits "PLATE_MAPPED" on stdout once its surface is really on
+    // screen; read below to re-raise the icon window above it (ZPR-25).
+    let plate_stdout = plate.borrow_mut().as_mut().and_then(|c| c.stdout.take());
 
-    // --- icon window: transparent webview on the Overlay layer, so it stacks
-    // above the Top-layer plate. exclusive_zone(-1) lets it sit at the very
-    // bottom, over the plate (the plate window reserves the screen space). ---
+    // --- icon window: transparent webview on the Top layer, same as the plate, so
+    // the whole dock is covered by fullscreen apps like a stock Plasma panel
+    // (ZPR-25) instead of hovering over them. Sharing a layer means their relative
+    // stacking is decided by map order, so the icon window re-asserts itself above
+    // the plate via the PLATE_MAPPED handshake below. exclusive_zone(-1) lets it sit
+    // at the very bottom, over the plate (the plate window reserves the space). ---
     let window = ApplicationWindow::builder()
         .application(app)
         .default_height(120)
         .default_width(300)
         .build();
     window.init_layer_shell();
-    window.set_layer(Layer::Overlay);
+    window.set_layer(Layer::Top);
     window.set_anchor(Edge::Bottom, true);
     window.set_margin(Edge::Bottom, 8);
     window.set_exclusive_zone(-1);
@@ -149,6 +155,11 @@ fn build_dock(app: &Application) {
     let min_geoms: Rc<RefCell<HashMap<String, (i32, i32, i32, i32)>>> =
         Rc::new(RefCell::new(HashMap::new()));
     let win_apps: Rc<RefCell<Vec<(String, String)>>> = Rc::new(RefCell::new(Vec::new()));
+    // last icon-window size (from Layout) so Input can centre its rect, and the
+    // last input-region dims so the region can be restored after the icon window is
+    // re-mapped to re-raise it above the plate (a re-map drops the region — ZPR-25).
+    let icon_size: Rc<Cell<(i32, i32)>> = Rc::new(Cell::new((0, 0)));
+    let last_input: Rc<Cell<(i32, i32)>> = Rc::new(Cell::new((0, 0)));
 
     // Svelte -> Rust
     {
@@ -167,8 +178,8 @@ fn build_dock(app: &Application) {
         let anchor = anchor.clone();
         let min_geoms = min_geoms.clone();
         let win_apps = win_apps.clone();
-        // last icon-window size (from Layout), so Input can centre its rect
-        let icon_size = Rc::new(Cell::new((0i32, 0i32)));
+        let icon_size = icon_size.clone();
+        let last_input = last_input.clone();
         ucm.connect_script_message_received(Some("dock"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(cmd) = bridge::parse(&raw) else {
@@ -198,7 +209,9 @@ fn build_dock(app: &Application) {
                     plate_send(&plate, &format!("size {} {}", *w as i32, *h as i32));
                 }
                 bridge::Command::Input { w, h } => {
-                    apply_input_region(&win, *w as i32, *h as i32, icon_size.get());
+                    let (iw, ih) = (*w as i32, *h as i32);
+                    last_input.set((iw, ih));
+                    apply_input_region(&win, iw, ih, icon_size.get());
                 }
                 bridge::Command::Tooltip {
                     visible,
@@ -434,6 +447,56 @@ fn build_dock(app: &Application) {
     webview.load_uri(&url);
     window.set_child(Some(&webview));
     window.present();
+
+    // ZPR-25: the plate shares the Top layer with this icon window. KWin stacks
+    // same-layer surfaces by map order, and the plate maps last (it waits for the
+    // frontend's first size), so it lands ON TOP of the icons. When the plate
+    // signals it's really mapped, re-map this window once so it re-appends above the
+    // plate, then restore its input region.
+    if let Some(stdout) = plate_stdout {
+        let (mtx, mrx) = async_channel::bounded::<()>(1);
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            let mut sent = false;
+            for line in std::io::BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if !sent && line.trim() == "PLATE_MAPPED" {
+                    let _ = mtx.send_blocking(());
+                    sent = true; // keep draining stdout so the pipe can't fill
+                }
+            }
+        });
+        let window = window.clone();
+        let icon_size = icon_size.clone();
+        let last_input = last_input.clone();
+        glib::spawn_future_local(async move {
+            if mrx.recv().await.is_err() {
+                return;
+            }
+            // Unmap now; re-map on the next main-loop idle so GTK processes a real
+            // unmap->map (rather than coalescing it away) and the new surface is
+            // re-appended at the top of the Top layer. Deferring to idle — not a
+            // fixed delay — means the unmap is already flushed by the time we
+            // present. The brief hidden window lands inside the startup phase where
+            // the icons are still invisible, so there's no visible blink.
+            window.set_visible(false);
+            glib::idle_add_local_once(move || {
+                window.present();
+                // The re-mapped surface starts with no input region. Restore it from
+                // the window's first frame tick, when the surface is guaranteed
+                // realised — a fixed timer could fire before it exists and silently
+                // no-op in apply_input_region.
+                let win = window.clone();
+                window.add_tick_callback(move |_, _| {
+                    let (iw, ih) = last_input.get();
+                    if iw > 0 && ih > 0 {
+                        apply_input_region(&win, iw, ih, icon_size.get());
+                    }
+                    glib::ControlFlow::Break
+                });
+            });
+        });
+    }
 }
 
 /// Restrict the icon window's input to the dock silhouette (given width x height,
@@ -698,6 +761,7 @@ fn spawn_plate() -> PlateChild {
     };
     match std::process::Command::new(&path)
         .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
         .spawn()
     {
         Ok(child) => Rc::new(RefCell::new(Some(child))),

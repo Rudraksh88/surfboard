@@ -115,6 +115,12 @@ fn build(app: &Application) {
         .default_height(INITIAL_PLATE_H)
         .build();
     window.init_layer_shell();
+    // Top layer: KWin stacks fullscreen windows above Top but below Overlay, so a
+    // Top-layer dock is covered by fullscreen apps — the desired default (the dock
+    // shouldn't hover over fullscreen; it behaves like a stock Plasma panel, ZPR-25).
+    // The icon window shares this Top layer; KWin stacks same-layer surfaces by map
+    // order, so the icons re-assert themselves above this plate via a readiness
+    // handshake (see main.rs).
     window.set_layer(Layer::Top);
     window.set_anchor(Edge::Bottom, true);
     window.set_margin(Edge::Bottom, WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET);
@@ -145,6 +151,8 @@ fn build(app: &Application) {
         .default_height(1)
         .build();
     tooltip_window.init_layer_shell();
+    // Top, same layer as the plate (tooltips only show on hover, never under a
+    // fullscreen app anyway).
     tooltip_window.set_layer(Layer::Top);
     tooltip_window.set_anchor(Edge::Left, true);
     tooltip_window.set_anchor(Edge::Bottom, true);
@@ -321,6 +329,17 @@ fn build(app: &Application) {
                         );
                         window.present();
                         plate_presented = true;
+                        // Tell the host our surface is up so it can re-raise
+                        // the icon window above us (ZPR-25). Emit on the first frame
+                        // (not right after present) so KWin has really committed the
+                        // surface first — otherwise the re-raise could race us.
+                        window.add_tick_callback(|_, _| {
+                            use std::io::Write;
+                            let mut out = std::io::stdout().lock();
+                            let _ = writeln!(out, "PLATE_MAPPED");
+                            let _ = out.flush();
+                            glib::ControlFlow::Break
+                        });
                     } else {
                         let mut s = size.borrow_mut();
                         s.target = (next.0 as f64, next.1 as f64);

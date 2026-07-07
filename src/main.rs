@@ -129,12 +129,16 @@ fn build_dock(app: &Application) {
 
     let webview = WebView::builder().user_content_manager(&ucm).build();
     webview.set_background_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
-    // dev tools: right-click a gap between icons -> Inspect Element (console has
-    // __bounce('a'|'c') etc.)
+    // dev tools stay enabled, but the inspector is now reached via the dock menu's
+    // Dev section (ZPR-11), not WebKit's built-in context menu.
     if let Some(settings) = webkit6::prelude::WebViewExt::settings(&webview) {
         settings.set_enable_developer_extras(true);
         unlock_high_refresh(&settings);
     }
+    // Suppress WebKit's own right-click menu (it renders GTK-styled and clips off the
+    // bottom-anchored surface). The frontend owns every right-click: icon menu, or the
+    // dock menu on empty area — both drawn by the native Qt helper.
+    webview.connect_context_menu(|_, _, _| true);
 
     // one Wayland connection, shared: dispatched on the wl thread, requests
     // (activate/close) sent from this thread. None if not on Wayland.
@@ -245,6 +249,11 @@ fn build_dock(app: &Application) {
                 }
                 bridge::Command::CloseMenu => {
                     dismiss_native_menu(&menu_child, &menu_gen);
+                }
+                bridge::Command::Inspector => {
+                    if let Some(inspector) = webview.inspector() {
+                        inspector.show();
+                    }
                 }
                 bridge::Command::Launch { app_id } => {
                     dismiss_native_menu(&menu_child, &menu_gen);

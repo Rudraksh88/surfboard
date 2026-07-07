@@ -1075,6 +1075,38 @@
     toRust({ type: 'closemenu' });
   }
 
+  // ZPR-11: right-click on empty dock area -> a dock-level menu (identity, a
+  // Settings entry stub for the future full UI, and quick-access dev toggles).
+  // Same native Qt helper as the icon menu; the dock/dev action ids are handled in
+  // runMenuAction without an icon group. These are shortcuts — the real Settings UI
+  // (ZPR-8) will host the full set.
+  function dockMenuItems() {
+    return [
+      { type: 'header', label: 'svelte-dock' },
+      { type: 'sep' },
+      { id: 'dock:settings', label: 'Settings…', disabled: true }, // full UI = ZPR-8
+      { type: 'sep' },
+      { id: 'dev:inspector', label: 'Web Inspector' },
+      { id: 'dev:reload', label: 'Reload dock' },
+      { id: 'dev:debug', label: 'Hit-bounds overlay', checkable: true, checked: debug },
+      { id: 'dev:bounce:a', label: 'Launch bounce: double-hop', radio: 'bounce', checked: bounceVariant === 'a' },
+      { id: 'dev:bounce:c', label: 'Launch bounce: squash & stretch', radio: 'bounce', checked: bounceVariant === 'c' },
+    ];
+  }
+  function openDockMenu(e) {
+    e.preventDefault();
+    if (!startupDone || dragKey != null || dropActive) return;
+    menu = { dock: true };
+    toRust({
+      type: 'menu',
+      spec: {
+        offsetX: e.clientX - window.innerWidth / 2,
+        bottom: MARGIN_BOTTOM + ENVELOPE_H + 8,
+        items: dockMenuItems(),
+      },
+    });
+  }
+
   function onDockPointerDown() {
     dismissNativeMenu();
   }
@@ -1130,15 +1162,42 @@
     if (g) cycleWindows(g, e);
   }
   function onDockContextMenu(e) {
-    const g = edgeStripTarget(e);
-    if (g) openMenu(g, e);
+    if (!startupDone || dragKey != null || dropActive) return;
+    if (e.target.closest('.icon')) return; // the icon's own oncontextmenu handles it
+    const g = edgeStripTarget(e); // an icon directly above the bottom edge strip
+    if (g) {
+      openMenu(g, e);
+      return;
+    }
+    openDockMenu(e); // ZPR-11: right-click on empty dock area
   }
 
   // Dispatch the action the native menu returned, against the icon it opened on.
   function runMenuAction(id) {
     const g = menu?.g;
     closeMenu();
-    if (!g || !id) return; // dismissed
+    if (!id) return; // dismissed
+    // dock / dev actions (no icon group needed) — ZPR-11
+    switch (id) {
+      case 'dev:inspector':
+        toRust({ type: 'inspector' });
+        return;
+      case 'dev:reload':
+        location.reload();
+        return;
+      case 'dev:debug':
+        debug = !debug;
+        return;
+      case 'dev:bounce:a':
+        bounceVariant = 'a';
+        return;
+      case 'dev:bounce:c':
+        bounceVariant = 'c';
+        return;
+      case 'dock:settings':
+        return; // full Settings UI = ZPR-8
+    }
+    if (!g) return; // dock menu dismissed / unknown id
     if (id.startsWith('activate:')) {
       toRust({ type: 'activate', uuid: id.slice('activate:'.length) });
     } else if (id === 'newwindow') {

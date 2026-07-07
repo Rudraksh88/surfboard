@@ -40,6 +40,15 @@ as items land or shift.
 
 ## Done (recent)
 
+- Dock menu on empty-area right-click (ZPR-11): right-clicking empty dock space
+  (or between icons) opens a native Qt/Kvantum dock menu instead of WebKit's
+  clipped GTK one (now suppressed via `connect_context_menu`). Holds an app-name
+  header, a disabled `Settings…` entry (placeholder for ZPR-8), and a Dev section:
+  Web Inspector (`webview.inspector().show()`), Reload, a Hit-bounds overlay
+  checkbox (toggles `__dockDebug`), and an exclusive Launch-bounce radio (double-hop
+  / squash & stretch). The Qt helper gained `disabled`, `checkable`/`checked`, and
+  named exclusive `radio` groups; the flat layout keeps the hand-tuned layer-shell
+  dismiss behaviour (a real nested submenu risks the parent's deactivate-dismiss).
 - Bottom hit edge for the floating dock (ZPR-10): the floating gap below the dock
   is now a live hover/click/scroll/right-click target, so slamming the cursor to
   the screen edge still drives the dock (Fitts's law). The icon window drops to the
@@ -137,9 +146,10 @@ as items land or shift.
   windows one at a time (each restores the next). One-by-one restore on *click*
   is intentionally not done — it's ambiguous against click-to-minimize; the
   window chooser (item 1) is the real fix.
-- **Dev:** WebKit inspector is enabled on the icon webview — right-click a gap
-  between icons -> Inspect Element. Console exposes `__bounce('a'|'c')` and
+- **Dev:** the icon webview's WebKit inspector + dev toggles are reached from the
+  **dock menu** (right-click empty dock area -> Web Inspector / Reload / Hit-bounds
+  overlay / Launch bounce) since ZPR-11; WebKit's own (clipped) context menu is
+  suppressed. The same hooks still exist on the console: `__bounce('a'|'c')` and
   `__dockDebug(true|false)` (outlines the hit bounds: icon faces/slots, the row
-  strip, the last input region, and the routable bottom-edge strip). Kept as a
-  runtime console hook, not a compile-time flag, so it works on release builds
-  too; wire it to a menu item once the dev-options submenu (ZPR-11) lands.
+  strip, the last input region, and the routable bottom-edge strip). Kept as
+  runtime hooks, not a compile-time flag, so they work on release builds too.

@@ -35,6 +35,8 @@ pub enum Command {
     },
     /// Dismiss any currently-open native context menu without running an action.
     CloseMenu,
+    /// Open the WebKit web inspector on the icon webview (Dev menu, ZPR-11).
+    Inspector,
     /// URIs dropped onto the dock from another app; pin any that resolve to a
     /// valid installed .desktop application.
     PinDrop {

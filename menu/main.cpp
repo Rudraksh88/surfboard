@@ -36,6 +36,7 @@
 #include <QEvent>
 #include <QPaintEvent>
 #include <QByteArray>
+#include <QHash>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -194,6 +195,11 @@ int main(int argc, char **argv)
     menu.setAttribute(Qt::WA_TranslucentBackground);
     QActionGroup activeWindowIndicatorGroup(&menu);
     activeWindowIndicatorGroup.setExclusive(true);
+    // Named exclusive groups (spec `radio: "<group>"`). An exclusive QActionGroup
+    // makes the menu draw a radio indicator, which Kvantum styles as a boxless
+    // checkmark (macOS-like) — right for mutually-exclusive options like the launch
+    // bounce variant, vs a checkbox for independent toggles.
+    QHash<QString, QActionGroup *> radioGroups;
     QString chosen;
     for (const QJsonValue &v : items) {
         const QJsonObject o = v.toObject();
@@ -212,6 +218,24 @@ int main(int argc, char **argv)
         const QString label = o.value(QStringLiteral("label")).toString();
         QAction *a = menu.addAction(QString());
         setElidedActionText(a, label);
+        if (o.value(QStringLiteral("disabled")).toBool())
+            a->setEnabled(false);
+        const QString radio = o.value(QStringLiteral("radio")).toString();
+        if (!radio.isEmpty()) {
+            // exclusive group -> radio indicator (Kvantum: boxless checkmark)
+            QActionGroup *&grp = radioGroups[radio];
+            if (!grp) {
+                grp = new QActionGroup(&menu);
+                grp->setExclusive(true);
+            }
+            grp->addAction(a);
+            a->setCheckable(true);
+            a->setChecked(o.value(QStringLiteral("checked")).toBool());
+        } else if (o.value(QStringLiteral("checkable")).toBool()) {
+            // independent on/off toggle -> a checkbox indicator
+            a->setCheckable(true);
+            a->setChecked(o.value(QStringLiteral("checked")).toBool());
+        }
         if (o.value(QStringLiteral("dot")).toBool()) {
             activeWindowIndicatorGroup.addAction(a);
             a->setCheckable(true);

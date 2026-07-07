@@ -37,6 +37,12 @@ pub enum Command {
     CloseMenu,
     /// Open the WebKit web inspector on the icon webview (Dev menu, ZPR-11).
     Inspector,
+    /// Dock float mode (ZPR-9): "floating" | "docked". Forwarded to the plate so it
+    /// repositions (docked = flush + bottom off-screen); the frontend geometry keys
+    /// off it too.
+    DockMode {
+        mode: String,
+    },
     /// URIs dropped onto the dock from another app; pin any that resolve to a
     /// valid installed .desktop application.
     PinDrop {

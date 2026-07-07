@@ -59,6 +59,8 @@
     },
     // the native context menu closed: `id` = chosen action ('' if dismissed)
     menuResult: (id) => runMenuAction(id),
+    // host restores the persisted dock float mode at startup (ZPR-9)
+    setMode: (m) => applyDockMode(m),
   };
 
   $effect(() => toRust({ type: 'ready' }));
@@ -109,19 +111,21 @@
   const GAP = 18; // gap between icons at rest
   const PADX = 16; // pill horizontal padding
   const PADY = 12; // pill vertical padding
-  const MARGIN_BOTTOM = 8; // dock float above the screen edge (the plate window's
-  // bottom margin). The icon window now sits AT the edge and re-floats via padding.
+  const MARGIN_BOTTOM = 8; // FLOATING-mode dock float above the screen edge.
   const BUMP = 0.8; // max extra scale directly under the cursor
   const RADIUS = 120; // px falloff radius
   const PLATE_H = BASE + 2 * PADY; // plate height stays at rest
   const ENVELOPE_H = PLATE_H + Math.ceil(BUMP * BASE); // interactive height incl. zoom rise
-  // ZPR-10: the floating gap below the dock, made a live hit target. The icon window
-  // drops to the screen edge (Rust bottom margin 0), the row is re-floated with this
-  // much bottom padding, and the input region + .dock hit box extend through the gap
-  // to the edge — so slamming the cursor to the screen edge still zooms/clicks the dock.
-  const BOTTOM_FILL = MARGIN_BOTTOM;
-  const INPUT_REST_H = PLATE_H + BOTTOM_FILL; // rest input reaches the screen edge
-  const INPUT_HOVER_H = ENVELOPE_H + BOTTOM_FILL; // hover input reaches the screen edge
+  // ZPR-9: dock float mode. Floating = the MARGIN_BOTTOM gap (the icon window sits at
+  // the screen edge and the row re-floats via bottom padding — that gap is also the
+  // ZPR-10 hit strip). Docked (Catalina) = flush to the edge (float 0); the plate is
+  // pushed off-screen at the bottom so only its top corners show. `bottomFill` is the
+  // one reactive value every gap-keyed geometry reads: icon float, input region, zone,
+  // tooltip/menu bottom, drag rest-Y, edge strip.
+  let dockMode = $state('floating'); // 'floating' | 'docked'
+  const bottomFill = $derived(dockMode === 'docked' ? 0 : MARGIN_BOTTOM);
+  const INPUT_REST_H = $derived(PLATE_H + bottomFill); // rest input reaches the screen edge
+  const INPUT_HOVER_H = $derived(ENVELOPE_H + bottomFill); // hover input reaches the screen edge
   // Fixed pixel size the icon image + its drop-shadow are rasterized at (the max-zoom
   // size). Magnification then GPU-scales the icon DOWN from this (factor always <= 1, so
   // it stays crisp) instead of resizing width/height each frame — which re-rasterizes the
@@ -129,7 +133,7 @@
   const FACE_MAX = BASE * (1 + BUMP); // 50 * 1.9 = 95
   // Height of the invisible anchor surface KWin animates minimize/restore toward.
   // It's anchored to the true screen bottom, so an icon's y within it is
-  // ANCHOR_H - MARGIN_BOTTOM - PADY - BASE. MUST match ANCHOR_H in wl.rs.
+  // ANCHOR_H - bottomFill - PADY - BASE. MUST match ANCHOR_H in wl.rs.
   const ANCHOR_H = 128;
   const INPUT_STEP = 4; // px: quantize the input-region rect to avoid churn
   // The context menu is now a separate native (Qt) surface, so the icon window
@@ -484,7 +488,7 @@
     if (dragKey != null) return;
     const n = displayTiles.length;
     const pitch = BASE + GAP;
-    const y = ANCHOR_H - MARGIN_BOTTOM - PADY - BASE;
+    const y = ANCHOR_H - bottomFill - PADY - BASE;
     const rects = [];
     for (let i = 0; i < n; i++) {
       const g = displayTiles[i];
@@ -677,7 +681,7 @@
     const cx = Math.round(tooltipX - restingPlateW / 2) + ttNudge;
     const w = Math.min(TOOLTIP_MAX_W, Math.max(1, Math.ceil(tooltipEl.offsetWidth + TOOLTIP_WIDTH_FUDGE)));
     const h = Math.max(1, Math.ceil(tooltipEl.offsetHeight));
-    const bottom = Math.round(TOOLTIP_BOTTOM + MARGIN_BOTTOM);
+    const bottom = Math.round(TOOLTIP_BOTTOM + bottomFill);
     const key = `1:${cx}:${w}:${h}:${bottom}:${tooltipName}`;
     if (key === lastTooltipPlateKey) return;
 
@@ -944,16 +948,16 @@
     // extra headroom above the dock so context menus have room to open upward
     const hoverHeadroomH = restingH + Math.ceil(BUMP * BASE) + TOOLTIP_H + TOOLTIP_GAP + 8 + MENU_HEADROOM;
     const dragSafeH = DRAG_SAFE_UP + PADY + BASE + DRAG_EDGE_SLACK;
-    // + BOTTOM_FILL extends the window DOWN to the screen edge (the icon window's Rust
+    // + bottomFill extends the window DOWN to the screen edge (the icon window's Rust
     // margin is 0). The window top is unchanged, so top-anchored content doesn't move
     // (ZPR-10). The row is re-floated by .dock's padding-bottom.
-    const maxH = Math.ceil(Math.max(hoverHeadroomH, dragSafeH)) + BOTTOM_FILL;
+    const maxH = Math.ceil(Math.max(hoverHeadroomH, dragSafeH)) + bottomFill;
     winW = maxW;
     winH = maxH;
     const layoutKey = `${maxW}:${maxH}`;
     if (layoutKey === lastLayoutKey) return;
     lastLayoutKey = layoutKey;
-    toRust({ type: 'layout', w: maxW, h: maxH, zone: Math.ceil(restingH) + MARGIN_BOTTOM });
+    toRust({ type: 'layout', w: maxW, h: maxH, zone: Math.ceil(restingH) + bottomFill });
     lastInputKey = ''; // window sized; re-centre the input rect for the new width
     if (hoverActive && dragKey == null && !dropActive) {
       scheduleRecompute();
@@ -1056,7 +1060,7 @@
         // icon centre as px offset from the (screen-centred) icon window centre
         offsetX: (idx - (n - 1) / 2) * pitch,
         // menu bottom sits just above the raised icon
-        bottom: MARGIN_BOTTOM + ENVELOPE_H + 8,
+        bottom: bottomFill + ENVELOPE_H + 8,
         name: g.name,
         items,
       },
@@ -1086,12 +1090,31 @@
       { type: 'sep' },
       { id: 'dock:settings', label: 'Settings…', disabled: true }, // full UI = ZPR-8
       { type: 'sep' },
+      { id: 'dock:mode:floating', label: 'Dock style: Floating', radio: 'dockstyle', checked: dockMode === 'floating' },
+      { id: 'dock:mode:docked', label: 'Dock style: Docked', radio: 'dockstyle', checked: dockMode === 'docked' },
+      { type: 'sep' },
       { id: 'dev:inspector', label: 'Web Inspector' },
       { id: 'dev:reload', label: 'Reload dock' },
       { id: 'dev:debug', label: 'Hit-bounds overlay', checkable: true, checked: debug },
       { id: 'dev:bounce:a', label: 'Launch bounce: double-hop', radio: 'bounce', checked: bounceVariant === 'a' },
       { id: 'dev:bounce:c', label: 'Launch bounce: squash & stretch', radio: 'bounce', checked: bounceVariant === 'c' },
     ];
+  }
+  // ZPR-9: switch dock float mode. The reactive `bottomFill` re-drives the icon
+  // window/input/zone via the layout effect; the plate is told directly so it can
+  // reposition (flush + bottom-off-screen for docked).
+  function setDockMode(m) {
+    if ((m !== 'floating' && m !== 'docked') || m === dockMode) return;
+    dockMode = m;
+    lastInputKey = ''; // force the input region to resend for the new float
+    toRust({ type: 'dockmode', mode: m }); // host persists it + tells the plate
+  }
+  // Restore path (host -> frontend at startup): geometry only, no persist/plate echo
+  // — the host already saved it and told the plate directly.
+  function applyDockMode(m) {
+    if ((m !== 'floating' && m !== 'docked') || m === dockMode) return;
+    dockMode = m;
+    lastInputKey = '';
   }
   function openDockMenu(e) {
     e.preventDefault();
@@ -1101,7 +1124,7 @@
       type: 'menu',
       spec: {
         offsetX: e.clientX - window.innerWidth / 2,
-        bottom: MARGIN_BOTTOM + ENVELOPE_H + 8,
+        bottom: bottomFill + ENVELOPE_H + 8,
         items: dockMenuItems(),
       },
     });
@@ -1148,7 +1171,7 @@
   function edgeStripTarget(e) {
     if (!startupDone || dragKey != null || dropActive) return null;
     if (e.target.closest('.icon')) return null; // the icon handles its own events
-    if (e.clientY < window.innerHeight - (PADY + BOTTOM_FILL)) return null; // strip only
+    if (e.clientY < window.innerHeight - (PADY + bottomFill)) return null; // strip only
     const hit = iconColumnAt(e.clientX);
     return hit && hit.onColumn ? hit.g : null;
   }
@@ -1193,6 +1216,12 @@
         return;
       case 'dev:bounce:c':
         bounceVariant = 'c';
+        return;
+      case 'dock:mode:floating':
+        setDockMode('floating');
+        return;
+      case 'dock:mode:docked':
+        setDockMode('docked');
         return;
       case 'dock:settings':
         return; // full Settings UI = ZPR-8
@@ -1427,7 +1456,7 @@
     const pitch = BASE + GAP;
     return {
       x: window.innerWidth / 2 + (index - (n - 1) / 2) * pitch,
-      y: window.innerHeight - PADY - BOTTOM_FILL - BASE / 2,
+      y: window.innerHeight - PADY - bottomFill - BASE / 2,
     };
   }
 
@@ -1556,7 +1585,7 @@
     const pitch = BASE + GAP;
     const idx = dragHomeIndex >= 0 ? dragHomeIndex : Math.max(0, from);
     const homeX = window.innerWidth / 2 + (idx - (n - 1) / 2) * pitch;
-    const homeY = window.innerHeight - PADY - BOTTOM_FILL - BASE / 2; // resting icon centre
+    const homeY = window.innerHeight - PADY - bottomFill - BASE / 2; // resting icon centre
     const startX = lastDragX;
     const startY = lastDragY;
     const startScale = dragScale;
@@ -1892,7 +1921,7 @@
   class:startup-done={startupDone}
   class:startup-reveal={startupReveal}
   class:debug
-  style={`--base: ${BASE}px; --face-max: ${FACE_MAX}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --ico-shadow-filter: ${iconShadowFilterMag}; --drag-follower-lift-filter: ${dragFollowerLiftFilter}; --bottom-fill: ${BOTTOM_FILL}px;`}
+  style={`--base: ${BASE}px; --face-max: ${FACE_MAX}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM + bottomFill}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --ico-shadow-filter: ${iconShadowFilterMag}; --drag-follower-lift-filter: ${dragFollowerLiftFilter}; --bottom-fill: ${bottomFill}px;`}
   use:dockPointer
 >
   <div
@@ -1984,7 +2013,7 @@
     <!-- ZPR-10 debug: red = last input region (captured pixels); blue = the strip
          where a pointer routes to the icon column above it. -->
     <div class="dbg dbg-input" style={`width: ${dbgInputW}px; height: ${dbgInputH}px;`} aria-hidden="true"></div>
-    <div class="dbg dbg-strip" style={`width: ${dbgInputW}px; height: ${PADY + BOTTOM_FILL}px;`} aria-hidden="true"></div>
+    <div class="dbg dbg-strip" style={`width: ${dbgInputW}px; height: ${PADY + bottomFill}px;`} aria-hidden="true"></div>
   {/if}
   {#if dragIcon}
     <div

@@ -100,6 +100,12 @@ fn build_dock(app: &Application) {
     // screen; read below to re-raise the icon window above it (ZPR-25).
     let plate_stdout = plate.borrow_mut().as_mut().and_then(|c| c.stdout.take());
 
+    // Restore the persisted dock float mode (ZPR-9). Tell the plate NOW — before its
+    // first size — so it presents flush/docked without a floating flash; the frontend
+    // is told on Ready.
+    let config = Rc::new(RefCell::new(load_config()));
+    plate_send(&plate, &format!("mode {}", config.borrow().dock_mode));
+
     // --- icon window: transparent webview on the Top layer, same as the plate, so
     // the whole dock is covered by fullscreen apps like a stock Plasma panel
     // (ZPR-25) instead of hovering over them. Sharing a layer means their relative
@@ -189,6 +195,7 @@ fn build_dock(app: &Application) {
         let win_apps = win_apps.clone();
         let icon_size = icon_size.clone();
         let last_input = last_input.clone();
+        let config = config.clone();
         ucm.connect_script_message_received(Some("dock"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(cmd) = bridge::parse(&raw) else {
@@ -206,6 +213,7 @@ fn build_dock(app: &Application) {
                     );
                     push_tasks(&webview, &last_json.borrow());
                     send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                    send_dock_mode(&webview, &config.borrow().dock_mode);
                 }
                 bridge::Command::Layout { w, h, zone } => {
                     // fixed icon window (max zoom); the plate reserves the space
@@ -254,6 +262,11 @@ fn build_dock(app: &Application) {
                     if let Some(inspector) = webview.inspector() {
                         inspector.show();
                     }
+                }
+                bridge::Command::DockMode { mode } => {
+                    config.borrow_mut().dock_mode = mode.clone();
+                    save_config(&config.borrow());
+                    plate_send(&plate, &format!("mode {mode}"));
                 }
                 bridge::Command::Launch { app_id } => {
                     dismiss_native_menu(&menu_child, &menu_gen);
@@ -820,4 +833,53 @@ fn save_pins(pins: &[String]) {
     if let Ok(json) = serde_json::to_string_pretty(pins) {
         let _ = std::fs::write(path, json);
     }
+}
+
+/// Persisted dock config (ZPR-9; the seed of the future Settings store). Extend with
+/// more fields as settings land; unknown/missing fields fall back to defaults.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Config {
+    #[serde(default = "default_dock_mode")]
+    dock_mode: String,
+}
+
+fn default_dock_mode() -> String {
+    "floating".to_string()
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self { dock_mode: default_dock_mode() }
+    }
+}
+
+fn config_path() -> std::path::PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let cfg = std::env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| format!("{home}/.config"));
+    std::path::PathBuf::from(cfg)
+        .join("svelte-dock")
+        .join("config.json")
+}
+
+fn load_config() -> Config {
+    std::fs::read_to_string(config_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_config(config: &Config) {
+    let path = config_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(config) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+/// Restore the persisted dock float mode in the frontend (ZPR-9).
+fn send_dock_mode(webview: &WebView, mode: &str) {
+    let script = format!("window.__dock && window.__dock.setMode({mode:?});");
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }

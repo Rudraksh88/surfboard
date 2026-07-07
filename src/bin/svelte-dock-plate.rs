@@ -36,6 +36,8 @@ const TOOLTIP_RADIUS: f64 = 7.0;
 enum Msg {
     Size(i32, i32),
     Zone(i32),
+    /// Dock float mode (ZPR-9): true = docked (flush, bottom pushed off-screen).
+    Mode(bool),
     Tooltip {
         visible: bool,
         cx: i32,
@@ -273,6 +275,9 @@ fn build(app: &Application) {
                         let _ = tx.send_blocking(Msg::Zone(z));
                     }
                 }
+                Some("mode") => {
+                    let _ = tx.send_blocking(Msg::Mode(it.next() == Some("docked")));
+                }
                 Some("tooltip") => {
                     let visible = it.next().and_then(|s| s.parse::<i32>().ok()).unwrap_or(0) != 0;
                     let cx = it.next().and_then(|s| s.parse().ok());
@@ -305,28 +310,43 @@ fn build(app: &Application) {
     glib::spawn_future_local(async move {
         let mut current_zone = 60;
         let mut plate_presented = false;
+        // ZPR-9 float mode. `r` = corner radius: in docked mode the plate is grown by
+        // `r` and its margin set to `-r` so the rounded bottom corners fall below the
+        // screen edge (flush bottom, rounded top). `last_h` is the frontend's logical
+        // plate height, so a mode flip can recompute the applied height.
+        let r = radius.round().max(0.0) as i32;
+        let mut docked = false;
+        let mut last_h = INITIAL_PLATE_H;
+        let resting_margin = |docked: bool| if docked { -r } else { WINDOW_MARGIN_BOTTOM };
+        let applied_h = |h: i32, docked: bool| h + if docked { r } else { 0 };
+        // KWin's reserved strut (and where it pushes the zero-zone tooltip surface above
+        // the plate) is `exclusive_zone + bottom_margin`. Docked mode's negative margin
+        // (-r, the off-screen-corner trick) would shrink both by r — letting windows
+        // overlap the plate and dragging the tooltip r lower. Add the margin's deviation
+        // from the normal +MARGIN_BOTTOM back into the exclusive zone so the strut lands
+        // at the plate's visible top + the same gap in both modes (floating: +0). ZPR-9.
+        let zone_comp = |docked: bool| WINDOW_MARGIN_BOTTOM - resting_margin(docked);
+        let applied_zone = move |z: i32, docked: bool| z + zone_comp(docked);
 
         while let Ok(msg) = rx.recv().await {
             match msg {
                 Msg::Size(w, h) => {
-                    let next = (w.max(1), h.max(1));
+                    last_h = h.max(1);
+                    let next = (w.max(1), applied_h(last_h, docked));
                     if !plate_presented {
+                        let start_margin = resting_margin(docked) - STARTUP_PLATE_Y_OFFSET;
                         {
                             let mut s = size.borrow_mut();
                             s.current = (next.0 as f64, next.1 as f64);
                             s.target = s.current;
                             s.applied = next;
-                            s.bottom_current =
-                                (WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET) as f64;
-                            s.bottom_target = WINDOW_MARGIN_BOTTOM as f64;
-                            s.bottom_applied = WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET;
+                            s.bottom_current = start_margin as f64;
+                            s.bottom_target = resting_margin(docked) as f64;
+                            s.bottom_applied = start_margin;
                             s.startup_slide_started = true;
                         }
                         window.set_size_request((next.0 + EDGE_BLEED * 2).max(1), next.1.max(1));
-                        window.set_margin(
-                            Edge::Bottom,
-                            WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET,
-                        );
+                        window.set_margin(Edge::Bottom, start_margin);
                         window.present();
                         plate_presented = true;
                         // Tell the host our surface is up so it can re-raise
@@ -346,9 +366,25 @@ fn build(app: &Application) {
                     }
                 }
                 Msg::Zone(z) => {
-                    if z != current_zone {
-                        window.set_exclusive_zone(z);
-                        current_zone = z;
+                    // keep current_zone as the RAW frontend value (the tooltip's
+                    // placement subtracts it); apply the margin-compensated zone.
+                    current_zone = z;
+                    window.set_exclusive_zone(applied_zone(z, docked));
+                }
+                Msg::Mode(d) => {
+                    docked = d;
+                    // the compensation depends on the (now-changed) margin, so reapply
+                    window.set_exclusive_zone(applied_zone(current_zone, docked));
+                    if plate_presented {
+                        // Snap (don't ease) so the plate stays aligned with the icon
+                        // row, which repositions instantly on the frontend. The extra
+                        // `r` of height in docked mode lives below the screen edge, so
+                        // the visible height is unchanged — only the top edge shifts.
+                        let mut s = size.borrow_mut();
+                        s.target.1 = applied_h(last_h, docked) as f64;
+                        s.current.1 = s.target.1;
+                        s.bottom_target = resting_margin(docked) as f64;
+                        s.bottom_current = s.bottom_target;
                     }
                 }
                 Msg::Tooltip {

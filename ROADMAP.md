@@ -14,6 +14,10 @@ as items land or shift.
    behaviour mode, etc.) and persist them.
    - Includes the **launch-bounce A/C toggle** (already wired as `bounceVariant`
      + `.dock.b-*`, just needs a control).
+   - Persistence store already seeded: `~/.config/svelte-dock/config.json`
+     (`Config` in main.rs, currently holds `dock_mode`); extend it here.
+   - The dock menu (ZPR-11) already hosts quick toggles (dock style, launch bounce,
+     hit-bounds); the full UI mirrors them and wires the disabled `Settings…` item.
 
 3. **Pin anything** _(meaty — needs design)_
    Pin arbitrary links / shortcuts, not just app_ids. E.g. a **Trash** item with
@@ -40,6 +44,20 @@ as items land or shift.
 
 ## Done (recent)
 
+- Dock float modes — Floating / Docked (ZPR-9): a stylistic toggle (dock menu
+  radio now; Settings UI later). Floating = current (8px gap above the screen
+  edge). Docked = Catalina/flush: the whole dock drops to the edge (`bottomFill`
+  0) and the plate is pushed off-screen at the bottom by its corner radius `r`
+  (height `+r`, margin `-r`) so only its top corners show — flush bottom, rounded
+  top. One reactive `bottomFill` drives all gap-keyed frontend geometry (icon
+  float, input region, exclusive zone, tooltip/menu bottom, drag rest-Y, edge
+  strip). The plate takes a `mode` command; the mode persists to
+  `~/.config/svelte-dock/config.json` and is restored before the plate's first
+  frame (no floating flash). Mode switch snaps (plate + icons move together;
+  animating across the two-process split isn't worth it for a rare toggle). KWin's
+  reserved strut / tooltip push is `exclusive_zone + margin`, so docked's negative
+  margin is compensated back into the exclusive zone (floating unchanged) to keep
+  windows off the plate and the tooltip tracking the icon.
 - Dock menu on empty-area right-click (ZPR-11): right-clicking empty dock space
   (or between icons) opens a native Qt/Kvantum dock menu instead of WebKit's
   clipped GTK one (now suppressed via `connect_context_menu`). Holds an app-name

@@ -18,6 +18,16 @@ as items land or shift.
      (`Config` in main.rs, currently holds `dock_mode`); extend it here.
    - The dock menu (ZPR-11) already hosts quick toggles (dock style, launch bounce,
      hit-bounds); the full UI mirrors them and wires the disabled `Settings…` item.
+   - **Top-clearance knob:** expose the reserved gap above the plate (how far
+     windows stay off the dock — the layer-shell exclusive-zone strut). Today it's
+     a fixed `WINDOW_MARGIN_BOTTOM` (8px) of slack folded into the exclusive zone
+     in `svelte-dock-plate.rs`; make it a configurable tunable.
+   - **Normalize `dock_mode` as an enum:** it's currently a `String` persisted
+     verbatim (`main.rs` DockMode handler). Invalid input is benign today (plate +
+     frontend both fall back to floating, so no visual desync) but `config.json`
+     can end up holding a value that disagrees with the render. Deserialize/clamp
+     to a known enum (unknown/missing → Floating) so the store is always valid —
+     matters once the UI reads the mode back or a third mode is added.
 
 3. **Pin anything** _(meaty — needs design)_
    Pin arbitrary links / shortcuts, not just app_ids. E.g. a **Trash** item with
@@ -58,6 +68,11 @@ as items land or shift.
   reserved strut / tooltip push is `exclusive_zone + margin`, so docked's negative
   margin is compensated back into the exclusive zone (floating unchanged) to keep
   windows off the plate and the tooltip tracking the icon.
+  - _Deferred polish:_ the Floating↔Docked switch is an instant snap. A synced
+    cross-process transition (ease the icon-row float + the plate margin/height +
+    the exclusive zone in lockstep off one clock, icon window pinned at max height
+    so only the input region + plate move) would make it glide, but the two-surface
+    / two-process split makes lockstep fiddly — do it only if the polish is wanted.
 - Dock menu on empty-area right-click (ZPR-11): right-clicking empty dock space
   (or between icons) opens a native Qt/Kvantum dock menu instead of WebKit's
   clipped GTK one (now suppressed via `connect_context_menu`). Holds an app-name

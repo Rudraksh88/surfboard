@@ -157,7 +157,7 @@ fn build_dock(app: &Application) {
     let last_ids: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
     let sent_meta: Rc<RefCell<HashSet<String>>> = Rc::new(RefCell::new(HashSet::new()));
     let resolver = Rc::new(RefCell::new(apps::Resolver::new()));
-    let pins: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(load_pins()));
+    let pins: Rc<RefCell<Vec<Pin>>> = Rc::new(RefCell::new(load_pins()));
     // the currently-open native menu helper (only one at a time) + a generation
     // so a superseded/killed menu's result can't act on the newer menu.
     let menu_child: Rc<RefCell<Option<std::process::Child>>> = Rc::new(RefCell::new(None));
@@ -275,8 +275,8 @@ fn build_dock(app: &Application) {
                 bridge::Command::Pin { app_id } => {
                     {
                         let mut p = pins.borrow_mut();
-                        if !p.iter().any(|x| x == app_id) {
-                            p.push(app_id.clone());
+                        if !p.iter().any(|pin| pin_has_app_id(pin, app_id)) {
+                            p.push(app_pin(app_id));
                             save_pins(&p);
                         }
                     }
@@ -285,7 +285,7 @@ fn build_dock(app: &Application) {
                 bridge::Command::Unpin { app_id } => {
                     {
                         let mut p = pins.borrow_mut();
-                        p.retain(|x| x != app_id);
+                        p.retain(|pin| !pin_has_app_id(pin, app_id));
                         save_pins(&p);
                     }
                     send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
@@ -293,15 +293,15 @@ fn build_dock(app: &Application) {
                 bridge::Command::Reorder { order } => {
                     {
                         let mut p = pins.borrow_mut();
-                        // reorder by the given app_ids, but only ones still pinned;
-                        // append any currently-pinned id the frontend didn't list
-                        let mut next: Vec<String> =
-                            order.iter().filter(|id| p.contains(*id)).cloned().collect();
-                        for id in p.iter() {
-                            if !next.contains(id) {
-                                next.push(id.clone());
+                        // reorder by the given pin ids (drag order); pull each listed
+                        // pin out in order, then append any the frontend didn't list.
+                        let mut next: Vec<Pin> = Vec::with_capacity(p.len());
+                        for id in order {
+                            if let Some(pos) = p.iter().position(|pin| &pin.id == id) {
+                                next.push(p.remove(pos));
                             }
                         }
+                        next.append(&mut p);
                         *p = next;
                         save_pins(&p);
                     }
@@ -324,17 +324,18 @@ fn build_dock(app: &Application) {
                             if gio::DesktopAppInfo::new(&format!("{id}.desktop")).is_none() {
                                 continue;
                             }
-                            if p.iter().any(|x| x == &id) {
+                            if p.iter().any(|pin| pin_has_app_id(pin, &id)) {
                                 already.push(id); // already pinned -> flash it, don't add
                                 continue;
                             }
+                            let pin = app_pin(&id);
                             match pos {
                                 Some(i) => {
                                     let i = i.min(p.len());
-                                    p.insert(i, id);
+                                    p.insert(i, pin);
                                     pos = Some(i + 1);
                                 }
-                                None => p.push(id),
+                                None => p.push(pin),
                             }
                             added += 1;
                         }
@@ -604,11 +605,8 @@ fn send_app_meta(
         if id.is_empty() || sent.contains(id) {
             continue;
         }
-        let info = resolver.pin_info(id);
-        fresh.insert(
-            id.clone(),
-            serde_json::json!({ "name": info.name, "icon": info.icon }),
-        );
+        let (name, icon) = resolver.meta(id);
+        fresh.insert(id.clone(), serde_json::json!({ "name": name, "icon": icon }));
         sent.insert(id.clone());
     }
     if fresh.is_empty() {
@@ -620,9 +618,27 @@ fn send_app_meta(
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
 
-/// Push the (enriched) pinned-app list into the frontend.
-fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[String]) {
-    let list: Vec<apps::PinInfo> = pins.iter().map(|id| resolver.pin_info(id)).collect();
+/// Push the (enriched) pin list into the frontend: stored pin fields joined with
+/// resolved presentation. App-kind pins derive name/icon from their app_id; other
+/// kinds (later) carry their own — for now non-app pins get empty meta.
+fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[Pin]) {
+    let list: Vec<PinDto> = pins
+        .iter()
+        .map(|p| {
+            let app_id = p.source.app_id.clone();
+            let (name, icon) = match &app_id {
+                Some(a) => resolver.meta(a),
+                None => (String::new(), None),
+            };
+            PinDto {
+                id: p.id.clone(),
+                kind: p.kind.clone(),
+                app_id,
+                name,
+                icon,
+            }
+        })
+        .collect();
     let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
     let script = format!("window.__dock && window.__dock.setPins({json});");
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
@@ -818,19 +834,108 @@ fn pins_path() -> std::path::PathBuf {
         .join("pins.json")
 }
 
-fn load_pins() -> Vec<String> {
-    std::fs::read_to_string(pins_path())
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+// --- Pin model (see docs/pin-model.md) ---------------------------------------
+// Phase 1: typed, versioned pins that decouple identity (`id`) from the app_id.
+// Only the `app` kind exists yet; `launch`/`match`/`name`/`icon`/`style`/`providers`
+// are added in later phases (all with #[serde(default)] so old files keep loading).
+
+const PINS_VERSION: u32 = 2;
+
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+struct Pin {
+    /// Stable identity — THE dock key (replaces app_id as keyOf). Generated on
+    /// create; survives renames/re-pins and lets non-app / duplicate pins exist.
+    id: String,
+    #[serde(default = "default_pin_kind")]
+    kind: String,
+    #[serde(default)]
+    source: PinSource,
 }
 
-fn save_pins(pins: &[String]) {
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
+struct PinSource {
+    /// app-kind pins: the canonical .desktop id. (path/url/provider come later.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    app_id: Option<String>,
+}
+
+fn default_pin_kind() -> String {
+    "app".to_string()
+}
+
+/// On-disk shape: `{ "version": N, "pins": [ … ] }`.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PinStore {
+    version: u32,
+    pins: Vec<Pin>,
+}
+
+/// The frontend pin DTO: the stored pin fields joined with resolved presentation.
+#[derive(serde::Serialize)]
+struct PinDto {
+    id: String,
+    kind: String,
+    app_id: Option<String>,
+    name: String,
+    icon: Option<String>,
+}
+
+/// A process-unique id (no uuid/rand dep): monotonic time + a counter, base-16.
+fn gen_pin_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let c = COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("u{nanos:x}{c:x}")
+}
+
+fn app_pin(app_id: &str) -> Pin {
+    Pin {
+        id: gen_pin_id(),
+        kind: "app".to_string(),
+        source: PinSource {
+            app_id: Some(app_id.to_string()),
+        },
+    }
+}
+
+fn pin_has_app_id(pin: &Pin, app_id: &str) -> bool {
+    pin.source.app_id.as_deref() == Some(app_id)
+}
+
+fn load_pins() -> Vec<Pin> {
+    let Ok(text) = std::fs::read_to_string(pins_path()) else {
+        return Vec::new();
+    };
+    // current versioned format
+    if let Ok(store) = serde_json::from_str::<PinStore>(&text) {
+        return store.pins;
+    }
+    // legacy `Vec<String>` of app_ids -> migrate to typed pins and persist once
+    if let Ok(old) = serde_json::from_str::<Vec<String>>(&text) {
+        let pins: Vec<Pin> = old.iter().map(|a| app_pin(a)).collect();
+        save_pins(&pins);
+        return pins;
+    }
+    // unparseable: don't wipe it — start empty for this run, leave the file be
+    eprintln!("[pins] {:?} unparseable; ignoring", pins_path());
+    Vec::new()
+}
+
+fn save_pins(pins: &[Pin]) {
     let path = pins_path();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if let Ok(json) = serde_json::to_string_pretty(pins) {
+    let store = PinStore {
+        version: PINS_VERSION,
+        pins: pins.to_vec(),
+    };
+    if let Ok(json) = serde_json::to_string_pretty(&store) {
         let _ = std::fs::write(path, json);
     }
 }

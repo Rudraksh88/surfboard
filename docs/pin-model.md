@@ -242,9 +242,12 @@ new capabilities add contributors rather than special-casing the menu.
 
 ## Phased rollout
 
-1. **Schema + migration + identity refactor.** Typed versioned `pins.json`,
-   auto-upgrade from `Vec<String>`, `keyOf` → `id`. Behaviour-preserving; this is
-   the foundation and the biggest ripple.
+1. **Schema + migration + identity refactor.** ✅ **Done.** Typed versioned
+   `pins.json` (`{version, pins}`, `Pin`/`PinSource`/`PinStore`/`PinDto` in
+   `main.rs`), auto-upgrade from the legacy `Vec<String>` (order preserved, rewritten
+   once), stable generated `id`, reorder keyed by `id`. `keyOf` keeps `app_id` for
+   app tiles (pin/unpin continuity) and uses `id` for non-app pins. Behaviour-
+   preserving — the foundation for the rest.
 2. **Overrides + separators (ZPR-16 + ZPR-26).** Cheapest real payoff, exercises
    the model end-to-end (name/icon override incl. live reload, a non-app kind with
    style), no hard problems. Also kills the between-icons dead-click.

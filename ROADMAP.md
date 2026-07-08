@@ -61,6 +61,13 @@ as items land or shift.
 
 ## Done (recent)
 
+- Pin model redesign — phase 1 (schema + migration + identity). Typed, versioned
+  `pins.json` (`{version, pins}`) replacing the `Vec<String>` of app_ids; pins are
+  now `{id, kind, source}` with a stable generated `id` decoupled from the app_id
+  (the foundation for non-app / duplicate / overridable pins). Legacy files
+  auto-migrate on load (order preserved, rewritten once). Reorder + storage key by
+  `id`; `keyOf` keeps `app_id` for app tiles so pin/unpin stays continuous.
+  Behaviour-preserving. Design + remaining phases in [docs/pin-model.md](docs/pin-model.md).
 - Dock float modes — Floating / Docked (ZPR-9): a stylistic toggle (dock menu
   radio now; Settings UI later). Floating = current (8px gap above the screen
   edge). Docked = Catalina/flush: the whole dock drops to the edge (`bottomFill`

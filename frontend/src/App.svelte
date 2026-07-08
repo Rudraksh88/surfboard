@@ -11,7 +11,7 @@
 
   // live state, fed by the Rust host
   let tasks = $state([]); // one entry per window: { uuid, title, app_id, active, minimized }
-  let pins = $state([]); // [{ app_id, name, icon }]
+  let pins = $state([]); // [{ id, kind, app_id, name, icon }] (see docs/pin-model.md)
   // app_id -> { name, icon }. The fat base64 icons live here, shipped once per
   // app_id (setAppMeta), so the per-window task stream stays light and a launch
   // burst never re-marshals icons across the bridge. tiles join tasks -> meta.
@@ -82,12 +82,14 @@
     const out = [];
     const used = new Set();
     for (const p of pins) {
-      const g = running.get(p.app_id);
+      // app-kind pins bind running windows by app_id (match spec is phase 3); the
+      // pin's stable `id`/`kind` ride along so keyOf/reorder use identity, not app_id.
+      const g = p.app_id ? running.get(p.app_id) : null;
       if (g) {
-        out.push({ ...g, pinned: true });
+        out.push({ ...g, id: p.id, kind: p.kind, pinned: true });
         used.add(p.app_id);
       } else {
-        out.push({ app_id: p.app_id, name: p.name, icon: p.icon, windows: [], pinned: true });
+        out.push({ id: p.id, kind: p.kind, app_id: p.app_id, name: p.name, icon: p.icon, windows: [], pinned: true });
       }
     }
     for (const [key, g] of running) {
@@ -97,7 +99,11 @@
     return out;
   });
 
-  const keyOf = (g) => g.app_id || g.windows[0]?.uuid;
+  // Render/animation identity. App tiles key by app_id (stable across pin/unpin, so
+  // pinning a running app doesn't re-key and flip). Non-app pins (separators/files,
+  // phase 2+) have no app_id, so they key by their stable pin `id`. Pin STORAGE +
+  // reorder always use `id` (see persistOrder) — that's the phase-1 identity split.
+  const keyOf = (g) => (g.kind && g.kind !== 'app' ? g.id : g.app_id || g.id || g.windows[0]?.uuid);
   const initial = (g) => ((g.name || '?').trim()[0] || '?').toUpperCase();
   const isRunning = (g) => g.windows.length > 0;
   const isActive = (g) => g.windows.some((w) => w.active);
@@ -1429,14 +1435,15 @@
     dragTargetIndex = target;
   }
 
-  // persist the pinned order reached during the drag (Rust rewrites pins.json)
+  // persist the pinned order reached during the drag (Rust rewrites pins.json). Keyed
+  // by stable pin `id`, not app_id, so non-app / duplicate pins reorder correctly.
   function persistOrder() {
-    const order = displayTiles.filter((g) => g.pinned && g.app_id).map((g) => g.app_id);
+    const order = displayTiles.filter((g) => g.pinned && g.id).map((g) => g.id);
     // optimistically adopt the new order locally so the reconcile (now driven by
     // canonical `tiles` order) doesn't snap back in the frame before Rust echoes
-    const byId = new Map(pins.map((p) => [p.app_id, p]));
+    const byId = new Map(pins.map((p) => [p.id, p]));
     const reordered = order.map((id) => byId.get(id)).filter(Boolean);
-    for (const p of pins) if (!order.includes(p.app_id)) reordered.push(p);
+    for (const p of pins) if (!order.includes(p.id)) reordered.push(p);
     pins = reordered;
     toRust({ type: 'reorder', order });
   }

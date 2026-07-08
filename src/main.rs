@@ -307,8 +307,31 @@ fn build_dock(app: &Application) {
                     }
                     send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
                 }
+                bridge::Command::AddSeparator { at } => {
+                    {
+                        let mut p = pins.borrow_mut();
+                        let pin = separator_pin();
+                        match at {
+                            Some(i) => {
+                                let i = (*i).min(p.len());
+                                p.insert(i, pin);
+                            }
+                            None => p.push(pin),
+                        }
+                        save_pins(&p);
+                    }
+                    send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                }
+                bridge::Command::RemovePin { id } => {
+                    {
+                        let mut p = pins.borrow_mut();
+                        p.retain(|pin| &pin.id != id);
+                        save_pins(&p);
+                    }
+                    send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                }
                 bridge::Command::PinDrop { uris, at } => {
-                    let mut added = 0usize;
+                    let mut added_pin_ids: Vec<String> = Vec::new();
                     let mut already: Vec<String> = Vec::new();
                     {
                         let mut p = pins.borrow_mut();
@@ -329,6 +352,7 @@ fn build_dock(app: &Application) {
                                 continue;
                             }
                             let pin = app_pin(&id);
+                            added_pin_ids.push(pin.id.clone());
                             match pos {
                                 Some(i) => {
                                     let i = i.min(p.len());
@@ -337,16 +361,15 @@ fn build_dock(app: &Application) {
                                 }
                                 None => p.push(pin),
                             }
-                            added += 1;
                         }
-                        if added > 0 {
+                        if !added_pin_ids.is_empty() {
                             save_pins(&p);
                         }
                     }
-                    if added > 0 {
+                    if !added_pin_ids.is_empty() {
                         send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
                     }
-                    send_drop_result(&webview, added, &already);
+                    send_drop_result(&webview, &added_pin_ids, &already);
                 }
                 bridge::Command::MinGeom { rects } => {
                     {
@@ -580,12 +603,13 @@ fn apply_min_geoms(
     let _ = conn.flush();
 }
 
-/// Tell the frontend how a drop resolved: how many were newly pinned, and which
-/// were already pinned (so it can flash them + release the held drop gap).
-fn send_drop_result(webview: &WebView, added: usize, already: &[String]) {
-    let json = serde_json::to_string(already).unwrap_or_else(|_| "[]".into());
+/// Tell the frontend how a drop resolved: stable ids of newly-created pins, and
+/// app ids that were already pinned (so it can flash them).
+fn send_drop_result(webview: &WebView, added_pin_ids: &[String], already: &[String]) {
+    let added_json = serde_json::to_string(added_pin_ids).unwrap_or_else(|_| "[]".into());
+    let already_json = serde_json::to_string(already).unwrap_or_else(|_| "[]".into());
     let script = format!(
-        "window.__dock && window.__dock.dropResult && window.__dock.dropResult({added}, {json});"
+        "window.__dock && window.__dock.dropResult && window.__dock.dropResult({added_json}, {already_json});"
     );
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
@@ -900,6 +924,14 @@ fn app_pin(app_id: &str) -> Pin {
         source: PinSource {
             app_id: Some(app_id.to_string()),
         },
+    }
+}
+
+fn separator_pin() -> Pin {
+    Pin {
+        id: gen_pin_id(),
+        kind: "separator".to_string(),
+        source: PinSource::default(),
     }
 }
 

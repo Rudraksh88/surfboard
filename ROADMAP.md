@@ -37,7 +37,7 @@ as items land or shift.
    (separators), ZPR-12 (Vim-in-Ghostty window matching, regex/manual link), and
    ZPR-14's union context menu. **Read the design doc before starting any of
    these.** Phased rollout is in the doc (schema+migration first, then
-   overrides+separators, then matching, then menu, then providers/plugins).
+   separators, overrides, matching, menu, and finally providers/plugins).
 
 4. **Context-menu follow-ups** _(small–medium)_
    Window-chooser thumbnails, move-to-desktop/activity + maximize (new

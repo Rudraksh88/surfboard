@@ -23,9 +23,18 @@ pub enum Command {
     Unpin {
         app_id: String,
     },
-    /// New pinned-app order (app_ids, left to right) from a drag-reorder.
+    /// New pin order (stable pin ids, left to right) from a drag-reorder.
     Reorder {
         order: Vec<String>,
+    },
+    /// Add a separator pin (ZPR-26) at `at` (among the pinned entries; None = end).
+    AddSeparator {
+        #[serde(default)]
+        at: Option<usize>,
+    },
+    /// Remove any pin by its stable id (separators, and later non-app pins).
+    RemovePin {
+        id: String,
     },
     /// Open the native (Qt/Kvantum) right-click context menu. `spec` (offsetX /
     /// bottom / items) is forwarded verbatim to the svelte-dock-menu helper; the

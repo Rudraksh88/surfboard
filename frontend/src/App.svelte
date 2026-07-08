@@ -1,5 +1,5 @@
 <script>
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
 
   // Svelte -> Rust bridge (host injects window.webkit.messageHandlers.dock)
@@ -52,10 +52,16 @@
       pendingPins = p;
       scheduleFlush();
     },
-    // how a drop resolved: `added` newly pinned, `already` pinned before
-    dropResult: (added, already) => {
+    // how a drop resolved: stable ids of newly-created pins, plus app ids that
+    // were already pinned.
+    dropResult: (addedPinIds, already) => {
       if (Array.isArray(already)) for (const id of already) flashPinned(id);
-      if (!added) closeDropGap(); // nothing new — release the held gap immediately
+      pendingDropPinIds = Array.isArray(addedPinIds) ? addedPinIds : [];
+      if (pendingDropPinIds.length === 0) {
+        closeDropGap(); // nothing new — release the held gap immediately
+      } else if (droppedPinsPresent(displayTiles)) {
+        finishDropLanding(displayTiles);
+      }
     },
     // the native context menu closed: `id` = chosen action ('' if dismissed)
     menuResult: (id) => runMenuAction(id),
@@ -111,9 +117,11 @@
   const isLaunching = (g) => Boolean(launchingKeys[keyOf(g)]);
   const isEntering = (g) => Boolean(g.entering);
   const isExiting = (g) => Boolean(g.exiting);
+  const isSeparator = (g) => g?.kind === 'separator'; // ZPR-26
 
   // --- parabolic magnification (macOS-style, GPU only) ---
   const BASE = 50; // resting icon size (px)
+  const SEP_W = 14; // separator divider slot width (narrow; not an icon-width slot)
   const GAP = 18; // gap between icons at rest
   const PADX = 16; // pill horizontal padding
   const PADY = 12; // pill vertical padding
@@ -122,6 +130,26 @@
   const RADIUS = 120; // px falloff radius
   const PLATE_H = BASE + 2 * PADY; // plate height stays at rest
   const ENVELOPE_H = PLATE_H + Math.ceil(BUMP * BASE); // interactive height incl. zoom rise
+
+  // ZPR-26: the row is no longer uniform-pitch. Each tile has its own RESTING base
+  // width (icons = BASE, separators = SEP_W), so all geometry — magnify, reorder,
+  // drop, plate width, min-geom, menu offset — flows through restRow() instead of a
+  // `BASE + GAP` pitch. With icons only, restRow reproduces the old uniform layout
+  // exactly (proven: BASE/2 - total/2 + i*(BASE+GAP) == (i-(n-1)/2)*(BASE+GAP)).
+  const tileBaseW = (g) => (isSeparator(g) ? SEP_W : BASE);
+  // { bw: per-tile base width, centers: cumulative resting centre in ROW coords
+  //   (0 = row centre), total: row width excluding side padding }.
+  const restRow = (tiles) => {
+    const bw = tiles.map(tileBaseW);
+    const total = bw.reduce((a, b) => a + b, 0) + Math.max(0, bw.length - 1) * GAP;
+    const centers = [];
+    let x = -total / 2;
+    for (let i = 0; i < bw.length; i++) {
+      centers.push(x + bw[i] / 2);
+      x += bw[i] + GAP;
+    }
+    return { bw, centers, total };
+  };
   // ZPR-9: dock float mode. Floating = the MARGIN_BOTTOM gap (the icon window sits at
   // the screen edge and the row re-floats via bottom padding — that gap is also the
   // ZPR-10 hit strip). Docked (Catalina) = flush to the edge (float 0); the plate is
@@ -168,6 +196,9 @@
   const STARTUP_SETTLE_MS = 90;
 
   let displayTiles = $state([]);
+  // resting row layout (widths + cumulative centres), cached per tile-set change so
+  // the per-frame magnify path (recompute/view) doesn't rebuild it every frame.
+  let rowLayout = $derived(restRow(displayTiles));
   let scales = $state([]);
   // The row is centred by a JS-driven translateX with a CSS transition (--row-cx),
   // so tiles SLIDE — not teleport — when the row grows/shrinks. #app is left-aligned
@@ -433,7 +464,7 @@
       suppressStartupHover(e);
       return;
     }
-    if (dragKey || dropActive) return; // frozen while drag/ext-drop
+    if (dragKey || dropActive || dropSettling) return; // frozen while drag/ext-drop
     cursorX = e.clientX;
     hoverInside = true;
     if (!hoverActive) {
@@ -446,7 +477,7 @@
     if (hoverIntentTimer || hoverActive) return;
     hoverIntentTimer = window.setTimeout(() => {
       hoverIntentTimer = 0;
-      if (!startupDone || !hoverInside || dragKey != null || dropActive || displayTiles.length === 0) return;
+      if (!startupDone || !hoverInside || dragKey != null || dropActive || dropSettling || displayTiles.length === 0) return;
       hoverActive = true;
       scheduleRecompute();
     }, HOVER_INTENT_MS);
@@ -493,13 +524,13 @@
   function sendMinGeom() {
     if (dragKey != null) return;
     const n = displayTiles.length;
-    const pitch = BASE + GAP;
+    const { centers } = restRow(displayTiles);
     const y = ANCHOR_H - bottomFill - PADY - BASE;
     const rects = [];
     for (let i = 0; i < n; i++) {
       const g = displayTiles[i];
-      if (!g.app_id) continue;
-      const cx = window.innerWidth / 2 + (i - (n - 1) / 2) * pitch;
+      if (!g.app_id) continue; // separators / idle windows have no app_id
+      const cx = window.innerWidth / 2 + centers[i];
       rects.push({ app_id: g.app_id, x: Math.round(cx - BASE / 2), y, w: BASE, h: BASE });
     }
     const key = JSON.stringify(rects);
@@ -513,32 +544,30 @@
       suppressStartupHover();
       return;
     }
-    if (dragKey != null || dragFalling || dragCommitting || dropActive) {
+    if (dragKey != null || dragFalling || dragCommitting || dropActive || dropSettling) {
       tooltipVisible = false;
       scales = [];
       return;
     }
+    applyHoverForTiles(displayTiles, rowLayout);
+  }
+  function applyHoverForTiles(nextTiles, layout = restRow(nextTiles)) {
     const center = window.innerWidth / 2;
-    const n = displayTiles.length;
-    const pitch = BASE + GAP;
+    const n = nextTiles.length;
     if (n === 0) {
       scales = [];
-      setTooltip(-1);
+      setTooltipForTiles(nextTiles, -1);
       sendPlateW(2 * PADX);
       sendInput(2 * PADX, INPUT_REST_H);
       return;
     }
 
-    const s = Array.from({ length: n }, (_, i) => {
-      const restingCenter = center + (i - (n - 1) / 2) * pitch;
-      const distance = Math.abs(cursorX - restingCenter);
-      const d = distance / RADIUS;
-      const f = d < 1 ? 1 - d * d : 0;
-      return 1 + BUMP * f;
-    });
-    const widths = s.map((scale) => BASE * scale);
+    const { bw, centers: restCenters, total: rest } = layout;
+    const s = Array.from({ length: n }, (_, i) =>
+      isSeparator(nextTiles[i]) ? 1 : hoverScaleForRestCenter(restCenters[i]),
+    );
+    const widths = s.map((scale, i) => bw[i] * scale);
     const total = widths.reduce((a, v) => a + v, 0) + Math.max(0, n - 1) * GAP;
-    const rest = n * BASE + Math.max(0, n - 1) * GAP;
     const dockLeft = center - (rest + 2 * PADX) / 2;
     let nearest = -1;
     let nearestDistance = Infinity;
@@ -546,26 +575,38 @@
     let x = -total / 2;
     for (let i = 0; i < n; i++) {
       const visualCenter = center + x + widths[i] / 2;
-      const distance = Math.abs(cursorX - visualCenter);
-      if (distance < nearestDistance) {
-        nearest = i;
-        nearestDistance = distance;
-        nearestX = visualCenter - dockLeft;
+      if (!isSeparator(nextTiles[i])) {
+        const distance = Math.abs(cursorX - visualCenter); // separators get no tooltip
+        if (distance < nearestDistance) {
+          nearest = i;
+          nearestDistance = distance;
+          nearestX = visualCenter - dockLeft;
+        }
       }
       x += widths[i] + GAP;
     }
     scales = s;
-    setTooltip(nearest, nearestX);
+    setTooltipForTiles(nextTiles, nearest, nearestX);
     sendPlateW(total + 2 * PADX);
     sendInput(total + 2 * PADX, INPUT_HOVER_H); // zoom envelope while hovering, to the edge
   }
+  function hoverScaleForRestCenter(rowCenter) {
+    const restingCenter = window.innerWidth / 2 + rowCenter;
+    const distance = Math.abs(cursorX - restingCenter);
+    const d = distance / RADIUS;
+    const f = d < 1 ? 1 - d * d : 0;
+    return 1 + BUMP * f;
+  }
   function setTooltip(index, x = 0) {
-    if (!startupDone || index < 0 || !displayTiles[index]) {
+    setTooltipForTiles(displayTiles, index, x);
+  }
+  function setTooltipForTiles(nextTiles, index, x = 0) {
+    if (!startupDone || index < 0 || !nextTiles[index]) {
       tooltipVisible = false;
       return;
     }
 
-    const g = displayTiles[index];
+    const g = nextTiles[index];
     tooltipName = g?.name ?? '';
     tooltipX = x;
     tooltipVisible = Boolean(tooltipName);
@@ -846,7 +887,8 @@
     // than preserving the previous on-screen order — is what makes a saved
     // reorder actually stick for RUNNING apps across a restart (their windows
     // stream in creation order, which must NOT override pins.json).
-    const prev = new Map(displayTiles.map((g) => [keyOf(g), g]));
+    const prevTiles = displayTiles;
+    const prev = new Map(prevTiles.map((g) => [keyOf(g), g]));
     const next = [];
 
     for (const fresh of tiles) {
@@ -863,8 +905,8 @@
     }
 
     // Tiles that vanished from `tiles` keep animating out near their old slot.
-    for (let i = 0; i < displayTiles.length; i++) {
-      const old = displayTiles[i];
+    for (let i = 0; i < prevTiles.length; i++) {
+      const old = prevTiles[i];
       const key = keyOf(old);
       if (sourceKeys.has(key)) continue;
       const exiting = old.exiting ? old : { ...old, entering: false, exiting: true };
@@ -879,13 +921,22 @@
       if (!sourceKeys.has(key)) clearLaunching(key);
     }
 
-    if (!sameDisplayTiles(displayTiles, next)) displayTiles = next;
-    // an external drop is settling and its pinned tile just arrived — drop the
-    // placeholder in this SAME update so the row doesn't slam shut then re-open
-    if (dropSettling && next.length > dropSettleLen) {
-      dropSettling = false;
-      if (dropSettleTimer) clearTimeout(dropSettleTimer), (dropSettleTimer = 0);
-      dropGapIndex = null;
+    // An external drop is settling and the exact pins created for it just arrived.
+    // Drop the placeholder in this SAME update so the row doesn't close then reopen.
+    const dropLanded = dropSettling && droppedPinsPresent(next);
+    if (dropLanded) {
+      untrack(() => finishDropLanding(next));
+    }
+
+    const changed = !sameDisplayTiles(prevTiles, next);
+    if (changed) {
+      untrack(() => {
+        if (!dropLanded && startupDone && hoverActive && dragKey == null && !dragFalling && !dragCommitting && !dropActive && !dropSettling) {
+          applyHoverForTiles(next);
+          scheduleRecompute();
+        }
+      });
+      displayTiles = next;
     }
     displayTilesReady = true;
   });
@@ -895,16 +946,15 @@
   // SVG icons stay sharp instead of being enlarged as a composited texture.
   let view = $derived.by(() => {
     const n = displayTiles.length;
+    const { bw, centers: restCenters } = rowLayout;
     const s = (i) => scales[i] ?? 1;
-    const w = Array.from({ length: n }, (_, i) => BASE * s(i));
+    const w = Array.from({ length: n }, (_, i) => bw[i] * s(i));
     const total = w.reduce((a, b) => a + b, 0) + Math.max(0, n - 1) * GAP;
-    const rest = n * BASE + Math.max(0, n - 1) * GAP;
     const tx = [];
     let x = -total / 2;
     for (let i = 0; i < n; i++) {
       const c = x + w[i] / 2; // magnified centre (row coords, 0 = centre)
-      const cRest = -rest / 2 + i * (BASE + GAP) + BASE / 2; // resting centre
-      tx[i] = c - cRest;
+      tx[i] = c - restCenters[i]; // displacement from resting centre
       x += w[i] + GAP;
     }
     return { tx };
@@ -924,14 +974,14 @@
     // sized off the visual tile count (including an external drop gap) so the
     // window + plate grow for incoming pins, but do not recalc while an internal
     // reorder gap moves through an unchanged row.
-    const n = layoutTileCount;
     const restingH = BASE + 2 * PADY;
 
-    // exact pill width — the plate + clickable input silhouette track the real
-    // tile count on EVERY change (both self-dedupe; neither reflows the webview).
-    const plateRestingW = n * BASE + Math.max(0, n - 1) * GAP + 2 * PADX;
+    // exact pill width — sum of the visible tiles' base widths (icons + separators),
+    // read as a NUMBER (layoutRestW) so a reorder, which changes tile order but not
+    // total width, doesn't re-run this effect and reflow the window.
+    const plateRestingW = layoutRestW + 2 * PADX;
     restingPlateW = plateRestingW;
-    if (hoverActive && dragKey == null && !dropActive) {
+    if (hoverActive && dragKey == null && !dropActive && !dropSettling) {
       // Task/menu/app-focus churn can refresh renderTiles without changing the
       // visible row. Do not force the native plate back to rest while the icons
       // are still magnified; recompute against the current cursor instead.
@@ -965,7 +1015,7 @@
     lastLayoutKey = layoutKey;
     toRust({ type: 'layout', w: maxW, h: maxH, zone: Math.ceil(restingH) + bottomFill });
     lastInputKey = ''; // window sized; re-centre the input rect for the new width
-    if (hoverActive && dragKey == null && !dropActive) {
+    if (hoverActive && dragKey == null && !dropActive && !dropSettling) {
       scheduleRecompute();
     } else {
       sendInput(restingPlateW, INPUT_REST_H);
@@ -1058,13 +1108,11 @@
       items.push({ id: 'close', label: g.windows.length > 1 ? 'Close All' : 'Close', danger: true });
     }
 
-    const n = displayTiles.length;
-    const pitch = BASE + GAP;
     toRust({
       type: 'menu',
       spec: {
         // icon centre as px offset from the (screen-centred) icon window centre
-        offsetX: (idx - (n - 1) / 2) * pitch,
+        offsetX: restRow(displayTiles).centers[idx] ?? 0,
         // menu bottom sits just above the raised icon
         bottom: bottomFill + ENVELOPE_H + 8,
         name: g.name,
@@ -1094,6 +1142,7 @@
     return [
       { type: 'header', label: 'svelte-dock' },
       { type: 'sep' },
+      { id: 'dock:addseparator', label: 'Add separator' }, // ZPR-26
       { id: 'dock:settings', label: 'Settings…', disabled: true }, // full UI = ZPR-8
       { type: 'sep' },
       { id: 'dock:mode:floating', label: 'Dock style: Floating', radio: 'dockstyle', checked: dockMode === 'floating' },
@@ -1125,7 +1174,7 @@
   function openDockMenu(e) {
     e.preventDefault();
     if (!startupDone || dragKey != null || dropActive) return;
-    menu = { dock: true };
+    menu = { dock: true, at: dropIndex(e.clientX) }; // where a new separator would land
     toRust({
       type: 'menu',
       spec: {
@@ -1140,6 +1189,23 @@
     dismissNativeMenu();
   }
 
+  // ZPR-26: right-click a separator -> a minimal native menu to remove it.
+  function openSeparatorMenu(g, e) {
+    e.preventDefault();
+    if (!startupDone || dragKey != null || dropActive) return;
+    const idx = displayTiles.findIndex((t) => keyOf(t) === keyOf(g));
+    if (idx < 0) return;
+    menu = { sepId: g.id };
+    toRust({
+      type: 'menu',
+      spec: {
+        offsetX: restRow(displayTiles).centers[idx] ?? 0,
+        bottom: bottomFill + ENVELOPE_H + 8,
+        items: [{ id: 'sep:remove', label: 'Remove separator', danger: true }],
+      },
+    });
+  }
+
   // ZPR-10: which icon column a screen-x falls in, using the CURRENT magnified widths
   // (so it matches what the cursor sees). `onColumn` is false in the gaps between
   // icons, so a click there stays a no-op like the rest of the dock. Mirrors the
@@ -1148,7 +1214,7 @@
     const n = displayTiles.length;
     if (!n) return null;
     const center = window.innerWidth / 2;
-    const widths = Array.from({ length: n }, (_, i) => BASE * (scales[i] ?? 1));
+    const widths = Array.from({ length: n }, (_, i) => (isSeparator(displayTiles[i]) ? SEP_W : BASE * (scales[i] ?? 1)));
     const total = widths.reduce((a, v) => a + v, 0) + Math.max(0, n - 1) * GAP;
     let px = -total / 2;
     let best = -1;
@@ -1179,7 +1245,8 @@
     if (e.target.closest('.icon')) return null; // the icon handles its own events
     if (e.clientY < window.innerHeight - (PADY + bottomFill)) return null; // strip only
     const hit = iconColumnAt(e.clientX);
-    return hit && hit.onColumn ? hit.g : null;
+    if (!hit || !hit.onColumn || isSeparator(hit.g)) return null; // separators: no-op
+    return hit.g;
   }
   function onDockClick(e) {
     if (e.button != null && e.button !== 0) return;
@@ -1204,10 +1271,18 @@
   // Dispatch the action the native menu returned, against the icon it opened on.
   function runMenuAction(id) {
     const g = menu?.g;
+    const sepAt = menu?.at; // dock menu: where a new separator lands
+    const sepId = menu?.sepId; // separator menu: which one to remove
     closeMenu();
     if (!id) return; // dismissed
-    // dock / dev actions (no icon group needed) — ZPR-11
+    // dock / dev actions (no icon group needed) — ZPR-11 / ZPR-26
     switch (id) {
+      case 'dock:addseparator':
+        toRust({ type: 'addseparator', at: sepAt ?? null });
+        return;
+      case 'sep:remove':
+        if (sepId) toRust({ type: 'removepin', id: sepId });
+        return;
       case 'dev:inspector':
         toRust({ type: 'inspector' });
         return;
@@ -1299,9 +1374,11 @@
     const to = dragTargetIndex;
     if (from < 0 || to < 0 || from === to) return 0;
 
-    const pitch = BASE + GAP;
-    if (to > from && i > from && i <= to) return -pitch;
-    if (to < from && i >= to && i < from) return pitch;
+    // neighbours shift by the gap the dragged tile leaves behind (its own footprint),
+    // not a uniform pitch — so icons slide correctly past a narrower separator.
+    const shift = tileBaseW(displayTiles[from]) + GAP;
+    if (to > from && i > from && i <= to) return -shift;
+    if (to < from && i >= to && i < from) return shift;
     return 0;
   }
 
@@ -1360,7 +1437,7 @@
     dragKey = p.key;
     dragHomeIndex = tileIndex(p.key);
     dragTargetIndex = dragHomeIndex;
-    dragIcon = { icon: p.g.icon, initial: initial(p.g) };
+    dragIcon = isSeparator(p.g) ? { separator: true } : { icon: p.g.icon, initial: initial(p.g) };
     dragFalling = false;
     dragScale = DRAG_FOLLOWER_SCALE;
     dragX = e.clientX;
@@ -1424,15 +1501,25 @@
     if (n === 0) return;
     const from = dragHomeIndex >= 0 ? dragHomeIndex : tileIndex(dragKey);
     if (from < 0) return;
-    // nearest slot from the fixed resting grid (row is viewport-centred)
-    const pitch = BASE + GAP;
-    const raw = (dragPX - window.innerWidth / 2) / pitch + (n - 1) / 2;
-    // small deadzone so boundary jitter doesn't thrash the preview slot.
+    // nearest resting slot centre to the cursor, within the pinned range. Variable
+    // widths -> a cumulative-centre search instead of a uniform-pitch division.
+    const { centers } = restRow(displayTiles);
+    const rowX = dragPX - window.innerWidth / 2;
+    const maxIdx = Math.min(pinnedCount() - 1, n - 1);
     const current = dragTargetIndex >= 0 ? dragTargetIndex : from;
-    if (Math.abs(raw - current) < 0.5) return;
-    const target = Math.max(0, Math.min(pinnedCount() - 1, Math.round(raw)));
-    if (target === current) return;
-    dragTargetIndex = target;
+    let nearest = current;
+    let nd = Math.abs(rowX - centers[current]);
+    for (let i = 0; i <= maxIdx; i++) {
+      const dd = Math.abs(rowX - centers[i]);
+      if (dd < nd) {
+        nd = dd;
+        nearest = i;
+      }
+    }
+    // deadzone: only switch once the new slot is clearly closer (avoids boundary thrash)
+    if (nearest !== current && Math.abs(rowX - centers[current]) - nd > 6) {
+      dragTargetIndex = nearest;
+    }
   }
 
   // persist the pinned order reached during the drag (Rust rewrites pins.json). Keyed
@@ -1459,10 +1546,11 @@
   }
 
   function finalSlotCenter(index) {
-    const n = displayTiles.length;
-    const pitch = BASE + GAP;
+    // displayTiles is already reordered when this runs (reorderDisplayTile ran first),
+    // so restRow gives the tile's true resting centre in the committed layout.
+    const centers = restRow(displayTiles).centers;
     return {
-      x: window.innerWidth / 2 + (index - (n - 1) / 2) * pitch,
+      x: window.innerWidth / 2 + (centers[index] ?? 0),
       y: window.innerHeight - PADY - bottomFill - BASE / 2,
     };
   }
@@ -1588,10 +1676,8 @@
     const from = tileIndex(dragKey);
     dragTargetIndex = dragHomeIndex; // shifted neighbours slide back home
 
-    const n = displayTiles.length;
-    const pitch = BASE + GAP;
     const idx = dragHomeIndex >= 0 ? dragHomeIndex : Math.max(0, from);
-    const homeX = window.innerWidth / 2 + (idx - (n - 1) / 2) * pitch;
+    const homeX = window.innerWidth / 2 + (restRow(displayTiles).centers[idx] ?? 0);
     const homeY = window.innerHeight - PADY - bottomFill - BASE / 2; // resting icon centre
     const startX = lastDragX;
     const startY = lastDragY;
@@ -1672,8 +1758,9 @@
   let dropGapIndex = $state(null); // where the incoming icon lands (row parts here)
   let dropDepth = 0; // dragenter/leave depth so the glow persists while held still
   let dropSettling = false; // holding the gap open until the dropped tile arrives
-  let dropSettleLen = 0;
   let dropSettleTimer = 0;
+  let pendingDropPinIds = [];
+  let pendingDropHoverX = null; // cursor x to resolve once the real pinned tile lands
   let flashKeys = $state({}); // app_ids to zoom-flash (already-pinned feedback)
   const flashTimers = new Map();
 
@@ -1694,14 +1781,12 @@
     });
   }
 
-  const plateWidthFor = (count) => count * BASE + Math.max(0, count - 1) * GAP + 2 * PADX;
+  const plateWidthOf = (tiles) => restRow(tiles).total + 2 * PADX;
   let visualTiles = $derived.by(() => {
     if (startupDone || !startupRevealKeys) return displayTiles;
     const byKey = new Map(displayTiles.map((g) => [keyOf(g), g]));
     return startupRevealKeys.map((key) => byKey.get(key)).filter(Boolean);
   });
-  let layoutTileCount = $derived(visualTiles.length + (dropGapIndex == null ? 0 : 1));
-
   // External drops add a real placeholder slot. Internal reorders keep this row
   // stable and preview the target with compositor transforms, then commit the
   // actual display order once on release.
@@ -1712,18 +1797,10 @@
     return list;
   });
   const renderKey = (g) => (g.placeholder ? '__dropgap__' : keyOf(g));
-  let dropRingW = $derived(plateWidthFor(renderTiles.length));
-
-  // When the tile set changes WHILE hovering, the `scales` array is stale for the
-  // new count: a newly-entered icon isn't zoomed, the plate doesn't extend, and
-  // the shifted row's icons stay frozen at their old magnification until the
-  // cursor moves. Re-run magnification against the (unchanged) cursor position so
-  // it tracks the new layout immediately. Skipped during drag/ext-drop, where
-  // magnification is intentionally frozen.
-  $effect(() => {
-    layoutTileCount; // track tile-count changes
-    if (hoverActive && dragKey == null && !dropActive) scheduleRecompute();
-  });
+  let dropRingW = $derived(plateWidthOf(renderTiles));
+  // resting row width (sum of base widths, incl. any drop placeholder) as a number,
+  // so the layout effect re-runs on add/remove but not on a same-width reorder.
+  let layoutRestW = $derived(restRow(renderTiles).total);
 
   function freezeForDrop() {
     tooltipVisible = false;
@@ -1740,14 +1817,34 @@
   function closeDropGap() {
     if (dropSettleTimer) clearTimeout(dropSettleTimer), (dropSettleTimer = 0);
     dropSettling = false;
+    pendingDropPinIds = [];
+    pendingDropHoverX = null;
     dropGapIndex = null; // layout effect shrinks the window + plate back
+  }
+
+  function droppedPinsPresent(nextTiles) {
+    return pendingDropPinIds.length > 0 &&
+      pendingDropPinIds.every((id) => nextTiles.some((g) => g.id === id));
+  }
+
+  function finishDropLanding(nextTiles) {
+    dropSettling = false;
+    if (dropSettleTimer) clearTimeout(dropSettleTimer), (dropSettleTimer = 0);
+    pendingDropPinIds = [];
+    dropGapIndex = null;
+    if (pendingDropHoverX == null) return;
+    cursorX = pendingDropHoverX;
+    pendingDropHoverX = null;
+    hoverInside = true;
+    hoverActive = true;
+    applyHoverForTiles(nextTiles);
   }
 
   // Hold the gap open (as an empty reserved slot) after a drop until the pinned
   // tile arrives to fill it; a fallback closes it if nothing pins.
   function beginDropSettle() {
     dropSettling = true;
-    dropSettleLen = displayTiles.length;
+    pendingDropPinIds = [];
     if (dropSettleTimer) clearTimeout(dropSettleTimer);
     dropSettleTimer = window.setTimeout(() => {
       dropSettleTimer = 0;
@@ -1799,10 +1896,16 @@
   // grown window, so the centre index is n/2 — using (n-1)/2 would land the gap
   // half a slot left of the cursor.
   function dropIndex(clientX) {
-    const n = displayTiles.length;
-    const pitch = BASE + GAP;
-    const raw = (clientX - window.innerWidth / 2) / pitch + n / 2;
-    return Math.max(0, Math.min(pinnedCount(), Math.round(raw)));
+    // insertion index among the pinned tiles = how many pinned resting centres sit
+    // left of the cursor (cumulative-centre aware, so separators count correctly).
+    const { centers } = restRow(displayTiles);
+    const pc = pinnedCount();
+    let idx = 0;
+    for (let i = 0; i < pc && i < centers.length; i++) {
+      if (window.innerWidth / 2 + centers[i] < clientX) idx = i + 1;
+      else break;
+    }
+    return Math.max(0, Math.min(pc, idx));
   }
 
   function submitDrop(uris, clientX) {
@@ -1815,11 +1918,15 @@
     dropDepth = 0;
     dropActive = false; // glow/mark off, but hold the reserved slot till the tile lands
     const x = e.clientX; // captured now; the getAsString callbacks fire later
-    // pre-arm hover so magnification resumes immediately under the cursor instead
-    // of sitting flat for the intent delay before popping in
+    // Hold hover until the real pinned tile replaces the placeholder. Otherwise the
+    // old slot that made room for the drop gets one stale tooltip/scale frame.
     cursorX = x;
+    pendingDropHoverX = x;
     hoverInside = true;
-    hoverActive = true;
+    hoverActive = false;
+    tooltipVisible = false;
+    scales = [];
+    if (raf) cancelAnimationFrame(raf), (raf = 0);
     const dt = e.dataTransfer;
     if (!dt) {
       closeDropGap();
@@ -1928,7 +2035,7 @@
   class:startup-done={startupDone}
   class:startup-reveal={startupReveal}
   class:debug
-  style={`--base: ${BASE}px; --face-max: ${FACE_MAX}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM + bottomFill}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --ico-shadow-filter: ${iconShadowFilterMag}; --drag-follower-lift-filter: ${dragFollowerLiftFilter}; --bottom-fill: ${bottomFill}px;`}
+  style={`--base: ${BASE}px; --face-max: ${FACE_MAX}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM + bottomFill}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --ico-shadow-filter: ${iconShadowFilterMag}; --drag-follower-lift-filter: ${dragFollowerLiftFilter}; --bottom-fill: ${bottomFill}px; --sep-w: ${SEP_W}px;`}
   use:dockPointer
 >
   <div
@@ -1942,11 +2049,32 @@
       <span
         class="icon-slot"
         class:drop-gap={g.placeholder}
+        class:separator={isSeparator(g)}
         role="listitem"
         animate:flip={{ duration: startupDone && dragKey == null ? 180 : 0 }}
       >
         {#if g.placeholder}
           {#if dropActive}<span class="drop-gap-mark"></span>{/if}
+        {:else if isSeparator(g)}
+          <!-- ZPR-26: narrow divider; reuses .icon's transform (spread/reorder/drag)
+               and the icon startup-reveal path, but renders a line and has no
+               click/launch/tooltip/window binding -->
+          {#if startupRenderIcons}
+          <button
+            class="icon sep"
+            class:dragging={dragKey === keyOf(g)}
+            aria-label="Separator"
+            style={iconStyle(i, g)}
+            oncontextmenu={(e) => openSeparatorMenu(g, e)}
+            onpointerdown={(e) => onIconPointerDown(g, e)}
+          >
+            <span class="icon-enter startup-reveal-icon">
+              <span class="sep-line" aria-hidden="true"></span>
+            </span>
+          </button>
+          {:else}
+            <span class="startup-slot" aria-hidden="true"></span>
+          {/if}
         {:else if startupRenderIcons}
         <button
           class="icon"
@@ -2026,11 +2154,14 @@
     <div
       bind:this={followerEl}
       class="drag-follower"
+      class:sep={dragIcon.separator}
       class:falling={dragFalling || dragCommitting}
       style={`transform: ${followerTransform(dragX, dragY, dragScale)};`}
       aria-hidden="true"
     >
-      {#if dragIcon.icon}
+      {#if dragIcon.separator}
+        <span class="sep-line" aria-hidden="true"></span>
+      {:else if dragIcon.icon}
         <img src={dragIcon.icon} alt="" draggable="false" />
       {:else}
         <span class="fallback">{dragIcon.initial}</span>
@@ -2168,6 +2299,35 @@
     justify-content: center;
     width: var(--base);
     height: var(--base);
+  }
+  /* ZPR-26: separators occupy a narrow slot, not an icon-width one */
+  .icon-slot.separator {
+    flex: 0 0 var(--sep-w);
+    width: var(--sep-w);
+  }
+  .icon.sep {
+    width: var(--sep-w);
+  }
+  /* the divider itself: a soft vertical line centred in the slot, spanning the
+     resting icon height. Drawn by us for now; a user SVG variant comes later. */
+  .sep-line {
+    width: 2px;
+    height: calc(var(--base) * 0.62);
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.22);
+    pointer-events: none;
+  }
+  /* hide the source line while its follower stands in (mirrors .icon-face on icons) */
+  .icon.sep.dragging .sep-line {
+    opacity: 0;
+  }
+  .drag-follower.sep {
+    width: var(--sep-w);
+    /* centre the divider on the cursor (the img/fallback fill 100%, but the thin
+       sep-line needs explicit centring or it sits in the box corner — invisible) */
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
   .startup-slot {
     width: 100%;

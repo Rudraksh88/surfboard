@@ -1,7 +1,8 @@
 # Pin model — architecture & design
 
-**Status:** design, not yet implemented. This supersedes the current
-`app_id`-string pin model and is the foundation several backlog items build on
+**Status:** implementation in progress. The typed schema/migration and built-in
+separators are implemented; later pin kinds and fields remain design. This supersedes
+the old `app_id`-string pin model and is the foundation several backlog items build on
 (ZPR-15 pin anything, ZPR-16 custom icons/names, ZPR-26 separators, ZPR-12
 process/window matching, ZPR-14 context-menu follow-ups, and the eventual live
 icons / stacks / plugin framework). Read this before touching any of those.
@@ -248,14 +249,16 @@ new capabilities add contributors rather than special-casing the menu.
    once), stable generated `id`, reorder keyed by `id`. `keyOf` keeps `app_id` for
    app tiles (pin/unpin continuity) and uses `id` for non-app pins. Behaviour-
    preserving — the foundation for the rest.
-2. **Overrides + separators (ZPR-16 + ZPR-26).** Cheapest real payoff, exercises
-   the model end-to-end (name/icon override incl. live reload, a non-app kind with
-   style), no hard problems. Also kills the between-icons dead-click.
-3. **Match spec (ZPR-12).** Ship `match.rules` (default = today's `app_id eq`),
+2. **Separators (ZPR-26).** **Done.** A built-in non-app kind with stable identity,
+   variable-width row geometry, add/remove/reorder support, and no launch or match
+   behavior. Custom separator styling remains part of the later style work.
+3. **Presentation overrides (ZPR-16).** Name/icon overrides including live reload,
+   exercising detached presentation without changing pin identity.
+4. **Match spec (ZPR-12).** Ship `match.rules` (default = today's `app_id eq`),
    then iterate heuristics + `launch_timeout_ms` + the manual-link escape hatch.
-4. **Launch actions + union menu (ZPR-14).** `.desktop` Actions and the
+5. **Launch actions + union menu (ZPR-14).** `.desktop` Actions and the
    contributor-based menu.
-5. **Provider seam → plugin framework.** Badges, stacks, live icons, jump lists.
+6. **Provider seam → plugin framework.** Badges, stacks, live icons, jump lists.
    Its own epic.
 
 ## Open questions / known outliers

@@ -14,6 +14,7 @@ use freedesktop_desktop_entry::{get_languages_from_env, DesktopEntry};
 use crate::wl::Task;
 
 const ICON_SIZE: u16 = 48;
+const MAX_ICON_BYTES: u64 = 8 * 1024 * 1024;
 
 /// A task enriched for the frontend.
 #[derive(serde::Serialize)]
@@ -31,6 +32,7 @@ pub struct Resolver {
     theme: String,
     locales: Vec<String>,
     cache: HashMap<String, (String, Option<String>)>,
+    override_cache: HashMap<String, Result<String, String>>,
 }
 
 impl Resolver {
@@ -39,6 +41,7 @@ impl Resolver {
             theme: current_icon_theme(),
             locales: get_languages_from_env(),
             cache: HashMap::new(),
+            override_cache: HashMap::new(),
         }
     }
 
@@ -46,6 +49,53 @@ impl Resolver {
     /// running-app meta and app-kind pins.
     pub fn meta(&mut self, app_id: &str) -> (String, Option<String>) {
         self.lookup(app_id)
+    }
+
+    /// Resolve and cache a pin icon override. Cache invalidation is explicit so a
+    /// path/theme icon remains stable until the user requests a reload.
+    pub fn resolve_icon_override(&mut self, src: &str, value: &str) -> Result<String, String> {
+        if src == "dataurl" {
+            return validate_data_url(value);
+        }
+        let key = override_cache_key(src, value);
+        if let Some(result) = self.override_cache.get(&key) {
+            return result.clone();
+        }
+        let result = match src {
+            "path" => {
+                let path = PathBuf::from(value);
+                if !path.is_absolute() {
+                    Err("Icon path must be absolute".to_string())
+                } else {
+                    icon_data_uri(&path)
+                }
+            }
+            "theme" => {
+                if value.trim().is_empty() {
+                    Err("Theme icon name cannot be empty".to_string())
+                } else {
+                    let path = freedesktop_icons::lookup(value)
+                        .with_size(ICON_SIZE)
+                        .with_theme(&self.theme)
+                        .with_cache()
+                        .find()
+                        .ok_or_else(|| format!("Theme icon '{value}' was not found"));
+                    path.and_then(|path| icon_data_uri(&path))
+                }
+            }
+            _ => Err("Unsupported icon source".to_string()),
+        };
+        if result.is_ok() {
+            self.override_cache.insert(key, result.clone());
+        }
+        result
+    }
+
+    pub fn invalidate_icon_override(&mut self, src: &str, value: &str) {
+        self.override_cache.remove(&override_cache_key(src, value));
+        if src == "theme" {
+            self.theme = current_icon_theme();
+        }
     }
 
     pub fn enrich(&mut self, t: &Task) -> UiTask {
@@ -120,13 +170,52 @@ fn resolve_icon(key: &str, theme: &str) -> Option<String> {
             .find()?
     };
 
-    let mime = match path.extension().and_then(|e| e.to_str()) {
-        Some("svg") => "image/svg+xml",
-        Some("png") => "image/png",
-        _ => return None, // skip xpm and friends the WebView can't render
+    icon_data_uri(&path).ok()
+}
+
+fn override_cache_key(src: &str, value: &str) -> String {
+    format!("{src}\0{value}")
+}
+
+fn icon_data_uri(path: &std::path::Path) -> Result<String, String> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        _ => return Err("Icon must be SVG, PNG, JPEG, or WebP".to_string()),
     };
-    let bytes = std::fs::read(&path).ok()?;
-    Some(format!("data:{mime};base64,{}", BASE64_STANDARD.encode(bytes)))
+    let metadata =
+        std::fs::metadata(path).map_err(|_| "Icon file could not be read".to_string())?;
+    if metadata.len() > MAX_ICON_BYTES {
+        return Err("Icon file is larger than 8 MiB".to_string());
+    }
+    let bytes = std::fs::read(path).map_err(|_| "Icon file could not be read".to_string())?;
+    Ok(format!(
+        "data:{mime};base64,{}",
+        BASE64_STANDARD.encode(bytes)
+    ))
+}
+
+fn validate_data_url(value: &str) -> Result<String, String> {
+    if value.len() as u64 > MAX_ICON_BYTES * 2 {
+        return Err("Icon data URL is too large".to_string());
+    }
+    const MIMES: [&str; 4] = [
+        "data:image/svg+xml",
+        "data:image/png",
+        "data:image/jpeg",
+        "data:image/webp",
+    ];
+    if !MIMES.iter().any(|mime| value.starts_with(mime)) || !value.contains(',') {
+        return Err("Icon data URL must contain an SVG, PNG, JPEG, or WebP image".to_string());
+    }
+    Ok(value.to_string())
 }
 
 /// Current Plasma icon theme from kdeglobals [Icons] Theme=, else "breeze".
@@ -150,4 +239,42 @@ fn current_icon_theme() -> String {
         }
     }
     "breeze".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn data_url_validation_accepts_images_only() {
+        assert!(validate_data_url("data:image/png;base64,AA==").is_ok());
+        assert!(validate_data_url("data:text/html,<script></script>").is_err());
+        assert!(validate_data_url("data:image/png;base64").is_err());
+    }
+
+    #[test]
+    fn override_cache_changes_only_after_invalidation() {
+        let path = std::env::temp_dir().join(format!(
+            "svelte-dock-icon-{}-{}.svg",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("test")
+        ));
+        std::fs::write(&path, b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>").unwrap();
+
+        let mut resolver = Resolver::new();
+        let value = path.to_string_lossy();
+        let first = resolver.resolve_icon_override("path", &value).unwrap();
+        std::fs::write(
+            &path,
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"><path/></svg>",
+        )
+        .unwrap();
+        let cached = resolver.resolve_icon_override("path", &value).unwrap();
+        assert_eq!(cached, first);
+
+        resolver.invalidate_icon_override("path", &value);
+        let reloaded = resolver.resolve_icon_override("path", &value).unwrap();
+        assert_ne!(reloaded, first);
+        let _ = std::fs::remove_file(path);
+    }
 }

@@ -11,7 +11,7 @@ use base64::prelude::*;
 use gdk::prelude::SurfaceExt;
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib, Application, ApplicationWindow};
-use gtk4_layer_shell::{Edge, Layer, LayerShell};
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::Connection;
 use wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_window::OrgKdePlasmaWindow;
@@ -175,6 +175,7 @@ fn build_dock(app: &Application) {
     // re-mapped to re-raise it above the plate (a re-map drops the region — ZPR-25).
     let icon_size: Rc<Cell<(i32, i32)>> = Rc::new(Cell::new((0, 0)));
     let last_input: Rc<Cell<(i32, i32)>> = Rc::new(Cell::new((0, 0)));
+    let edit_focus_active = Rc::new(Cell::new(false));
 
     // Svelte -> Rust
     {
@@ -195,6 +196,7 @@ fn build_dock(app: &Application) {
         let win_apps = win_apps.clone();
         let icon_size = icon_size.clone();
         let last_input = last_input.clone();
+        let edit_focus_active = edit_focus_active.clone();
         let config = config.clone();
         ucm.connect_script_message_received(Some("dock"), move |_, value| {
             let raw = value.to_str().to_string();
@@ -329,6 +331,95 @@ fn build_dock(app: &Application) {
                         save_pins(&p);
                     }
                     send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                }
+                bridge::Command::SetPresentation {
+                    id,
+                    name,
+                    icon,
+                    validate_icon,
+                } => {
+                    let result = normalize_presentation(name.as_deref(), icon.as_ref())
+                        .and_then(|(name, icon)| {
+                            let (current_icon, app_id) = pins
+                                .borrow()
+                                .iter()
+                                .find(|pin| &pin.id == id)
+                                .map(|pin| {
+                                    (pin.icon.clone(), pin.source.app_id.clone())
+                                })
+                                .ok_or_else(|| "Pin no longer exists".to_string())?;
+                            let derived_name = app_id
+                                .as_deref()
+                                .map(|app_id| resolver.borrow_mut().meta(app_id).0);
+                            let name =
+                                canonicalize_name_override(name, derived_name.as_deref());
+                            if *validate_icon || icon != current_icon {
+                                if let Some(spec) = &icon {
+                                    resolver
+                                        .borrow_mut()
+                                        .resolve_icon_override(spec.src.as_str(), &spec.value)?;
+                                }
+                            }
+                            let mut p = pins.borrow_mut();
+                            let pin = p.iter_mut().find(|pin| &pin.id == id).unwrap();
+                            pin.name = name;
+                            pin.icon = icon;
+                            save_pins(&p);
+                            Ok(())
+                        });
+                    if result.is_ok() {
+                        send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                    }
+                    send_presentation_result(&webview, id, result.err().as_deref());
+                }
+                bridge::Command::ReloadPresentationIcon { id } => {
+                    let spec = pins
+                        .borrow()
+                        .iter()
+                        .find(|pin| &pin.id == id)
+                        .and_then(|pin| pin.icon.clone());
+                    let result = match spec {
+                        Some(spec) => {
+                            let mut resolver = resolver.borrow_mut();
+                            resolver.invalidate_icon_override(spec.src.as_str(), &spec.value);
+                            resolver
+                                .resolve_icon_override(spec.src.as_str(), &spec.value)
+                                .map(|_| ())
+                        }
+                        None => Err("This pin has no icon override".to_string()),
+                    };
+                    send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                    send_presentation_result(&webview, id, result.err().as_deref());
+                }
+                bridge::Command::EditFocus { on } => {
+                    edit_focus_active.set(*on);
+                    if *on {
+                        // Acquire focus reliably, then downgrade once JS has focused
+                        // the input so an outside click can take focus and dismiss it.
+                        win.set_keyboard_mode(KeyboardMode::Exclusive);
+                        let webview = webview.clone();
+                        let active = edit_focus_active.clone();
+                        glib::idle_add_local_once(move || {
+                            if !active.get() {
+                                return;
+                            }
+                            webview.grab_focus();
+                            webview.evaluate_javascript(
+                                "window.__dock && window.__dock.editFocusReady && window.__dock.editFocusReady();",
+                                None,
+                                None,
+                                None::<&gio::Cancellable>,
+                                |_| {},
+                            );
+                        });
+                    } else {
+                        win.set_keyboard_mode(KeyboardMode::None);
+                    }
+                }
+                bridge::Command::EditFocusSettled => {
+                    if edit_focus_active.get() {
+                        win.set_keyboard_mode(KeyboardMode::OnDemand);
+                    }
                 }
                 bridge::Command::PinDrop { uris, at } => {
                     let mut added_pin_ids: Vec<String> = Vec::new();
@@ -650,9 +741,24 @@ fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[Pin]) {
         .iter()
         .map(|p| {
             let app_id = p.source.app_id.clone();
-            let (name, icon) = match &app_id {
+            let (derived_name, derived_icon) = match &app_id {
                 Some(a) => resolver.meta(a),
                 None => (String::new(), None),
+            };
+            // A stored override wins. Corrupt/stale external config falls back to
+            // the derived icon but carries its error to the editor instead of
+            // silently pretending the override worked.
+            let name = p
+                .name
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(derived_name);
+            let (icon, icon_error) = match &p.icon {
+                Some(ov) => match resolver.resolve_icon_override(ov.src.as_str(), &ov.value) {
+                    Ok(icon) => (Some(icon), None),
+                    Err(error) => (derived_icon, Some(error)),
+                },
+                None => (derived_icon, None),
             };
             PinDto {
                 id: p.id.clone(),
@@ -660,11 +766,23 @@ fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[Pin]) {
                 app_id,
                 name,
                 icon,
+                name_override: p.name.clone(),
+                icon_override: p.icon.clone(),
+                icon_error,
             }
         })
         .collect();
     let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
     let script = format!("window.__dock && window.__dock.setPins({json});");
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+fn send_presentation_result(webview: &WebView, id: &str, error: Option<&str>) {
+    let payload = serde_json::json!({ "id": id, "error": error });
+    let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
+    let script = format!(
+        "window.__dock && window.__dock.presentationResult && window.__dock.presentationResult({json});"
+    );
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
 
@@ -874,6 +992,88 @@ struct Pin {
     kind: String,
     #[serde(default)]
     source: PinSource,
+    /// ZPR-16 presentation overrides. Absent -> name/icon derived via the Resolver.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    icon: Option<IconOverride>,
+}
+
+/// Stored icon override. Resolution is cached and refreshed explicitly; future
+/// automatic policies can be added without changing the source/value contract.
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq)]
+struct IconOverride {
+    #[serde(default)]
+    src: IconSource,
+    #[serde(default)]
+    value: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum IconSource {
+    Path,
+    Theme,
+    Dataurl,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+impl IconSource {
+    fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "path" => Ok(Self::Path),
+            "theme" => Ok(Self::Theme),
+            "dataurl" => Ok(Self::Dataurl),
+            _ => Err("Unsupported icon source".to_string()),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Path => "path",
+            Self::Theme => "theme",
+            Self::Dataurl => "dataurl",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+fn normalize_presentation(
+    name: Option<&str>,
+    icon: Option<&bridge::IconOverrideInput>,
+) -> Result<(Option<String>, Option<IconOverride>), String> {
+    let name = name.map(str::trim).filter(|name| !name.is_empty());
+    if name.is_some_and(|name| name.chars().count() > 256) {
+        return Err("Display name is longer than 256 characters".to_string());
+    }
+    let icon = icon
+        .map(|icon| {
+            let value = icon.value.trim();
+            if value.is_empty() {
+                return Err("Icon value cannot be empty".to_string());
+            }
+            if value.len() > 16 * 1024 * 1024 {
+                return Err("Icon value is too large".to_string());
+            }
+            Ok(IconOverride {
+                src: IconSource::parse(icon.src.trim())?,
+                value: value.to_string(),
+            })
+        })
+        .transpose()?;
+    Ok((name.map(str::to_string), icon))
+}
+
+fn canonicalize_name_override(
+    name: Option<String>,
+    derived_name: Option<&str>,
+) -> Option<String> {
+    match (name, derived_name) {
+        (Some(name), Some(derived)) if name == derived => None,
+        (name, _) => name,
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
@@ -902,6 +1102,9 @@ struct PinDto {
     app_id: Option<String>,
     name: String,
     icon: Option<String>,
+    name_override: Option<String>,
+    icon_override: Option<IconOverride>,
+    icon_error: Option<String>,
 }
 
 /// A process-unique id (no uuid/rand dep): monotonic time + a counter, base-16.
@@ -924,6 +1127,8 @@ fn app_pin(app_id: &str) -> Pin {
         source: PinSource {
             app_id: Some(app_id.to_string()),
         },
+        name: None,
+        icon: None,
     }
 }
 
@@ -932,6 +1137,8 @@ fn separator_pin() -> Pin {
         id: gen_pin_id(),
         kind: "separator".to_string(),
         source: PinSource::default(),
+        name: None,
+        icon: None,
     }
 }
 
@@ -987,6 +1194,70 @@ fn default_dock_mode() -> String {
 impl Default for Config {
     fn default() -> Self {
         Self { dock_mode: default_dock_mode() }
+    }
+}
+
+#[cfg(test)]
+mod pin_model_tests {
+    use super::*;
+
+    #[test]
+    fn old_typed_pins_load_without_presentation_fields() {
+        let json = r#"{
+          "version": 2,
+          "pins": [{
+            "id": "pin-1",
+            "kind": "app",
+            "source": { "app_id": "org.example.App" }
+          }]
+        }"#;
+        let store: PinStore = serde_json::from_str(json).unwrap();
+        assert_eq!(store.pins.len(), 1);
+        assert!(store.pins[0].name.is_none());
+        assert!(store.pins[0].icon.is_none());
+    }
+
+    #[test]
+    fn unknown_icon_sources_do_not_invalidate_the_pin_store() {
+        let json = r#"{
+          "version": 2,
+          "pins": [{
+            "id": "pin-1",
+            "kind": "app",
+            "source": { "app_id": "org.example.App" },
+            "icon": { "src": "future-source", "value": "anything" }
+          }]
+        }"#;
+        let store: PinStore = serde_json::from_str(json).unwrap();
+        assert!(matches!(
+            store.pins[0].icon.as_ref().map(|icon| icon.src),
+            Some(IconSource::Unknown)
+        ));
+    }
+
+    #[test]
+    fn presentation_input_is_trimmed_and_typed() {
+        let input = bridge::IconOverrideInput {
+            src: "theme".to_string(),
+            value: "  utilities-terminal  ".to_string(),
+        };
+        let (name, icon) = normalize_presentation(Some("  Terminal  "), Some(&input)).unwrap();
+        assert_eq!(name.as_deref(), Some("Terminal"));
+        let icon = icon.unwrap();
+        assert!(matches!(icon.src, IconSource::Theme));
+        assert_eq!(icon.value, "utilities-terminal");
+    }
+
+    #[test]
+    fn derived_name_is_not_stored_as_an_override() {
+        assert_eq!(
+            canonicalize_name_override(Some("Kitty".to_string()), Some("Kitty")),
+            None
+        );
+        assert_eq!(
+            canonicalize_name_override(Some("kitty".to_string()), Some("Kitty")),
+            Some("kitty".to_string())
+        );
     }
 }
 

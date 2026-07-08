@@ -49,6 +49,11 @@ as items land or shift.
 
 ## Far Future / On Demand
 
+- **Automatic presentation-icon reload**
+  Name/icon overrides support explicit reload with a resolved-icon cache. Add
+  file/theme monitors for `auto` and persisted owned bytes for `never` only when
+  those policies have a settings surface and a demonstrated use case.
+
 - **Native startup readiness handshake**
   The current startup sequence intentionally uses a frontend-controlled timing
   handoff: wait for row centering, then show the native plate shortly before the
@@ -61,6 +66,13 @@ as items land or shift.
 
 ## Done (recent)
 
+- Pin model redesign — presentation overrides (ZPR-16): pinned apps can override
+  their display name and icon without changing identity, launch, matching, or
+  running-window grouping. One atomic update persists both fields; path, theme,
+  and image data-URL icons are validated before saving and cached until explicit
+  reload. Context-menu actions edit, reload, and reset each field independently;
+  the in-dock editor uses acknowledged on-demand keyboard focus and temporarily
+  expands the native input region.
 - Pin model redesign — phase 1 (schema + migration + identity). Typed, versioned
   `pins.json` (`{version, pins}`) replacing the `Vec<String>` of app_ids; pins are
   now `{id, kind, source}` with a stable generated `id` decoupled from the app_id

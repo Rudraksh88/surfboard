@@ -63,6 +63,8 @@
         finishDropLanding(displayTiles);
       }
     },
+    editFocusReady: () => focusPresentationEditor(),
+    presentationResult: (result) => finishPresentationSave(result),
     // the native context menu closed: `id` = chosen action ('' if dismissed)
     menuResult: (id) => runMenuAction(id),
     // host restores the persisted dock float mode at startup (ZPR-9)
@@ -92,10 +94,31 @@
       // pin's stable `id`/`kind` ride along so keyOf/reorder use identity, not app_id.
       const g = p.app_id ? running.get(p.app_id) : null;
       if (g) {
-        out.push({ ...g, id: p.id, kind: p.kind, pinned: true });
+        out.push({
+          ...g,
+          id: p.id,
+          kind: p.kind,
+          pinned: true,
+          name: p.name,
+          icon: p.icon,
+          name_override: p.name_override,
+          icon_override: p.icon_override,
+          icon_error: p.icon_error,
+        });
         used.add(p.app_id);
       } else {
-        out.push({ id: p.id, kind: p.kind, app_id: p.app_id, name: p.name, icon: p.icon, windows: [], pinned: true });
+        out.push({
+          id: p.id,
+          kind: p.kind,
+          app_id: p.app_id,
+          name: p.name,
+          icon: p.icon,
+          windows: [],
+          pinned: true,
+          name_override: p.name_override,
+          icon_override: p.icon_override,
+          icon_error: p.icon_error,
+        });
       }
     }
     for (const [key, g] of running) {
@@ -170,6 +193,8 @@
   // ANCHOR_H - bottomFill - PADY - BASE. MUST match ANCHOR_H in wl.rs.
   const ANCHOR_H = 128;
   const INPUT_STEP = 4; // px: quantize the input-region rect to avoid churn
+  const EDITOR_INPUT_W = 420;
+  const EDITOR_INPUT_H = 88;
   // The context menu is now a separate native (Qt) surface, so the icon window
   // no longer needs extra upward headroom to host a DOM menu.
   const MENU_HEADROOM = 0;
@@ -464,7 +489,7 @@
       suppressStartupHover(e);
       return;
     }
-    if (dragKey || dropActive || dropSettling) return; // frozen while drag/ext-drop
+    if (dragKey || dropActive || dropSettling || editing) return; // frozen while drag/ext-drop/edit
     cursorX = e.clientX;
     hoverInside = true;
     if (!hoverActive) {
@@ -477,7 +502,7 @@
     if (hoverIntentTimer || hoverActive) return;
     hoverIntentTimer = window.setTimeout(() => {
       hoverIntentTimer = 0;
-      if (!startupDone || !hoverInside || dragKey != null || dropActive || dropSettling || displayTiles.length === 0) return;
+      if (!startupDone || !hoverInside || dragKey != null || dropActive || dropSettling || editing || displayTiles.length === 0) return;
       hoverActive = true;
       scheduleRecompute();
     }, HOVER_INTENT_MS);
@@ -544,7 +569,7 @@
       suppressStartupHover();
       return;
     }
-    if (dragKey != null || dragFalling || dragCommitting || dropActive || dropSettling) {
+    if (dragKey != null || dragFalling || dragCommitting || dropActive || dropSettling || editing) {
       tooltipVisible = false;
       scales = [];
       return;
@@ -805,9 +830,16 @@
     return `${w.uuid}:${w.active ? 1 : 0}:${w.minimized ? 1 : 0}`;
   }
 
+  function sameIconOverride(a, b) {
+    if (a == null || b == null) return a == null && b == null;
+    return a.src === b.src && a.value === b.value;
+  }
+
   function sameDisplayTile(a, b) {
     if (keyOf(a) !== keyOf(b)) return false;
     if (a.name !== b.name || a.icon !== b.icon || a.pinned !== b.pinned) return false;
+    if (a.name_override !== b.name_override || !sameIconOverride(a.icon_override, b.icon_override)) return false;
+    if (a.icon_error !== b.icon_error) return false;
     if (Boolean(a.entering) !== Boolean(b.entering)) return false;
     if (Boolean(a.exiting) !== Boolean(b.exiting)) return false;
     if (a.windows.length !== b.windows.length) return false;
@@ -1102,6 +1134,19 @@
       items.push({ id: 'togglepin', label: g.pinned ? 'Unpin from Dock' : 'Pin to Dock' });
       hasBodyItems = true;
     }
+    // Presentation overrides belong to a stable pin, not to transient running apps.
+    if (g.pinned && g.id) {
+      items.push({ id: 'pin:rename', label: 'Rename…' });
+      items.push({ id: 'pin:icon', label: 'Change Icon…' });
+      if (g.name_override != null) items.push({ id: 'pin:reset-name', label: 'Reset Name' });
+      if (g.icon_override != null) {
+        if (g.icon_override.src !== 'dataurl') {
+          items.push({ id: 'pin:reload-icon', label: 'Reload Icon' });
+        }
+        items.push({ id: 'pin:reset-icon', label: 'Reset Icon' });
+      }
+      hasBodyItems = true;
+    }
     if (g.windows.length) {
       if (hasBodyItems) items.push({ type: 'sep' });
       items.push({ id: 'minimize', label: 'Minimize' });
@@ -1321,6 +1366,134 @@
       for (const w of g.windows) if (!w.minimized) toRust({ type: 'minimize', uuid: w.uuid });
     } else if (id === 'close') {
       for (const w of g.windows) toRust({ type: 'close', uuid: w.uuid });
+    } else if (id === 'pin:rename') {
+      startEdit(g, 'name');
+    } else if (id === 'pin:icon') {
+      startEdit(g, 'icon');
+    } else if (id === 'pin:reset-name') {
+      savePresentation(g, { name: null });
+    } else if (id === 'pin:reload-icon') {
+      toRust({ type: 'reloadpresentationicon', id: g.id });
+    } else if (id === 'pin:reset-icon') {
+      savePresentation(g, { icon: null });
+    }
+  }
+
+  let editing = $state(null);
+  let editInput = $state();
+  let presentationNotice = $state('');
+  let presentationNoticeTimer = 0;
+
+  function savePresentation(g, patch = {}) {
+    if (!g?.id) return;
+    const name = Object.prototype.hasOwnProperty.call(patch, 'name')
+      ? patch.name
+      : g.name_override ?? null;
+    const icon = Object.prototype.hasOwnProperty.call(patch, 'icon')
+      ? patch.icon
+      : g.icon_override ?? null;
+    toRust({ type: 'setpresentation', id: g.id, name, icon, validate_icon: false });
+  }
+
+  function startEdit(g, field) {
+    if (!g?.id) return;
+    resetZoomState();
+    editing = {
+      id: g.id,
+      field,
+      value: field === 'name' ? g.name_override ?? '' : g.icon_override?.value ?? '',
+      placeholder: field === 'name' ? g.name ?? '' : 'application-x-executable',
+      nameOverride: g.name_override ?? null,
+      iconOverride: g.icon_override ? { ...g.icon_override } : null,
+      pending: false,
+      error: field === 'icon' ? g.icon_error ?? '' : '',
+    };
+    lastInputKey = '';
+    sendInput(Math.max(restingPlateW, EDITOR_INPUT_W), Math.max(INPUT_REST_H, EDITOR_INPUT_H));
+    toRust({ type: 'editfocus', on: true });
+  }
+
+  async function focusPresentationEditor() {
+    if (!editing) return;
+    await tick();
+    if (!editing || !editInput) return;
+    editInput.focus();
+    editInput.select();
+    toRust({ type: 'editfocussettled' });
+  }
+
+  function commitEdit() {
+    if (!editing || editing.pending) return;
+    const { id, field, value, nameOverride, iconOverride } = editing;
+    const v = value.trim();
+    let name = nameOverride;
+    let icon = iconOverride;
+    if (field === 'name') {
+      name = v || null;
+    } else if (v) {
+      const src = v.startsWith('data:') ? 'dataurl' : v.startsWith('/') ? 'path' : 'theme';
+      icon = { src, value: v };
+    } else {
+      icon = null;
+    }
+    editing.pending = true;
+    editing.error = '';
+    toRust({
+      type: 'setpresentation',
+      id,
+      name,
+      icon,
+      validate_icon: field === 'icon',
+    });
+  }
+
+  function closeEdit() {
+    if (!editing) return;
+    editing = null;
+    toRust({ type: 'editfocus', on: false });
+    lastInputKey = '';
+    resetZoomState();
+  }
+
+  function cancelEdit() {
+    if (editing?.pending) return;
+    closeEdit();
+  }
+
+  function finishPresentationSave(result) {
+    if (editing?.id === result?.id && editing.pending) {
+      if (result.error) {
+        editing.pending = false;
+        editing.error = result.error;
+        toRust({ type: 'editfocus', on: true });
+      } else {
+        closeEdit();
+      }
+      return;
+    }
+    if (result?.error) showPresentationNotice(result.error);
+  }
+
+  function showPresentationNotice(message) {
+    presentationNotice = message;
+    if (presentationNoticeTimer) clearTimeout(presentationNoticeTimer);
+    presentationNoticeTimer = window.setTimeout(() => {
+      presentationNoticeTimer = 0;
+      presentationNotice = '';
+    }, 3200);
+  }
+
+  function editBlur() {
+    if (!editing?.pending) cancelEdit();
+  }
+
+  function editKeydown(e) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commitEdit();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      cancelEdit();
     }
   }
 
@@ -1747,6 +1920,11 @@
 
   function onKeydown(e) {
     if (e.key !== 'Escape') return;
+    if (editing) {
+      e.preventDefault();
+      cancelEdit();
+      return;
+    }
     // the native menu owns its own Escape/dismiss; only drag is ours to abandon
     if (dragKey != null && !dragCommitting) abandonDrag();
   }
@@ -2137,6 +2315,49 @@
       <span class="tooltip-label">{tooltipName}</span>
     </div>
   </div>
+  {#if editing}
+    <div class="edit-overlay">
+      <div class="edit-bar">
+        <span class="edit-hint">{editing.field === 'name' ? 'Name' : 'Icon'}</span>
+        <input
+          bind:this={editInput}
+          class="edit-input"
+          type="text"
+          spellcheck="false"
+          autocomplete="off"
+          disabled={editing.pending}
+          aria-invalid={Boolean(editing.error)}
+          bind:value={editing.value}
+          placeholder={editing.placeholder}
+          onkeydown={editKeydown}
+          onblur={editBlur}
+        />
+        <button
+          class="edit-action"
+          type="button"
+          aria-label="Save"
+          disabled={editing.pending}
+          onpointerdown={(e) => e.preventDefault()}
+          onclick={commitEdit}
+        >✓</button>
+        <button
+          class="edit-action"
+          type="button"
+          aria-label="Cancel"
+          disabled={editing.pending}
+          onpointerdown={(e) => e.preventDefault()}
+          onclick={cancelEdit}
+        >✗</button>
+        {#if editing.error}
+          <span class="edit-error" role="status">{editing.error}</span>
+        {/if}
+      </div>
+    </div>
+  {:else if presentationNotice}
+    <div class="edit-overlay" aria-live="polite">
+      <div class="presentation-notice">{presentationNotice}</div>
+    </div>
+  {/if}
   {#if dropActive}
     <div
       class="drop-ring"
@@ -2290,6 +2511,105 @@
   }
   .tooltip.visible {
     opacity: 0;
+  }
+  .edit-overlay {
+    position: fixed;
+    z-index: 6;
+    left: 50%;
+    width: min(420px, calc(100vw - 24px));
+    bottom: calc(var(--bottom-fill) + var(--pad-y));
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+  .edit-bar {
+    pointer-events: auto;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) 30px 30px;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    min-height: 38px;
+    padding: 5px 5px 5px 13px;
+    box-sizing: border-box;
+    border-radius: 10px;
+    corner-shape: superellipse(3);
+    background: rgba(0, 0, 0, .95);
+    box-shadow:
+      0 10px 34px rgba(0, 0, 0, 0.5),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.15);
+  }
+  .edit-hint {
+    font-size: 12px;
+    font-weight: 680;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.42);
+  }
+  .edit-input {
+    all: unset;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    cursor: text;
+    font-size: 14px;
+    font-weight: 560;
+    letter-spacing: 0;
+    color: rgba(255, 255, 255, 0.94);
+    caret-color: #4c8dff;
+    user-select: text;
+    -webkit-user-select: text;
+    white-space: nowrap;
+  }
+  .edit-input:disabled {
+    opacity: 0.58;
+  }
+  .edit-input::placeholder {
+    color: rgba(255, 255, 255, 0.3);
+  }
+  .edit-action {
+    display: grid;
+    width: 30px;
+    height: 30px;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.8);
+    font: 600 18px/1 'JetBrains Mono', 'JetBrainsMono Nerd Font', 'SF Mono', monospace;
+  }
+  .edit-action:hover,
+  .edit-action:focus-visible {
+    background: rgba(35, 35, 35, .8);
+    color: white;
+    outline: none;
+  }
+  .edit-action:disabled {
+    opacity: 0.35;
+  }
+  .edit-error {
+    grid-column: 2 / -1;
+    overflow: hidden;
+    color: #ff9c9c;
+    font-size: 11px;
+    line-height: 15px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .presentation-notice {
+    max-width: min(396px, calc(100vw - 24px));
+    overflow: hidden;
+    padding: 8px 12px;
+    border-radius: 6px;
+    background: rgba(28, 28, 30, 0.94);
+    color: #ffb0b0;
+    font-size: 12px;
+    line-height: 16px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .icon-slot {
     position: relative;

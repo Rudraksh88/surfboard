@@ -36,6 +36,30 @@ pub enum Command {
     RemovePin {
         id: String,
     },
+    /// Replace a pin's complete presentation override atomically. Missing fields
+    /// revert to source-derived presentation.
+    SetPresentation {
+        id: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        icon: Option<IconOverrideInput>,
+        #[serde(default)]
+        validate_icon: bool,
+    },
+    /// Invalidate and resolve an icon override again (the first supported reload
+    /// policy; automatic file/theme monitoring can build on the same cache).
+    ReloadPresentationIcon {
+        id: String,
+    },
+    /// Enable/release on-demand keyboard focus for an in-dock text edit. The
+    /// layer-shell surface is keyboard-inert outside this short-lived mode.
+    EditFocus {
+        on: bool,
+    },
+    /// The frontend input has received focus; release exclusivity while retaining
+    /// on-demand keyboard interaction so click-away can move focus elsewhere.
+    EditFocusSettled,
     /// Open the native (Qt/Kvantum) right-click context menu. `spec` (offsetX /
     /// bottom / items) is forwarded verbatim to the svelte-dock-menu helper; the
     /// chosen action id comes back via window.__dock.menuResult.
@@ -108,6 +132,12 @@ pub enum Command {
         #[serde(default)]
         name: String,
     },
+}
+
+#[derive(serde::Deserialize)]
+pub struct IconOverrideInput {
+    pub src: String,
+    pub value: String,
 }
 
 /// One app's dock-icon rectangle (anchor-surface coords) for minimize-geometry.

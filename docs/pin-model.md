@@ -1,8 +1,9 @@
 # Pin model — architecture & design
 
-**Status:** implementation in progress. The typed schema/migration and built-in
-separators are implemented; later pin kinds and fields remain design. This supersedes
-the old `app_id`-string pin model and is the foundation several backlog items build on
+**Status:** implementation in progress. Typed identity/migration, separators, and
+presentation overrides are implemented; later pin kinds and fields remain design.
+This supersedes the old `app_id`-string pin model and is the foundation several
+backlog items build on
 (ZPR-15 pin anything, ZPR-16 custom icons/names, ZPR-26 separators, ZPR-12
 process/window matching, ZPR-14 context-menu follow-ups, and the eventual live
 icons / stacks / plugin framework). Read this before touching any of those.
@@ -97,7 +98,7 @@ seam — reserved in the schema, not built in phase 1):
   "icon": {                  // presentation override (else derived from source)
     "src": "path",           //   path | theme | dataurl | provider(later)
     "value": "…/vim.svg",
-    "reload": "auto"         //   auto | ondemand | never  (live reload; principle 2)
+    "reload": "auto"         //   auto | ondemand | never  (later policy field)
   },
 
   "style": {                 // draw / sizing / styling metadata (esp. separators &
@@ -169,10 +170,9 @@ needs to carry the rules, so it's stable while the heuristics evolve.
 ### Presentation overrides + live reload
 
 `name` and `icon` are optional; absent → derived via the existing `Resolver`
-path. Because `icon` is now a stored, detached property, live reload becomes
-trivial: `reload: auto` re-resolves on theme change / file mtime, `ondemand` on a
-menu action, `never` pins the bytes. (Today every icon is re-derived from the
-app_id each session with no override possible.)
+path. Manual reload is implemented by invalidating the resolved override cache;
+`reload: auto` (theme change / file mtime) and `never` (owned bytes) remain later
+policy options. Presentation identity is already detached from the app source.
 
 ### Style metadata
 
@@ -252,8 +252,9 @@ new capabilities add contributors rather than special-casing the menu.
 2. **Separators (ZPR-26).** **Done.** A built-in non-app kind with stable identity,
    variable-width row geometry, add/remove/reorder support, and no launch or match
    behavior. Custom separator styling remains part of the later style work.
-3. **Presentation overrides (ZPR-16).** Name/icon overrides including live reload,
-   exercising detached presentation without changing pin identity.
+3. **Presentation overrides (ZPR-16).** **Done.** Atomic name/icon overrides with
+   validated path/theme/data-URL sources, independent reset, and on-demand reload.
+   Automatic watching and owned-byte (`never`) policy remain deferred.
 4. **Match spec (ZPR-12).** Ship `match.rules` (default = today's `app_id eq`),
    then iterate heuristics + `launch_timeout_ms` + the manual-link escape hatch.
 5. **Launch actions + union menu (ZPR-14).** `.desktop` Actions and the

@@ -29,16 +29,23 @@ as items land or shift.
      to a known enum (unknown/missing → Floating) so the store is always valid —
      matters once the UI reads the mode back or a third mode is added.
 
-3. **Pin anything** _(meaty — needs design)_
-   Pin arbitrary links / shortcuts, not just app_ids. E.g. a **Trash** item with
-   its own dock slot (today Trash groups under Dolphin, which is unwanted).
-   Requires a richer pin model than app_id-only.
+3. **Pin model redesign** _(meaty — DESIGNED, see [docs/pin-model.md](docs/pin-model.md))_
+   The foundational rework: pins become typed entities that decouple **identity /
+   launch / match**, with presentation overrides, style metadata, and a provider
+   seam (the plugin hook). This is the root that unlocks ZPR-15 (pin anything —
+   files/URLs/folders/Trash), ZPR-16 (custom icons/names + live reload), ZPR-26
+   (separators), ZPR-12 (Vim-in-Ghostty window matching, regex/manual link), and
+   ZPR-14's union context menu. **Read the design doc before starting any of
+   these.** Phased rollout is in the doc (schema+migration first, then
+   overrides+separators, then matching, then menu, then providers/plugins).
 
 4. **Context-menu follow-ups** _(small–medium)_
    Window-chooser thumbnails, move-to-desktop/activity + maximize (new
    plasma-window protocol calls), .desktop Actions, red "danger" styling on
-   Close. For a uniform open feel across machines, consider making the menu a
-   true xdg-popup (see the note below) instead of a layer surface.
+   Close. Note: the menu becomes a **union of contributors** under the pin-model
+   redesign (docs/pin-model.md) — .desktop Actions are one contributor. For a
+   uniform open feel across machines, consider making the menu a true xdg-popup
+   (see the note below) instead of a layer surface.
 
 ## Far Future / On Demand
 

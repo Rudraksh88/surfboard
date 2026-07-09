@@ -33,11 +33,13 @@ as items land or shift.
      validation, priority, mode, and launch timeout with room for richer controls;
      the dock itself keeps only lightweight name/icon overrides.
 
-3. **Context-menu follow-ups (ZPR-14)** _(medium)_
-   Continue the contributor-based menu now that `.desktop` Actions have landed:
-   move-to-desktop/activity + maximize (new plasma-window protocol calls), any
-   remaining kind-specific contributors, and optional red "danger" styling on
-   Close. ZPR-15 (pin anything) builds on the same `kind`/`source`/`launch`
+3. **Context-menu follow-ups (ZPR-14)** _(medium — PLANNED, see
+   [docs/context-menu.md](docs/context-menu.md))_
+   Close out the contributor-based menu to full KDE-taskmanager parity. Five
+   slices: submenu infra in the Qt helper (+ danger styling), window controls +
+   move-to-desktop (pure protocol), MPRIS media controls, Places/Devices for
+   file managers, Recent Files. Skip list + per-slice acceptance criteria in
+   the doc. ZPR-15 (pin anything) builds on the same `kind`/`source`/`launch`
    model when wanted.
 
 4. **Task thumbnail hover popup** _(medium)_

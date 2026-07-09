@@ -111,6 +111,12 @@ pub enum MatchField {
     #[default]
     AppId,
     Title,
+    Pid,
+    ResourceName,
+    ProcessName,
+    Executable,
+    Command,
+    Cgroup,
     #[serde(other)]
     Unknown,
 }
@@ -265,11 +271,23 @@ impl CompiledRule {
     }
 
     fn matches(&self, task: &Task) -> bool {
-        let candidate = match self.field {
-            MatchField::AppId => task.app_id.as_str(),
-            MatchField::Title => task.title.as_str(),
+        match self.field {
+            MatchField::AppId => self.matches_candidate(&task.app_id),
+            MatchField::Title => self.matches_candidate(&task.title),
+            MatchField::Pid => task
+                .pid
+                .map(|pid| self.matches_candidate(&pid.to_string()))
+                .unwrap_or(false),
+            MatchField::ResourceName => self.matches_candidate(&task.resource_name),
+            MatchField::ProcessName => self.matches_candidate(&task.process.name),
+            MatchField::Executable => self.matches_candidate(&task.process.executable),
+            MatchField::Command => self.matches_candidate(&task.process.command),
+            MatchField::Cgroup => self.matches_candidate(&task.process.cgroup),
             MatchField::Unknown => return false,
-        };
+        }
+    }
+
+    fn matches_candidate(&self, candidate: &str) -> bool {
         match &self.op {
             CompiledOp::Eq(value) => candidate == value,
             CompiledOp::Contains(value) => candidate.contains(value),
@@ -412,6 +430,9 @@ mod tests {
             uuid: "window-1".to_string(),
             title: title.to_string(),
             app_id: app_id.to_string(),
+            pid: Some(42),
+            resource_name: String::new(),
+            process: crate::process::Identity::default(),
             active: false,
             minimized: false,
         }
@@ -510,6 +531,46 @@ mod tests {
             PinMatcher::new(&pins).matched_pin_id(&task("bad.app", "anything")),
             None
         );
+    }
+
+    #[test]
+    fn process_identity_fields_are_matchable() {
+        let spec = MatchSpec {
+            rules: vec![
+                rule(MatchField::Pid, MatchOp::Eq, "42"),
+                rule(MatchField::ProcessName, MatchOp::Eq, "ghostty"),
+                rule(MatchField::Executable, MatchOp::Contains, "/bin/ghostty"),
+                rule(MatchField::Cgroup, MatchOp::Contains, "ghostty.scope"),
+            ],
+            mode: MatchMode::All,
+            priority: 0,
+            launch_timeout_ms: DEFAULT_LAUNCH_TIMEOUT_MS,
+        };
+        let pins = [pin("terminal", "ghostty", Some(spec))];
+        let mut task = task("host.app", "Terminal");
+        task.process.name = "ghostty".to_string();
+        task.process.executable = "/usr/bin/ghostty".to_string();
+        task.process.cgroup = "/app.slice/ghostty.scope".to_string();
+        assert_eq!(
+            PinMatcher::new(&pins).matched_pin_id(&task),
+            Some("terminal")
+        );
+    }
+
+    #[test]
+    fn process_field_names_deserialize_from_pin_json() {
+        for field in [
+            "pid",
+            "resource_name",
+            "process_name",
+            "executable",
+            "command",
+            "cgroup",
+        ] {
+            let json = format!(r#"{{"field":"{field}","op":"contains","value":"x"}}"#);
+            let rule: MatchRule = serde_json::from_str(&json).unwrap();
+            assert!(!matches!(rule.field, MatchField::Unknown));
+        }
     }
 
     #[test]

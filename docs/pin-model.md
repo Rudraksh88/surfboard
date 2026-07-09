@@ -149,10 +149,11 @@ while *matching* a terminal window — and lets a "file" pin open in a chosen ap
 
 The merge stops being `task.app_id === pin.app_id` and becomes: a running window
 binds to the pin whose `match.rules` it satisfies (`mode` any/all). Rules mirror
-KWin's *Configure Special Application/Window Settings*: a `field`
-(`app_id` / `wm_class` / `title` / `exec` / …), an `op` (`eq` / `contains` /
-`regex`), and a `value`. Default for an `app` pin is a single `app_id eq` rule —
-identical to today's behaviour, so nothing regresses.
+KWin's *Configure Special Application/Window Settings*: a `field` (`app_id`,
+`title`, `pid`, `resource_name`, `process_name`, `executable`, `command`, or
+`cgroup`), an `op` (`eq`, `contains`, or `regex`), and a `value`. Default for an
+`app` pin is a single `app_id eq` rule — identical to today's behaviour, so
+nothing regresses.
 
 Two things beyond rules:
 
@@ -185,6 +186,11 @@ Current runtime example (until the manual-link UI lands):
 these rules. Higher `priority` wins an overlap; equal priorities use stable pin
 identity, so visual rearrangement never changes window ownership. String matching
 is case-sensitive; regex rules can opt into case-insensitive matching with `(?i)`.
+PID and resource name come directly from Plasma. Process name, executable, command
+line, and cgroup are snapshotted from `/proc` when the PID arrives and remain empty
+if the process exits or access is denied. These identify the window-owning client;
+a Vim process inside Ghostty still requires title matching or future terminal/shell
+integration.
 
 ### Presentation overrides + live reload
 

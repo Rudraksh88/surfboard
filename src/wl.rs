@@ -57,11 +57,14 @@ fn is_ignored_app_id(app_id: &str) -> bool {
 }
 
 /// A window entry surfaced to the frontend.
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone)]
 pub struct Task {
     pub uuid: String,
     pub title: String,
     pub app_id: String,
+    pub pid: Option<u32>,
+    pub resource_name: String,
+    pub process: crate::process::Identity,
     pub active: bool,
     pub minimized: bool,
 }
@@ -73,6 +76,9 @@ struct WinEntry {
     proxy: OrgKdePlasmaWindow,
     title: String,
     app_id: String,
+    pid: Option<u32>,
+    resource_name: String,
+    process: crate::process::Identity,
     state: u32,
     // AppIdChanged can arrive before StateChanged. Until the state is known, a
     // skip-taskbar helper/portal can briefly look like a normal task and make
@@ -129,7 +135,15 @@ pub fn check() -> Result<(u32, usize), Box<dyn std::error::Error>> {
     }
     for uuid in &state.order {
         if let Some(e) = state.map.get(uuid) {
-            println!("  app_id={:?} title={:?}", e.app_id, e.title);
+            println!(
+                "  app_id={:?} title={:?} pid={:?} resource={:?} process={:?} exe={:?}",
+                e.app_id,
+                e.title,
+                e.pid,
+                e.resource_name,
+                e.process.name,
+                e.process.executable
+            );
         }
     }
     Ok((version, state.order.len()))
@@ -202,6 +216,9 @@ fn snapshot(state: &AppData) -> Snapshot {
                     uuid: uuid.clone(),
                     title: e.title.clone(),
                     app_id: e.app_id.clone(),
+                    pid: e.pid,
+                    resource_name: e.resource_name.clone(),
+                    process: e.process.clone(),
                     active: e.state & STATE_ACTIVE != 0,
                     minimized: e.state & STATE_MINIMIZED != 0,
                 },
@@ -300,6 +317,9 @@ impl Dispatch<OrgKdePlasmaWindowManagement, ()> for AppData {
                     proxy,
                     title: String::new(),
                     app_id: String::new(),
+                    pid: None,
+                    resource_name: String::new(),
+                    process: crate::process::Identity::default(),
                     state: 0,
                     state_known: false,
                 },
@@ -329,6 +349,17 @@ impl Dispatch<OrgKdePlasmaWindow, WinUData> for AppData {
             Event::AppIdChanged { app_id } => {
                 if let Some(e) = state.map.get_mut(&data.uuid) {
                     e.app_id = app_id;
+                }
+            }
+            Event::PidChanged { pid } => {
+                if let Some(e) = state.map.get_mut(&data.uuid) {
+                    e.pid = Some(pid);
+                    e.process = crate::process::resolve(pid);
+                }
+            }
+            Event::ResourceNameChanged { resource_name } => {
+                if let Some(e) = state.map.get_mut(&data.uuid) {
+                    e.resource_name = resource_name;
                 }
             }
             Event::StateChanged { flags } => {

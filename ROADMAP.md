@@ -66,6 +66,12 @@ as items land or shift.
 
 ## Done (recent)
 
+- Window identity enrichment for matching: Plasma PID and resource-name events
+  now feed each task; a bounded `/proc` snapshot adds process name, executable,
+  command line, and cgroup without polling the task stream. All fields are
+  available to typed match rules and degrade to empty values on process races or
+  permission failures. `--check-wm` reports the live identity values for rule
+  authoring.
 - Pin model redesign — match runtime foundation (ZPR-12): window ownership is
   assigned in Rust through typed match rules (`app_id`/`title`,
   `eq`/`contains`/`regex`, `any`/`all`) with explicit priority and stable pin

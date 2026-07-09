@@ -2,6 +2,7 @@ mod apps;
 mod bridge;
 mod monitor_shim;
 mod pins;
+mod process;
 mod wl;
 
 use std::cell::{Cell, RefCell};
@@ -36,6 +37,9 @@ fn main() -> glib::ExitCode {
                 uuid: String::new(),
                 title: String::new(),
                 app_id: id.clone(),
+                pid: None,
+                resource_name: String::new(),
+                process: process::Identity::default(),
                 active: false,
                 minimized: false,
             };

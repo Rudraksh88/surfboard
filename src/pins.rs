@@ -181,6 +181,7 @@ pub struct TaskDto<'a> {
     pub keep_above: bool,
     pub keep_below: bool,
     pub on_all_desktops: bool,
+    pub closeable: bool,
     pub minimizable: bool,
     pub maximizable: bool,
     pub fullscreenable: bool,
@@ -195,9 +196,9 @@ pub struct TaskDto<'a> {
 impl<'a> TaskDto<'a> {
     pub fn new(task: &'a Task, matcher: &'a PinMatcher) -> Self {
         use crate::wl::{
-            STATE_FULLSCREEN, STATE_FULLSCREENABLE, STATE_KEEP_ABOVE, STATE_KEEP_BELOW,
-            STATE_MAXIMIZABLE, STATE_MAXIMIZED, STATE_MINIMIZABLE, STATE_MOVABLE,
-            STATE_ON_ALL_DESKTOPS, STATE_RESIZABLE, STATE_VD_CHANGEABLE,
+            STATE_CLOSEABLE, STATE_FULLSCREEN, STATE_FULLSCREENABLE, STATE_KEEP_ABOVE,
+            STATE_KEEP_BELOW, STATE_MAXIMIZABLE, STATE_MAXIMIZED, STATE_MINIMIZABLE,
+            STATE_MOVABLE, STATE_ON_ALL_DESKTOPS, STATE_RESIZABLE, STATE_VD_CHANGEABLE,
         };
         let has = |bit: u32| task.state & bit != 0;
         Self {
@@ -218,6 +219,7 @@ impl<'a> TaskDto<'a> {
             keep_below: has(STATE_KEEP_BELOW),
             // the protocol treats "on no desktop" as on all of them
             on_all_desktops: has(STATE_ON_ALL_DESKTOPS) || task.desktops.is_empty(),
+            closeable: has(STATE_CLOSEABLE),
             minimizable: has(STATE_MINIMIZABLE),
             maximizable: has(STATE_MAXIMIZABLE),
             fullscreenable: has(STATE_FULLSCREENABLE),

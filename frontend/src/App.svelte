@@ -801,12 +801,13 @@
       ((w.keep_below ? 1 : 0) << 3) |
       ((w.on_all_desktops ? 1 : 0) << 4);
     const caps =
-      (w.minimizable ? 1 : 0) |
-      ((w.maximizable ? 1 : 0) << 1) |
-      ((w.fullscreenable ? 1 : 0) << 2) |
-      ((w.movable ? 1 : 0) << 3) |
-      ((w.resizable ? 1 : 0) << 4) |
-      ((w.vd_changeable ? 1 : 0) << 5);
+      (w.closeable ? 1 : 0) |
+      ((w.minimizable ? 1 : 0) << 1) |
+      ((w.maximizable ? 1 : 0) << 2) |
+      ((w.fullscreenable ? 1 : 0) << 3) |
+      ((w.movable ? 1 : 0) << 4) |
+      ((w.resizable ? 1 : 0) << 5) |
+      ((w.vd_changeable ? 1 : 0) << 6);
     return `${w.uuid}:${w.active ? 1 : 0}:${w.minimized ? 1 : 0}:${bits}:${caps}:${(w.desktops ?? []).join(',')}`;
   }
 
@@ -1300,9 +1301,9 @@
         toRust({ type: 'pin', app_id: g.app_id });
       }
     } else if (id === 'minimize') {
-      for (const w of g.windows) if (!w.minimized) toRust({ type: 'minimize', uuid: w.uuid });
+      for (const w of g.windows) if (!w.minimized && w.minimizable !== false) toRust({ type: 'minimize', uuid: w.uuid });
     } else if (id === 'close') {
-      for (const w of g.windows) toRust({ type: 'close', uuid: w.uuid });
+      for (const w of g.windows) if (w.closeable !== false) toRust({ type: 'close', uuid: w.uuid });
     } else if (id.startsWith('vd:') || id.startsWith('win:')) {
       // window controls / move-to-desktop (slice 2): single-window tiles only,
       // matching the sections menu-spec.js emits.

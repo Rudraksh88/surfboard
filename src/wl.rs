@@ -47,6 +47,7 @@ pub const STATE_FULLSCREEN: u32 = 0x8;
 pub const STATE_KEEP_ABOVE: u32 = 0x10;
 pub const STATE_KEEP_BELOW: u32 = 0x20;
 pub const STATE_ON_ALL_DESKTOPS: u32 = 0x40;
+pub const STATE_CLOSEABLE: u32 = 0x100;
 pub const STATE_MINIMIZABLE: u32 = 0x200;
 pub const STATE_MAXIMIZABLE: u32 = 0x400;
 pub const STATE_FULLSCREENABLE: u32 = 0x800;

@@ -113,9 +113,11 @@ function windowSection(g, ctx) {
 // Bulk window actions on the whole group.
 function bulkSection(g) {
   if (!g.windows.length) return [];
+  const hasMinimizableWindow = g.windows.some((w) => w.minimizable !== false);
+  const hasClosableWindow = g.windows.some((w) => w.closeable !== false);
   return [
-    { id: 'minimize', label: 'Minimize' },
-    { id: 'close', label: g.windows.length > 1 ? 'Close All' : 'Close' },
+    { id: 'minimize', label: 'Minimize', disabled: !hasMinimizableWindow },
+    { id: 'close', label: g.windows.length > 1 ? 'Close All' : 'Close', disabled: !hasClosableWindow },
   ];
 }
 

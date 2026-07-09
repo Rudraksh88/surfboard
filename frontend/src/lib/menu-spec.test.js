@@ -40,6 +40,26 @@ test('single window: no activate list, bulk uses Close', () => {
   assert.ok(items.some((i) => i.id === 'close' && i.label === 'Close'));
 });
 
+test('close action is disabled only when no window is closeable', () => {
+  const blocked = appMenuItems(group({ windows: [win('a', { closeable: false })] }));
+  assert.equal(blocked.find((i) => i.id === 'close').disabled, true);
+
+  const mixed = appMenuItems(
+    group({ windows: [win('a', { closeable: false }), win('b', { closeable: true })] }),
+  );
+  assert.equal(mixed.find((i) => i.id === 'close').disabled, false);
+});
+
+test('bulk minimize is disabled only when no window is minimizable', () => {
+  const blocked = appMenuItems(group({ windows: [win('a', { minimizable: false })] }));
+  assert.equal(blocked.find((i) => i.id === 'minimize').disabled, true);
+
+  const mixed = appMenuItems(
+    group({ windows: [win('a', { minimizable: false }), win('b', { minimizable: true })] }),
+  );
+  assert.equal(mixed.find((i) => i.id === 'minimize').disabled, false);
+});
+
 test('multi-window: activate entries with active dot, Close All', () => {
   const items = appMenuItems(group({ windows: [win('a'), win('b', { active: true })] }));
   assert.deepEqual(

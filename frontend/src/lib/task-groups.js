@@ -2,18 +2,23 @@ export function buildTaskGroups(tasks, pins, appMeta) {
   const windowsByPin = new Map();
   const unmatched = new Map();
   const pinIds = new Set(pins.map((pin) => pin.id));
-  const defaultPinByAppId = new Map(
-    pins.filter((pin) => pin.app_id).map((pin) => [pin.app_id, pin.id]),
-  );
+  const defaultPinByAppId = new Map();
+  for (const pin of pins) {
+    if (pin.app_id && !pin.match_spec && !defaultPinByAppId.has(pin.app_id)) {
+      defaultPinByAppId.set(pin.app_id, pin.id);
+    }
+  }
 
   for (const task of tasks) {
     if (!task.app_id) continue;
-    // `undefined` supports frontend HMR against an older host. Current hosts
-    // always send either a stable pin id or null.
-    const assigned = task.matched_pin_id === undefined
-      ? defaultPinByAppId.get(task.app_id) ?? null
-      : task.matched_pin_id;
-    const pinId = assigned && pinIds.has(assigned) ? assigned : null;
+    // A missing or stale host assignment falls back only to a spec-less same-app
+    // pin, mirroring Rust's implicit app-id matching. Explicit match specs stay
+    // authoritative: if Rust did not match the window, it remains unmatched.
+    const assigned = task.matched_pin_id;
+    const pinId =
+      (assigned && pinIds.has(assigned) ? assigned : null) ??
+      defaultPinByAppId.get(task.app_id) ??
+      null;
     if (pinId) {
       const windows = windowsByPin.get(pinId) ?? [];
       windows.push(task);

@@ -41,6 +41,74 @@ test('unmatched and stale assignments remain visible by app id', () => {
   assert.equal(groups[0].name, 'Host App');
 });
 
+// The pins-before-tasks bridge frame right after pinning a running app: the
+// pin already exists but the window still carries matched_pin_id null. The
+// window must fold into the pin — a second group with the same app_id is a
+// duplicate render key, which kills the keyed each (frozen dock).
+test('null-matched window folds into a same-app-id pin (no duplicate app_id groups)', () => {
+  const pins = [pin('dolphin-pin', 'org.kde.dolphin')];
+  const tasks = [{
+    uuid: 'window-1',
+    app_id: 'org.kde.dolphin',
+    title: 'Dolphin',
+    matched_pin_id: null,
+  }];
+  const groups = buildTaskGroups(tasks, pins, {});
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].pinned, true);
+  assert.deepEqual(groups[0].windows, tasks);
+});
+
+test('stale matched_pin_id of a removed pin falls back to a surviving same-app-id pin', () => {
+  const pins = [pin('new-pin', 'org.kde.dolphin')];
+  const tasks = [{
+    uuid: 'window-1',
+    app_id: 'org.kde.dolphin',
+    title: 'Dolphin',
+    matched_pin_id: 'old-pin',
+  }];
+  const groups = buildTaskGroups(tasks, pins, {});
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].id, 'new-pin');
+  assert.deepEqual(groups[0].windows, tasks);
+});
+
+test('explicit match specs do not fall back to app-id on null assignment', () => {
+  const pins = [{
+    ...pin('terminal-pin', 'com.mitchellh.ghostty'),
+    match_spec: {
+      rules: [{ field: 'command', op: 'contains', value: ' -e vim' }],
+      mode: 'all',
+      priority: 10,
+      launch_timeout_ms: 15_000,
+    },
+  }];
+  const tasks = [{
+    uuid: 'window-1',
+    app_id: 'com.mitchellh.ghostty',
+    title: 'Shell',
+    matched_pin_id: null,
+  }];
+  const groups = buildTaskGroups(tasks, pins, {});
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].pinned, true);
+  assert.deepEqual(groups[0].windows, []);
+  assert.equal(groups[1].pinned, false);
+  assert.deepEqual(groups[1].windows, tasks);
+});
+
+test('never emits two groups with the same app_id', () => {
+  const pins = [pin('dolphin-pin', 'org.kde.dolphin')];
+  const tasks = [
+    { uuid: 'w1', app_id: 'org.kde.dolphin', title: 'A', matched_pin_id: 'dolphin-pin' },
+    { uuid: 'w2', app_id: 'org.kde.dolphin', title: 'B', matched_pin_id: null },
+  ];
+  const groups = buildTaskGroups(tasks, pins, {});
+  const appIds = groups.filter((g) => g.app_id).map((g) => g.app_id);
+  assert.equal(new Set(appIds).size, appIds.length);
+  assert.equal(groups[0].windows.length, 2);
+});
+
 test('missing assignment field falls back to legacy app-id matching', () => {
   const pins = [pin('browser-pin', 'org.example.Browser')];
   const tasks = [{

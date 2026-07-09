@@ -77,11 +77,15 @@
   // Merge pinned apps with running windows into the displayed tile list.
   let tiles = $derived(buildTaskGroups(tasks, pins, appMeta));
 
-  // Render/animation identity. App tiles key by app_id (stable across pin/unpin, so
-  // pinning a running app doesn't re-key and flip). Non-app pins (separators/files,
-  // phase 2+) have no app_id, so they key by their stable pin `id`. Pin STORAGE +
-  // reorder always use `id` (see persistOrder) — that's the phase-1 identity split.
-  const keyOf = (g) => (g.kind && g.kind !== 'app' ? g.id : g.app_id || g.id || g.windows[0]?.uuid);
+  // Render/animation identity. Ordinary app tiles key by app_id (stable across
+  // pin/unpin, so pinning a running app doesn't re-key and flip). Explicit-match
+  // pinned apps key by id because they may intentionally coexist with an unmatched
+  // running group that has the same app_id. Non-app pins also key by stable id.
+  // Pin STORAGE + reorder always use `id` (see persistOrder).
+  const keyOf = (g) =>
+    (g.kind && g.kind !== 'app') || (g.pinned && g.match_spec)
+      ? g.id
+      : g.app_id || g.id || g.windows[0]?.uuid;
   const initial = (g) => ((g.name || '?').trim()[0] || '?').toUpperCase();
   const isRunning = (g) => g.windows.length > 0;
   const isActive = (g) => g.windows.some((w) => w.active);
@@ -1894,24 +1898,30 @@
   let dropSettleTimer = 0;
   let pendingDropPinIds = [];
   let pendingDropHoverX = null; // cursor x to resolve once the real pinned tile lands
-  let flashKeys = $state({}); // app_ids to zoom-flash (already-pinned feedback)
+  let flashKeys = $state({}); // render keys to zoom-flash (already-pinned feedback)
   const flashTimers = new Map();
 
   // Quick zoom-flash on an already-pinned icon so a redundant drop is acknowledged.
   function flashPinned(appId) {
     if (!appId) return;
-    flashKeys = setKeyFlag(flashKeys, appId, false); // restart if mid-flash
-    requestAnimationFrame(() => {
-      flashKeys = setKeyFlag(flashKeys, appId, true);
-      if (flashTimers.has(appId)) clearTimeout(flashTimers.get(appId));
-      flashTimers.set(
-        appId,
-        window.setTimeout(() => {
-          flashTimers.delete(appId);
-          flashKeys = setKeyFlag(flashKeys, appId, false);
-        }, 460),
-      );
-    });
+    const keys = displayTiles
+      .filter((g) => g.pinned && g.app_id === appId)
+      .map(keyOf)
+      .filter(Boolean);
+    for (const key of keys.length ? keys : [appId]) {
+      flashKeys = setKeyFlag(flashKeys, key, false); // restart if mid-flash
+      requestAnimationFrame(() => {
+        flashKeys = setKeyFlag(flashKeys, key, true);
+        if (flashTimers.has(key)) clearTimeout(flashTimers.get(key));
+        flashTimers.set(
+          key,
+          window.setTimeout(() => {
+            flashTimers.delete(key);
+            flashKeys = setKeyFlag(flashKeys, key, false);
+          }, 460),
+        );
+      });
+    }
   }
 
   const plateWidthOf = (tiles) => restRow(tiles).total + 2 * PADX;

@@ -33,25 +33,25 @@ as items land or shift.
      validation, priority, mode, and launch timeout with room for richer controls;
      the dock itself keeps only lightweight name/icon overrides.
 
-3. **Pin model redesign** _(meaty — DESIGNED, see [docs/pin-model.md](docs/pin-model.md))_
-   The foundational rework: pins become typed entities that decouple **identity /
-   launch / match**, with presentation overrides, style metadata, and a provider
-   seam (the plugin hook). This is the root that unlocks ZPR-15 (pin anything —
-   files/URLs/folders/Trash), ZPR-16 (custom icons/names + live reload), ZPR-26
-   (separators), ZPR-12 (Vim-in-Ghostty window matching, regex/manual link), and
-   ZPR-14's union context menu. **Read the design doc before starting any of
-   these.** Phased rollout is in the doc (schema+migration first, then
-   separators, overrides, matching, menu, and finally providers/plugins).
+3. **Context-menu follow-ups (ZPR-14)** _(medium)_
+   Continue the contributor-based menu now that `.desktop` Actions have landed:
+   move-to-desktop/activity + maximize (new plasma-window protocol calls), any
+   remaining kind-specific contributors, and optional red "danger" styling on
+   Close. ZPR-15 (pin anything) builds on the same `kind`/`source`/`launch`
+   model when wanted.
 
-4. **Context-menu follow-ups** _(small–medium)_
-   Window-chooser thumbnails, move-to-desktop/activity + maximize (new
-   plasma-window protocol calls), .desktop Actions, red "danger" styling on
-   Close. Note: the menu becomes a **union of contributors** under the pin-model
-   redesign (docs/pin-model.md) — .desktop Actions are one contributor. For a
-   uniform open feel across machines, consider making the menu a true xdg-popup
-   (see the note below) instead of a layer surface.
+4. **Task thumbnail hover popup** _(medium)_
+   The window chooser, split out of the context-menu drop: hovering a grouped
+   icon shows live per-window thumbnails (Windows 7/10/11 taskbar style) to pick
+   / close individual windows. Replaces the old "window-chooser thumbnails in
+   the menu" idea and resolves the click-vs-scroll ambiguity noted below.
 
 ## Far Future / On Demand
+
+- **Pin model phase 6 — provider seam → plugin framework**
+  Badges, stacks, live icons, jump lists ([docs/pin-model.md](docs/pin-model.md)).
+  Mostly a formality until the focus shifts fully to plugin/provider work; its
+  own epic when it does.
 
 - **Automatic presentation-icon reload**
   Name/icon overrides support explicit reload with a resolved-icon cache. Add
@@ -70,6 +70,22 @@ as items land or shift.
 
 ## Done (recent)
 
+- Pin model redesign — launch actions / menu contributor slice (ZPR-14):
+  `.desktop` Actions are discovered from app desktop entries and shown in the
+  app context menu for pinned and unpinned groups, then launched through
+  `GDesktopAppInfo::launch_action`. The menu separates app launch actions from
+  dock-specific pin controls, suppresses the built-in "New Window" when a desktop
+  action already contributes that exact item, and removes pinned tiles by stable
+  pin id rather than app id. Pin/drop dedupe now only treats spec-less default
+  app pins as duplicates, so explicit-match pins no longer block plain same-app
+  pins.
+- Window match rule authoring backend: bridge path to replace or clear a pin's
+  typed match spec with normalization, bounds checks, regex validation,
+  default-rule elision, and immediate task regrouping on success. Enriched task
+  identity fields flow to the frontend; `--check-wm` reports the same live
+  values the runtime matcher sees, for config-file rule authoring. The editor
+  UI itself stays a Settings-UI task; direct `pins.json` edits remain the test
+  path.
 - Window identity enrichment for matching: Plasma PID and resource-name events
   now feed each task; a bounded `/proc` snapshot adds process name, executable,
   command line, and cgroup without polling the task stream. All fields are
@@ -93,6 +109,14 @@ as items land or shift.
   reload. Context-menu actions edit, reload, and reset each field independently;
   the in-dock editor uses acknowledged on-demand keyboard focus and temporarily
   expands the native input region.
+- Pin model redesign — separators (ZPR-26): stable separator pin entries that
+  add, remove, and rearrange alongside app pins. Plate sizing, magnification,
+  hit testing, menus, minimize geometry, and drag/drop placement all route
+  through variable-width row geometry, so separators are true narrow
+  non-interactive slots. Hover state freezes while an external pin drop
+  settles, and drop completion matches by exact backend pin IDs (no stale
+  positional scales or count-based settlement races). Custom separator styling
+  stays with the later style work.
 - Pin model redesign — phase 1 (schema + migration + identity). Typed, versioned
   `pins.json` (`{version, pins}`) replacing the `Vec<String>` of app_ids; pins are
   now `{id, kind, source}` with a stable generated `id` decoupled from the app_id
@@ -210,21 +234,21 @@ as items land or shift.
 
 ## Notes / decided
 
-- **Context-menu open animation is the compositor's, not ours.** The menu is a
-  layer surface, so KWin plays its window-open animation on it (real menus are
-  xdg-popups, which the Scale effect skips → instant). Nothing client-side opts
-  out of that. So the intro speed/feel varies per machine (stock KWin Scale
-  ~200ms, or instant if animations are off) — not a dealbreaker. A uniform feel
-  needs the popup route (needs the pointer-serial grab). The dev machine locally
-  special-cases `kinetic_scale` to 160ms for `svelte-dock-menu`; that's user
-  config, not shipped. **Blur wiring:** `svelte-dock-menu` must be left OUT of
-  the better-blur-dx exclude list (so it IS frosted) but IN Round-Corners
-  Exclusions.
+- **Context menu stays a layer-window helper, not an xdg-popup.** A true
+  xdg-popup would need a pointer serial from the dock process and would lose the
+  current menu-as-window blur behavior. The current helper keeps Kvantum styling,
+  KWin blur, focus-out dismissal, and simple process isolation. Its open
+  animation is therefore the compositor's window-open animation and can vary per
+  machine (stock KWin Scale ~200ms, or instant if animations are off) — accepted.
+  The dev machine locally special-cases `kinetic_scale` to 160ms for
+  `svelte-dock-menu`; that's user config, not shipped. **Blur wiring:**
+  `svelte-dock-menu` must be left OUT of the better-blur-dx exclude list (so it
+  IS frosted) but IN Round-Corners Exclusions.
 - **Click vs scroll for grouped windows:** left-click = bulk (restore-all /
   minimize which cascades one-by-one via KWin refocus). Scroll = step through
   windows one at a time (each restores the next). One-by-one restore on *click*
   is intentionally not done — it's ambiguous against click-to-minimize; the
-  window chooser (item 1) is the real fix.
+  task thumbnail hover popup (backlog item 4) is the real fix.
 - **Dev:** the icon webview's WebKit inspector + dev toggles are reached from the
   **dock menu** (right-click empty dock area -> Web Inspector / Reload / Hit-bounds
   overlay / Launch bounce) since ZPR-11; WebKit's own (clipped) context menu is

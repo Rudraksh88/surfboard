@@ -311,8 +311,10 @@ new capabilities add contributors rather than special-casing the menu.
    app-ID matching, and bounded per-pin launch timeout. Full settings UI
    authoring remains later; direct `pins.json` edits are enough for runtime
    testing now.
-5. **Launch actions + union menu (ZPR-14).** `.desktop` Actions and the
-   contributor-based menu.
+5. **Launch actions + union menu (ZPR-14).** **Partly done.** `.desktop` Actions
+   are surfaced and launched from app menus. The remaining work is the broader
+   contributor-based menu shape: richer window actions, kind-specific
+   contributors, and later provider/menu items.
 6. **Provider seam → plugin framework.** Badges, stacks, live icons, jump lists.
    Its own epic.
 

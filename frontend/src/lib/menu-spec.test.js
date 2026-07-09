@@ -103,6 +103,93 @@ test('non-app pinned tile (future kinds): presentation without launch/bulk', () 
   assert.ok(!list.includes('close'));
 });
 
+// --- window controls + move to desktop (slice 2) ---
+
+const ctlWin = (over = {}) => ({
+  uuid: 'w1',
+  title: 'W',
+  active: true,
+  minimized: false,
+  maximized: true,
+  fullscreen: false,
+  keep_above: false,
+  keep_below: false,
+  on_all_desktops: false,
+  minimizable: true,
+  maximizable: true,
+  fullscreenable: true,
+  movable: true,
+  resizable: false,
+  vd_changeable: true,
+  desktops: ['d2'],
+  ...over,
+});
+
+const desktopsCtx = {
+  desktops: [
+    { id: 'd1', name: 'Desktop 1', position: 0, current: true },
+    { id: 'd2', name: '', position: 1, current: false },
+  ],
+};
+
+const findSub = (items, label) => items.find((i) => i.label === label && i.items);
+
+test('window controls appear only for single-window tiles', () => {
+  const single = appMenuItems(group({ windows: [ctlWin()] }), desktopsCtx);
+  assert.ok(findSub(single, 'More'));
+  assert.ok(findSub(single, 'Move to Desktop'));
+
+  const multi = appMenuItems(
+    group({ windows: [ctlWin(), ctlWin({ uuid: 'w2' })] }),
+    desktopsCtx,
+  );
+  assert.ok(!findSub(multi, 'More'));
+  assert.ok(!findSub(multi, 'Move to Desktop'));
+});
+
+test('More submenu reflects state and gates on capabilities', () => {
+  const sub = findSub(appMenuItems(group({ windows: [ctlWin()] }), desktopsCtx), 'More').items;
+  const by = (id) => sub.find((i) => i.id === id);
+  assert.equal(by('win:maximize').checked, true);
+  assert.equal(by('win:fullscreen').checked, false);
+  assert.ok(!by('win:move').disabled);
+  assert.ok(by('win:resize').disabled);
+});
+
+test('Move to Desktop lists desktops with the current one radioed', () => {
+  const sub = findSub(
+    appMenuItems(group({ windows: [ctlWin()] }), desktopsCtx),
+    'Move to Desktop',
+  ).items;
+  const by = (id) => sub.find((i) => i.id === id);
+  assert.equal(by('vd:all').checked, false);
+  assert.equal(by('vd:d1').checked, false);
+  assert.equal(by('vd:d2').checked, true); // window is on d2
+  assert.equal(by('vd:d2').label, 'Desktop 2'); // unnamed -> positional fallback
+  assert.ok(by('vd:new'));
+});
+
+test('on-all-desktops window: All Desktops checked, no per-desktop radio checked', () => {
+  const sub = findSub(
+    appMenuItems(group({ windows: [ctlWin({ on_all_desktops: true, desktops: [] })] }), desktopsCtx),
+    'Move to Desktop',
+  ).items;
+  assert.equal(sub.find((i) => i.id === 'vd:all').checked, true);
+  assert.ok(sub.filter((i) => i.radio === 'vd').every((i) => !i.checked));
+});
+
+test('Move to Desktop hidden without capability or desktop list', () => {
+  const noCap = appMenuItems(
+    group({ windows: [ctlWin({ vd_changeable: false })] }),
+    desktopsCtx,
+  );
+  assert.ok(!findSub(noCap, 'Move to Desktop'));
+  assert.ok(findSub(noCap, 'More')); // More still there
+
+  const noList = appMenuItems(group({ windows: [ctlWin()] }), { desktops: [] });
+  assert.ok(!findSub(noList, 'Move to Desktop'));
+});
+
 test('dock menu reflects mode/debug/bounce state', () => {
   const items = dockMenuItems({ dockMode: 'docked', debug: true, bounceVariant: 'c' });
   assert.ok(items.find((i) => i.id === 'dock:mode:docked').checked);

@@ -18,6 +18,10 @@ use wayland_client::protocol::{
     wl_surface::{self, WlSurface},
 };
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
+use wayland_protocols_plasma::plasma_virtual_desktop::client::{
+    org_kde_plasma_virtual_desktop::{self, OrgKdePlasmaVirtualDesktop},
+    org_kde_plasma_virtual_desktop_management::{self, OrgKdePlasmaVirtualDesktopManagement},
+};
 use wayland_protocols_plasma::plasma_window_management::client::{
     org_kde_plasma_window::{self, OrgKdePlasmaWindow},
     org_kde_plasma_window_management::{self, OrgKdePlasmaWindowManagement},
@@ -33,10 +37,23 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 /// BASE. MUST stay in sync with ANCHOR_H in App.svelte.
 const ANCHOR_H: i32 = 128;
 
-// state bitfield (org_kde_plasma_window_management.state)
-const STATE_ACTIVE: u32 = 0x1;
-const STATE_MINIMIZED: u32 = 0x2;
-const STATE_SKIPTASKBAR: u32 = 0x1000;
+// state bitfield (org_kde_plasma_window_management.state). The full field is
+// carried on Task (menu toggles + capability gating); named consts for the
+// bits we read here and in pins::TaskDto.
+pub const STATE_ACTIVE: u32 = 0x1;
+pub const STATE_MINIMIZED: u32 = 0x2;
+pub const STATE_MAXIMIZED: u32 = 0x4;
+pub const STATE_FULLSCREEN: u32 = 0x8;
+pub const STATE_KEEP_ABOVE: u32 = 0x10;
+pub const STATE_KEEP_BELOW: u32 = 0x20;
+pub const STATE_ON_ALL_DESKTOPS: u32 = 0x40;
+pub const STATE_MINIMIZABLE: u32 = 0x200;
+pub const STATE_MAXIMIZABLE: u32 = 0x400;
+pub const STATE_FULLSCREENABLE: u32 = 0x800;
+pub const STATE_SKIPTASKBAR: u32 = 0x1000;
+pub const STATE_MOVABLE: u32 = 0x8000;
+pub const STATE_RESIZABLE: u32 = 0x10000;
+pub const STATE_VD_CHANGEABLE: u32 = 0x20000;
 
 /// app_ids that are part of the shell/dock plumbing, never shown as tasks.
 const IGNORED_APP_IDS: &[&str] = &[
@@ -67,10 +84,29 @@ pub struct Task {
     pub process: crate::process::Identity,
     pub active: bool,
     pub minimized: bool,
+    /// Full org_kde_plasma_window state bitfield (STATE_* consts above):
+    /// window-control toggles + capability gating for the context menu.
+    pub state: u32,
+    /// Virtual-desktop ids the window is on (protocol: empty = all desktops).
+    pub desktops: Vec<String>,
 }
 
-/// One snapshot item: the serialisable task plus the proxy used to control it.
-pub type Snapshot = Vec<(Task, OrgKdePlasmaWindow)>;
+/// A virtual desktop (org_kde_plasma_virtual_desktop_management), for the
+/// context menu's "Move to Desktop" list.
+#[derive(Clone, serde::Serialize)]
+pub struct Desktop {
+    pub id: String,
+    pub name: String,
+    pub position: u32,
+    pub current: bool,
+}
+
+/// One task snapshot: serialisable tasks with their control proxies, plus the
+/// current virtual-desktop list.
+pub struct Snapshot {
+    pub windows: Vec<(Task, OrgKdePlasmaWindow)>,
+    pub desktops: Vec<Desktop>,
+}
 
 struct WinEntry {
     proxy: OrgKdePlasmaWindow,
@@ -80,6 +116,7 @@ struct WinEntry {
     resource_name: String,
     process: crate::process::Identity,
     state: u32,
+    desktops: Vec<String>,
     // AppIdChanged can arrive before StateChanged. Until the state is known, a
     // skip-taskbar helper/portal can briefly look like a normal task and make
     // the dock grow for a window that should never get a tile.
@@ -91,9 +128,22 @@ struct WinUData {
     uuid: String,
 }
 
+struct DesktopEntry {
+    id: String,
+    position: u32,
+    name: String,
+    current: bool,
+}
+
+/// Per-desktop proxy user data: which desktop id its events belong to.
+struct DesktopUData {
+    id: String,
+}
+
 struct AppData {
     map: HashMap<String, WinEntry>,
     order: Vec<String>,
+    desktops: Vec<DesktopEntry>,
     tx: Sender<Snapshot>,
     dirty: bool,
     // Invisible layer-shell anchor surface + plumbing. It exists solely to be a
@@ -109,17 +159,19 @@ struct AppData {
 /// Headless check: connect, bind the manager, roundtrip once. Returns the bound
 /// version and task-list windows seen. Errors if the compositor filters the
 /// protocol (i.e. our .desktop isn't granting access). Used by `--check-wm`.
-pub fn check() -> Result<(u32, Vec<Task>), Box<dyn std::error::Error>> {
+pub fn check() -> Result<(u32, Vec<Task>, Vec<Desktop>), Box<dyn std::error::Error>> {
     let conn = Connection::connect_to_env()?;
     let (globals, mut queue) = registry_queue_init::<AppData>(&conn)?;
     let qh = queue.handle();
     let mgmt: OrgKdePlasmaWindowManagement = globals.bind(&qh, 13..=18, ())?;
     let version = mgmt.version();
+    let _vd_mgmt: Option<OrgKdePlasmaVirtualDesktopManagement> = globals.bind(&qh, 1..=2, ()).ok();
 
     let (tx, _rx) = async_channel::unbounded();
     let mut state = AppData {
         map: HashMap::new(),
         order: Vec::new(),
+        desktops: Vec::new(),
         tx,
         dirty: false,
         shm: None,
@@ -133,8 +185,9 @@ pub fn check() -> Result<(u32, Vec<Task>), Box<dyn std::error::Error>> {
     for _ in 0..4 {
         queue.roundtrip(&mut state)?;
     }
-    let tasks = snapshot(&state).into_iter().map(|(task, _)| task).collect();
-    Ok((version, tasks))
+    let snap = snapshot(&state);
+    let tasks = snap.windows.into_iter().map(|(task, _)| task).collect();
+    Ok((version, tasks, snap.desktops))
 }
 
 /// Spawn the Wayland thread. Silently no-ops (logs) if the compositor does not
@@ -156,10 +209,14 @@ fn run(
     let qh = queue.handle();
     // v13+ gives get_window_by_uuid + window_with_uuid
     let _mgmt: OrgKdePlasmaWindowManagement = globals.bind(&qh, 13..=18, ())?;
+    // Best-effort: without it the desktop list stays empty and the menu's
+    // "Move to Desktop" section is simply absent.
+    let _vd_mgmt: Option<OrgKdePlasmaVirtualDesktopManagement> = globals.bind(&qh, 1..=2, ()).ok();
 
     let mut state = AppData {
         map: HashMap::new(),
         order: Vec::new(),
+        desktops: Vec::new(),
         tx,
         dirty: false,
         shm: None,
@@ -187,7 +244,7 @@ fn run(
 }
 
 fn snapshot(state: &AppData) -> Snapshot {
-    state
+    let windows = state
         .order
         .iter()
         .filter_map(|uuid| {
@@ -209,11 +266,24 @@ fn snapshot(state: &AppData) -> Snapshot {
                     process: e.process.clone(),
                     active: e.state & STATE_ACTIVE != 0,
                     minimized: e.state & STATE_MINIMIZED != 0,
+                    state: e.state,
+                    desktops: e.desktops.clone(),
                 },
                 e.proxy.clone(),
             ))
         })
-        .collect()
+        .collect();
+    let desktops = state
+        .desktops
+        .iter()
+        .map(|d| Desktop {
+            id: d.id.clone(),
+            name: d.name.clone(),
+            position: d.position,
+            current: d.current,
+        })
+        .collect();
+    Snapshot { windows, desktops }
 }
 
 /// Set up the invisible anchor layer-surface used as the minimize-geometry panel:
@@ -253,7 +323,12 @@ fn setup_anchor(
 
 /// A zero-filled (fully transparent) ARGB8888 wl_buffer of w x h, backed by a
 /// tmpfs file in XDG_RUNTIME_DIR (unlinked immediately; the open fd keeps it).
-fn make_transparent_buffer(shm: &WlShm, qh: &QueueHandle<AppData>, w: i32, h: i32) -> Option<WlBuffer> {
+fn make_transparent_buffer(
+    shm: &WlShm,
+    qh: &QueueHandle<AppData>,
+    w: i32,
+    h: i32,
+) -> Option<WlBuffer> {
     let w = w.max(1);
     let h = h.max(1);
     let stride = w * 4;
@@ -309,6 +384,7 @@ impl Dispatch<OrgKdePlasmaWindowManagement, ()> for AppData {
                     resource_name: String::new(),
                     process: crate::process::Identity::default(),
                     state: 0,
+                    desktops: Vec::new(),
                     state_known: false,
                 },
             );
@@ -356,9 +432,104 @@ impl Dispatch<OrgKdePlasmaWindow, WinUData> for AppData {
                     e.state_known = true;
                 }
             }
+            Event::VirtualDesktopEntered { id } => {
+                if let Some(e) = state.map.get_mut(&data.uuid) {
+                    if !e.desktops.contains(&id) {
+                        e.desktops.push(id);
+                    }
+                }
+            }
+            // upstream XML names this argument `is` (typo for `id`); the
+            // generated binding follows the XML.
+            Event::VirtualDesktopLeft { is } => {
+                if let Some(e) = state.map.get_mut(&data.uuid) {
+                    e.desktops.retain(|d| d != &is);
+                }
+            }
             Event::Unmapped => {
                 state.map.remove(&data.uuid);
                 state.order.retain(|u| u != &data.uuid);
+            }
+            _ => {}
+        }
+        state.dirty = true;
+    }
+}
+
+// --- virtual desktops: the management global announces desktops; each desktop
+// object then streams its id/name/active state. Feeds the snapshot's desktop
+// list for the context menu's "Move to Desktop". ---
+impl Dispatch<OrgKdePlasmaVirtualDesktopManagement, ()> for AppData {
+    fn event(
+        state: &mut Self,
+        mgmt: &OrgKdePlasmaVirtualDesktopManagement,
+        event: org_kde_plasma_virtual_desktop_management::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        use org_kde_plasma_virtual_desktop_management::Event;
+        match event {
+            Event::DesktopCreated {
+                desktop_id,
+                position,
+            } => {
+                // Realising the desktop object subscribes us to its name /
+                // activated stream; the proxy itself needs no bookkeeping.
+                let _ = mgmt.get_virtual_desktop(
+                    desktop_id.clone(),
+                    qh,
+                    DesktopUData {
+                        id: desktop_id.clone(),
+                    },
+                );
+                state.desktops.push(DesktopEntry {
+                    id: desktop_id,
+                    position,
+                    name: String::new(),
+                    current: false,
+                });
+                state.desktops.sort_by_key(|d| d.position);
+                state.dirty = true;
+            }
+            Event::DesktopRemoved { desktop_id } => {
+                state.desktops.retain(|d| d.id != desktop_id);
+                state.dirty = true;
+            }
+            Event::Done => state.dirty = true,
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<OrgKdePlasmaVirtualDesktop, DesktopUData> for AppData {
+    fn event(
+        state: &mut Self,
+        _: &OrgKdePlasmaVirtualDesktop,
+        event: org_kde_plasma_virtual_desktop::Event,
+        data: &DesktopUData,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use org_kde_plasma_virtual_desktop::Event;
+        match event {
+            Event::Name { name } => {
+                if let Some(d) = state.desktops.iter_mut().find(|d| d.id == data.id) {
+                    d.name = name;
+                }
+            }
+            Event::Activated => {
+                for d in &mut state.desktops {
+                    d.current = d.id == data.id;
+                }
+            }
+            Event::Deactivated => {
+                if let Some(d) = state.desktops.iter_mut().find(|d| d.id == data.id) {
+                    d.current = false;
+                }
+            }
+            Event::Removed => {
+                state.desktops.retain(|d| d.id != data.id);
             }
             _ => {}
         }
@@ -389,7 +560,8 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for AppData {
             if state.anchor_size == (w, h) {
                 return; // already mapped at this size; nothing to redraw
             }
-            let (Some(shm), Some(surface)) = (state.shm.clone(), state.anchor_surface.clone()) else {
+            let (Some(shm), Some(surface)) = (state.shm.clone(), state.anchor_surface.clone())
+            else {
                 return;
             };
             let Some(buffer) = make_transparent_buffer(&shm, qh, w, h) else {
@@ -412,23 +584,79 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for AppData {
 
 // The remaining anchor-surface objects have no events we act on.
 impl Dispatch<WlCompositor, ()> for AppData {
-    fn event(_: &mut Self, _: &WlCompositor, _: wl_compositor::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &WlCompositor,
+        _: wl_compositor::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<WlSurface, ()> for AppData {
-    fn event(_: &mut Self, _: &WlSurface, _: wl_surface::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &WlSurface,
+        _: wl_surface::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<WlRegion, ()> for AppData {
-    fn event(_: &mut Self, _: &WlRegion, _: wl_region::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &WlRegion,
+        _: wl_region::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<WlShm, ()> for AppData {
-    fn event(_: &mut Self, _: &WlShm, _: wl_shm::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &WlShm,
+        _: wl_shm::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<WlShmPool, ()> for AppData {
-    fn event(_: &mut Self, _: &WlShmPool, _: wl_shm_pool::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &WlShmPool,
+        _: wl_shm_pool::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<WlBuffer, ()> for AppData {
-    fn event(_: &mut Self, _: &WlBuffer, _: wl_buffer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &WlBuffer,
+        _: wl_buffer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<ZwlrLayerShellV1, ()> for AppData {
-    fn event(_: &mut Self, _: &ZwlrLayerShellV1, _: zwlr_layer_shell_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &ZwlrLayerShellV1,
+        _: zwlr_layer_shell_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }

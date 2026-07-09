@@ -62,6 +62,54 @@ function pinSection(g) {
   return items;
 }
 
+// Window controls + Move to Desktop (context-menu slice 2). Per-window
+// sections, so single-window tiles only — multi-window groups keep bulk
+// actions until the task-thumbnail popup gives per-window control
+// (docs/context-menu.md, group-ambiguity decision).
+function windowSection(g, ctx) {
+  if (g.windows.length !== 1) return [];
+  const w = g.windows[0];
+  const items = [];
+
+  const desktops = ctx?.desktops ?? [];
+  if (w.vd_changeable && desktops.length > 0) {
+    const sub = [
+      { id: 'vd:all', label: 'All Desktops', checkable: true, checked: Boolean(w.on_all_desktops) },
+      { type: 'sep' },
+    ];
+    for (let i = 0; i < desktops.length; i++) {
+      const d = desktops[i];
+      sub.push({
+        id: `vd:${d.id}`,
+        label: d.name || `Desktop ${i + 1}`,
+        radio: 'vd',
+        checked: !w.on_all_desktops && (w.desktops ?? []).includes(d.id),
+      });
+    }
+    sub.push({ type: 'sep' });
+    sub.push({ id: 'vd:new', label: 'New Desktop' });
+    items.push({ label: 'Move to Desktop', items: sub });
+  }
+
+  // capability-gated like the plasmoid (IsMovable/IsResizable/...); states the
+  // protocol always allows toggling (keep above/below) are never disabled
+  items.push({
+    label: 'More',
+    items: [
+      { id: 'win:move', label: 'Move', disabled: !w.movable },
+      { id: 'win:resize', label: 'Resize', disabled: !w.resizable },
+      { type: 'sep' },
+      { id: 'win:maximize', label: 'Maximize', checkable: true, checked: Boolean(w.maximized), disabled: !w.maximizable },
+      { id: 'win:minimize', label: 'Minimize', checkable: true, checked: Boolean(w.minimized), disabled: !w.minimizable },
+      { id: 'win:fullscreen', label: 'Fullscreen', checkable: true, checked: Boolean(w.fullscreen), disabled: !w.fullscreenable },
+      { type: 'sep' },
+      { id: 'win:above', label: 'Keep Above Others', checkable: true, checked: Boolean(w.keep_above) },
+      { id: 'win:below', label: 'Keep Below Others', checkable: true, checked: Boolean(w.keep_below) },
+    ],
+  });
+  return items;
+}
+
 // Bulk window actions on the whole group.
 function bulkSection(g) {
   if (!g.windows.length) return [];
@@ -73,12 +121,14 @@ function bulkSection(g) {
 
 // The per-tile (app icon) menu. Order matters and mirrors the KDE taskmanager
 // where sections overlap: windows, [media — slice 3], launch, [places/recents —
-// slices 4/5], pin management, [window controls — slice 2], bulk actions.
-export function appMenuItems(g) {
+// slices 4/5], pin management, window controls, bulk actions.
+// `ctx` carries provider-fed data from App.svelte: { desktops }.
+export function appMenuItems(g, ctx = {}) {
   const sections = [
     windowsSection(g),
     launchSection(g),
     pinSection(g),
+    windowSection(g, ctx),
     bulkSection(g),
   ].filter((s) => s.length > 0);
   const items = [{ type: 'header', label: g.name, icon: g.icon }];

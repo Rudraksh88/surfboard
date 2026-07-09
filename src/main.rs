@@ -42,6 +42,8 @@ fn main() -> glib::ExitCode {
                 process: process::Identity::default(),
                 active: false,
                 minimized: false,
+                state: 0,
+                desktops: Vec::new(),
             };
             let u = r.enrich(&t);
             let icon = u
@@ -57,11 +59,18 @@ fn main() -> glib::ExitCode {
     // Headless permission probe: no GTK window, just try to bind the manager.
     if args.iter().any(|a| a == "--check-wm") {
         match wl::check() {
-            Ok((ver, tasks)) => {
+            Ok((ver, tasks, desktops)) => {
                 println!(
                     "OK: bound org_kde_plasma_window_management v{ver}, {} task-list windows",
                     tasks.len()
                 );
+                println!("  virtual desktops: {}", desktops.len());
+                for d in &desktops {
+                    println!(
+                        "    id={:?} name={:?} position={} current={}",
+                        d.id, d.name, d.position, d.current
+                    );
+                }
                 for task in tasks {
                     println!("  uuid={}", task.uuid);
                     println!("    app_id={:?}", task.app_id);
@@ -73,6 +82,7 @@ fn main() -> glib::ExitCode {
                     println!("    command={:?}", task.process.command);
                     println!("    cgroup={:?}", task.process.cgroup);
                     println!("    active={} minimized={}", task.active, task.minimized);
+                    println!("    state={:#x} desktops={:?}", task.state, task.desktops);
                 }
                 return glib::ExitCode::SUCCESS;
             }
@@ -173,6 +183,7 @@ fn build_dock(app: &Application) {
     let conn = Connection::connect_to_env().ok();
     let proxies: ProxyMap = Rc::new(RefCell::new(HashMap::new()));
     let last_json: Rc<RefCell<String>> = Rc::new(RefCell::new("[]".into()));
+    let last_desktops_json: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
     let last_tasks: Rc<RefCell<Vec<wl::Task>>> = Rc::new(RefCell::new(Vec::new()));
     // app_ids of the last task snapshot (to reship meta on a frontend reload) and
     // the set of app_ids whose name+icon the frontend already holds. Icons are
@@ -202,6 +213,7 @@ fn build_dock(app: &Application) {
     {
         let proxies = proxies.clone();
         let last_json = last_json.clone();
+        let last_desktops_json = last_desktops_json.clone();
         let last_tasks = last_tasks.clone();
         let last_ids = last_ids.clone();
         let sent_meta = sent_meta.clone();
@@ -243,6 +255,10 @@ fn build_dock(app: &Application) {
                         true,
                     );
                     send_dock_mode(&webview, &config.borrow().dock_mode);
+                    let desktops_json = last_desktops_json.borrow();
+                    if !desktops_json.is_empty() {
+                        push_desktops(&webview, &desktops_json);
+                    }
                 }
                 bridge::Command::Layout { w, h, zone } => {
                     // fixed icon window (max zoom); the plate reserves the space
@@ -586,7 +602,13 @@ fn build_dock(app: &Application) {
                 }
                 bridge::Command::Activate { .. }
                 | bridge::Command::Minimize { .. }
-                | bridge::Command::Close { .. } => {
+                | bridge::Command::Close { .. }
+                | bridge::Command::WindowState { .. }
+                | bridge::Command::WindowMove { .. }
+                | bridge::Command::WindowResize { .. }
+                | bridge::Command::WindowDesktop { .. }
+                | bridge::Command::WindowAllDesktops { .. }
+                | bridge::Command::WindowNewDesktop { .. } => {
                     dismiss_native_menu(&menu_child, &menu_gen);
                     if let Some(conn) = &conn {
                         bridge::control(&cmd, &proxies.borrow(), conn);
@@ -627,6 +649,7 @@ fn build_dock(app: &Application) {
         let pins = pins.clone();
         let last_tasks = last_tasks.clone();
         let last_json = last_json.clone();
+        let last_desktops_json = last_desktops_json.clone();
         let conn = conn_apply;
         glib::spawn_future_local(async move {
             while let Ok(mut snapshot) = rx.recv().await {
@@ -639,11 +662,12 @@ fn build_dock(app: &Application) {
                 }
                 let mut map = proxies.borrow_mut();
                 map.clear();
-                let mut ids: Vec<String> = Vec::with_capacity(snapshot.len());
+                let mut ids: Vec<String> = Vec::with_capacity(snapshot.windows.len());
                 // The hot per-window payload is the light `Task` itself (no name /
                 // icon) — those are shipped once per app_id via setAppMeta below, so
                 // a launch burst never re-marshals base64 icons through the bridge.
                 let tasks: Vec<wl::Task> = snapshot
+                    .windows
                     .iter()
                     .map(|(t, p)| {
                         map.insert(t.uuid.clone(), p.clone());
@@ -652,6 +676,15 @@ fn build_dock(app: &Application) {
                     })
                     .collect();
                 drop(map);
+
+                // Virtual-desktop list for the menu's "Move to Desktop" —
+                // pushed only when it actually changes (rename/add/remove/switch).
+                let desktops_json =
+                    serde_json::to_string(&snapshot.desktops).unwrap_or_else(|_| "[]".into());
+                if *last_desktops_json.borrow() != desktops_json {
+                    *last_desktops_json.borrow_mut() = desktops_json.clone();
+                    push_desktops(&webview, &desktops_json);
+                }
 
                 // Repoint each live window at its matched dock tile. Geometry may
                 // still be from the previous frontend frame; the next MinGeom push
@@ -761,6 +794,13 @@ fn apply_input_region(win: &ApplicationWindow, w: i32, h: i32, (win_w, win_h): (
 /// Push a task-list JSON array into the frontend.
 fn push_tasks(webview: &WebView, json: &str) {
     let script = format!("window.__dock && window.__dock.setTasks({json});");
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+/// Push the virtual-desktop list used by the context menu's Move-to-Desktop section.
+fn push_desktops(webview: &WebView, json: &str) {
+    let script =
+        format!("window.__dock && window.__dock.setDesktops && window.__dock.setDesktops({json});");
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
 
@@ -963,8 +1003,13 @@ fn unlock_high_refresh(settings: &webkit6::Settings) {
     };
     let mut disabled = false;
     for i in 0..features.length() {
-        let Some(feature) = features.get(i) else { continue };
-        let id = feature.identifier().map(|g| g.to_string()).unwrap_or_default();
+        let Some(feature) = features.get(i) else {
+            continue;
+        };
+        let id = feature
+            .identifier()
+            .map(|g| g.to_string())
+            .unwrap_or_default();
         // matches PreferPageRenderingUpdatesNear60FPSEnabled
         if id.to_lowercase().contains("60fps") {
             settings.set_feature_enabled(&feature, false);
@@ -1153,7 +1198,9 @@ fn default_dock_mode() -> String {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { dock_mode: default_dock_mode() }
+        Self {
+            dock_mode: default_dock_mode(),
+        }
     }
 }
 

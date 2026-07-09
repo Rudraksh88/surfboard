@@ -18,6 +18,9 @@
   // app_id (setAppMeta), so the per-window task stream stays light and a launch
   // burst never re-marshals icons across the bridge. tiles join tasks -> meta.
   let appMeta = $state({});
+  // virtual desktops [{ id, name, position, current }] for the context menu's
+  // "Move to Desktop"; the host pushes it only when the list changes.
+  let desktops = $state([]);
   // A launch streams many window events (created -> activated -> titled ...),
   // and each host push is its own synchronous JS flush. Coalesce them into one
   // apply per frame so the reconcile/animation work never runs mid-frame against
@@ -71,6 +74,10 @@
     menuResult: (id) => runMenuAction(id),
     // host restores the persisted dock float mode at startup (ZPR-9)
     setMode: (m) => applyDockMode(m),
+    // virtual-desktop list (rare pushes; applied immediately like setAppMeta)
+    setDesktops: (d) => {
+      desktops = Array.isArray(d) ? d : [];
+    },
   };
 
   $effect(() => toRust({ type: 'ready' }));
@@ -785,7 +792,22 @@
   }
 
   function windowSignature(w) {
-    return `${w.uuid}:${w.active ? 1 : 0}:${w.minimized ? 1 : 0}`;
+    // includes the window-control state + desktops so a toggle from the menu
+    // (or any other client) refreshes the tile the next menu open reads
+    const bits =
+      (w.maximized ? 1 : 0) |
+      ((w.fullscreen ? 1 : 0) << 1) |
+      ((w.keep_above ? 1 : 0) << 2) |
+      ((w.keep_below ? 1 : 0) << 3) |
+      ((w.on_all_desktops ? 1 : 0) << 4);
+    const caps =
+      (w.minimizable ? 1 : 0) |
+      ((w.maximizable ? 1 : 0) << 1) |
+      ((w.fullscreenable ? 1 : 0) << 2) |
+      ((w.movable ? 1 : 0) << 3) |
+      ((w.resizable ? 1 : 0) << 4) |
+      ((w.vd_changeable ? 1 : 0) << 5);
+    return `${w.uuid}:${w.active ? 1 : 0}:${w.minimized ? 1 : 0}:${bits}:${caps}:${(w.desktops ?? []).join(',')}`;
   }
 
   function sameIconOverride(a, b) {
@@ -1089,7 +1111,7 @@
         // menu bottom sits just above the raised icon
         bottom: bottomFill + ENVELOPE_H + 8,
         name: g.name,
-        items: appMenuItems(g), // composed in lib/menu-spec.js (contributors)
+        items: appMenuItems(g, { desktops }), // composed in lib/menu-spec.js (contributors)
       },
     });
   }
@@ -1281,6 +1303,42 @@
       for (const w of g.windows) if (!w.minimized) toRust({ type: 'minimize', uuid: w.uuid });
     } else if (id === 'close') {
       for (const w of g.windows) toRust({ type: 'close', uuid: w.uuid });
+    } else if (id.startsWith('vd:') || id.startsWith('win:')) {
+      // window controls / move-to-desktop (slice 2): single-window tiles only,
+      // matching the sections menu-spec.js emits.
+      const w = g.windows[0];
+      if (!w) return;
+      if (id === 'vd:all') {
+        const currentDesktop = desktops.find((d) => d.current)?.id ?? null;
+        toRust({
+          type: 'windowalldesktops',
+          uuid: w.uuid,
+          on: !w.on_all_desktops,
+          desktop: currentDesktop,
+          leave: w.desktops ?? [],
+        });
+      } else if (id === 'vd:new') {
+        toRust({ type: 'windownewdesktop', uuid: w.uuid });
+      } else if (id.startsWith('vd:')) {
+        const desktop = id.slice('vd:'.length);
+        // leave every desktop the window is on now; the host enters the target
+        const leave = (w.desktops ?? []).filter((d) => d !== desktop);
+        toRust({ type: 'windowdesktop', uuid: w.uuid, desktop, leave });
+      } else if (id === 'win:move') {
+        toRust({ type: 'windowmove', uuid: w.uuid });
+      } else if (id === 'win:resize') {
+        toRust({ type: 'windowresize', uuid: w.uuid });
+      } else {
+        // checkable state toggles: menu shows current state, pick flips it
+        const toggle = {
+          'win:maximize': ['maximized', w.maximized],
+          'win:minimize': ['minimized', w.minimized],
+          'win:fullscreen': ['fullscreen', w.fullscreen],
+          'win:above': ['above', w.keep_above],
+          'win:below': ['below', w.keep_below],
+        }[id];
+        if (toggle) toRust({ type: 'windowstate', uuid: w.uuid, state: toggle[0], on: !toggle[1] });
+      }
     } else if (id === 'pin:rename') {
       startEdit(g, 'name');
     } else if (id === 'pin:icon') {

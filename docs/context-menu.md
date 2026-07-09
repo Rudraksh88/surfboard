@@ -38,9 +38,13 @@ frontend assembles per tile. Nothing here changes pins, matching, or storage.
   window proxies (`ProxyMap` uuid → `OrgKdePlasmaWindow`), and
   `bridge::control(&cmd, &proxies, conn)` issues requests (today:
   Activate/Minimize/Close). New window verbs extend that enum + match.
-- Window state travels in `wl::Task` (today only ACTIVE 0x1 / MINIMIZED 0x2 are
-  kept) → `pins::TaskDto` → frontend tiles. New checkable menu items need the
-  extra state bits and capability bits carried the same way.
+- Window state travels in `wl::Task` as the FULL state bitfield (+ per-window
+  virtual-desktop ids) → `pins::TaskDto` explodes it into named booleans →
+  frontend tiles. `windowSignature` in App.svelte must include any new
+  state/capability field, or menu toggles/gating go stale.
+- Virtual-desktop list reaches the frontend via `window.__dock.setDesktops` —
+  pushed on change AND resent on frontend `Ready` (a change-only push can land
+  before `window.__dock` exists on startup/reload and be lost).
 - Menu composition is pure and lives in `frontend/src/lib/menu-spec.js`
   (extracted 2026-07-10): section functions (`windowsSection`, `launchSection`,
   `pinSection`, `bulkSection`, …) return item lists, `appMenuItems` stitches
@@ -95,9 +99,14 @@ Wayland, the popup stayed exactly where the positioner put it:
 Not worth more time for a cosmetic nit; revisit only if Qt exposes popup
 positioner offsets or the shadow moves out of the surface (Kvantum config).
 
-## Slice 2 — window controls + move to desktop (no new deps)
+## Slice 2 — window controls + move to desktop ✅ DONE (2026-07-10)
 
-Biggest KDE-parity win per effort; pure Wayland protocol.
+Shipped as designed below (no new deps), live-verified on KWin. Field notes
+beyond the design: KWin does not honor a client `set_state(on_all_desktops)`
+write — All Desktops works via the leave-every-desktop request path (doc'd
+below); the desktop list must be resent on frontend `Ready`; capability bits
+belong in `windowSignature` alongside the toggle states. Per-window sections
+render only for single-window tiles (group-ambiguity decision).
 
 - `src/wl.rs`: keep full `state` bitfield on `Task` (not just two bools);
   track `virtual_desktop_entered`/`left` events per window. Bind
@@ -109,10 +118,11 @@ Biggest KDE-parity win per effort; pure Wayland protocol.
   fullscreen, keep_above, keep_below toggles), `MoveWindow`/`ResizeWindow` →
   `request_move`/`request_resize`, `WindowToDesktop { uuid, desktop_id }` /
   `WindowAllDesktops { uuid }` / `WindowToNewDesktop { uuid }`.
-  For "All Desktops", prefer the protocol's explicit
-  `on_all_desktops` `set_state` bit instead of relying on "leave every desktop"
-  side effects. For one concrete desktop, clear `on_all_desktops`, enter the
-  target desktop, then leave the other known desktop ids.
+  For "All Desktops", use the concrete virtual-desktop request path KWin honors:
+  leave every known desktop id so the protocol reports the window as on all
+  desktops. To exit all-desktops mode, enter the current desktop. For one
+  concrete desktop, clear `on_all_desktops`, enter the target desktop, then leave
+  the other known desktop ids.
 - `pins::TaskDto`: add maximized/fullscreen/keep_above/keep_below/on_all_desktops
   + capability booleans + `desktop_ids`. Frontend menu ("More" submenu):
   Move / Resize / Maximize ✓ / Minimize ✓ (per-window; distinct from the

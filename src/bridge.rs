@@ -5,8 +5,10 @@ use std::collections::HashMap;
 use wayland_client::Connection;
 use wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_window::OrgKdePlasmaWindow;
 
-const STATE_ACTIVE: u32 = 0x1;
-const STATE_MINIMIZED: u32 = 0x2;
+use crate::wl::{
+    STATE_ACTIVE, STATE_FULLSCREEN, STATE_KEEP_ABOVE, STATE_KEEP_BELOW, STATE_MAXIMIZED,
+    STATE_MINIMIZED, STATE_ON_ALL_DESKTOPS,
+};
 
 #[derive(serde::Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -101,6 +103,43 @@ pub enum Command {
     Close {
         uuid: String,
     },
+    /// Toggle one window-state bit (context-menu "More" section). `state` is
+    /// one of: "minimized" | "maximized" | "fullscreen" | "above" | "below".
+    WindowState {
+        uuid: String,
+        state: String,
+        on: bool,
+    },
+    /// Start an interactive (compositor-driven) move of the window.
+    WindowMove {
+        uuid: String,
+    },
+    /// Start an interactive (compositor-driven) resize of the window.
+    WindowResize {
+        uuid: String,
+    },
+    /// Move the window to exactly one virtual desktop: clear on-all-desktops,
+    /// enter `desktop`, then leave every id in `leave` (the window's previous
+    /// desktops, known to the frontend from the task stream).
+    WindowDesktop {
+        uuid: String,
+        desktop: String,
+        #[serde(default)]
+        leave: Vec<String>,
+    },
+    /// Put the window on all virtual desktops (or back on the current one).
+    WindowAllDesktops {
+        uuid: String,
+        on: bool,
+        #[serde(default)]
+        desktop: Option<String>,
+        #[serde(default)]
+        leave: Vec<String>,
+    },
+    /// Create a new virtual desktop and move the window to it (KWin consents).
+    WindowNewDesktop {
+        uuid: String,
+    },
     /// Icon window size to reserve (max zoom) + exclusive-zone height
     /// (resting, applied to the plate window). Sent on tile-count changes only.
     Layout {
@@ -185,6 +224,71 @@ pub fn control(cmd: &Command, proxies: &HashMap<String, OrgKdePlasmaWindow>, con
         Command::Close { uuid } => {
             if let Some(w) = proxies.get(uuid) {
                 w.close();
+            }
+        }
+        Command::WindowState { uuid, state, on } => {
+            let Some(w) = proxies.get(uuid) else { return };
+            let bit = match state.as_str() {
+                "minimized" => STATE_MINIMIZED,
+                "maximized" => STATE_MAXIMIZED,
+                "fullscreen" => STATE_FULLSCREEN,
+                "above" => STATE_KEEP_ABOVE,
+                "below" => STATE_KEEP_BELOW,
+                other => {
+                    eprintln!("[bridge] unknown window state {other:?}");
+                    return;
+                }
+            };
+            w.set_state(bit, if *on { bit } else { 0 });
+        }
+        Command::WindowMove { uuid } => {
+            if let Some(w) = proxies.get(uuid) {
+                w.request_move();
+            }
+        }
+        Command::WindowResize { uuid } => {
+            if let Some(w) = proxies.get(uuid) {
+                w.request_resize();
+            }
+        }
+        Command::WindowDesktop {
+            uuid,
+            desktop,
+            leave,
+        } => {
+            if let Some(w) = proxies.get(uuid) {
+                w.set_state(STATE_ON_ALL_DESKTOPS, 0);
+                w.request_enter_virtual_desktop(desktop.clone());
+                for id in leave {
+                    if id != desktop {
+                        w.request_leave_virtual_desktop(id.clone());
+                    }
+                }
+            }
+        }
+        Command::WindowAllDesktops {
+            uuid,
+            on,
+            desktop,
+            leave,
+        } => {
+            if let Some(w) = proxies.get(uuid) {
+                if *on {
+                    for id in leave {
+                        w.request_leave_virtual_desktop(id.clone());
+                    }
+                } else {
+                    w.set_state(STATE_ON_ALL_DESKTOPS, 0);
+                    if let Some(id) = desktop {
+                        w.request_enter_virtual_desktop(id.clone());
+                    }
+                }
+            }
+        }
+        Command::WindowNewDesktop { uuid } => {
+            if let Some(w) = proxies.get(uuid) {
+                w.set_state(STATE_ON_ALL_DESKTOPS, 0);
+                w.request_enter_new_virtual_desktop();
             }
         }
         _ => {}

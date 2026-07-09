@@ -174,11 +174,32 @@ pub struct TaskDto<'a> {
     pub cgroup: &'a str,
     pub active: bool,
     pub minimized: bool,
+    // window-control state + capability gating for the context menu (slice 2);
+    // exploded from wl::Task.state so the frontend never parses the bitfield.
+    pub maximized: bool,
+    pub fullscreen: bool,
+    pub keep_above: bool,
+    pub keep_below: bool,
+    pub on_all_desktops: bool,
+    pub minimizable: bool,
+    pub maximizable: bool,
+    pub fullscreenable: bool,
+    pub movable: bool,
+    pub resizable: bool,
+    pub vd_changeable: bool,
+    /// Virtual-desktop ids the window is on (empty = all desktops).
+    pub desktops: &'a [String],
     pub matched_pin_id: Option<&'a str>,
 }
 
 impl<'a> TaskDto<'a> {
     pub fn new(task: &'a Task, matcher: &'a PinMatcher) -> Self {
+        use crate::wl::{
+            STATE_FULLSCREEN, STATE_FULLSCREENABLE, STATE_KEEP_ABOVE, STATE_KEEP_BELOW,
+            STATE_MAXIMIZABLE, STATE_MAXIMIZED, STATE_MINIMIZABLE, STATE_MOVABLE,
+            STATE_ON_ALL_DESKTOPS, STATE_RESIZABLE, STATE_VD_CHANGEABLE,
+        };
+        let has = |bit: u32| task.state & bit != 0;
         Self {
             uuid: &task.uuid,
             title: &task.title,
@@ -191,6 +212,19 @@ impl<'a> TaskDto<'a> {
             cgroup: &task.process.cgroup,
             active: task.active,
             minimized: task.minimized,
+            maximized: has(STATE_MAXIMIZED),
+            fullscreen: has(STATE_FULLSCREEN),
+            keep_above: has(STATE_KEEP_ABOVE),
+            keep_below: has(STATE_KEEP_BELOW),
+            // the protocol treats "on no desktop" as on all of them
+            on_all_desktops: has(STATE_ON_ALL_DESKTOPS) || task.desktops.is_empty(),
+            minimizable: has(STATE_MINIMIZABLE),
+            maximizable: has(STATE_MAXIMIZABLE),
+            fullscreenable: has(STATE_FULLSCREENABLE),
+            movable: has(STATE_MOVABLE),
+            resizable: has(STATE_RESIZABLE),
+            vd_changeable: has(STATE_VD_CHANGEABLE),
+            desktops: &task.desktops,
             matched_pin_id: matcher.matched_pin_id(task),
         }
     }
@@ -509,6 +543,8 @@ mod tests {
             process: crate::process::Identity::default(),
             active: false,
             minimized: false,
+            state: 0,
+            desktops: Vec::new(),
         }
     }
 
@@ -705,7 +741,10 @@ mod tests {
             priority: 0,
             launch_timeout_ms: DEFAULT_LAUNCH_TIMEOUT_MS,
         };
-        assert!(!is_default_app_pin_for(&pin("matched", "app", Some(spec)), "app"));
+        assert!(!is_default_app_pin_for(
+            &pin("matched", "app", Some(spec)),
+            "app"
+        ));
         assert!(!is_default_app_pin_for(&separator_pin(), "app"));
     }
 

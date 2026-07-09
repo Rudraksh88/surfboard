@@ -33,6 +33,7 @@ export function buildTaskGroups(tasks, pins, appMeta) {
         app_id: task.app_id,
         name: meta?.name ?? task.app_id,
         icon: meta?.icon ?? null,
+        desktop_actions: meta?.desktop_actions ?? [],
         windows: [],
       };
       unmatched.set(task.app_id, group);
@@ -46,6 +47,7 @@ export function buildTaskGroups(tasks, pins, appMeta) {
     app_id: pin.app_id,
     name: pin.name,
     icon: pin.icon,
+    desktop_actions: pin.desktop_actions ?? [],
     windows: windowsByPin.get(pin.id) ?? [],
     pinned: true,
     name_override: pin.name_override,

@@ -17,10 +17,12 @@ pub enum Command {
     Launch {
         app_id: String,
     },
-    Pin {
+    /// Launch a named .desktop Action from an app's desktop entry.
+    LaunchAction {
         app_id: String,
+        action: String,
     },
-    Unpin {
+    Pin {
         app_id: String,
     },
     /// New pin order (stable pin ids, left to right) from a drag-reorder.

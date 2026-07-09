@@ -86,6 +86,7 @@
     (g.kind && g.kind !== 'app') || (g.pinned && g.match_spec)
       ? g.id
       : g.app_id || g.id || g.windows[0]?.uuid;
+  const normalizedMenuLabel = (label) => (label || '').trim().toLowerCase();
   const initial = (g) => ((g.name || '?').trim()[0] || '?').toUpperCase();
   const isRunning = (g) => g.windows.length > 0;
   const isActive = (g) => g.windows.some((w) => w.active);
@@ -795,6 +796,7 @@
   function sameDisplayTile(a, b) {
     if (keyOf(a) !== keyOf(b)) return false;
     if (a.name !== b.name || a.icon !== b.icon || a.pinned !== b.pinned) return false;
+    if (JSON.stringify(a.desktop_actions) !== JSON.stringify(b.desktop_actions)) return false;
     if (a.name_override !== b.name_override || !sameIconOverride(a.icon_override, b.icon_override)) return false;
     if (a.icon_error !== b.icon_error) return false;
     if (a.launch_timeout_ms !== b.launch_timeout_ms) return false;
@@ -1055,7 +1057,11 @@
   function togglePin(g, e) {
     e.preventDefault();
     if (!g.app_id) return;
-    toRust({ type: g.pinned ? 'unpin' : 'pin', app_id: g.app_id });
+    if (g.pinned && g.id) {
+      toRust({ type: 'removepin', id: g.id });
+    } else {
+      toRust({ type: 'pin', app_id: g.app_id });
+    }
   }
   function auxclick(g, e) {
     if (e.button !== 1) return;
@@ -1089,20 +1095,30 @@
     }
     if (g.app_id) {
       if (hasBodyItems) items.push({ type: 'sep' });
-      items.push({ id: 'newwindow', label: 'New Window' });
-      items.push({ id: 'togglepin', label: g.pinned ? 'Unpin from Dock' : 'Pin to Dock' });
+      const desktopActions = g.desktop_actions ?? [];
+      const hasDesktopNewWindow = desktopActions.some(
+        (action) => normalizedMenuLabel(action.label) === 'new window',
+      );
+      if (!hasDesktopNewWindow) items.push({ id: 'newwindow', label: 'New Window' });
+      for (const action of desktopActions) {
+        items.push({ id: `desktopaction:${action.id}`, label: action.label });
+      }
       hasBodyItems = true;
     }
     // Presentation overrides belong to a stable pin, not to transient running apps.
-    if (g.pinned && g.id) {
-      items.push({ id: 'pin:rename', label: 'Rename…' });
-      items.push({ id: 'pin:icon', label: 'Change Icon…' });
-      if (g.name_override != null) items.push({ id: 'pin:reset-name', label: 'Reset Name' });
-      if (g.icon_override != null) {
-        if (g.icon_override.src !== 'dataurl') {
-          items.push({ id: 'pin:reload-icon', label: 'Reload Icon' });
+    if (g.app_id || (g.pinned && g.id)) {
+      if (hasBodyItems) items.push({ type: 'sep' });
+      if (g.app_id) items.push({ id: 'togglepin', label: g.pinned ? 'Unpin from Dock' : 'Pin to Dock' });
+      if (g.pinned && g.id) {
+        items.push({ id: 'pin:rename', label: 'Rename…' });
+        items.push({ id: 'pin:icon', label: 'Change Icon…' });
+        if (g.name_override != null) items.push({ id: 'pin:reset-name', label: 'Reset Name' });
+        if (g.icon_override != null) {
+          if (g.icon_override.src !== 'dataurl') {
+            items.push({ id: 'pin:reload-icon', label: 'Reload Icon' });
+          }
+          items.push({ id: 'pin:reset-icon', label: 'Reset Icon' });
         }
-        items.push({ id: 'pin:reset-icon', label: 'Reset Icon' });
       }
       hasBodyItems = true;
     }
@@ -1319,8 +1335,17 @@
         if (!isRunning(g)) markLaunching(g);
         toRust({ type: 'launch', app_id: g.app_id });
       }
+    } else if (id.startsWith('desktopaction:')) {
+      if (g.app_id) {
+        if (!isRunning(g)) markLaunching(g);
+        toRust({ type: 'launchaction', app_id: g.app_id, action: id.slice('desktopaction:'.length) });
+      }
     } else if (id === 'togglepin') {
-      if (g.app_id) toRust({ type: g.pinned ? 'unpin' : 'pin', app_id: g.app_id });
+      if (g.pinned && g.id) {
+        toRust({ type: 'removepin', id: g.id });
+      } else if (g.app_id) {
+        toRust({ type: 'pin', app_id: g.app_id });
+      }
     } else if (id === 'minimize') {
       for (const w of g.windows) if (!w.minimized) toRust({ type: 'minimize', uuid: w.uuid });
     } else if (id === 'close') {
@@ -1904,8 +1929,9 @@
   // Quick zoom-flash on an already-pinned icon so a redundant drop is acknowledged.
   function flashPinned(appId) {
     if (!appId) return;
-    const keys = displayTiles
-      .filter((g) => g.pinned && g.app_id === appId)
+    const candidates = displayTiles.filter((g) => g.pinned && g.app_id === appId);
+    const targets = candidates.filter((g) => !g.match_spec);
+    const keys = (targets.length ? targets : candidates)
       .map(keyOf)
       .filter(Boolean);
     for (const key of keys.length ? keys : [appId]) {

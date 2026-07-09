@@ -26,7 +26,17 @@ test('custom-matched host windows bind to the owning pin', () => {
   assert.deepEqual(groups[0].windows, tasks);
 });
 
+test('pinned app groups preserve desktop actions for the context menu', () => {
+  const pins = [{
+    ...pin('browser-pin', 'org.example.Browser'),
+    desktop_actions: [{ id: 'private-window', label: 'New Private Window' }],
+  }];
+  const groups = buildTaskGroups([], pins, {});
+  assert.deepEqual(groups[0].desktop_actions, pins[0].desktop_actions);
+});
+
 test('unmatched and stale assignments remain visible by app id', () => {
+  const desktopActions = [{ id: 'compose', label: 'Compose' }];
   const tasks = [{
     uuid: 'window-1',
     app_id: 'org.example.Host',
@@ -34,11 +44,12 @@ test('unmatched and stale assignments remain visible by app id', () => {
     matched_pin_id: 'removed-pin',
   }];
   const groups = buildTaskGroups(tasks, [], {
-    'org.example.Host': { name: 'Host App', icon: 'icon-data' },
+    'org.example.Host': { name: 'Host App', icon: 'icon-data', desktop_actions: desktopActions },
   });
   assert.equal(groups.length, 1);
   assert.equal(groups[0].pinned, false);
   assert.equal(groups[0].name, 'Host App');
+  assert.deepEqual(groups[0].desktop_actions, desktopActions);
 });
 
 // The pins-before-tasks bridge frame right after pinning a running app: the

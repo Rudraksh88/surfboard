@@ -301,28 +301,17 @@ fn build_dock(app: &Application) {
                     dismiss_native_menu(&menu_child, &menu_gen);
                     launch_app(app_id);
                 }
+                bridge::Command::LaunchAction { app_id, action } => {
+                    dismiss_native_menu(&menu_child, &menu_gen);
+                    launch_app_action(app_id, action);
+                }
                 bridge::Command::Pin { app_id } => {
                     {
                         let mut p = pins.borrow_mut();
-                        if !p.iter().any(|pin| pins::pin_has_app_id(pin, app_id)) {
+                        if !p.iter().any(|pin| pins::is_default_app_pin_for(pin, app_id)) {
                             p.push(pins::app_pin(app_id));
                             pins::save(&p);
                         }
-                    }
-                    send_pin_state(
-                        &webview,
-                        &mut resolver.borrow_mut(),
-                        &pins.borrow(),
-                        &last_tasks.borrow(),
-                        &last_json,
-                        false,
-                    );
-                }
-                bridge::Command::Unpin { app_id } => {
-                    {
-                        let mut p = pins.borrow_mut();
-                        p.retain(|pin| !pins::pin_has_app_id(pin, app_id));
-                        pins::save(&p);
                     }
                     send_pin_state(
                         &webview,
@@ -547,7 +536,7 @@ fn build_dock(app: &Application) {
                             if gio::DesktopAppInfo::new(&format!("{id}.desktop")).is_none() {
                                 continue;
                             }
-                            if p.iter().any(|pin| pins::pin_has_app_id(pin, &id)) {
+                            if p.iter().any(|pin| pins::is_default_app_pin_for(pin, &id)) {
                                 already.push(id); // already pinned -> flash it, don't add
                                 continue;
                             }
@@ -832,7 +821,7 @@ fn send_drop_result(webview: &WebView, added_pin_ids: &[String], already: &[Stri
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
 
-/// Ship name+icon for any app_id the frontend hasn't been told about yet
+/// Ship presentation/action metadata for any app_id the frontend hasn't seen yet
 /// (additive; `sent` remembers what's already gone across). This keeps the fat
 /// base64 icons OFF the per-window update path — they cross the bridge once per
 /// app_id, not on every window event during a launch burst.
@@ -848,7 +837,15 @@ fn send_app_meta(
             continue;
         }
         let (name, icon) = resolver.meta(id);
-        fresh.insert(id.clone(), serde_json::json!({ "name": name, "icon": icon }));
+        let desktop_actions: Vec<pins::DesktopActionDto> = resolver
+            .desktop_actions(id)
+            .into_iter()
+            .map(|(id, label)| pins::DesktopActionDto { id, label })
+            .collect();
+        fresh.insert(
+            id.clone(),
+            serde_json::json!({ "name": name, "icon": icon, "desktop_actions": desktop_actions }),
+        );
         sent.insert(id.clone());
     }
     if fresh.is_empty() {
@@ -872,6 +869,16 @@ fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[Pin]) {
                 Some(a) => resolver.meta(a),
                 None => (String::new(), None),
             };
+            let desktop_actions = app_id
+                .as_deref()
+                .map(|app_id| {
+                    resolver
+                        .desktop_actions(app_id)
+                        .into_iter()
+                        .map(|(id, label)| pins::DesktopActionDto { id, label })
+                        .collect()
+                })
+                .unwrap_or_default();
             // A stored override wins. Corrupt/stale external config falls back to
             // the derived icon but carries its error to the editor instead of
             // silently pretending the override worked.
@@ -893,6 +900,7 @@ fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[Pin]) {
                 app_id,
                 name,
                 icon,
+                desktop_actions,
                 name_override: p.name.clone(),
                 icon_override: p.icon.clone(),
                 icon_error,
@@ -976,6 +984,20 @@ fn launch_app(app_id: &str) {
         Some(info) => {
             if let Err(e) = info.launch(&[], None::<&gio::AppLaunchContext>) {
                 eprintln!("[launch] {desktop_id}: {e}");
+            }
+        }
+        None => eprintln!("[launch] no desktop entry for {app_id}"),
+    }
+}
+
+fn launch_app_action(app_id: &str, action: &str) {
+    let desktop_id = format!("{app_id}.desktop");
+    match gio::DesktopAppInfo::new(&desktop_id) {
+        Some(info) => {
+            if info.list_actions().iter().any(|id| id.as_str() == action) {
+                info.launch_action(action, None::<&gio::AppLaunchContext>);
+            } else {
+                eprintln!("[launch] {desktop_id}: no desktop action {action:?}");
             }
         }
         None => eprintln!("[launch] no desktop entry for {app_id}"),

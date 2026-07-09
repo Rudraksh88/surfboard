@@ -51,6 +51,27 @@ impl Resolver {
         self.lookup(app_id)
     }
 
+    pub fn desktop_actions(&self, app_id: &str) -> Vec<(String, String)> {
+        let Some(entry) = find_desktop(app_id, &self.locales) else {
+            return Vec::new();
+        };
+        let Some(actions) = entry.actions() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for action in actions.into_iter().map(str::trim).filter(|action| !action.is_empty()) {
+            if entry.action_exec(action).is_none() || out.iter().any(|(id, _)| id == action) {
+                continue;
+            }
+            let label = entry
+                .action_name(action, &self.locales)
+                .map(|name| name.to_string())
+                .unwrap_or_else(|| action.to_string());
+            out.push((action.to_string(), label));
+        }
+        out
+    }
+
     /// Resolve and cache a pin icon override. Cache invalidation is explicit so a
     /// path/theme icon remains stable until the user requests a reload.
     pub fn resolve_icon_override(&mut self, src: &str, value: &str) -> Result<String, String> {

@@ -147,11 +147,18 @@ pub struct PinDto {
     pub app_id: Option<String>,
     pub name: String,
     pub icon: Option<String>,
+    pub desktop_actions: Vec<DesktopActionDto>,
     pub name_override: Option<String>,
     pub icon_override: Option<IconOverride>,
     pub icon_error: Option<String>,
     pub match_spec: Option<MatchSpec>,
     pub launch_timeout_ms: u64,
+}
+
+#[derive(serde::Serialize)]
+pub struct DesktopActionDto {
+    pub id: String,
+    pub label: String,
 }
 
 #[derive(serde::Serialize)]
@@ -424,8 +431,8 @@ pub fn separator_pin() -> Pin {
     }
 }
 
-pub fn pin_has_app_id(pin: &Pin, app_id: &str) -> bool {
-    pin.app_id() == Some(app_id)
+pub fn is_default_app_pin_for(pin: &Pin, app_id: &str) -> bool {
+    pin.kind == "app" && pin.app_id() == Some(app_id) && pin.match_spec.is_none()
 }
 
 pub fn load() -> Vec<Pin> {
@@ -687,6 +694,19 @@ mod tests {
         assert!(normalize_match_spec(None, Some("org.example.App"))
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn only_spec_less_app_pins_are_default_app_pins() {
+        assert!(is_default_app_pin_for(&pin("plain", "app", None), "app"));
+        let spec = MatchSpec {
+            rules: vec![rule(MatchField::Title, MatchOp::Contains, "Vim")],
+            mode: MatchMode::Any,
+            priority: 0,
+            launch_timeout_ms: DEFAULT_LAUNCH_TIMEOUT_MS,
+        };
+        assert!(!is_default_app_pin_for(&pin("matched", "app", Some(spec)), "app"));
+        assert!(!is_default_app_pin_for(&separator_pin(), "app"));
     }
 
     #[test]

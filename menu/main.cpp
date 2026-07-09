@@ -129,12 +129,30 @@ static QWidgetAction *createHeaderAction(QMenu *menu, const QString &label, cons
 
 // A QMenu that dismisses itself when its window loses activation (i.e. the user
 // clicked/focused something else). We only act after it has been activated once,
-// so the initial map doesn't self-close.
+// so the initial map doesn't self-close. Submenus complicate this: a child
+// popup takes the keyboard/pointer grab, which deactivates THIS window — that
+// is browsing, not leaving, so the dismiss is suppressed while any submenu is
+// open and re-evaluated once the child closes (see submenu hooks in buildItems).
 class DockMenu : public QMenu
 {
 public:
     bool seenActive = false;
     int paints = 0;
+    int openSubmenus = 0;
+
+    // A submenu closed: if focus genuinely left the menu tree (click on another
+    // window while the child was open ate our WindowDeactivate), fold the whole
+    // menu. Deferred a tick so Qt finishes moving activation/grabs first;
+    // `underMouse` keeps hover-walks between items from folding the root.
+    void submenuClosed()
+    {
+        QTimer::singleShot(0, this, [this]() {
+            if (openSubmenus == 0 && !QApplication::activePopupWidget() && !isActiveWindow()
+                && !underMouse() && !g_noFocusDismiss) {
+                hide();
+            }
+        });
+    }
 
 protected:
     void paintEvent(QPaintEvent *e) override
@@ -155,11 +173,103 @@ protected:
         if (e->type() == QEvent::WindowActivate) {
             seenActive = true;
         } else if (e->type() == QEvent::WindowDeactivate && seenActive && !g_noFocusDismiss) {
-            hide();
+            if (openSubmenus == 0 && !QApplication::activePopupWidget())
+                hide();
         }
         return QMenu::event(e);
     }
 };
+
+// Shared state for the recursive item builder.
+struct MenuBuild
+{
+    DockMenu *root;
+    QApplication *app;
+    QString *chosen;
+    QActionGroup *dotGroup;
+    QHash<QString, QActionGroup *> radioGroups;
+};
+
+// Build `items` into `menu`. An item with a nested `items` array becomes a
+// submenu (one level of nesting is what the dock uses; recursion supports more).
+// Leaf ids are globally namespaced by the frontend, so the result protocol is
+// unchanged: whichever leaf triggers wins.
+static void buildItems(QMenu *menu, const QJsonArray &items, MenuBuild &b)
+{
+    for (const QJsonValue &v : items) {
+        const QJsonObject o = v.toObject();
+        const QString type = o.value(QStringLiteral("type")).toString();
+        if (type == QLatin1String("sep")) {
+            menu->addSeparator();
+            continue;
+        }
+        if (type == QLatin1String("header")) {
+            const QString label = o.value(QStringLiteral("label")).toString();
+            const QString icon = o.value(QStringLiteral("icon")).toString();
+            menu->addAction(createHeaderAction(menu, label, icon));
+            continue;
+        }
+        const QString id = o.value(QStringLiteral("id")).toString();
+        const QString label = o.value(QStringLiteral("label")).toString();
+
+        const QJsonArray subItems = o.value(QStringLiteral("items")).toArray();
+        if (!subItems.isEmpty()) {
+            QMenu *sub = menu->addMenu(QString());
+            setElidedActionText(sub->menuAction(), label);
+            // Same translucent + Kvantum treatment as the root; the popup is a
+            // child surface of the layer window, KWin blurs it like any menu.
+            sub->setAttribute(Qt::WA_TranslucentBackground);
+            sub->setMaximumWidth(kMenuMaxWidth);
+            if (o.value(QStringLiteral("disabled")).toBool())
+                sub->menuAction()->setEnabled(false);
+            DockMenu *root = b.root;
+            QObject::connect(sub, &QMenu::aboutToShow, root,
+                             [root]() { root->openSubmenus++; });
+            QObject::connect(sub, &QMenu::aboutToHide, root, [root]() {
+                root->openSubmenus = std::max(0, root->openSubmenus - 1);
+                root->submenuClosed();
+            });
+            buildItems(sub, subItems, b);
+            continue;
+        }
+
+        QAction *a = menu->addAction(QString());
+        setElidedActionText(a, label);
+        if (o.value(QStringLiteral("disabled")).toBool())
+            a->setEnabled(false);
+        const QString radio = o.value(QStringLiteral("radio")).toString();
+        if (!radio.isEmpty()) {
+            // exclusive group -> radio indicator (Kvantum: boxless checkmark)
+            QActionGroup *&grp = b.radioGroups[radio];
+            if (!grp) {
+                grp = new QActionGroup(b.root);
+                grp->setExclusive(true);
+            }
+            grp->addAction(a);
+            a->setCheckable(true);
+            a->setChecked(o.value(QStringLiteral("checked")).toBool());
+        } else if (o.value(QStringLiteral("checkable")).toBool()) {
+            // independent on/off toggle -> a checkbox indicator
+            a->setCheckable(true);
+            a->setChecked(o.value(QStringLiteral("checked")).toBool());
+        }
+        if (o.value(QStringLiteral("dot")).toBool()) {
+            b.dotGroup->addAction(a);
+            a->setCheckable(true);
+            a->setChecked(true); // running/active window indicator
+        }
+        // Shown via show() (a plain layer surface), QMenu doesn't auto-close on
+        // trigger the way popup()/exec() would, so hide it ourselves → the
+        // aboutToHide handler then quits and prints `chosen`. Hiding the root
+        // also folds any open submenu.
+        DockMenu *root = b.root;
+        QString *chosen = b.chosen;
+        QObject::connect(a, &QAction::triggered, b.app, [chosen, root, id]() {
+            *chosen = id;
+            root->hide();
+        });
+    }
+}
 
 int main(int argc, char **argv)
 {
@@ -195,60 +305,14 @@ int main(int argc, char **argv)
     menu.setAttribute(Qt::WA_TranslucentBackground);
     QActionGroup activeWindowIndicatorGroup(&menu);
     activeWindowIndicatorGroup.setExclusive(true);
-    // Named exclusive groups (spec `radio: "<group>"`). An exclusive QActionGroup
-    // makes the menu draw a radio indicator, which Kvantum styles as a boxless
-    // checkmark (macOS-like) — right for mutually-exclusive options like the launch
-    // bounce variant, vs a checkbox for independent toggles.
-    QHash<QString, QActionGroup *> radioGroups;
+    // Named exclusive groups (spec `radio: "<group>"`) live in MenuBuild: an
+    // exclusive QActionGroup makes the menu draw a radio indicator, which
+    // Kvantum styles as a boxless checkmark (macOS-like) — right for mutually-
+    // exclusive options like the launch bounce variant, vs a checkbox for
+    // independent toggles.
     QString chosen;
-    for (const QJsonValue &v : items) {
-        const QJsonObject o = v.toObject();
-        const QString type = o.value(QStringLiteral("type")).toString();
-        if (type == QLatin1String("sep")) {
-            menu.addSeparator();
-            continue;
-        }
-        if (type == QLatin1String("header")) {
-            const QString label = o.value(QStringLiteral("label")).toString();
-            const QString icon = o.value(QStringLiteral("icon")).toString();
-            menu.addAction(createHeaderAction(&menu, label, icon));
-            continue;
-        }
-        const QString id = o.value(QStringLiteral("id")).toString();
-        const QString label = o.value(QStringLiteral("label")).toString();
-        QAction *a = menu.addAction(QString());
-        setElidedActionText(a, label);
-        if (o.value(QStringLiteral("disabled")).toBool())
-            a->setEnabled(false);
-        const QString radio = o.value(QStringLiteral("radio")).toString();
-        if (!radio.isEmpty()) {
-            // exclusive group -> radio indicator (Kvantum: boxless checkmark)
-            QActionGroup *&grp = radioGroups[radio];
-            if (!grp) {
-                grp = new QActionGroup(&menu);
-                grp->setExclusive(true);
-            }
-            grp->addAction(a);
-            a->setCheckable(true);
-            a->setChecked(o.value(QStringLiteral("checked")).toBool());
-        } else if (o.value(QStringLiteral("checkable")).toBool()) {
-            // independent on/off toggle -> a checkbox indicator
-            a->setCheckable(true);
-            a->setChecked(o.value(QStringLiteral("checked")).toBool());
-        }
-        if (o.value(QStringLiteral("dot")).toBool()) {
-            activeWindowIndicatorGroup.addAction(a);
-            a->setCheckable(true);
-            a->setChecked(true); // running/active window indicator
-        }
-        // Shown via show() (a plain layer surface), QMenu doesn't auto-close on
-        // trigger the way popup()/exec() would, so hide it ourselves → the
-        // aboutToHide handler then quits and prints `chosen`.
-        QObject::connect(a, &QAction::triggered, &app, [&chosen, &menu, id]() {
-            chosen = id;
-            menu.hide();
-        });
-    }
+    MenuBuild build{&menu, &app, &chosen, &activeWindowIndicatorGroup, {}};
+    buildItems(&menu, items, build);
 
     // Size the menu, then anchor bottom-left with margins so its bottom edge sits
     // `bottom` px above the screen bottom and it's centred on the icon (opens up).

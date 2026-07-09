@@ -1125,7 +1125,7 @@
     if (g.windows.length) {
       if (hasBodyItems) items.push({ type: 'sep' });
       items.push({ id: 'minimize', label: 'Minimize' });
-      items.push({ id: 'close', label: g.windows.length > 1 ? 'Close All' : 'Close', danger: true });
+      items.push({ id: 'close', label: g.windows.length > 1 ? 'Close All' : 'Close' });
     }
 
     toRust({

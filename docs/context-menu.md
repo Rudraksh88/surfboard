@@ -45,29 +45,34 @@ frontend assembles per tile. Nothing here changes pins, matching, or storage.
   `runMenuAction(id)`; ids are namespaced strings (`activate:<uuid>`,
   `desktopaction:<id>`, `pin:*`, `dock:*`).
 
-## Slice 1 — submenu infra in the Qt helper (gates everything)
+## Slice 1 — submenu infra in the Qt helper ✅ DONE (2026-07-10)
 
-The helper is deliberately flat: ZPR-11 found a nested QMenu risked the
+The helper was deliberately flat: ZPR-11 found a nested QMenu risked the
 parent's deactivate-dismiss (helper dismisses on focus-out / Escape / pick).
-Everything below (Move to Desktop, Places, More) wants real submenus.
 
-- Spec: an item may carry `items: [...]` (recursive) → `QMenu::addMenu`.
-  Result protocol unchanged (leaf ids are globally namespaced).
-- Wayland reality to validate: the helper's top level is a LayerShellQt
-  surface; a QMenu submenu is a Qt popup → `xdg_popup` parented on the layer
-  surface (layer-shell supports `get_popup`). Expected to work; the risk is the
-  helper's own deactivate-dismiss firing when the child popup takes focus.
-  Mitigation: suppress the dismiss while a child menu is visible (track
-  `aboutToShow`/`aboutToHide` of submenus, or check `QApplication::activePopupWidget`
-  before dismissing).
-- **Fallback if popups fight the layer surface:** render "submenus" inline as
-  indented sections under a header row (spec already supports headers); ugly
-  but functional, and the spec shape (`items` nesting) stays the same either way.
-- While in the helper: add `danger: true` item styling (red text — palette from
-  the theme, e.g. `QPalette` negative text color) and apply it to Close /
-  Quit items. That closes the last ZPR-11/14 cosmetic leftover.
-- Acceptance: nested spec renders + returns leaf ids; open/dismiss behaviour
-  unchanged (focus-out, Escape, pick); danger styling visible on Close.
+**Shipped:** a spec item may carry `items: [...]` (recursive) →
+`QMenu::addMenu`; result protocol unchanged (leaf ids stay globally
+namespaced). The recursive builder (`buildItems`, `menu/main.cpp`) shares
+radio/dot groups; submenus get the same translucent/Kvantum treatment.
+
+**Validated on-screen:** QMenu submenus map as `xdg_popup`s parented on the
+layer surface and behave natively — hover open/swap, radio + checkbox
+indicators, disabled items, Escape closes child only, pick closes all,
+click-elsewhere-while-child-open folds everything. The deactivate-dismiss race
+is handled: the root suppresses its focus-out dismiss while `openSubmenus > 0`
+(tracked via `aboutToShow`/`aboutToHide`), and on child close re-evaluates a
+tick later (`submenuClosed()`: folds unless the root is active again, has an
+open popup, or is under the mouse). The inline-flatten fallback was NOT needed.
+
+**Danger styling: ruled out** (user call, 2026-07-10). A `DangerStyle`
+QProxyStyle palette-tint was built and then removed — plain items everywhere;
+the `danger` spec field is not supported. See skip list.
+
+**Known dismissal edge (accepted):** clicking a window's server-side titlebar
+buttons (close/min/max) while the menu is open does not dismiss it — SSD
+buttons never take keyboard focus, so the helper's focus-out never fires. A
+real fix needs a pointer grab (xdg-popup route, decided against) or a
+fullscreen input backdrop (rejected: teardown flash). Live with it.
 
 ## Slice 2 — window controls + move to desktop (no new deps)
 
@@ -156,6 +161,9 @@ Biggest KDE-parity win per effort; pure Wayland protocol.
 
 ## Skip list (deliberate, with reasons)
 
+- **Danger styling on Close/Quit** — ruled out by the user after seeing the
+  plain menu (2026-07-10); the uniform native look wins. The QProxyStyle tint
+  approach is in git history (reverted in the slice-1 commit) if ever wanted.
 - **Mute** (PulseAudio stream matching — heavy dep, separate call).
 - **Shade** (X11-only; plasmoid hides it on Wayland too).
 - **No Titlebar / Hide from Screencast** (state bits beyond our bound protocol

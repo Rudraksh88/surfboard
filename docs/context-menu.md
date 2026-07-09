@@ -41,9 +41,15 @@ frontend assembles per tile. Nothing here changes pins, matching, or storage.
 - Window state travels in `wl::Task` (today only ACTIVE 0x1 / MINIMIZED 0x2 are
   kept) → `pins::TaskDto` → frontend tiles. New checkable menu items need the
   extra state bits and capability bits carried the same way.
-- The menu spec is built in `App.svelte` `openMenu(g)` and dispatched in
-  `runMenuAction(id)`; ids are namespaced strings (`activate:<uuid>`,
-  `desktopaction:<id>`, `pin:*`, `dock:*`).
+- Menu composition is pure and lives in `frontend/src/lib/menu-spec.js`
+  (extracted 2026-07-10): section functions (`windowsSection`, `launchSection`,
+  `pinSection`, `bulkSection`, …) return item lists, `appMenuItems` stitches
+  the non-empty ones with separators — new contributors (slices 2–5) are new
+  section functions fed by provider data on the tile, NOT more code in
+  App.svelte. `dockMenuItems`/`separatorMenuItems` live there too; unit tests
+  in `menu-spec.test.js` (plain `node --test`). Dispatch of the picked id
+  stays in `App.svelte` `runMenuAction(id)`; ids are namespaced strings
+  (`activate:<uuid>`, `desktopaction:<id>`, `pin:*`, `dock:*`).
 
 ## Slice 1 — submenu infra in the Qt helper ✅ DONE (2026-07-10)
 
@@ -74,6 +80,21 @@ buttons never take keyboard focus, so the helper's focus-out never fires. A
 real fix needs a pointer grab (xdg-popup route, decided against) or a
 fullscreen input backdrop (rejected: teardown flash). Live with it.
 
+**Submenu offset (cosmetic, DEFERRED — dead end recorded 2026-07-10):** the
+submenu opens with a visible x-gap from the root and sags below the expanding
+item's top. Root cause confirmed by experiment: **Kvantum's menu shadow is
+padding inside both popup surfaces** — with the shadow disabled in Kvantum the
+submenu sits flush against the root (x resolved; a smaller y offset remains).
+With the shadow on, three position-compensation mechanisms all failed on
+Wayland, the popup stayed exactly where the positioner put it:
+1. `PM_SubMenuOverlap` via QProxyStyle — no effect.
+2. Relative `move()` on the submenu's `QEvent::Show` — too late, the
+   `xdg_popup` is already created/placed and KWin keeps it there.
+3. Relative `move()` on the first hidden-geometry pass (pre-show, inside
+   `QMenu::popup()`) — still overridden by the positioner placement.
+Not worth more time for a cosmetic nit; revisit only if Qt exposes popup
+positioner offsets or the shadow moves out of the surface (Kvantum config).
+
 ## Slice 2 — window controls + move to desktop (no new deps)
 
 Biggest KDE-parity win per effort; pure Wayland protocol.
@@ -87,7 +108,11 @@ Biggest KDE-parity win per effort; pure Wayland protocol.
   `SetWindowState { uuid, flags, values }` → `set_state` (maximize,
   fullscreen, keep_above, keep_below toggles), `MoveWindow`/`ResizeWindow` →
   `request_move`/`request_resize`, `WindowToDesktop { uuid, desktop_id }` /
-  `WindowAllDesktops { uuid }` (leave all) / `WindowToNewDesktop { uuid }`.
+  `WindowAllDesktops { uuid }` / `WindowToNewDesktop { uuid }`.
+  For "All Desktops", prefer the protocol's explicit
+  `on_all_desktops` `set_state` bit instead of relying on "leave every desktop"
+  side effects. For one concrete desktop, clear `on_all_desktops`, enter the
+  target desktop, then leave the other known desktop ids.
 - `pins::TaskDto`: add maximized/fullscreen/keep_above/keep_below/on_all_desktops
   + capability booleans + `desktop_ids`. Frontend menu ("More" submenu):
   Move / Resize / Maximize ✓ / Minimize ✓ (per-window; distinct from the
@@ -102,13 +127,16 @@ Biggest KDE-parity win per effort; pure Wayland protocol.
 - Acceptance: toggles reflect real state on open (checkmarks), capability-
   disabled items grayed, move-to-desktop works incl. All/New, `--check-wm`
   optionally prints the desktop list for debugging.
+- Implementation caveat: the upstream XML names the
+  `virtual_desktop_left` argument `is` (typo), so the generated Rust event field
+  may not be called `id`. Match the generated binding, not the intended spelling.
 
 ## Slice 3 — MPRIS media controls (new dep: `zbus`)
 
 - Watcher task on the D-Bus session bus: enumerate + track
   `org.mpris.MediaPlayer2.*` names; cache per player: `Identity`,
   `DesktopEntry`, PID (`org.freedesktop.DBus.GetConnectionUnixProcessID`),
-  `PlaybackStatus`, `CanControl/CanPlay/CanPause/CanGoPrevious/CanGoNext/CanQuit/CanRaise`.
+  `PlaybackStatus`, `CanControl/CanPlay/CanPause/CanStop/CanGoPrevious/CanGoNext/CanQuit/CanRaise`.
 - Matching (mirror plasmoid `playerForLauncherUrl`): `DesktopEntry` ==
   tile app_id (case-insensitive stem match), else player PID == any window PID
   (we already carry PIDs on tasks). One player per tile; skip section if none.
@@ -139,6 +167,10 @@ Biggest KDE-parity win per effort; pure Wayland protocol.
   host-side cheap).
 - Acceptance: Dolphin tile shows user's Places incl. hidden filtered out;
   picking one opens Dolphin at that location; non-file-managers show nothing.
+- Reliability note: keep this "no KDE deps" path as v1, but compare against
+  `KFilePlacesModel` during testing. If XBEL/GIO diverges from what Plasma shows
+  in real setups, promote this into a small KDE provider helper instead of
+  growing compatibility shims in Rust.
 
 ## Slice 5 — Recent Files (KActivities parity)
 
@@ -153,11 +185,16 @@ Biggest KDE-parity win per effort; pure Wayland protocol.
 - Launch: `DesktopAppInfo::launch_uris([resource_url])`. Optional later:
   "Forget Recent Files" (plasmoid has it; needs KAMD D-Bus call).
 - **Expectation, recorded:** browsers (Chrome/Brave/Firefox) do not feed
-  KActivities, so they show no recent items — same as the stock plasmoid.
-  "Recently visited websites" does not exist on Linux taskbars; browsers'
-  static `.desktop` Actions (already shipped) are the platform's jumplist.
+  KActivities on many systems, so they may show no recent items — same as the
+  stock plasmoid on those systems. If the stock plasmoid shows browser recents
+  locally, this slice should pick them up from the same KActivities agent query.
+  Do not scrape browser history directly; browsers' static `.desktop` Actions
+  (already shipped) remain the platform-safe jumplist surface.
 - Acceptance: Kate/Dolphin/Gwenview show recent files matching the stock
   plasmoid's list on the same machine; DB absent/locked degrades to no section.
+- Reliability note: direct SQLite is a best-effort compatibility path. If schema
+  or locking behaviour diverges, move this behind a KDE provider helper using
+  KActivitiesStats, matching how the plasmoid asks for the data.
 
 ## Skip list (deliberate, with reasons)
 

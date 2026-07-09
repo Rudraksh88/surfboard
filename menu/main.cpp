@@ -127,6 +127,15 @@ static QWidgetAction *createHeaderAction(QMenu *menu, const QString &label, cons
     return action;
 }
 
+// NOTE — submenu offset (cosmetic, deferred): the visible gap between a menu
+// and its submenu is Kvantum's menu-shadow padding, which lives INSIDE both
+// popup surfaces; with the shadow disabled in Kvantum the submenu sits flush.
+// Position-compensation attempts that did NOT work on Wayland with the shadow
+// on: a PM_SubMenuOverlap QProxyStyle override, a relative move on
+// QEvent::Show (xdg_popup already placed), and a pre-show move on the first
+// hidden-geometry pass (positioner still wins). Details in
+// docs/context-menu.md.
+
 // A QMenu that dismisses itself when its window loses activation (i.e. the user
 // clicked/focused something else). We only act after it has been activated once,
 // so the initial map doesn't self-close. Submenus complicate this: a child

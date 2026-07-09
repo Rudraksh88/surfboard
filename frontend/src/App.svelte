@@ -2,6 +2,7 @@
   import { tick, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
   import { buildTaskGroups } from './lib/task-groups.js';
+  import { appMenuItems, dockMenuItems, separatorMenuItems } from './lib/menu-spec.js';
 
   // Svelte -> Rust bridge (host injects window.webkit.messageHandlers.dock)
   let bridgeMuted = false; // profiler mutes host IPC to isolate webview render cost
@@ -86,7 +87,6 @@
     (g.kind && g.kind !== 'app') || (g.pinned && g.match_spec)
       ? g.id
       : g.app_id || g.id || g.windows[0]?.uuid;
-  const normalizedMenuLabel = (label) => (label || '').trim().toLowerCase();
   const initial = (g) => ((g.name || '?').trim()[0] || '?').toUpperCase();
   const isRunning = (g) => g.windows.length > 0;
   const isActive = (g) => g.windows.some((w) => w.active);
@@ -1081,53 +1081,6 @@
     if (idx < 0) return;
     menu = { g, key: keyOf(g) };
 
-    const items = [{ type: 'header', label: g.name, icon: g.icon }];
-    let hasBodyItems = false;
-    if (g.windows.length > 1) {
-      for (const w of g.windows) {
-        items.push({
-          id: `activate:${w.uuid}`,
-          label: w.title || g.name,
-          dot: Boolean(w.active),
-        });
-      }
-      hasBodyItems = true;
-    }
-    if (g.app_id) {
-      if (hasBodyItems) items.push({ type: 'sep' });
-      const desktopActions = g.desktop_actions ?? [];
-      const hasDesktopNewWindow = desktopActions.some(
-        (action) => normalizedMenuLabel(action.label) === 'new window',
-      );
-      if (!hasDesktopNewWindow) items.push({ id: 'newwindow', label: 'New Window' });
-      for (const action of desktopActions) {
-        items.push({ id: `desktopaction:${action.id}`, label: action.label });
-      }
-      hasBodyItems = true;
-    }
-    // Presentation overrides belong to a stable pin, not to transient running apps.
-    if (g.app_id || (g.pinned && g.id)) {
-      if (hasBodyItems) items.push({ type: 'sep' });
-      if (g.app_id) items.push({ id: 'togglepin', label: g.pinned ? 'Unpin from Dock' : 'Pin to Dock' });
-      if (g.pinned && g.id) {
-        items.push({ id: 'pin:rename', label: 'Rename…' });
-        items.push({ id: 'pin:icon', label: 'Change Icon…' });
-        if (g.name_override != null) items.push({ id: 'pin:reset-name', label: 'Reset Name' });
-        if (g.icon_override != null) {
-          if (g.icon_override.src !== 'dataurl') {
-            items.push({ id: 'pin:reload-icon', label: 'Reload Icon' });
-          }
-          items.push({ id: 'pin:reset-icon', label: 'Reset Icon' });
-        }
-      }
-      hasBodyItems = true;
-    }
-    if (g.windows.length) {
-      if (hasBodyItems) items.push({ type: 'sep' });
-      items.push({ id: 'minimize', label: 'Minimize' });
-      items.push({ id: 'close', label: g.windows.length > 1 ? 'Close All' : 'Close' });
-    }
-
     toRust({
       type: 'menu',
       spec: {
@@ -1136,7 +1089,7 @@
         // menu bottom sits just above the raised icon
         bottom: bottomFill + ENVELOPE_H + 8,
         name: g.name,
-        items,
+        items: appMenuItems(g), // composed in lib/menu-spec.js (contributors)
       },
     });
   }
@@ -1153,28 +1106,6 @@
     toRust({ type: 'closemenu' });
   }
 
-  // ZPR-11: right-click on empty dock area -> a dock-level menu (identity, a
-  // Settings entry stub for the future full UI, and quick-access dev toggles).
-  // Same native Qt helper as the icon menu; the dock/dev action ids are handled in
-  // runMenuAction without an icon group. These are shortcuts — the real Settings UI
-  // (ZPR-8) will host the full set.
-  function dockMenuItems() {
-    return [
-      { type: 'header', label: 'svelte-dock' },
-      { type: 'sep' },
-      { id: 'dock:addseparator', label: 'Add separator' }, // ZPR-26
-      { id: 'dock:settings', label: 'Settings…', disabled: true }, // full UI = ZPR-8
-      { type: 'sep' },
-      { id: 'dock:mode:floating', label: 'Dock style: Floating', radio: 'dockstyle', checked: dockMode === 'floating' },
-      { id: 'dock:mode:docked', label: 'Dock style: Docked', radio: 'dockstyle', checked: dockMode === 'docked' },
-      { type: 'sep' },
-      { id: 'dev:inspector', label: 'Web Inspector' },
-      { id: 'dev:reload', label: 'Reload dock' },
-      { id: 'dev:debug', label: 'Hit-bounds overlay', checkable: true, checked: debug },
-      { id: 'dev:bounce:a', label: 'Launch bounce: double-hop', radio: 'bounce', checked: bounceVariant === 'a' },
-      { id: 'dev:bounce:c', label: 'Launch bounce: squash & stretch', radio: 'bounce', checked: bounceVariant === 'c' },
-    ];
-  }
   // ZPR-9: switch dock float mode. The reactive `bottomFill` re-drives the icon
   // window/input/zone via the layout effect; the plate is told directly so it can
   // reposition (flush + bottom-off-screen for docked).
@@ -1200,7 +1131,7 @@
       spec: {
         offsetX: e.clientX - window.innerWidth / 2,
         bottom: bottomFill + ENVELOPE_H + 8,
-        items: dockMenuItems(),
+        items: dockMenuItems({ dockMode, debug, bounceVariant }),
       },
     });
   }
@@ -1221,7 +1152,7 @@
       spec: {
         offsetX: restRow(displayTiles).centers[idx] ?? 0,
         bottom: bottomFill + ENVELOPE_H + 8,
-        items: [{ id: 'sep:remove', label: 'Remove separator', danger: true }],
+        items: separatorMenuItems(),
       },
     });
   }

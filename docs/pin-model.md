@@ -160,15 +160,17 @@ Two things beyond rules:
 - **`launch_timeout_ms`** — the launch bounce currently never resolves for a pin
   whose process shows up under a different window identity. A per-pin timeout ends
   the bounce even when no window ever binds (the app genuinely launched elsewhere).
-- **Manual link (escape hatch)** — right-click a stray/unmatched window → "Assign
-  to <pin>", which writes a `match` rule (typically a `wm_class`/`title` `eq` or a
-  user-tuned regex). This is the "give the user tools to smash outliers" path.
+- **Manual link (escape hatch)** — the full settings UI should let a user assign
+  a stray/unmatched window to a pin, writing a `match` rule (typically an
+  identity/title `eq` or a user-tuned regex). This is the "give the user tools to
+  smash outliers" path. Keep that editor out of the dock surface; the dock window
+  is too constrained for reliable scroll, focus, and rich matching controls.
 
 The *heuristics* (which fields, what auto-derived defaults, StartupWMClass parsing,
 pid→cgroup, GTK app-id) are a hard, iterative problem — but the **model** just
 needs to carry the rules, so it's stable while the heuristics evolve.
 
-Current runtime example (until the manual-link UI lands):
+Current runtime example (until the full settings UI lands):
 
 ```json
 "match": {
@@ -182,15 +184,37 @@ Current runtime example (until the manual-link UI lands):
 }
 ```
 
-`svelte-dock --check-wm` prints the live `app_id` and title values available to
-these rules. Higher `priority` wins an overlap; equal priorities use stable pin
-identity, so visual rearrangement never changes window ownership. String matching
-is case-sensitive; regex rules can opt into case-insensitive matching with `(?i)`.
-PID and resource name come directly from Plasma. Process name, executable, command
-line, and cgroup are snapshotted from `/proc` when the PID arrives and remain empty
-if the process exits or access is denied. These identify the window-owning client;
-a Vim process inside Ghostty still requires title matching or future terminal/shell
-integration.
+`svelte-dock --check-wm` prints the live `app_id`, `title`, `pid`,
+`resource_name`, `process_name`, `executable`, `command`, and `cgroup` values
+available to these rules. Higher `priority` wins an overlap; equal priorities use
+stable pin identity, so visual rearrangement never changes window ownership.
+String matching is case-sensitive; regex rules can opt into case-insensitive
+matching with `(?i)`. PID and resource name come directly from Plasma. Process
+name, executable, command line, and cgroup are snapshotted from `/proc` when the
+PID arrives and remain empty if the process exits or access is denied. These
+identify the window-owning client; a Vim process inside Ghostty still requires
+title matching or future terminal/shell integration.
+
+Until the full settings UI exists, test custom matching by editing
+`~/.config/svelte-dock/pins.json` and restarting/reloading the dock. A pin stores
+rules under the JSON key `"match"` because `match` is reserved in Rust:
+
+```json
+{
+  "id": "u...",
+  "kind": "app",
+  "source": { "app_id": "org.vim.Vim" },
+  "match": {
+    "rules": [
+      { "field": "app_id", "op": "eq", "value": "com.mitchellh.ghostty" },
+      { "field": "title", "op": "regex", "value": "\\bVim\\b" }
+    ],
+    "mode": "all",
+    "priority": 10,
+    "launch_timeout_ms": 15000
+  }
+}
+```
 
 ### Presentation overrides + live reload
 
@@ -280,10 +304,13 @@ new capabilities add contributors rather than special-casing the menu.
 3. **Presentation overrides (ZPR-16).** **Done.** Atomic name/icon overrides with
    validated path/theme/data-URL sources, independent reset, and on-demand reload.
    Automatic watching and owned-byte (`never`) policy remain deferred.
-4. **Match spec (ZPR-12).** **Runtime foundation done.** Typed `app_id`/`title`
-   rules support `eq`/`contains`/`regex`, `any`/`all` mode, explicit priority with
-   stable-identity tie-breaking, behavior-preserving implicit app-ID matching, and bounded per-pin
-   launch timeout. Manual-link UI and richer process/window fields remain next.
+4. **Match spec (ZPR-12).** **Runtime foundation done.** Typed
+   `app_id`/`title`/`pid`/`resource_name`/`process_name`/`executable`/`command`/
+   `cgroup` rules support `eq`/`contains`/`regex`, `any`/`all` mode, explicit
+   priority with stable-identity tie-breaking, behavior-preserving implicit
+   app-ID matching, and bounded per-pin launch timeout. Full settings UI
+   authoring remains later; direct `pins.json` edits are enough for runtime
+   testing now.
 5. **Launch actions + union menu (ZPR-14).** `.desktop` Actions and the
    contributor-based menu.
 6. **Provider seam → plugin framework.** Badges, stacks, live icons, jump lists.

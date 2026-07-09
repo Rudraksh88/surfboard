@@ -28,6 +28,10 @@ as items land or shift.
      can end up holding a value that disagrees with the render. Deserialize/clamp
      to a known enum (unknown/missing → Floating) so the store is always valid —
      matters once the UI reads the mode back or a third mode is added.
+   - **Window matching editor:** keep match-rule authoring out of the dock
+     surface. The full UI should expose app/window identity samples, rule
+     validation, priority, mode, and launch timeout with room for richer controls;
+     the dock itself keeps only lightweight name/icon overrides.
 
 3. **Pin model redesign** _(meaty — DESIGNED, see [docs/pin-model.md](docs/pin-model.md))_
    The foundational rework: pins become typed entities that decouple **identity /
@@ -73,12 +77,15 @@ as items land or shift.
   permission failures. `--check-wm` reports the live identity values for rule
   authoring.
 - Pin model redesign — match runtime foundation (ZPR-12): window ownership is
-  assigned in Rust through typed match rules (`app_id`/`title`,
+  assigned in Rust through typed match rules (`app_id`/`title`/`pid`/
+  `resource_name`/`process_name`/`executable`/`command`/`cgroup`,
   `eq`/`contains`/`regex`, `any`/`all`) with explicit priority and stable pin
-  identity resolving overlaps independently of visual reorder. Pins without explicit rules retain exact app-ID behavior. Matched
-  pin IDs travel with the task stream, per-pin launch timeout replaces the global
-  assumption, and minimize geometry now keys by window UUID so host-app windows
-  still animate to their owning pin. Manual-link UI and richer fields remain.
+  identity resolving overlaps independently of visual reorder. Pins without
+  explicit rules retain exact app-ID behavior. Matched pin IDs travel with the
+  task stream, per-pin launch timeout replaces the global assumption, and
+  minimize geometry now keys by window UUID so host-app windows still animate to
+  their owning pin. Rule authoring remains a full-settings-UI task; direct
+  `pins.json` edits are the current test path.
 - Pin model redesign — presentation overrides (ZPR-16): pinned apps can override
   their display name and icon without changing identity, launch, matching, or
   running-window grouping. One atomic update persists both fields; path, theme,

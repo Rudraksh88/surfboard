@@ -107,9 +107,9 @@ struct AppData {
 }
 
 /// Headless check: connect, bind the manager, roundtrip once. Returns the bound
-/// version and the number of windows seen. Errors if the compositor filters the
+/// version and task-list windows seen. Errors if the compositor filters the
 /// protocol (i.e. our .desktop isn't granting access). Used by `--check-wm`.
-pub fn check() -> Result<(u32, usize), Box<dyn std::error::Error>> {
+pub fn check() -> Result<(u32, Vec<Task>), Box<dyn std::error::Error>> {
     let conn = Connection::connect_to_env()?;
     let (globals, mut queue) = registry_queue_init::<AppData>(&conn)?;
     let qh = queue.handle();
@@ -133,20 +133,8 @@ pub fn check() -> Result<(u32, usize), Box<dyn std::error::Error>> {
     for _ in 0..4 {
         queue.roundtrip(&mut state)?;
     }
-    for uuid in &state.order {
-        if let Some(e) = state.map.get(uuid) {
-            println!(
-                "  app_id={:?} title={:?} pid={:?} resource={:?} process={:?} exe={:?}",
-                e.app_id,
-                e.title,
-                e.pid,
-                e.resource_name,
-                e.process.name,
-                e.process.executable
-            );
-        }
-    }
-    Ok((version, state.order.len()))
+    let tasks = snapshot(&state).into_iter().map(|(task, _)| task).collect();
+    Ok((version, tasks))
 }
 
 /// Spawn the Wayland thread. Silently no-ops (logs) if the compositor does not

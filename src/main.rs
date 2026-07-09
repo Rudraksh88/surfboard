@@ -57,8 +57,23 @@ fn main() -> glib::ExitCode {
     // Headless permission probe: no GTK window, just try to bind the manager.
     if args.iter().any(|a| a == "--check-wm") {
         match wl::check() {
-            Ok((ver, count)) => {
-                println!("OK: bound org_kde_plasma_window_management v{ver}, {count} windows");
+            Ok((ver, tasks)) => {
+                println!(
+                    "OK: bound org_kde_plasma_window_management v{ver}, {} task-list windows",
+                    tasks.len()
+                );
+                for task in tasks {
+                    println!("  uuid={}", task.uuid);
+                    println!("    app_id={:?}", task.app_id);
+                    println!("    title={:?}", task.title);
+                    println!("    pid={:?}", task.pid);
+                    println!("    resource_name={:?}", task.resource_name);
+                    println!("    process_name={:?}", task.process.name);
+                    println!("    executable={:?}", task.process.executable);
+                    println!("    command={:?}", task.process.command);
+                    println!("    cgroup={:?}", task.process.cgroup);
+                    println!("    active={} minimized={}", task.active, task.minimized);
+                }
                 return glib::ExitCode::SUCCESS;
             }
             Err(e) => {
@@ -454,6 +469,36 @@ fn build_dock(app: &Application) {
                         false,
                     );
                     send_presentation_result(&webview, id, result.err().as_deref());
+                }
+                bridge::Command::SetMatch { id, match_spec } => {
+                    let result = {
+                        let app_id = pins
+                            .borrow()
+                            .iter()
+                            .find(|pin| &pin.id == id)
+                            .map(|pin| pin.source.app_id.clone())
+                            .ok_or_else(|| "Pin no longer exists".to_string());
+                        app_id.and_then(|app_id| {
+                            let match_spec =
+                                pins::normalize_match_spec(match_spec.as_ref(), app_id.as_deref())?;
+                            let mut pins = pins.borrow_mut();
+                            let pin = pins.iter_mut().find(|pin| &pin.id == id).unwrap();
+                            pin.match_spec = match_spec;
+                            pins::save(&pins);
+                            Ok(())
+                        })
+                    };
+                    if result.is_ok() {
+                        send_pin_state(
+                            &webview,
+                            &mut resolver.borrow_mut(),
+                            &pins.borrow(),
+                            &last_tasks.borrow(),
+                            &last_json,
+                            false,
+                        );
+                    }
+                    send_match_result(&webview, id, result.err().as_deref());
                 }
                 bridge::Command::EditFocus { on } => {
                     edit_focus_active.set(*on);
@@ -879,6 +924,14 @@ fn send_presentation_result(webview: &WebView, id: &str, error: Option<&str>) {
     let script = format!(
         "window.__dock && window.__dock.presentationResult && window.__dock.presentationResult({json});"
     );
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+fn send_match_result(webview: &WebView, id: &str, error: Option<&str>) {
+    let payload = serde_json::json!({ "id": id, "error": error });
+    let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
+    let script =
+        format!("window.__dock && window.__dock.matchResult && window.__dock.matchResult({json});");
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
 

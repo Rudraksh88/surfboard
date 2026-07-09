@@ -19,7 +19,7 @@ profile:
 ```
 cargo build
 scripts/install-desktop.sh debug     # or: release
-./target/debug/svelte-dock --check-wm   # expect: OK: bound ... vN, M windows
+./target/debug/svelte-dock --check-wm   # expect: OK + live window identity fields
 ```
 
 ## Run (dev)

@@ -794,6 +794,7 @@
     if (a.name_override !== b.name_override || !sameIconOverride(a.icon_override, b.icon_override)) return false;
     if (a.icon_error !== b.icon_error) return false;
     if (a.launch_timeout_ms !== b.launch_timeout_ms) return false;
+    if (JSON.stringify(a.match_spec) !== JSON.stringify(b.match_spec)) return false;
     if (Boolean(a.entering) !== Boolean(b.entering)) return false;
     if (Boolean(a.exiting) !== Boolean(b.exiting)) return false;
     if (a.windows.length !== b.windows.length) return false;

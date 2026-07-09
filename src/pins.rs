@@ -83,7 +83,7 @@ pub struct PinSource {
     pub app_id: Option<String>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq)]
 pub struct MatchSpec {
     #[serde(default)]
     pub rules: Vec<MatchRule>,
@@ -95,7 +95,7 @@ pub struct MatchSpec {
     pub launch_timeout_ms: u64,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq)]
 pub struct MatchRule {
     #[serde(default)]
     pub field: MatchField,
@@ -105,7 +105,7 @@ pub struct MatchRule {
     pub value: String,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum MatchField {
     #[default]
@@ -121,7 +121,7 @@ pub enum MatchField {
     Unknown,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum MatchOp {
     #[default]
@@ -132,7 +132,7 @@ pub enum MatchOp {
     Unknown,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum MatchMode {
     #[default]
@@ -159,6 +159,12 @@ pub struct TaskDto<'a> {
     pub uuid: &'a str,
     pub title: &'a str,
     pub app_id: &'a str,
+    pub pid: Option<u32>,
+    pub resource_name: &'a str,
+    pub process_name: &'a str,
+    pub executable: &'a str,
+    pub command: &'a str,
+    pub cgroup: &'a str,
     pub active: bool,
     pub minimized: bool,
     pub matched_pin_id: Option<&'a str>,
@@ -170,6 +176,12 @@ impl<'a> TaskDto<'a> {
             uuid: &task.uuid,
             title: &task.title,
             app_id: &task.app_id,
+            pid: task.pid,
+            resource_name: &task.resource_name,
+            process_name: &task.process.name,
+            executable: &task.process.executable,
+            command: &task.process.command,
+            cgroup: &task.process.cgroup,
             active: task.active,
             minimized: task.minimized,
             matched_pin_id: matcher.matched_pin_id(task),
@@ -331,6 +343,61 @@ pub fn canonicalize_name_override(
         (Some(name), Some(derived)) if name == derived => None,
         (name, _) => name,
     }
+}
+
+pub fn normalize_match_spec(
+    spec: Option<&MatchSpec>,
+    default_app_id: Option<&str>,
+) -> Result<Option<MatchSpec>, String> {
+    let Some(spec) = spec else {
+        return Ok(None);
+    };
+    if spec.rules.len() > 16 {
+        return Err("A pin can have at most 16 match rules".to_string());
+    }
+    if !(1_000..=120_000).contains(&spec.launch_timeout_ms) {
+        return Err("Launch timeout must be between 1000 and 120000 ms".to_string());
+    }
+    if !(-1_000..=1_000).contains(&spec.priority) {
+        return Err("Match priority must be between -1000 and 1000".to_string());
+    }
+    let mut normalized = spec.clone();
+    for rule in &mut normalized.rules {
+        rule.value = rule.value.trim().to_string();
+        if rule.value.is_empty() {
+            return Err("Match rule values cannot be empty".to_string());
+        }
+        if rule.value.chars().count() > 1024 {
+            return Err("Match rule values cannot exceed 1024 characters".to_string());
+        }
+        if matches!(rule.field, MatchField::Unknown) {
+            return Err("Unsupported match field".to_string());
+        }
+        if matches!(rule.op, MatchOp::Unknown) {
+            return Err("Unsupported match operator".to_string());
+        }
+        if matches!(rule.op, MatchOp::Regex) {
+            Regex::new(&rule.value)
+                .map_err(|error| format!("Invalid regular expression: {error}"))?;
+        }
+    }
+    if normalized.rules.is_empty() || is_default_match_spec(&normalized, default_app_id) {
+        return Ok(None);
+    }
+    Ok(Some(normalized))
+}
+
+fn is_default_match_spec(spec: &MatchSpec, default_app_id: Option<&str>) -> bool {
+    let Some(app_id) = default_app_id else {
+        return false;
+    };
+    spec.rules.len() == 1
+        && spec.rules[0].field == MatchField::AppId
+        && spec.rules[0].op == MatchOp::Eq
+        && spec.rules[0].value == app_id
+        && spec.mode == MatchMode::Any
+        && spec.priority == 0
+        && spec.launch_timeout_ms == DEFAULT_LAUNCH_TIMEOUT_MS
 }
 
 pub fn app_pin(app_id: &str) -> Pin {
@@ -584,6 +651,61 @@ mod tests {
             launch_timeout_ms: 0,
         });
         assert_eq!(pin.launch_timeout_ms(), 1_000);
+    }
+
+    #[test]
+    fn match_spec_is_trimmed_and_validated() {
+        let spec = MatchSpec {
+            rules: vec![rule(MatchField::Title, MatchOp::Regex, r"  \bVim\b  ")],
+            mode: MatchMode::All,
+            priority: 10,
+            launch_timeout_ms: 8_000,
+        };
+        let normalized = normalize_match_spec(Some(&spec), Some("org.vim.Vim"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(normalized.rules[0].value, r"\bVim\b");
+
+        let invalid = MatchSpec {
+            rules: vec![rule(MatchField::Title, MatchOp::Regex, "(")],
+            ..spec
+        };
+        assert!(normalize_match_spec(Some(&invalid), Some("org.vim.Vim")).is_err());
+    }
+
+    #[test]
+    fn default_match_spec_is_not_stored_as_an_override() {
+        let spec = MatchSpec {
+            rules: vec![rule(MatchField::AppId, MatchOp::Eq, "org.example.App")],
+            mode: MatchMode::Any,
+            priority: 0,
+            launch_timeout_ms: DEFAULT_LAUNCH_TIMEOUT_MS,
+        };
+        assert!(normalize_match_spec(Some(&spec), Some("org.example.App"))
+            .unwrap()
+            .is_none());
+        assert!(normalize_match_spec(None, Some("org.example.App"))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn match_spec_limits_are_enforced() {
+        let spec = MatchSpec {
+            rules: vec![rule(MatchField::Title, MatchOp::Contains, "x"); 17],
+            mode: MatchMode::Any,
+            priority: 0,
+            launch_timeout_ms: DEFAULT_LAUNCH_TIMEOUT_MS,
+        };
+        assert!(normalize_match_spec(Some(&spec), Some("app")).is_err());
+
+        let out_of_range = MatchSpec {
+            rules: vec![rule(MatchField::Title, MatchOp::Contains, "x")],
+            mode: MatchMode::Any,
+            priority: 1_001,
+            launch_timeout_ms: 999,
+        };
+        assert!(normalize_match_spec(Some(&out_of_range), Some("app")).is_err());
     }
 
     #[test]

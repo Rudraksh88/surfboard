@@ -52,6 +52,12 @@ pub enum Command {
     ReloadPresentationIcon {
         id: String,
     },
+    /// Replace or clear a pin's complete window-match specification.
+    SetMatch {
+        id: String,
+        #[serde(default)]
+        match_spec: Option<crate::pins::MatchSpec>,
+    },
     /// Enable/release on-demand keyboard focus for an in-dock text edit. The
     /// layer-shell surface is keyboard-inert outside this short-lived mode.
     EditFocus {

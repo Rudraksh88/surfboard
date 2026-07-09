@@ -36,11 +36,11 @@ as items land or shift.
 3. **Context-menu follow-ups (ZPR-14)** _(medium — PLANNED, see
    [docs/context-menu.md](docs/context-menu.md))_
    Close out the contributor-based menu to full KDE-taskmanager parity. Five
-   slices; slice 1 (submenu infra in the Qt helper) is DONE — remaining: window
-   controls + move-to-desktop (pure protocol), MPRIS media controls,
-   Places/Devices for file managers, Recent Files. Danger styling was ruled
-   out. Skip list + per-slice acceptance criteria in the doc. ZPR-15 (pin
-   anything) builds on the same `kind`/`source`/`launch` model when wanted.
+   slices; slices 1 (submenu infra) and 2 (window controls + move-to-desktop)
+   are DONE — remaining: MPRIS media controls, Places/Devices for file
+   managers, Recent Files. Danger styling was ruled out. Skip list + per-slice
+   acceptance criteria in the doc. ZPR-15 (pin anything) builds on the same
+   `kind`/`source`/`launch` model when wanted.
 
 4. **Task thumbnail hover popup** _(medium)_
    The window chooser, split out of the context-menu drop: hovering a grouped
@@ -72,6 +72,21 @@ as items land or shift.
 
 ## Done (recent)
 
+- Context-menu slice 2 — window controls + move-to-desktop (ZPR-14):
+  single-window tiles get "Move to Desktop" (All Desktops / per-desktop radios /
+  New Desktop, from a newly-bound org_kde_plasma_virtual_desktop_management
+  list resent on frontend Ready) and "More" (interactive Move/Resize +
+  Maximize/Minimize/Fullscreen/Keep Above/Below toggles), state-checked and
+  capability-gated from the full plasma-window state bitfield now carried per
+  task. All Desktops uses the leave-every-desktop request path (KWin ignores a
+  client-set on_all_desktops bit). Multi-window groups keep bulk actions until
+  the thumbnail popup.
+- Context-menu slice 1 — nested submenus in the native Qt menu helper: spec
+  items may carry nested `items`, built as real QMenus (xdg_popups on the layer
+  surface) with the root's focus-out dismiss suppressed while a child popup
+  holds the grab. Menu composition extracted to frontend lib/menu-spec.js
+  (pure section functions + tests). Danger styling ruled out; submenu
+  shadow-gap offset recorded as a Wayland dead end (Kvantum shadow padding).
 - Pin model redesign — launch actions / menu contributor slice (ZPR-14):
   `.desktop` Actions are discovered from app desktop entries and shown in the
   app context menu for pinned and unpinned groups, then launched through

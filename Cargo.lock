@@ -1050,6 +1050,7 @@ dependencies = [
  "freedesktop-icons",
  "gtk4",
  "gtk4-layer-shell",
+ "regex",
  "serde",
  "serde_json",
  "wayland-client",

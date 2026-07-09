@@ -66,6 +66,13 @@ as items land or shift.
 
 ## Done (recent)
 
+- Pin model redesign — match runtime foundation (ZPR-12): window ownership is
+  assigned in Rust through typed match rules (`app_id`/`title`,
+  `eq`/`contains`/`regex`, `any`/`all`) with explicit priority and stable pin
+  identity resolving overlaps independently of visual reorder. Pins without explicit rules retain exact app-ID behavior. Matched
+  pin IDs travel with the task stream, per-pin launch timeout replaces the global
+  assumption, and minimize geometry now keys by window UUID so host-app windows
+  still animate to their owning pin. Manual-link UI and richer fields remain.
 - Pin model redesign — presentation overrides (ZPR-16): pinned apps can override
   their display name and icon without changing identity, launch, matching, or
   running-window grouping. One atomic update persists both fields; path, theme,

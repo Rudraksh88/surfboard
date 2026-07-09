@@ -143,7 +143,7 @@ pub struct IconOverrideInput {
 /// One app's dock-icon rectangle (anchor-surface coords) for minimize-geometry.
 #[derive(serde::Deserialize)]
 pub struct MinRect {
-    pub app_id: String,
+    pub uuid: String,
     pub x: i32,
     pub y: i32,
     pub w: i32,

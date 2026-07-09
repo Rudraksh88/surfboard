@@ -1,6 +1,7 @@
 mod apps;
 mod bridge;
 mod monitor_shim;
+mod pins;
 mod wl;
 
 use std::cell::{Cell, RefCell};
@@ -17,6 +18,8 @@ use wayland_client::Connection;
 use wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_window::OrgKdePlasmaWindow;
 use webkit6::prelude::*;
 use webkit6::{UserContentManager, WebView};
+
+use pins::{Pin, PinDto};
 
 const APP_ID: &str = "org.dock.svelte";
 
@@ -151,25 +154,24 @@ fn build_dock(app: &Application) {
     let conn = Connection::connect_to_env().ok();
     let proxies: ProxyMap = Rc::new(RefCell::new(HashMap::new()));
     let last_json: Rc<RefCell<String>> = Rc::new(RefCell::new("[]".into()));
+    let last_tasks: Rc<RefCell<Vec<wl::Task>>> = Rc::new(RefCell::new(Vec::new()));
     // app_ids of the last task snapshot (to reship meta on a frontend reload) and
     // the set of app_ids whose name+icon the frontend already holds. Icons are
     // shipped ONCE per app_id via setAppMeta, kept off the per-window hot path.
     let last_ids: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
     let sent_meta: Rc<RefCell<HashSet<String>>> = Rc::new(RefCell::new(HashSet::new()));
     let resolver = Rc::new(RefCell::new(apps::Resolver::new()));
-    let pins: Rc<RefCell<Vec<Pin>>> = Rc::new(RefCell::new(load_pins()));
+    let pins: Rc<RefCell<Vec<Pin>>> = Rc::new(RefCell::new(pins::load()));
     // the currently-open native menu helper (only one at a time) + a generation
     // so a superseded/killed menu's result can't act on the newer menu.
     let menu_child: Rc<RefCell<Option<std::process::Child>>> = Rc::new(RefCell::new(None));
     let menu_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
     // Minimize-geometry: the invisible anchor surface (published by the wl thread)
-    // used as the panel reference, the frontend's resting icon rects (app_id ->
-    // x,y,w,h), and the live windows (uuid -> app_id) so a rect can be applied per
-    // window via org_kde_plasma_window.set_minimized_geometry.
+    // used as the panel reference and the frontend's resting icon rects keyed by
+    // window uuid, so custom-matched windows target their owning pin's icon.
     let anchor: Rc<RefCell<Option<WlSurface>>> = Rc::new(RefCell::new(None));
     let min_geoms: Rc<RefCell<HashMap<String, (i32, i32, i32, i32)>>> =
         Rc::new(RefCell::new(HashMap::new()));
-    let win_apps: Rc<RefCell<Vec<(String, String)>>> = Rc::new(RefCell::new(Vec::new()));
     // last icon-window size (from Layout) so Input can centre its rect, and the
     // last input-region dims so the region can be restored after the icon window is
     // re-mapped to re-raise it above the plate (a re-map drops the region — ZPR-25).
@@ -181,6 +183,7 @@ fn build_dock(app: &Application) {
     {
         let proxies = proxies.clone();
         let last_json = last_json.clone();
+        let last_tasks = last_tasks.clone();
         let last_ids = last_ids.clone();
         let sent_meta = sent_meta.clone();
         let conn = conn.clone();
@@ -193,7 +196,6 @@ fn build_dock(app: &Application) {
         let menu_gen = menu_gen.clone();
         let anchor = anchor.clone();
         let min_geoms = min_geoms.clone();
-        let win_apps = win_apps.clone();
         let icon_size = icon_size.clone();
         let last_input = last_input.clone();
         let edit_focus_active = edit_focus_active.clone();
@@ -213,8 +215,14 @@ fn build_dock(app: &Application) {
                         &mut sent_meta.borrow_mut(),
                         &last_ids.borrow(),
                     );
-                    push_tasks(&webview, &last_json.borrow());
-                    send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                    send_pin_state(
+                        &webview,
+                        &mut resolver.borrow_mut(),
+                        &pins.borrow(),
+                        &last_tasks.borrow(),
+                        &last_json,
+                        true,
+                    );
                     send_dock_mode(&webview, &config.borrow().dock_mode);
                 }
                 bridge::Command::Layout { w, h, zone } => {
@@ -277,20 +285,34 @@ fn build_dock(app: &Application) {
                 bridge::Command::Pin { app_id } => {
                     {
                         let mut p = pins.borrow_mut();
-                        if !p.iter().any(|pin| pin_has_app_id(pin, app_id)) {
-                            p.push(app_pin(app_id));
-                            save_pins(&p);
+                        if !p.iter().any(|pin| pins::pin_has_app_id(pin, app_id)) {
+                            p.push(pins::app_pin(app_id));
+                            pins::save(&p);
                         }
                     }
-                    send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                    send_pin_state(
+                        &webview,
+                        &mut resolver.borrow_mut(),
+                        &pins.borrow(),
+                        &last_tasks.borrow(),
+                        &last_json,
+                        false,
+                    );
                 }
                 bridge::Command::Unpin { app_id } => {
                     {
                         let mut p = pins.borrow_mut();
-                        p.retain(|pin| !pin_has_app_id(pin, app_id));
-                        save_pins(&p);
+                        p.retain(|pin| !pins::pin_has_app_id(pin, app_id));
+                        pins::save(&p);
                     }
-                    send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                    send_pin_state(
+                        &webview,
+                        &mut resolver.borrow_mut(),
+                        &pins.borrow(),
+                        &last_tasks.borrow(),
+                        &last_json,
+                        false,
+                    );
                 }
                 bridge::Command::Reorder { order } => {
                     {
@@ -305,14 +327,21 @@ fn build_dock(app: &Application) {
                         }
                         next.append(&mut p);
                         *p = next;
-                        save_pins(&p);
+                        pins::save(&p);
                     }
-                    send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                    send_pin_state(
+                        &webview,
+                        &mut resolver.borrow_mut(),
+                        &pins.borrow(),
+                        &last_tasks.borrow(),
+                        &last_json,
+                        false,
+                    );
                 }
                 bridge::Command::AddSeparator { at } => {
                     {
                         let mut p = pins.borrow_mut();
-                        let pin = separator_pin();
+                        let pin = pins::separator_pin();
                         match at {
                             Some(i) => {
                                 let i = (*i).min(p.len());
@@ -320,17 +349,31 @@ fn build_dock(app: &Application) {
                             }
                             None => p.push(pin),
                         }
-                        save_pins(&p);
+                        pins::save(&p);
                     }
-                    send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                    send_pin_state(
+                        &webview,
+                        &mut resolver.borrow_mut(),
+                        &pins.borrow(),
+                        &last_tasks.borrow(),
+                        &last_json,
+                        false,
+                    );
                 }
                 bridge::Command::RemovePin { id } => {
                     {
                         let mut p = pins.borrow_mut();
                         p.retain(|pin| &pin.id != id);
-                        save_pins(&p);
+                        pins::save(&p);
                     }
-                    send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                    send_pin_state(
+                        &webview,
+                        &mut resolver.borrow_mut(),
+                        &pins.borrow(),
+                        &last_tasks.borrow(),
+                        &last_json,
+                        false,
+                    );
                 }
                 bridge::Command::SetPresentation {
                     id,
@@ -338,7 +381,10 @@ fn build_dock(app: &Application) {
                     icon,
                     validate_icon,
                 } => {
-                    let result = normalize_presentation(name.as_deref(), icon.as_ref())
+                    let icon_input = icon
+                        .as_ref()
+                        .map(|icon| (icon.src.as_str(), icon.value.as_str()));
+                    let result = pins::normalize_presentation(name.as_deref(), icon_input)
                         .and_then(|(name, icon)| {
                             let (current_icon, app_id) = pins
                                 .borrow()
@@ -352,7 +398,7 @@ fn build_dock(app: &Application) {
                                 .as_deref()
                                 .map(|app_id| resolver.borrow_mut().meta(app_id).0);
                             let name =
-                                canonicalize_name_override(name, derived_name.as_deref());
+                                pins::canonicalize_name_override(name, derived_name.as_deref());
                             if *validate_icon || icon != current_icon {
                                 if let Some(spec) = &icon {
                                     resolver
@@ -364,11 +410,18 @@ fn build_dock(app: &Application) {
                             let pin = p.iter_mut().find(|pin| &pin.id == id).unwrap();
                             pin.name = name;
                             pin.icon = icon;
-                            save_pins(&p);
+                            pins::save(&p);
                             Ok(())
                         });
                     if result.is_ok() {
-                        send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                        send_pin_state(
+                            &webview,
+                            &mut resolver.borrow_mut(),
+                            &pins.borrow(),
+                            &last_tasks.borrow(),
+                            &last_json,
+                            false,
+                        );
                     }
                     send_presentation_result(&webview, id, result.err().as_deref());
                 }
@@ -388,7 +441,14 @@ fn build_dock(app: &Application) {
                         }
                         None => Err("This pin has no icon override".to_string()),
                     };
-                    send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                    send_pin_state(
+                        &webview,
+                        &mut resolver.borrow_mut(),
+                        &pins.borrow(),
+                        &last_tasks.borrow(),
+                        &last_json,
+                        false,
+                    );
                     send_presentation_result(&webview, id, result.err().as_deref());
                 }
                 bridge::Command::EditFocus { on } => {
@@ -438,11 +498,11 @@ fn build_dock(app: &Application) {
                             if gio::DesktopAppInfo::new(&format!("{id}.desktop")).is_none() {
                                 continue;
                             }
-                            if p.iter().any(|pin| pin_has_app_id(pin, &id)) {
+                            if p.iter().any(|pin| pins::pin_has_app_id(pin, &id)) {
                                 already.push(id); // already pinned -> flash it, don't add
                                 continue;
                             }
-                            let pin = app_pin(&id);
+                            let pin = pins::app_pin(&id);
                             added_pin_ids.push(pin.id.clone());
                             match pos {
                                 Some(i) => {
@@ -454,11 +514,18 @@ fn build_dock(app: &Application) {
                             }
                         }
                         if !added_pin_ids.is_empty() {
-                            save_pins(&p);
+                            pins::save(&p);
                         }
                     }
                     if !added_pin_ids.is_empty() {
-                        send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                        send_pin_state(
+                            &webview,
+                            &mut resolver.borrow_mut(),
+                            &pins.borrow(),
+                            &last_tasks.borrow(),
+                            &last_json,
+                            false,
+                        );
                     }
                     send_drop_result(&webview, &added_pin_ids, &already);
                 }
@@ -467,14 +534,13 @@ fn build_dock(app: &Application) {
                         let mut g = min_geoms.borrow_mut();
                         g.clear();
                         for r in rects {
-                            g.insert(r.app_id.clone(), (r.x, r.y, r.w, r.h));
+                            g.insert(r.uuid.clone(), (r.x, r.y, r.w, r.h));
                         }
                     }
                     if let Some(conn) = &conn {
                         apply_min_geoms(
                             &anchor.borrow(),
                             &proxies.borrow(),
-                            &win_apps.borrow(),
                             &min_geoms.borrow(),
                             conn,
                         );
@@ -504,7 +570,6 @@ fn build_dock(app: &Application) {
         {
             let anchor = anchor.clone();
             let proxies = proxies.clone();
-            let win_apps = win_apps.clone();
             let min_geoms = min_geoms.clone();
             let conn = conn_apply.clone();
             glib::spawn_future_local(async move {
@@ -513,7 +578,6 @@ fn build_dock(app: &Application) {
                     apply_min_geoms(
                         &anchor.borrow(),
                         &proxies.borrow(),
-                        &win_apps.borrow(),
                         &min_geoms.borrow(),
                         &conn,
                     );
@@ -522,6 +586,9 @@ fn build_dock(app: &Application) {
         }
 
         let webview = webview.clone();
+        let pins = pins.clone();
+        let last_tasks = last_tasks.clone();
+        let last_json = last_json.clone();
         let conn = conn_apply;
         glib::spawn_future_local(async move {
             while let Ok(mut snapshot) = rx.recv().await {
@@ -548,16 +615,12 @@ fn build_dock(app: &Application) {
                     .collect();
                 drop(map);
 
-                // remember uuid -> app_id and (re)point each live window's minimize
-                // animation at its dock icon (no-op until the anchor + rects exist)
-                *win_apps.borrow_mut() = snapshot
-                    .iter()
-                    .map(|(t, _)| (t.uuid.clone(), t.app_id.clone()))
-                    .collect();
+                // Repoint each live window at its matched dock tile. Geometry may
+                // still be from the previous frontend frame; the next MinGeom push
+                // refreshes it after reconciliation.
                 apply_min_geoms(
                     &anchor.borrow(),
                     &proxies.borrow(),
-                    &win_apps.borrow(),
                     &min_geoms.borrow(),
                     &conn,
                 );
@@ -569,16 +632,14 @@ fn build_dock(app: &Application) {
                     &ids,
                 );
                 *last_ids.borrow_mut() = ids;
-
-                let json = serde_json::to_string(&tasks).unwrap_or_else(|_| "[]".into());
-                // Dedup: a filtered portal/picker window still flips `dirty` on the
-                // wl thread, producing a snapshot identical to the last one. Skip
-                // the (otherwise wasted) evaluate_javascript so the render process
-                // isn't interrupted for a no-op update.
-                if *last_json.borrow() != json {
-                    *last_json.borrow_mut() = json.clone();
-                    push_tasks(&webview, &json);
-                }
+                *last_tasks.borrow_mut() = tasks;
+                push_matched_tasks(
+                    &webview,
+                    &last_tasks.borrow(),
+                    &pins.borrow(),
+                    &last_json,
+                    false,
+                );
             }
         });
     }
@@ -665,6 +726,26 @@ fn push_tasks(webview: &WebView, json: &str) {
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
 
+fn push_matched_tasks(
+    webview: &WebView,
+    tasks: &[wl::Task],
+    pins: &[Pin],
+    last_json: &RefCell<String>,
+    force: bool,
+) {
+    let matcher = pins::PinMatcher::new(pins);
+    let tasks: Vec<pins::TaskDto<'_>> = tasks
+        .iter()
+        .map(|task| pins::TaskDto::new(task, &matcher))
+        .collect();
+    let json = serde_json::to_string(&tasks).unwrap_or_else(|_| "[]".into());
+    if !force && *last_json.borrow() == json {
+        return;
+    }
+    *last_json.borrow_mut() = json.clone();
+    push_tasks(webview, &json);
+}
+
 /// Point KWin's minimize/restore animation at our dock icons: for each live window
 /// whose app has a known dock-icon rect, set that rect (relative to the invisible
 /// anchor surface) as the window's taskbar geometry. No-op until the anchor
@@ -672,24 +753,21 @@ fn push_tasks(webview: &WebView, json: &str) {
 fn apply_min_geoms(
     anchor: &Option<WlSurface>,
     proxies: &HashMap<String, OrgKdePlasmaWindow>,
-    win_apps: &[(String, String)],
     geoms: &HashMap<String, (i32, i32, i32, i32)>,
     conn: &Connection,
 ) {
     let Some(anchor) = anchor else { return };
-    for (uuid, app_id) in win_apps {
-        let Some(&(x, y, w, h)) = geoms.get(app_id) else {
+    for (uuid, proxy) in proxies {
+        let Some(&(x, y, w, h)) = geoms.get(uuid) else {
             continue;
         };
-        if let Some(p) = proxies.get(uuid) {
-            p.set_minimized_geometry(
-                anchor,
-                x.max(0) as u32,
-                y.max(0) as u32,
-                w.max(1) as u32,
-                h.max(1) as u32,
-            );
-        }
+        proxy.set_minimized_geometry(
+            anchor,
+            x.max(0) as u32,
+            y.max(0) as u32,
+            w.max(1) as u32,
+            h.max(1) as u32,
+        );
     }
     let _ = conn.flush();
 }
@@ -769,12 +847,26 @@ fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[Pin]) {
                 name_override: p.name.clone(),
                 icon_override: p.icon.clone(),
                 icon_error,
+                match_spec: p.match_spec.clone(),
+                launch_timeout_ms: p.launch_timeout_ms(),
             }
         })
         .collect();
     let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
     let script = format!("window.__dock && window.__dock.setPins({json});");
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+fn send_pin_state(
+    webview: &WebView,
+    resolver: &mut apps::Resolver,
+    pins: &[Pin],
+    tasks: &[wl::Task],
+    last_json: &RefCell<String>,
+    force_tasks: bool,
+) {
+    send_pins(webview, resolver, pins);
+    push_matched_tasks(webview, tasks, pins, last_json, force_tasks);
 }
 
 fn send_presentation_result(webview: &WebView, id: &str, error: Option<&str>) {
@@ -968,217 +1060,6 @@ fn plate_send(child: &PlateChild, line: &str) {
     }
 }
 
-fn pins_path() -> std::path::PathBuf {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let cfg = std::env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| format!("{home}/.config"));
-    std::path::PathBuf::from(cfg)
-        .join("svelte-dock")
-        .join("pins.json")
-}
-
-// --- Pin model (see docs/pin-model.md) ---------------------------------------
-// Phase 1: typed, versioned pins that decouple identity (`id`) from the app_id.
-// Only the `app` kind exists yet; `launch`/`match`/`name`/`icon`/`style`/`providers`
-// are added in later phases (all with #[serde(default)] so old files keep loading).
-
-const PINS_VERSION: u32 = 2;
-
-#[derive(serde::Serialize, serde::Deserialize, Clone)]
-struct Pin {
-    /// Stable identity — THE dock key (replaces app_id as keyOf). Generated on
-    /// create; survives renames/re-pins and lets non-app / duplicate pins exist.
-    id: String,
-    #[serde(default = "default_pin_kind")]
-    kind: String,
-    #[serde(default)]
-    source: PinSource,
-    /// ZPR-16 presentation overrides. Absent -> name/icon derived via the Resolver.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    icon: Option<IconOverride>,
-}
-
-/// Stored icon override. Resolution is cached and refreshed explicitly; future
-/// automatic policies can be added without changing the source/value contract.
-#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq)]
-struct IconOverride {
-    #[serde(default)]
-    src: IconSource,
-    #[serde(default)]
-    value: String,
-}
-
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Default, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-enum IconSource {
-    Path,
-    Theme,
-    Dataurl,
-    #[default]
-    #[serde(other)]
-    Unknown,
-}
-
-impl IconSource {
-    fn parse(value: &str) -> Result<Self, String> {
-        match value {
-            "path" => Ok(Self::Path),
-            "theme" => Ok(Self::Theme),
-            "dataurl" => Ok(Self::Dataurl),
-            _ => Err("Unsupported icon source".to_string()),
-        }
-    }
-
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Path => "path",
-            Self::Theme => "theme",
-            Self::Dataurl => "dataurl",
-            Self::Unknown => "unknown",
-        }
-    }
-}
-
-fn normalize_presentation(
-    name: Option<&str>,
-    icon: Option<&bridge::IconOverrideInput>,
-) -> Result<(Option<String>, Option<IconOverride>), String> {
-    let name = name.map(str::trim).filter(|name| !name.is_empty());
-    if name.is_some_and(|name| name.chars().count() > 256) {
-        return Err("Display name is longer than 256 characters".to_string());
-    }
-    let icon = icon
-        .map(|icon| {
-            let value = icon.value.trim();
-            if value.is_empty() {
-                return Err("Icon value cannot be empty".to_string());
-            }
-            if value.len() > 16 * 1024 * 1024 {
-                return Err("Icon value is too large".to_string());
-            }
-            Ok(IconOverride {
-                src: IconSource::parse(icon.src.trim())?,
-                value: value.to_string(),
-            })
-        })
-        .transpose()?;
-    Ok((name.map(str::to_string), icon))
-}
-
-fn canonicalize_name_override(
-    name: Option<String>,
-    derived_name: Option<&str>,
-) -> Option<String> {
-    match (name, derived_name) {
-        (Some(name), Some(derived)) if name == derived => None,
-        (name, _) => name,
-    }
-}
-
-#[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
-struct PinSource {
-    /// app-kind pins: the canonical .desktop id. (path/url/provider come later.)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    app_id: Option<String>,
-}
-
-fn default_pin_kind() -> String {
-    "app".to_string()
-}
-
-/// On-disk shape: `{ "version": N, "pins": [ … ] }`.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct PinStore {
-    version: u32,
-    pins: Vec<Pin>,
-}
-
-/// The frontend pin DTO: the stored pin fields joined with resolved presentation.
-#[derive(serde::Serialize)]
-struct PinDto {
-    id: String,
-    kind: String,
-    app_id: Option<String>,
-    name: String,
-    icon: Option<String>,
-    name_override: Option<String>,
-    icon_override: Option<IconOverride>,
-    icon_error: Option<String>,
-}
-
-/// A process-unique id (no uuid/rand dep): monotonic time + a counter, base-16.
-fn gen_pin_id() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0);
-    let c = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("u{nanos:x}{c:x}")
-}
-
-fn app_pin(app_id: &str) -> Pin {
-    Pin {
-        id: gen_pin_id(),
-        kind: "app".to_string(),
-        source: PinSource {
-            app_id: Some(app_id.to_string()),
-        },
-        name: None,
-        icon: None,
-    }
-}
-
-fn separator_pin() -> Pin {
-    Pin {
-        id: gen_pin_id(),
-        kind: "separator".to_string(),
-        source: PinSource::default(),
-        name: None,
-        icon: None,
-    }
-}
-
-fn pin_has_app_id(pin: &Pin, app_id: &str) -> bool {
-    pin.source.app_id.as_deref() == Some(app_id)
-}
-
-fn load_pins() -> Vec<Pin> {
-    let Ok(text) = std::fs::read_to_string(pins_path()) else {
-        return Vec::new();
-    };
-    // current versioned format
-    if let Ok(store) = serde_json::from_str::<PinStore>(&text) {
-        return store.pins;
-    }
-    // legacy `Vec<String>` of app_ids -> migrate to typed pins and persist once
-    if let Ok(old) = serde_json::from_str::<Vec<String>>(&text) {
-        let pins: Vec<Pin> = old.iter().map(|a| app_pin(a)).collect();
-        save_pins(&pins);
-        return pins;
-    }
-    // unparseable: don't wipe it — start empty for this run, leave the file be
-    eprintln!("[pins] {:?} unparseable; ignoring", pins_path());
-    Vec::new()
-}
-
-fn save_pins(pins: &[Pin]) {
-    let path = pins_path();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let store = PinStore {
-        version: PINS_VERSION,
-        pins: pins.to_vec(),
-    };
-    if let Ok(json) = serde_json::to_string_pretty(&store) {
-        let _ = std::fs::write(path, json);
-    }
-}
-
 /// Persisted dock config (ZPR-9; the seed of the future Settings store). Extend with
 /// more fields as settings land; unknown/missing fields fall back to defaults.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1194,70 +1075,6 @@ fn default_dock_mode() -> String {
 impl Default for Config {
     fn default() -> Self {
         Self { dock_mode: default_dock_mode() }
-    }
-}
-
-#[cfg(test)]
-mod pin_model_tests {
-    use super::*;
-
-    #[test]
-    fn old_typed_pins_load_without_presentation_fields() {
-        let json = r#"{
-          "version": 2,
-          "pins": [{
-            "id": "pin-1",
-            "kind": "app",
-            "source": { "app_id": "org.example.App" }
-          }]
-        }"#;
-        let store: PinStore = serde_json::from_str(json).unwrap();
-        assert_eq!(store.pins.len(), 1);
-        assert!(store.pins[0].name.is_none());
-        assert!(store.pins[0].icon.is_none());
-    }
-
-    #[test]
-    fn unknown_icon_sources_do_not_invalidate_the_pin_store() {
-        let json = r#"{
-          "version": 2,
-          "pins": [{
-            "id": "pin-1",
-            "kind": "app",
-            "source": { "app_id": "org.example.App" },
-            "icon": { "src": "future-source", "value": "anything" }
-          }]
-        }"#;
-        let store: PinStore = serde_json::from_str(json).unwrap();
-        assert!(matches!(
-            store.pins[0].icon.as_ref().map(|icon| icon.src),
-            Some(IconSource::Unknown)
-        ));
-    }
-
-    #[test]
-    fn presentation_input_is_trimmed_and_typed() {
-        let input = bridge::IconOverrideInput {
-            src: "theme".to_string(),
-            value: "  utilities-terminal  ".to_string(),
-        };
-        let (name, icon) = normalize_presentation(Some("  Terminal  "), Some(&input)).unwrap();
-        assert_eq!(name.as_deref(), Some("Terminal"));
-        let icon = icon.unwrap();
-        assert!(matches!(icon.src, IconSource::Theme));
-        assert_eq!(icon.value, "utilities-terminal");
-    }
-
-    #[test]
-    fn derived_name_is_not_stored_as_an_override() {
-        assert_eq!(
-            canonicalize_name_override(Some("Kitty".to_string()), Some("Kitty")),
-            None
-        );
-        assert_eq!(
-            canonicalize_name_override(Some("kitty".to_string()), Some("Kitty")),
-            Some("kitty".to_string())
-        );
     }
 }
 

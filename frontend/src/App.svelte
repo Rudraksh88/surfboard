@@ -1,6 +1,7 @@
 <script>
   import { tick, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
+  import { buildTaskGroups } from './lib/task-groups.js';
 
   // Svelte -> Rust bridge (host injects window.webkit.messageHandlers.dock)
   let bridgeMuted = false; // profiler mutes host IPC to isolate webview render cost
@@ -10,7 +11,7 @@
   };
 
   // live state, fed by the Rust host
-  let tasks = $state([]); // one entry per window: { uuid, title, app_id, active, minimized }
+  let tasks = $state([]); // one entry per window, including host-assigned matched_pin_id
   let pins = $state([]); // [{ id, kind, app_id, name, icon }] (see docs/pin-model.md)
   // app_id -> { name, icon }. The fat base64 icons live here, shipped once per
   // app_id (setAppMeta), so the per-window task stream stays light and a launch
@@ -74,59 +75,7 @@
   $effect(() => toRust({ type: 'ready' }));
 
   // Merge pinned apps with running windows into the displayed tile list.
-  let tiles = $derived.by(() => {
-    const running = new Map(); // app_id -> { app_id, name, icon, windows }
-    for (const t of tasks) {
-      if (!t.app_id) continue;
-      const key = t.app_id;
-      let g = running.get(key);
-      if (!g) {
-        const meta = appMeta[key];
-        g = { app_id: t.app_id, name: meta?.name ?? t.app_id, icon: meta?.icon ?? null, windows: [] };
-        running.set(key, g);
-      }
-      g.windows.push(t);
-    }
-    const out = [];
-    const used = new Set();
-    for (const p of pins) {
-      // app-kind pins bind running windows by app_id (match spec is phase 3); the
-      // pin's stable `id`/`kind` ride along so keyOf/reorder use identity, not app_id.
-      const g = p.app_id ? running.get(p.app_id) : null;
-      if (g) {
-        out.push({
-          ...g,
-          id: p.id,
-          kind: p.kind,
-          pinned: true,
-          name: p.name,
-          icon: p.icon,
-          name_override: p.name_override,
-          icon_override: p.icon_override,
-          icon_error: p.icon_error,
-        });
-        used.add(p.app_id);
-      } else {
-        out.push({
-          id: p.id,
-          kind: p.kind,
-          app_id: p.app_id,
-          name: p.name,
-          icon: p.icon,
-          windows: [],
-          pinned: true,
-          name_override: p.name_override,
-          icon_override: p.icon_override,
-          icon_error: p.icon_error,
-        });
-      }
-    }
-    for (const [key, g] of running) {
-      if (used.has(key)) continue;
-      out.push({ ...g, pinned: false });
-    }
-    return out;
-  });
+  let tiles = $derived(buildTaskGroups(tasks, pins, appMeta));
 
   // Render/animation identity. App tiles key by app_id (stable across pin/unpin, so
   // pinning a running app doesn't re-key and flip). Non-app pins (separators/files,
@@ -541,7 +490,7 @@
     lastInputKey = key;
     toRust({ type: 'input', w: iw, h: ih });
   }
-  // Tell the host each app's RESTING dock-icon rect (anchor-surface coords: x ==
+  // Tell the host each window's RESTING dock-icon rect (anchor-surface coords: x ==
   // screen x since the anchor is full-width; y measured from its top) so KWin
   // animates minimize/restore toward our icon via set_minimized_geometry. Deduped;
   // skipped mid-drag (positions are shuffling — resent on drop).
@@ -554,9 +503,10 @@
     const rects = [];
     for (let i = 0; i < n; i++) {
       const g = displayTiles[i];
-      if (!g.app_id) continue; // separators / idle windows have no app_id
       const cx = window.innerWidth / 2 + centers[i];
-      rects.push({ app_id: g.app_id, x: Math.round(cx - BASE / 2), y, w: BASE, h: BASE });
+      for (const window of g.windows) {
+        rects.push({ uuid: window.uuid, x: Math.round(cx - BASE / 2), y, w: BASE, h: BASE });
+      }
     }
     const key = JSON.stringify(rects);
     if (key === lastMinGeomKey) return;
@@ -803,13 +753,16 @@
     if (next !== launchingKeys) launchingKeys = next;
 
     if (launchTimers.has(key)) clearTimeout(launchTimers.get(key));
+    const timeout = Number.isFinite(g.launch_timeout_ms)
+      ? g.launch_timeout_ms
+      : LAUNCH_TIMEOUT_MS;
     launchTimers.set(
       key,
       window.setTimeout(() => {
         launchTimers.delete(key);
         const next = setKeyFlag(launchingKeys, key, false);
         if (next !== launchingKeys) launchingKeys = next;
-      }, LAUNCH_TIMEOUT_MS),
+      }, timeout),
     );
   }
 
@@ -840,6 +793,7 @@
     if (a.name !== b.name || a.icon !== b.icon || a.pinned !== b.pinned) return false;
     if (a.name_override !== b.name_override || !sameIconOverride(a.icon_override, b.icon_override)) return false;
     if (a.icon_error !== b.icon_error) return false;
+    if (a.launch_timeout_ms !== b.launch_timeout_ms) return false;
     if (Boolean(a.entering) !== Boolean(b.entering)) return false;
     if (Boolean(a.exiting) !== Boolean(b.exiting)) return false;
     if (a.windows.length !== b.windows.length) return false;

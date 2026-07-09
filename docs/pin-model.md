@@ -10,8 +10,8 @@ icons / stacks / plugin framework). Read this before touching any of those.
 
 ## The problem: `app_id` is doing three jobs at once
 
-Today a pin is a bare string. `pins.json` is a `Vec<String>` of `app_id`s
-(`load_pins`/`save_pins` in `main.rs`), and that single string is simultaneously:
+The legacy model stored each pin as a bare `app_id` string. That one string was
+simultaneously:
 
 1. the **identity** of the pin (`keyOf(g) = g.app_id`, used for reorder, drag,
    launch-bounce keys, minimize-geometry),
@@ -167,6 +167,25 @@ The *heuristics* (which fields, what auto-derived defaults, StartupWMClass parsi
 pid→cgroup, GTK app-id) are a hard, iterative problem — but the **model** just
 needs to carry the rules, so it's stable while the heuristics evolve.
 
+Current runtime example (until the manual-link UI lands):
+
+```json
+"match": {
+  "rules": [
+    { "field": "app_id", "op": "eq", "value": "com.mitchellh.ghostty" },
+    { "field": "title", "op": "regex", "value": "\\bVim\\b" }
+  ],
+  "mode": "all",
+  "priority": 10,
+  "launch_timeout_ms": 15000
+}
+```
+
+`svelte-dock --check-wm` prints the live `app_id` and title values available to
+these rules. Higher `priority` wins an overlap; equal priorities use stable pin
+identity, so visual rearrangement never changes window ownership. String matching
+is case-sensitive; regex rules can opt into case-insensitive matching with `(?i)`.
+
 ### Presentation overrides + live reload
 
 `name` and `icon` are optional; absent → derived via the existing `Resolver`
@@ -244,8 +263,8 @@ new capabilities add contributors rather than special-casing the menu.
 ## Phased rollout
 
 1. **Schema + migration + identity refactor.** ✅ **Done.** Typed versioned
-   `pins.json` (`{version, pins}`, `Pin`/`PinSource`/`PinStore`/`PinDto` in
-   `main.rs`), auto-upgrade from the legacy `Vec<String>` (order preserved, rewritten
+   `pins.json` (`{version, pins}`, model/storage/matching in `src/pins.rs`),
+   auto-upgrade from the legacy `Vec<String>` (order preserved, rewritten
    once), stable generated `id`, reorder keyed by `id`. `keyOf` keeps `app_id` for
    app tiles (pin/unpin continuity) and uses `id` for non-app pins. Behaviour-
    preserving — the foundation for the rest.
@@ -255,8 +274,10 @@ new capabilities add contributors rather than special-casing the menu.
 3. **Presentation overrides (ZPR-16).** **Done.** Atomic name/icon overrides with
    validated path/theme/data-URL sources, independent reset, and on-demand reload.
    Automatic watching and owned-byte (`never`) policy remain deferred.
-4. **Match spec (ZPR-12).** Ship `match.rules` (default = today's `app_id eq`),
-   then iterate heuristics + `launch_timeout_ms` + the manual-link escape hatch.
+4. **Match spec (ZPR-12).** **Runtime foundation done.** Typed `app_id`/`title`
+   rules support `eq`/`contains`/`regex`, `any`/`all` mode, explicit priority with
+   stable-identity tie-breaking, behavior-preserving implicit app-ID matching, and bounded per-pin
+   launch timeout. Manual-link UI and richer process/window fields remain next.
 5. **Launch actions + union menu (ZPR-14).** `.desktop` Actions and the
    contributor-based menu.
 6. **Provider seam → plugin framework.** Badges, stacks, live icons, jump lists.

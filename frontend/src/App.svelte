@@ -3,6 +3,13 @@
   import { flip } from 'svelte/animate';
   import { buildTaskGroups } from './lib/task-groups.js';
   import { appMenuItems, dockMenuItems, separatorMenuItems } from './lib/menu-spec.js';
+  import {
+    createMenuTokenSource,
+    isCurrentMenuResult,
+    resolveCurrentMenuGroup,
+    resolveOriginalWindow,
+    resolveOriginalWindows,
+  } from './lib/menu-session.js';
   import { createRecentRequestGate, recentsEnabledFor } from './lib/recent-requests.js';
 
   // Svelte -> Rust bridge (host injects window.webkit.messageHandlers.dock)
@@ -12,6 +19,7 @@
     return window.webkit?.messageHandlers?.dock?.postMessage(JSON.stringify(msg));
   };
   const recentRequests = createRecentRequestGate(toRust);
+  const nextMenuToken = createMenuTokenSource();
 
   // live state, fed by the Rust host
   let tasks = $state([]); // one entry per window, including host-assigned matched_pin_id
@@ -82,7 +90,7 @@
     editFocusReady: () => focusPresentationEditor(),
     presentationResult: (result) => finishPresentationSave(result),
     // the native context menu closed: `id` = chosen action ('' if dismissed)
-    menuResult: (id) => runMenuAction(id),
+    menuResult: (id, token) => runMenuAction(id, token),
     // host restores the persisted dock float mode at startup (ZPR-9)
     setMode: (m) => applyDockMode(m),
     // virtual-desktop list (rare pushes; applied immediately like setAppMeta)
@@ -399,7 +407,7 @@
   let tooltipName = $state('');
   let tooltipX = $state(0);
   let tooltipVisible = $state(false);
-  let menu = $state(null); // { g, key } while the native right-click menu is open
+  let menu = $state(null); // current native menu snapshot + session-scoped helper token
   let menuOpenGeneration = 0;
   let launchingKeys = $state({});
   let bounceLinger = $state({});
@@ -1137,9 +1145,10 @@
     if (!displayTiles.some((tile) => keyOf(tile) === keyOf(g))) return;
     const key = keyOf(g);
     const requestedAppId = g.app_id;
+    const token = nextMenuToken();
     const generation = ++menuOpenGeneration;
     recentRequests.cancelAll();
-    menu = { g, key, pending: true };
+    menu = { g, key, token, pending: true };
 
     let recents = [];
     if (g.app_id && recentsEnabledFor(recentFilesConfig, g.app_id)) {
@@ -1153,7 +1162,7 @@
     // won the race while the worker was querying. Re-resolve both the group and
     // its position so menu contents, dispatch state, and anchoring agree with
     // the latest dock snapshot.
-    if (generation !== menuOpenGeneration || menu?.key !== key) return;
+    if (generation !== menuOpenGeneration || menu?.token !== token) return;
     const currentIdx = displayTiles.findIndex((tile) => keyOf(tile) === key);
     if (currentIdx < 0) {
       closeMenu();
@@ -1166,6 +1175,7 @@
     toRust({
       type: 'menu',
       spec: {
+        token,
         // icon centre as px offset from the (screen-centred) icon window centre
         offsetX: restRow(displayTiles).centers[currentIdx] ?? 0,
         // menu bottom sits just above the raised icon
@@ -1209,10 +1219,12 @@
   function openDockMenu(e) {
     e.preventDefault();
     if (!startupDone || dragKey != null || dropActive) return;
-    menu = { dock: true, at: dropIndex(e.clientX) }; // where a new separator would land
+    const token = nextMenuToken();
+    menu = { dock: true, at: dropIndex(e.clientX), token }; // where a new separator would land
     toRust({
       type: 'menu',
       spec: {
+        token,
         offsetX: e.clientX - window.innerWidth / 2,
         bottom: bottomFill + ENVELOPE_H + 8,
         items: dockMenuItems({
@@ -1235,10 +1247,12 @@
     if (!startupDone || dragKey != null || dropActive) return;
     const idx = displayTiles.findIndex((t) => keyOf(t) === keyOf(g));
     if (idx < 0) return;
-    menu = { sepId: g.id };
+    const token = nextMenuToken();
+    menu = { sepId: g.id, token };
     toRust({
       type: 'menu',
       spec: {
+        token,
         offsetX: restRow(displayTiles).centers[idx] ?? 0,
         bottom: bottomFill + ENVELOPE_H + 8,
         items: separatorMenuItems(),
@@ -1308,18 +1322,19 @@
     openDockMenu(e); // ZPR-11: right-click on empty dock area
   }
 
-  // Dispatch the action the native menu returned, against the icon it opened on.
-  function runMenuAction(id) {
-    // A result can only come from a live helper, and a `pending` menu hasn't
-    // sent its spec yet — so a result arriving now belongs to a superseded
-    // helper (e.g. the old root self-dismissing on focus-out while a right-click
-    // on another icon is composing its menu). Dropping it keeps that stale
-    // dismissal from cancelling the open that's in flight, so back-to-back
-    // right-clicks swap menus in a single click.
-    if (menu?.pending) return;
-    const g = menu?.g;
-    const sepAt = menu?.at; // dock menu: where a new separator lands
-    const sepId = menu?.sepId; // separator menu: which one to remove
+  // Dispatch only results from the exact helper still represented by `menu`.
+  // App actions use the latest matching group, while single-window controls
+  // retain the UUID they were composed for so freshness cannot retarget them.
+  function runMenuAction(id, token) {
+    const openedMenu = menu;
+    if (!isCurrentMenuResult(openedMenu, token)) return;
+    const snapshotG = openedMenu.g;
+    const g = resolveCurrentMenuGroup(openedMenu, displayTiles, keyOf);
+    const currentWindows = resolveOriginalWindows(openedMenu, g);
+    const currentWindow = resolveOriginalWindow(openedMenu, g);
+    const currentPinG = snapshotG?.id && g?.id === snapshotG.id ? g : null;
+    const sepAt = openedMenu.at; // dock menu: where a new separator lands
+    const sepId = openedMenu.sepId; // separator menu: which one to remove
     closeMenu();
     if (!id) return; // dismissed
     // dock / dev actions (no icon group needed) — ZPR-11 / ZPR-26
@@ -1374,10 +1389,12 @@
         toRust({ type: 'launchaction', app_id: g.app_id, action: id.slice('desktopaction:'.length) });
       }
     } else if (id === 'togglepin') {
-      if (g.pinned && g.id) {
-        toRust({ type: 'removepin', id: g.id });
-      } else if (g.app_id) {
-        toRust({ type: 'pin', app_id: g.app_id });
+      // Preserve the explicit Pin/Unpin command the user saw. Re-evaluating it
+      // as a generic toggle could invert intent if pin state changed meanwhile.
+      if (snapshotG?.pinned && snapshotG.id) {
+        toRust({ type: 'removepin', id: snapshotG.id });
+      } else if (snapshotG?.app_id) {
+        toRust({ type: 'pin', app_id: snapshotG.app_id });
       }
     } else if (id.startsWith('place:')) {
       // the rest of the id IS the URI (URIs contain colons)
@@ -1391,13 +1408,13 @@
       const cut = rest.indexOf(':');
       if (cut > 0) toRust({ type: 'mpris', verb: rest.slice(0, cut), player: rest.slice(cut + 1) });
     } else if (id === 'minimize') {
-      for (const w of g.windows) if (!w.minimized && w.minimizable !== false) toRust({ type: 'minimize', uuid: w.uuid });
+      for (const w of currentWindows) if (!w.minimized && w.minimizable !== false) toRust({ type: 'minimize', uuid: w.uuid });
     } else if (id === 'close') {
-      for (const w of g.windows) if (w.closeable !== false) toRust({ type: 'close', uuid: w.uuid });
+      for (const w of currentWindows) if (w.closeable !== false) toRust({ type: 'close', uuid: w.uuid });
     } else if (id.startsWith('vd:') || id.startsWith('win:')) {
       // window controls / move-to-desktop (slice 2): single-window tiles only,
       // matching the sections menu-spec.js emits.
-      const w = g.windows[0];
+      const w = currentWindow;
       if (!w) return;
       if (id === 'vd:all') {
         const currentDesktop = desktops.find((d) => d.current)?.id ?? null;
@@ -1431,15 +1448,15 @@
         if (toggle) toRust({ type: 'windowstate', uuid: w.uuid, state: toggle[0], on: !toggle[1] });
       }
     } else if (id === 'pin:rename') {
-      startEdit(g, 'name');
+      if (currentPinG) startEdit(currentPinG, 'name');
     } else if (id === 'pin:icon') {
-      startEdit(g, 'icon');
+      if (currentPinG) startEdit(currentPinG, 'icon');
     } else if (id === 'pin:reset-name') {
-      savePresentation(g, { name: null });
+      if (currentPinG) savePresentation(currentPinG, { name: null });
     } else if (id === 'pin:reload-icon') {
-      toRust({ type: 'reloadpresentationicon', id: g.id });
+      if (currentPinG) toRust({ type: 'reloadpresentationicon', id: currentPinG.id });
     } else if (id === 'pin:reset-icon') {
-      savePresentation(g, { icon: null });
+      if (currentPinG) savePresentation(currentPinG, { icon: null });
     }
   }
 

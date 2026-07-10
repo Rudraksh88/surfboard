@@ -1335,7 +1335,8 @@ fn launch_app_action(app_id: &str, action: &str) {
 
 /// Spawn the native Qt/Kvantum context-menu helper for one right-click. Forwards
 /// the frontend's menu spec on stdin, then reads the chosen action id back on a
-/// worker thread and hands it to window.__dock.menuResult (empty = dismissed).
+/// worker thread and hands it plus the frontend's opaque menu token to
+/// window.__dock.menuResult (empty id = dismissed).
 ///
 /// Only one menu is up at a time: opening a new one kills the previous helper and
 /// bumps a generation, so the killed helper's (empty) result is dropped instead
@@ -1354,6 +1355,11 @@ fn show_native_menu(
         return;
     };
     let spec_line = serde_json::to_string(spec).unwrap_or_else(|_| "{}".into());
+    let menu_token = spec
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string();
 
     // supersede any menu that's still open
     let gen = menu_gen.get().wrapping_add(1);
@@ -1398,9 +1404,11 @@ fn show_native_menu(
             if let Some(mut c) = menu_child.borrow_mut().take() {
                 let _ = c.wait(); // helper already exited; reap it
             }
-            let esc = id.replace('\\', "\\\\").replace('\'', "\\'");
+            let id_json = serde_json::to_string(&id).unwrap_or_else(|_| "\"\"".into());
+            let token_json =
+                serde_json::to_string(&menu_token).unwrap_or_else(|_| "\"\"".into());
             let js = format!(
-                "window.__dock && window.__dock.menuResult && window.__dock.menuResult('{esc}');"
+                "window.__dock && window.__dock.menuResult && window.__dock.menuResult({id_json}, {token_json});"
             );
             webview.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
         }

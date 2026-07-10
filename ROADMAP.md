@@ -73,8 +73,11 @@ as items land or shift.
   details, and native vibrancy-painted secondary text. The dock menu exposes a
   global toggle; config supports a 1–10 cap and sparse per-app overrides for the
   future settings UI. Menu composition refreshes tile/window/MPRIS state after
-  provider waits so the immutable native snapshot is current. All five context
-  menu slices are now complete; see [docs/context-menu.md](docs/context-menu.md).
+  provider waits so the immutable native snapshot is current. Session-scoped
+  menu tokens reject cross-helper results for app/dock/separator menus, and
+  picks re-resolve current groups while retaining original window/pin identity.
+  All five context menu slices are now complete; see
+  [docs/context-menu.md](docs/context-menu.md).
 - Context-menu slice 4 — Places/Devices for file managers (ZPR-14): tiles
   whose desktop entry declares FileManager get a "Places" submenu (group
   headers Places / Remote / Devices) built from KDE's user-places.xbel

@@ -113,10 +113,22 @@ fast, and its empty result is forwarded before the frontend's
 `closemenu`/spec messages bump the host generation; meanwhile `openMenu(B)`
 is awaiting the recents worker (recents default-on), so the stale
 `menuResult('')` runs `closeMenu()` mid-await, bumps `menuOpenGeneration`,
-and openMenu's stale-guard cancels B's spec. Fix in `runMenuAction`
-(App.svelte): a result can only come from a live helper, and a `pending` menu
-hasn't sent its spec yet — any result arriving while `menu?.pending` is from
-a superseded helper and is dropped.
+and openMenu's stale-guard cancels B's spec. Final fix: every app, dock, and
+separator menu carries a session-scoped token. The host captures it from the
+spec and echoes it with `menuResult(id, token)`; `runMenuAction` rejects any
+result that does not name the exact menu still represented by frontend state.
+This closes the already-forwarded-result window for all menu types while the
+host generation guard continues dropping results that have not crossed into
+the WebView yet.
+
+**Dispatch-time freshness (2026-07-11).** After token validation, app actions
+re-resolve the current tile by stable render key and app identity. Window
+actions intersect current windows with the UUIDs present in the menu snapshot:
+surviving targets use fresh state, closed targets disappear, and newly-created
+windows cannot inherit or join an older command. Pin/Unpin preserves the
+explicit command shown in the snapshot rather than reinterpreting it as a live
+toggle; presentation actions require the same stable pin id. The menu remains a
+calm visual snapshot while dispatch avoids stale or retargeted behavior.
 
 Current specs use one submenu level. The recursive builder can construct deeper
 trees, but their activation/dismissal behavior is not live-validated. Exercise a

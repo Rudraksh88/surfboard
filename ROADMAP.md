@@ -42,6 +42,23 @@ as items land or shift.
    icon shows live per-window thumbnails (Windows 7/10/11 taskbar style) to pick
    / close individual windows. Replaces the old "window-chooser thumbnails in
    the menu" idea and resolves the click-vs-scroll ambiguity noted below.
+   - **Feasibility probe (2026-07-11): live thumbnails are viable without the
+     portal permission dialog.** KWin hides privileged globals from arbitrary
+     clients but unhides those declared via `X-KDE-Wayland-Interfaces` in the
+     client exe's desktop file — the mechanism the dock already uses for
+     `org_kde_plasma_window_management` (`~/.local/share/applications/
+     svelte-dock.desktop`). Adding `zkde_screencast_unstable_v1` there (or to
+     a thumbnail helper's own desktop file) exposes direct KWin screencast:
+     `stream_window(window_uuid)` — same uuids `wl.rs` already tracks — and
+     the protocol surface is tiny (stream object → `created(node)` /
+     `failed` / `closed`). Consumption: KPipeWire is installed and provides
+     `PipeWireSourceStream`/`PipeWireSourceItem` (plasmoid-grade rendering
+     from a PipeWire node id), but NOT the `Screencasting` client wrapper —
+     the zkde protocol client is ours to generate (qtwayland
+     protocol-client-sources, same pattern as LayerShellQt in the menu
+     helper). GStreamer `pipewiresrc` exists as the GTK-side alternative.
+     Natural shape: a Qt helper process like `svelte-dock-menu` (positioning,
+     layer surface, kill-and-respawn, result protocol all transfer).
 
 ## Far Future / On Demand
 

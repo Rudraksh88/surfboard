@@ -24,6 +24,9 @@
   // MPRIS players [{ bus_name, identity, desktop_entry, pid, status, can_* }]
   // for the context menu's media section; change-only pushes like desktops.
   let players = $state([]);
+  // Places/Devices [{ group, label, icon, uri }] for file-manager menus;
+  // change-only pushes (xbel monitor + mount signals) like desktops/players.
+  let places = $state([]);
   // A launch streams many window events (created -> activated -> titled ...),
   // and each host push is its own synchronous JS flush. Coalesce them into one
   // apply per frame so the reconcile/animation work never runs mid-frame against
@@ -84,6 +87,10 @@
     // MPRIS player list (rare pushes; applied immediately like setDesktops)
     setPlayers: (p) => {
       players = Array.isArray(p) ? p : [];
+    },
+    // Places/Devices list (rare pushes; applied immediately like setDesktops)
+    setPlaces: (p) => {
+      places = Array.isArray(p) ? p : [];
     },
   };
 
@@ -827,6 +834,7 @@
     if (keyOf(a) !== keyOf(b)) return false;
     if (a.name !== b.name || a.icon !== b.icon || a.pinned !== b.pinned) return false;
     if (JSON.stringify(a.desktop_actions) !== JSON.stringify(b.desktop_actions)) return false;
+    if (Boolean(a.is_file_manager) !== Boolean(b.is_file_manager)) return false;
     if (a.name_override !== b.name_override || !sameIconOverride(a.icon_override, b.icon_override)) return false;
     if (a.icon_error !== b.icon_error) return false;
     if (a.launch_timeout_ms !== b.launch_timeout_ms) return false;
@@ -1119,7 +1127,7 @@
         // menu bottom sits just above the raised icon
         bottom: bottomFill + ENVELOPE_H + 8,
         name: g.name,
-        items: appMenuItems(g, { desktops, players }), // composed in lib/menu-spec.js (contributors)
+        items: appMenuItems(g, { desktops, players, places }), // composed in lib/menu-spec.js (contributors)
       },
     });
   }
@@ -1307,6 +1315,9 @@
       } else if (g.app_id) {
         toRust({ type: 'pin', app_id: g.app_id });
       }
+    } else if (id.startsWith('place:')) {
+      // the rest of the id IS the URI (URIs contain colons)
+      if (g.app_id) toRust({ type: 'openplace', app_id: g.app_id, uri: id.slice('place:'.length) });
     } else if (id.startsWith('mpris:')) {
       // mpris:<verb>:<busName> — bus names contain dots but no colons, so the
       // verb ends at the next colon and the rest is the player bus name

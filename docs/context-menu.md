@@ -199,23 +199,50 @@ Implementation facts + field notes:
   D-Bus player: watcher lifecycle) AND live on real players (2026-07-10):
   section composition, status labels, and verb round-trips all behave.
 
-## Slice 4 — Places / Devices for file managers (no KDE deps)
+## Slice 4 — Places / Devices for file managers ✅ DONE (2026-07-10; live check on real Dolphin = last step before commit)
 
-- Show only when the app's desktop entry has `FileManager` in `Categories`
-  (plasmoid rule). gio exposes categories via `DesktopAppInfo`.
-- Places: parse `~/.local/share/user-places.xbel` (XBEL bookmarks; respect
-  the `isHidden` metadata, keep file order; `quick-xml` or hand-rolled — the
-  format is small). System entries (Home, Root, Network) come from the same
-  file.
-- Devices: gio `VolumeMonitor` mounts (name, icon, root URI) as a second
-  group — our stand-in for Solid.
-- Launch: `DesktopAppInfo::launch_uris([place_url])` on pick.
-- Menu: "Places" submenu with group headers (Places / Remote / Devices),
-  built host-side and shipped to the frontend with the pin/app meta (they are
-  per-app_id, cacheable like desktop actions; refresh on menu open is
-  host-side cheap).
+Shipped as designed below (new dep: `quick-xml`; no KDE deps). Deviation from
+the original sketch: the list is NOT shipped with per-app meta — it's global
+(identical for every file manager), pushed via `window.__dock.setPlaces`
+change-only + resent on Ready, and refresh is change-driven (a `GFileMonitor`
+with `WATCH_MOVES` on the xbel — KDE rewrites it atomically via rename — plus
+`VolumeMonitor` mount-added/removed/changed), so no menu-open round trip at
+all. Only the per-app gate travels with app meta / PinDto:
+`is_file_manager` = desktop entry has `FileManager` in `Categories`
+(via the already-used freedesktop-desktop-entry crate, not gio). It also
+joined `sameDisplayTile` so a late meta arrival can't strand a stale tile.
+
+- `src/places.rs`: XBEL parse (pure fn, unit-tested) + GIO mounts + watch.
+  Parser field notes from the real store: `<separator>` elements are device
+  *placeholders* (UDI metadata), not visual separators — skipped; `OnlyInApp`
+  entries (Kvantum Manager, xdg-desktop-portal-kde, …) are skipped because the
+  provider currently ships one global list rather than evaluating entries for
+  each file manager. Supporting app-scoped places later requires moving that
+  filter to per-app menu composition; it is a deliberate v1 limitation. Empty
+  hrefs exist and are skipped; `recentlyused:/`, `timeline:/`,
+  `baloosearch:/`, `tags:/` schemes are the plasmoid's Recent/Search groups —
+  out of scope here (slice 5 owns recents). Grouping: file/trash/desktop →
+  Places, any other scheme → Remote, GIO mounts (non-shadowed) → Devices.
+  quick-xml ≥0.37 gotcha: entity refs (`&amp;`) arrive as separate
+  `GeneralRef` events that split Text events — accumulate, don't assign.
+- Icons: xbel `bookmark:icon` names and mount ThemedIcon names ship as-is;
+  the Qt helper gained an `icon` field on leaf/submenu items resolved via
+  `QIcon::fromTheme`, absolute path (real stores hold both), or data: URI.
+  (Header icons keep their existing data-URI-only path.)
+- Menu (`placesSection`, after launch, before pin management): one "Places"
+  submenu (icon `folder`) with group headers Places / Remote / Devices, xbel
+  order kept within groups, empty groups skipped. Ids: `place:<uri>` — the
+  rest of the id after the first colon IS the URI (URIs contain colons).
+- Bridge: `OpenPlace { app_id, uri }` → `DesktopAppInfo::launch_uris` on the
+  file manager's own desktop entry.
+- Debug probes: `--check-places` (one-shot grouped dump), `--watch-places`
+  (streams change signals; validated against an atomic rename-over rewrite in
+  a scratch `XDG_DATA_HOME`).
 - Acceptance: Dolphin tile shows user's Places incl. hidden filtered out;
   picking one opens Dolphin at that location; non-file-managers show nothing.
+  Verified headless (puppeteer harness: gating both ways, grouping, icons,
+  dispatch; real-xbel parse via `--check-places`); remaining live check =
+  icon rendering in the Qt helper + a real Dolphin open.
 - Reliability note: keep this "no KDE deps" path as v1, but compare against
   `KFilePlacesModel` during testing. If XBEL/GIO diverges from what Plasma shows
   in real setups, promote this into a small KDE provider helper instead of

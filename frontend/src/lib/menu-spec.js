@@ -79,6 +79,32 @@ function launchSection(g) {
   return items;
 }
 
+// Places / Devices for file managers (context-menu slice 4). Gate: the tile's
+// desktop entry declares FileManager in Categories (plasmoid rule; travels as
+// g.is_file_manager with app meta). ctx.places is the host-pushed global list
+// [{ group, label, icon, uri }] — xbel file order kept within each group.
+const PLACE_GROUPS = [
+  ['places', 'Places'],
+  ['remote', 'Remote'],
+  ['devices', 'Devices'],
+];
+
+function placesSection(g, ctx) {
+  const list = Array.isArray(ctx?.places) ? ctx.places : [];
+  if (!g.is_file_manager || !g.app_id || list.length === 0) return [];
+  const sub = [];
+  for (const [group, label] of PLACE_GROUPS) {
+    const entries = list.filter((p) => p.group === group);
+    if (!entries.length) continue;
+    if (sub.length) sub.push({ type: 'sep' });
+    sub.push({ type: 'header', label });
+    for (const p of entries) {
+      sub.push({ id: `place:${p.uri}`, label: p.label, icon: p.icon || undefined });
+    }
+  }
+  return sub.length ? [{ label: 'Places', icon: 'folder', items: sub }] : [];
+}
+
 // Dock-side pin management. Presentation overrides belong to a stable pin,
 // not to transient running apps.
 function pinSection(g) {
@@ -160,14 +186,15 @@ function bulkSection(g) {
 }
 
 // The per-tile (app icon) menu. Order matters and mirrors the KDE taskmanager
-// where sections overlap: windows, media, launch, [places/recents —
-// slices 4/5], pin management, window controls, bulk actions.
-// `ctx` carries provider-fed data from App.svelte: { desktops, players }.
+// where sections overlap: windows, media, launch, places, [recents — slice 5],
+// pin management, window controls, bulk actions.
+// `ctx` carries provider-fed data from App.svelte: { desktops, players, places }.
 export function appMenuItems(g, ctx = {}) {
   const sections = [
     windowsSection(g),
     mediaSection(g, ctx),
     launchSection(g),
+    placesSection(g, ctx),
     pinSection(g),
     windowSection(g, ctx),
     bulkSection(g),

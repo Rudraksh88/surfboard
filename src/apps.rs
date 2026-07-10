@@ -51,6 +51,18 @@ impl Resolver {
         self.lookup(app_id)
     }
 
+    /// Whether the app's desktop entry declares `FileManager` in Categories —
+    /// the plasmoid's gate for the Places menu (context-menu slice 4).
+    pub fn is_file_manager(&self, app_id: &str) -> bool {
+        find_desktop(app_id, &self.locales)
+            .and_then(|entry| {
+                entry
+                    .categories()
+                    .map(|cats| cats.iter().any(|c| c.trim() == "FileManager"))
+            })
+            .unwrap_or(false)
+    }
+
     pub fn desktop_actions(&self, app_id: &str) -> Vec<(String, String)> {
         let Some(entry) = find_desktop(app_id, &self.locales) else {
             return Vec::new();

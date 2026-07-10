@@ -36,11 +36,11 @@ as items land or shift.
 3. **Context-menu follow-ups (ZPR-14)** _(medium — PLANNED, see
    [docs/context-menu.md](docs/context-menu.md))_
    Close out the contributor-based menu to full KDE-taskmanager parity. Five
-   slices; slices 1 (submenu infra), 2 (window controls + move-to-desktop) and
-   3 (MPRIS media controls) are DONE — remaining: Places/Devices for file
-   managers, Recent Files. Danger styling was ruled out. Skip list + per-slice
-   acceptance criteria in the doc. ZPR-15 (pin anything) builds on the same
-   `kind`/`source`/`launch` model when wanted.
+   slices; 1 (submenu infra), 2 (window controls + move-to-desktop), 3 (MPRIS
+   media controls) and 4 (Places/Devices for file managers) are DONE —
+   remaining: Recent Files (slice 5). Danger styling was ruled out. Skip list
+   + per-slice acceptance criteria in the doc. ZPR-15 (pin anything) builds on
+   the same `kind`/`source`/`launch` model when wanted.
 
 4. **Task thumbnail hover popup** _(medium)_
    The window chooser, split out of the context-menu drop: hovering a grouped
@@ -72,6 +72,18 @@ as items land or shift.
 
 ## Done (recent)
 
+- Context-menu slice 4 — Places/Devices for file managers (ZPR-14): tiles
+  whose desktop entry declares FileManager get a "Places" submenu (group
+  headers Places / Remote / Devices) built from KDE's user-places.xbel
+  (quick-xml parse: isHidden/device-placeholder entries filtered; OnlyInApp
+  entries deliberately omitted until places are evaluated per file manager,
+  file order kept) plus non-shadowed GIO mounts. The list is global,
+  change-driven (WATCH_MOVES file monitor — KDE rewrites the store via atomic
+  rename — + VolumeMonitor signals) and resent on Ready; only the
+  is_file_manager gate travels with app meta. Picks open the location through
+  the file manager's own desktop entry (OpenPlace → launch_uris). The Qt menu
+  helper now renders per-item icons (theme name, absolute path, or data URI).
+  Debug: --check-places / --watch-places.
 - Context-menu slice 3 — MPRIS media controls (ZPR-14): a zbus session-bus
   watcher (first Rust D-Bus dep) tracks org.mpris.MediaPlayer2.* players
   (identity, DesktopEntry, PID, PlaybackStatus, Can* caps) and streams the

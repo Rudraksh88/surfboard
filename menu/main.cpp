@@ -81,6 +81,21 @@ static QPixmap pixmapFromDataUri(const QString &uri)
     return pixmap;
 }
 
+// Leaf/submenu icon from a spec `icon` field: freedesktop theme name, absolute
+// file path (KDE bookmark stores hold both), or data: URI. Empty -> no icon.
+static QIcon iconFromSpec(const QString &spec)
+{
+    if (spec.isEmpty())
+        return {};
+    if (spec.startsWith(QLatin1Char('/')))
+        return QIcon(spec);
+    if (spec.startsWith(QStringLiteral("data:"))) {
+        const QPixmap pixmap = pixmapFromDataUri(spec);
+        return pixmap.isNull() ? QIcon() : QIcon(pixmap);
+    }
+    return QIcon::fromTheme(spec);
+}
+
 static QWidgetAction *createHeaderAction(QMenu *menu, const QString &label, const QString &iconUri)
 {
     auto *action = new QWidgetAction(menu);
@@ -231,6 +246,9 @@ static void buildItems(QMenu *menu, const QJsonArray &items, MenuBuild &b)
             sub->setMaximumWidth(kMenuMaxWidth);
             if (o.value(QStringLiteral("disabled")).toBool())
                 sub->menuAction()->setEnabled(false);
+            const QIcon subIcon = iconFromSpec(o.value(QStringLiteral("icon")).toString());
+            if (!subIcon.isNull())
+                sub->menuAction()->setIcon(subIcon);
             DockMenu *root = b.root;
             QObject::connect(sub, &QMenu::aboutToShow, root,
                              [root]() { root->openSubmenus++; });
@@ -246,6 +264,9 @@ static void buildItems(QMenu *menu, const QJsonArray &items, MenuBuild &b)
         setElidedActionText(a, label);
         if (o.value(QStringLiteral("disabled")).toBool())
             a->setEnabled(false);
+        const QIcon leafIcon = iconFromSpec(o.value(QStringLiteral("icon")).toString());
+        if (!leafIcon.isNull())
+            a->setIcon(leafIcon);
         const QString radio = o.value(QStringLiteral("radio")).toString();
         if (!radio.isEmpty()) {
             // exclusive group -> radio indicator (Kvantum: boxless checkmark)

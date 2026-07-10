@@ -293,6 +293,57 @@ test('CanControl=false suppresses the whole media section', () => {
   assert.ok(!ids(items).some((id) => id.startsWith('mpris:')));
 });
 
+// --- Places / Devices for file managers (slice 4) ---
+
+const placesCtx = {
+  places: [
+    { group: 'places', label: 'Home', icon: 'user-home', uri: 'file:///home/u' },
+    { group: 'places', label: 'Trash', icon: 'user-trash', uri: 'trash:/' },
+    { group: 'remote', label: 'Network', icon: 'folder-network', uri: 'remote:/' },
+    { group: 'devices', label: 'data', icon: 'drive-harddisk', uri: 'file:///media/data' },
+  ],
+};
+
+const fileManager = (over = {}) => group({ is_file_manager: true, ...over });
+const placesSub = (items) => items.find((i) => i.label === 'Places' && i.items);
+
+test('places submenu appears only for file managers with a non-empty list', () => {
+  assert.ok(placesSub(appMenuItems(fileManager(), placesCtx)));
+  assert.ok(!placesSub(appMenuItems(group(), placesCtx))); // not a file manager
+  assert.ok(!placesSub(appMenuItems(fileManager()))); // no places ctx
+  assert.ok(!placesSub(appMenuItems(fileManager(), { places: [] })));
+});
+
+test('places submenu groups under headers, keeping list order', () => {
+  const sub = placesSub(appMenuItems(fileManager(), placesCtx)).items;
+  const shape = sub.map((i) => i.type ?? i.id);
+  assert.deepEqual(shape, [
+    'header', 'place:file:///home/u', 'place:trash:/',
+    'sep', 'header', 'place:remote:/',
+    'sep', 'header', 'place:file:///media/data',
+  ]);
+  const headers = sub.filter((i) => i.type === 'header').map((i) => i.label);
+  assert.deepEqual(headers, ['Places', 'Remote', 'Devices']);
+  const home = sub.find((i) => i.id === 'place:file:///home/u');
+  assert.equal(home.label, 'Home');
+  assert.equal(home.icon, 'user-home');
+});
+
+test('empty place groups are skipped entirely', () => {
+  const onlyDevices = { places: [placesCtx.places[3]] };
+  const sub = placesSub(appMenuItems(fileManager(), onlyDevices)).items;
+  assert.deepEqual(sub.map((i) => i.type ?? i.id), ['header', 'place:file:///media/data']);
+  assert.equal(sub[0].label, 'Devices');
+});
+
+test('places sits between launch and pin management', () => {
+  const items = appMenuItems(fileManager(), placesCtx);
+  const at = (pred) => items.findIndex(pred);
+  const placesAt = at((i) => i.label === 'Places' && i.items);
+  assert.ok(at((i) => i.id === 'newwindow') < placesAt);
+  assert.ok(placesAt < at((i) => i.id === 'togglepin'));
+});
+
 test('dock menu reflects mode/debug/bounce state', () => {
   const items = dockMenuItems({ dockMode: 'docked', debug: true, bounceVariant: 'c' });
   assert.ok(items.find((i) => i.id === 'dock:mode:docked').checked);

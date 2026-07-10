@@ -147,6 +147,12 @@ pub enum Command {
         player: String,
         verb: String,
     },
+    /// Open a Places/Devices location (context-menu slice 4) with the app the
+    /// menu belongs to (a file manager), via its desktop entry.
+    OpenPlace {
+        app_id: String,
+        uri: String,
+    },
     /// Icon window size to reserve (max zoom) + exclusive-zone height
     /// (resting, applied to the plate window). Sent on tile-count changes only.
     Layout {

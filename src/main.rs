@@ -3,6 +3,7 @@ mod bridge;
 mod monitor_shim;
 mod mpris;
 mod pins;
+mod places;
 mod process;
 mod wl;
 
@@ -108,6 +109,30 @@ fn main() -> glib::ExitCode {
                 .map(|p| format!("{} [{}] pid={:?}", p.bus_name, p.status, p.pid))
                 .collect();
             println!("snapshot: {}", if line.is_empty() { "(none)".into() } else { line.join(" | ") });
+        }
+        return glib::ExitCode::SUCCESS;
+    }
+
+    // Headless Places watcher: print a line per change signal. Ctrl-C to stop.
+    if args.iter().any(|a| a == "--watch-places") {
+        let main_loop = glib::MainLoop::new(None, false);
+        let guards = places::watch(|| {
+            println!("changed: {} place(s)", places::snapshot().len());
+        });
+        println!("watching {:?} + mounts", places::xbel_path());
+        println!("initial: {} place(s)", places::snapshot().len());
+        main_loop.run();
+        drop(guards);
+        return glib::ExitCode::SUCCESS;
+    }
+
+    // Headless Places probe: parsed xbel entries + live mounts, grouped.
+    if args.iter().any(|a| a == "--check-places") {
+        // gio::VolumeMonitor needs a main context; a bare glib init suffices
+        let places = places::snapshot();
+        println!("OK: {} place(s) from {:?} + mounts", places.len(), places::xbel_path());
+        for p in &places {
+            println!("  [{}] {:?} icon={:?} uri={}", p.group, p.label, p.icon, p.uri);
         }
         return glib::ExitCode::SUCCESS;
     }
@@ -231,6 +256,9 @@ fn build_dock(app: &Application) {
     // (change-only pushes are lost if they land before window.__dock exists).
     let mpris_conn = mpris::connect();
     let last_players_json: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    // Places/Devices (slice 4): global list, change-driven (xbel file monitor +
+    // mount signals), resent on Ready like desktops/players.
+    let last_places_json: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
     let last_tasks: Rc<RefCell<Vec<wl::Task>>> = Rc::new(RefCell::new(Vec::new()));
     // app_ids of the last task snapshot (to reship meta on a frontend reload) and
     // the set of app_ids whose name+icon the frontend already holds. Icons are
@@ -280,6 +308,7 @@ fn build_dock(app: &Application) {
         let config = config.clone();
         let mpris_conn = mpris_conn.clone();
         let last_players_json = last_players_json.clone();
+        let last_places_json = last_places_json.clone();
         ucm.connect_script_message_received(Some("dock"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(cmd) = bridge::parse(&raw) else {
@@ -312,10 +341,18 @@ fn build_dock(app: &Application) {
                     if !players_json.is_empty() {
                         push_players(&webview, &players_json);
                     }
+                    let places_json = last_places_json.borrow();
+                    if !places_json.is_empty() {
+                        push_places(&webview, &places_json);
+                    }
                 }
                 bridge::Command::Mpris { player, verb } => {
                     dismiss_native_menu(&menu_child, &menu_gen);
                     mpris::dispatch(mpris_conn.as_ref(), player, verb);
+                }
+                bridge::Command::OpenPlace { app_id, uri } => {
+                    dismiss_native_menu(&menu_child, &menu_gen);
+                    open_place(app_id, uri);
                 }
                 bridge::Command::Layout { w, h, zone } => {
                     // fixed icon window (max zoom); the plate reserves the space
@@ -675,6 +712,25 @@ fn build_dock(app: &Application) {
         });
     }
 
+    // Places/Devices provider (slice 4): recompute + push on xbel/mount change
+    // (JSON-compare dedupe collapses bursty mount signals); first push primes
+    // the Ready resend cache.
+    {
+        let webview = webview.clone();
+        let last_places_json = last_places_json.clone();
+        let refresh = move || {
+            let json = serde_json::to_string(&places::snapshot()).unwrap_or_else(|_| "[]".into());
+            if *last_places_json.borrow() == json {
+                return;
+            }
+            *last_places_json.borrow_mut() = json.clone();
+            push_places(&webview, &json);
+        };
+        refresh();
+        // process-lifetime monitors; dropping them would silence the watch
+        std::mem::forget(places::watch(refresh));
+    }
+
     // Rust -> Svelte: stream MPRIS player snapshots from the D-Bus thread. The
     // watcher sends on every change; serialize once here and push only when
     // the JSON actually differs (players re-announce identical state a lot).
@@ -891,6 +947,26 @@ fn push_players(webview: &WebView, json: &str) {
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
 
+/// Push the Places/Devices list used by file-manager menus (slice 4).
+fn push_places(webview: &WebView, json: &str) {
+    let script =
+        format!("window.__dock && window.__dock.setPlaces && window.__dock.setPlaces({json});");
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+/// Open a Places/Devices URI with the file manager's own desktop entry.
+fn open_place(app_id: &str, uri: &str) {
+    let desktop_id = format!("{app_id}.desktop");
+    match gio::DesktopAppInfo::new(&desktop_id) {
+        Some(info) => {
+            if let Err(e) = info.launch_uris(&[uri], None::<&gio::AppLaunchContext>) {
+                eprintln!("[places] {desktop_id} open {uri}: {e}");
+            }
+        }
+        None => eprintln!("[places] no desktop entry for {app_id}"),
+    }
+}
+
 fn push_matched_tasks(
     webview: &WebView,
     tasks: &[wl::Task],
@@ -969,9 +1045,15 @@ fn send_app_meta(
             .into_iter()
             .map(|(id, label)| pins::DesktopActionDto { id, label })
             .collect();
+        let is_file_manager = resolver.is_file_manager(id);
         fresh.insert(
             id.clone(),
-            serde_json::json!({ "name": name, "icon": icon, "desktop_actions": desktop_actions }),
+            serde_json::json!({
+                "name": name,
+                "icon": icon,
+                "desktop_actions": desktop_actions,
+                "is_file_manager": is_file_manager,
+            }),
         );
         sent.insert(id.clone());
     }
@@ -1021,6 +1103,10 @@ fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[Pin]) {
                 },
                 None => (derived_icon, None),
             };
+            let is_file_manager = app_id
+                .as_deref()
+                .map(|a| resolver.is_file_manager(a))
+                .unwrap_or(false);
             PinDto {
                 id: p.id.clone(),
                 kind: p.kind.clone(),
@@ -1028,6 +1114,7 @@ fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[Pin]) {
                 name,
                 icon,
                 desktop_actions,
+                is_file_manager,
                 name_override: p.name.clone(),
                 icon_override: p.icon.clone(),
                 icon_error,

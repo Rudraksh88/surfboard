@@ -34,6 +34,7 @@ export function buildTaskGroups(tasks, pins, appMeta) {
         name: meta?.name ?? task.app_id,
         icon: meta?.icon ?? null,
         desktop_actions: meta?.desktop_actions ?? [],
+        is_file_manager: meta?.is_file_manager ?? false,
         windows: [],
       };
       unmatched.set(task.app_id, group);
@@ -48,6 +49,7 @@ export function buildTaskGroups(tasks, pins, appMeta) {
     name: pin.name,
     icon: pin.icon,
     desktop_actions: pin.desktop_actions ?? [],
+    is_file_manager: pin.is_file_manager ?? false,
     windows: windowsByPin.get(pin.id) ?? [],
     pinned: true,
     name_override: pin.name_override,

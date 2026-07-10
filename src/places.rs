@@ -221,7 +221,7 @@ pub fn watch(changed: impl Fn() + Clone + 'static) -> WatchGuards {
             Some(monitor)
         }
         Err(err) => {
-            eprintln!("warning: cannot watch {:?}: {err}", xbel_path());
+            eprintln!("[places] cannot watch {:?}: {err}", xbel_path());
             None
         }
     };

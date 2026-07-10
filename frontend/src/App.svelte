@@ -1310,6 +1310,13 @@
 
   // Dispatch the action the native menu returned, against the icon it opened on.
   function runMenuAction(id) {
+    // A result can only come from a live helper, and a `pending` menu hasn't
+    // sent its spec yet — so a result arriving now belongs to a superseded
+    // helper (e.g. the old root self-dismissing on focus-out while a right-click
+    // on another icon is composing its menu). Dropping it keeps that stale
+    // dismissal from cancelling the open that's in flight, so back-to-back
+    // right-clicks swap menus in a single click.
+    if (menu?.pending) return;
     const g = menu?.g;
     const sepAt = menu?.at; // dock menu: where a new separator lands
     const sepId = menu?.sepId; // separator menu: which one to remove

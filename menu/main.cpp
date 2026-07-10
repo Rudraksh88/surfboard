@@ -36,6 +36,7 @@
 #include <QSize>
 #include <QRect>
 #include <QEvent>
+#include <QCloseEvent>
 #include <QPaintEvent>
 #include <QByteArray>
 #include <QHash>
@@ -47,12 +48,20 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <iostream>
 #include <string>
 
 // Test hook: SDM_NO_FOCUS_DISMISS=1 keeps the menu up when it loses focus (so a
 // screenshot tool grabbing focus doesn't dismiss it). Off in normal use.
 static bool g_noFocusDismiss = false;
+
+// Set when the COMPOSITOR dismissed a submenu (xdg_popup popup_done after an
+// outside click / broken grab), which Qt delivers as a QCloseEvent on the
+// popup window. Qt's own submenu teardown can also send Close, but those events
+// are non-spontaneous; that distinction separates "user clicked outside — fold
+// everything" from "user is browsing".
+static bool g_childPopupDone = false;
 
 constexpr int kMenuMaxWidth = 420;
 constexpr int kMenuMinWidth = 260;
@@ -167,6 +176,19 @@ public:
     using QMenu::QMenu;
 
 protected:
+    void closeEvent(QCloseEvent *e) override
+    {
+        // A compositor dismissal (popup_done → handleCloseEvent) arrives as a
+        // SPONTANEOUS Close; Qt's own submenu teardown also passes through
+        // close() (so a bare Close-event check is NOT enough — that folded
+        // the root on every hover-swap/Escape) but sends it non-spontaneous.
+        // Guarded to submenus (the root has no QMenu parent) so a
+        // window-manager close of the root can't leave a stale flag.
+        if (e->spontaneous() && qobject_cast<QMenu *>(parent()))
+            g_childPopupDone = true;
+        QMenu::closeEvent(e);
+    }
+
     void paintEvent(QPaintEvent *e) override
     {
         QMenu::paintEvent(e);
@@ -303,12 +325,24 @@ public:
     int paints = 0;
     int openSubmenus = 0;
 
-    // A submenu closed: if focus genuinely left the menu tree (click on another
-    // window while the child was open ate our WindowDeactivate), fold the whole
-    // menu. Deferred a tick so Qt finishes moving activation/grabs first;
-    // `underMouse` keeps hover-walks between items from folding the root.
-    void submenuClosed()
+    // A submenu closed: decide whether the whole menu should fold. An outside
+    // click while the child held the popup grab never reaches us — KWin
+    // consumes the click and only sends the child popup_done, while the root
+    // (keyboard-exclusive layer surface) stays the active window. But that
+    // popup_done arrives as a QCloseEvent on the child (see
+    // DetailMenu::closeEvent), which Qt-internal closes (hover-swap,
+    // Escape/Left, pick) never produce — so `byCompositor` IS the outside
+    // click, no pointer heuristics needed (underMouse() is unreliable here:
+    // Qt suppresses enter events to non-popup windows while a popup is
+    // active, so it reads stale-false during hover-walks). The deferred
+    // re-check below keeps the original safety net for genuine focus loss
+    // while a child was open (the child's grab ate our WindowDeactivate).
+    void submenuClosed(bool byCompositor)
     {
+        if (byCompositor && !g_noFocusDismiss) {
+            hide();
+            return;
+        }
         QTimer::singleShot(0, this, [this]() {
             if (openSubmenus == 0 && !QApplication::activePopupWidget() && !isActiveWindow()
                 && !underMouse() && !g_noFocusDismiss) {
@@ -394,7 +428,7 @@ static void buildItems(QMenu *menu, const QJsonArray &items, MenuBuild &b)
                              [root]() { root->openSubmenus++; });
             QObject::connect(sub, &QMenu::aboutToHide, root, [root]() {
                 root->openSubmenus = std::max(0, root->openSubmenus - 1);
-                root->submenuClosed();
+                root->submenuClosed(std::exchange(g_childPopupDone, false));
             });
             buildItems(sub, subItems, b);
             continue;

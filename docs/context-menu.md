@@ -71,11 +71,52 @@ layer surface and behave natively — hover open/swap, radio + checkbox
 indicators, disabled items, Escape closes child only, pick closes all,
 and normal root dismissal. The root suppresses its focus-out dismiss while
 `openSubmenus > 0` (tracked via `aboutToShow`/`aboutToHide`) so browsing a child
-does not collapse the whole tree. One Wayland limitation remains: clicking
-outside while a child is open closes that child first, then needs another click
-to close the root. A child `WindowDeactivate` event-filter plus deferred root
-dismiss was tried and removed because it produced no observable behavior change;
-the xdg-popup route remains ruled out. The inline-flatten fallback was NOT needed.
+does not collapse the whole tree. The inline-flatten fallback was NOT needed.
+
+**Two-clicks-to-dismiss: FIXED (2026-07-11).** Clicking outside while a child
+was open used to close only the child, needing a second click for the root.
+Cause: the child holds the popup grab, so KWin consumes the outside click and
+sends only the child `popup_done`; the root (keyboard-exclusive layer surface)
+stays the active window, so neither `WindowDeactivate` nor `isActiveWindow()`
+ever witnesses the click — which is why the earlier child-`WindowDeactivate`
+event-filter attempt produced no change. Fix (menu/main.cpp): detect *who*
+closed the child. A compositor dismissal (`popup_done` →
+`handleCloseEvent`) reaches the popup as a **spontaneous** QCloseEvent
+(`DetailMenu::closeEvent` → `g_childPopupDone`); `submenuClosed(byCompositor)`
+folds the root exactly then. Two dead ends recorded from the same day:
+(1) pointer heuristics — `underMouse()` reads stale-false during hover-walks
+because Qt suppresses enter events to non-popup windows while a popup is
+active, so a hover-swap could collapse the whole menu; (2) a bare
+Close-event check without `e->spontaneous()` — Qt 6's own submenu teardown
+also passes through `close()`, so every hover-swap/Escape folded the root.
+The original deferred `!isActiveWindow && !underMouse` re-check stays as the
+safety net for genuine focus loss while a child was open.
+
+Portability note: `popup_done` becoming a spontaneous widget `QCloseEvent` is
+Qt Wayland backend behavior, not an xdg-shell protocol guarantee. It is isolated
+to `DetailMenu::closeEvent` and live-verified on the current Qt 6 stack; if a
+future Qt release changes that translation, the expected failure mode is the
+old two-click dismissal returning, not incorrect action dispatch or menu state.
+
+**Separator/disabled/empty clicks inside the menu: leave to Qt (2026-07-11).**
+Decided behavior (user call): clicks on separators, disabled items, or empty
+stretches do NOT dismiss the menu. That is what Qt does natively here; a
+`mouseReleaseEvent` override that folded the menu on such clicks was built
+and reverted same day. The earlier report of separator clicks dismissing the
+root after submenu use was the stale-`underMouse()` fold above, not a
+separate bug.
+
+**Back-to-back right-clicks across icons: FIXED (2026-07-11, frontend).**
+Right-clicking icon B while A's menu was open only dismissed A; B needed a
+second right-click. Race: A's helper self-dismisses on focus-out natively
+fast, and its empty result is forwarded before the frontend's
+`closemenu`/spec messages bump the host generation; meanwhile `openMenu(B)`
+is awaiting the recents worker (recents default-on), so the stale
+`menuResult('')` runs `closeMenu()` mid-await, bumps `menuOpenGeneration`,
+and openMenu's stale-guard cancels B's spec. Fix in `runMenuAction`
+(App.svelte): a result can only come from a live helper, and a `pending` menu
+hasn't sent its spec yet — any result arriving while `menu?.pending` is from
+a superseded helper and is dropped.
 
 Current specs use one submenu level. The recursive builder can construct deeper
 trees, but their activation/dismissal behavior is not live-validated. Exercise a
@@ -413,6 +454,51 @@ joined `sameDisplayTile` so a late meta arrival can't strand a stale tile.
 - **Allow grouping** (grouping is our own model, not KWin's).
 - **Menu as xdg-popup** — decided against (ROADMAP Notes): stays a
   layer-window helper.
+
+  **Re-assessed 2026-07-10 (post slice 1–5): verdict KEEP STATUS QUO.**
+  New evidence prompting the re-check: submenus are now real `xdg_popup`s
+  (parented on the helper's layer surface) and render/blur natively under
+  better-blur-dx — the original appearance objection is empirically dead.
+  What still kills each alternative:
+
+  - **Path A — root as `xdg_popup` via `zwlr_layer_surface_v1.get_popup`,
+    parented on the dock surface.** Wayland protocol objects cannot cross
+    client connections, so the popup's parent `xdg_surface` and the popup
+    itself must belong to the same client — the menu would have to move
+    into the dock's GTK process. That solves the grab serial (the
+    right-click serial lives there) and would fix the SSD-titlebar
+    dismissal edge, but the cost is the entire menu stack: Kvantum QMenu
+    rendering, the detail/vibrancy painting, per-user QStyle — all rebuilt
+    in GTK or DOM. It also lands in the `svelte-dock` window class, which
+    better-blur-dx excludes from blur; the slice-1 "submenus blur fine"
+    evidence does NOT transfer (those popups belong to the non-excluded
+    `svelte-dock-menu` helper). Effort ≈ 1–2 weeks for a strictly worse
+    look. Rejected.
+  - **Path B — Qt helper keeps its process, swaps LayerShellQt for
+    plasma-shell.** Checked against the installed protocol XML
+    (`/usr/share/plasma-wayland-protocols/plasma-shell.xml`, KWin offers
+    `org_kde_plasma_shell` v8 per `wayland-info`): there is **no
+    `Role::Menu`** — roles are normal/desktop/panel/osd/notification/
+    tooltip/criticalnotification/appletpopup — and the protocol has **no
+    grab request and no `popup_done`-style event** (its only events are
+    auto-hide panel notifications). Dismissal is structurally absent from
+    plasma-shell on every KWin version; Plasma's own applet popups dismiss
+    client-side via focus-out, same as we do. So path B trades our
+    layer-shell positioning (already solved) for zero dismissal gain, adds
+    a KWayland::Client or raw-wl binding dep, and loses
+    `KeyboardInteractivityExclusive` — the layer-shell feature the current
+    focus-out dismissal is built on. Strictly negative. Rejected.
+  - **Path C — status quo + harden the SSD edge otherwise.** No mechanism
+    exists: Wayland gives no global pointer visibility, the dock only sees
+    clicks on its own surface, and a fullscreen input backdrop was already
+    rejected (teardown flash). The SSD-titlebar edge stays accepted.
+
+  Net: the one real prize (compositor grab → delete the hand-tuned
+  dismissal machinery ~40 lines, fix the SSD edge) is only reachable via
+  path A, whose client-identity blocker is protocol-level and whose cost
+  is the whole Kvantum/vibrancy stack. Re-open only if a cross-client
+  popup/grab mechanism ever lands upstream (e.g. an xdg-popup foreign
+  parenting extension) or better-blur-dx grows per-surface include rules.
 
 ## Sequencing / session notes
 

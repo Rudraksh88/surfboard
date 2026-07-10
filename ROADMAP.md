@@ -285,6 +285,14 @@ as items land or shift.
   `svelte-dock-menu`; that's user config, not shipped. **Blur wiring:**
   `svelte-dock-menu` must be left OUT of the better-blur-dx exclude list (so it
   IS frosted) but IN Round-Corners Exclusions.
+  **Re-assessed 2026-07-10, verdict unchanged (keep status quo):** submenus
+  now being real xdg_popups killed the appearance objection, but (a) a root
+  xdg_popup must share the dock's Wayland client — menu moves into the GTK
+  process, losing Kvantum/QMenu/vibrancy and picking up the blur-excluded
+  `svelte-dock` class; and (b) plasma-shell is no escape hatch — the protocol
+  has no Menu role, no grab, no popup_done (verified against the installed
+  v8 XML), so it buys positioning we already have and zero dismissal. Full
+  reasoning in docs/context-menu.md skip list.
 - **Click vs scroll for grouped windows:** left-click = bulk (restore-all /
   minimize which cascades one-by-one via KWin refocus). Scroll = step through
   windows one at a time (each restores the next). One-by-one restore on *click*

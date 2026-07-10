@@ -31,6 +31,8 @@
 #include <QFontMetrics>
 #include <QTimer>
 #include <QMargins>
+#include <QImage>
+#include <QPainter>
 #include <QSize>
 #include <QRect>
 #include <QEvent>
@@ -44,6 +46,7 @@
 #include <LayerShellQt/Window>
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <string>
 
@@ -54,15 +57,151 @@ static bool g_noFocusDismiss = false;
 constexpr int kMenuMaxWidth = 420;
 constexpr int kMenuMinWidth = 260;
 constexpr int kMenuLabelMaxWidth = 280;
+constexpr int kDetailedLabelMaxWidth = 145;
+constexpr int kMenuDetailMaxWidth = 175;
+constexpr int kDetailedMenuMinWidth = 390;
+constexpr int kMenuDetailRightInset = 16;
+constexpr int kDetailLastWordCap = 28;
+constexpr char kDetailProperty[] = "dockSecondaryText";
+// "Mac white" subtext (MacWhiteLabel.qml recipe): glyphs at #08FFFFFF pushed
+// through QtQuick MultiEffect's brightness/contrast stage. Replicated here in
+// software — see detailGlyphImage().
+constexpr int kDetailTextAlpha = 0x08; // of 255
+constexpr qreal kDetailBrightness = 8.8;
+constexpr qreal kDetailContrast = 7.0;
 
-static void setElidedActionText(QAction *action, const QString &label)
+// Detail glyphs render at medium weight (the QML recipe's Font.Medium-ish
+// wght); eliding must measure with the same font or widths drift.
+static QFont detailFont(const QFont &base)
 {
-    const QString elided =
-        QFontMetrics(action->font()).elidedText(label, Qt::ElideRight, kMenuLabelMaxWidth);
-    action->setText(elided);
-    if (elided != label)
-        action->setToolTip(label);
+    QFont font(base);
+    // KDE hands out fonts with an explicit styleName (kdeglobals menuFont ends
+    // in e.g. "SemiBold"), and a set styleName pins the face — setWeight() is
+    // silently ignored until it is cleared.
+    font.setStyleName(QString());
+    font.setWeight(QFont::Medium);
+    return font;
 }
+
+static QString elideDetail(const QFontMetrics &fm, const QString &detail)
+{
+    const int slash = std::max(detail.lastIndexOf(QLatin1Char('/')),
+                               detail.lastIndexOf(QLatin1Char('\\')));
+    const QString lastWord = slash >= 0 ? detail.mid(slash + 1) : detail;
+    const int lastWidth = fm.horizontalAdvance(lastWord);
+    if (slash >= 0 && !lastWord.isEmpty() && lastWord.size() <= kDetailLastWordCap
+        && lastWidth < kMenuDetailMaxWidth) {
+        // Keep the final component whole, but spend the remaining width on a
+        // middle-elided prefix. This retains the root/host and nearby parent
+        // context needed to distinguish equal basenames.
+        const QString prefix = detail.left(slash + 1);
+        const int prefixBudget = kMenuDetailMaxWidth - lastWidth;
+        return fm.elidedText(prefix, Qt::ElideMiddle, prefixBudget) + lastWord;
+    }
+    return fm.elidedText(detail, Qt::ElideMiddle, kMenuDetailMaxWidth);
+}
+
+static void setElidedActionText(QAction *action, const QString &label,
+                                const QString &detail = QString())
+{
+    const QFontMetrics fm(action->font());
+    if (detail.isEmpty()) {
+        const QString elided = fm.elidedText(label, Qt::ElideRight, kMenuLabelMaxWidth);
+        action->setText(elided);
+        if (elided != label)
+            action->setToolTip(label);
+        return;
+    }
+
+    const QString elidedLabel = fm.elidedText(label, Qt::ElideRight, kDetailedLabelMaxWidth);
+    const QString elidedDetail = elideDetail(QFontMetrics(detailFont(action->font())), detail);
+    action->setText(elidedLabel);
+    action->setProperty(kDetailProperty, elidedDetail);
+    if (elidedLabel != label || elidedDetail != detail)
+        action->setToolTip(label + QStringLiteral(" — ") + detail);
+}
+
+// Render one detail string as a "Mac white" glyph layer: the exact math of
+// QtQuick MultiEffect's contrast/brightness stage applied to a premultiplied
+// text render (shader: rgb = (rgb - 0.5a)(1+contrast) + 0.5a + brightness*a;
+// the recipe's saturation 0.0 is a no-op). For uniform white glyphs rgb == a,
+// so it collapses to rgb = gain*a with gain = 0.5*contrast + 1 + brightness.
+// The resulting rgb > a is deliberate: composited premultiplied, a glyph
+// interior ADDS ~41% white while occluding only ~3% of the frosted menu
+// backdrop, so the surface tint underneath bleeds through the letterforms —
+// the macOS vibrancy-label look, no compositor features needed.
+static QImage detailGlyphImage(const QFont &font, const QString &detail, qreal dpr)
+{
+    const QFontMetrics fm(font);
+    const QSize logical(fm.horizontalAdvance(detail), fm.height());
+    QImage img(logical * dpr, QImage::Format_ARGB32_Premultiplied);
+    img.setDevicePixelRatio(dpr);
+    img.fill(Qt::transparent);
+    {
+        QPainter p(&img);
+        p.setFont(font);
+        p.setPen(QColor(255, 255, 255, kDetailTextAlpha));
+        p.drawText(QRect(QPoint(0, 0), logical), Qt::AlignLeft | Qt::AlignVCenter, detail);
+    }
+    const qreal gain = 0.5 * kDetailContrast + 1.0 + kDetailBrightness;
+    for (int y = 0; y < img.height(); ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(img.scanLine(y));
+        for (int x = 0; x < img.width(); ++x) {
+            const int a = qAlpha(line[x]);
+            if (a == 0)
+                continue;
+            const int v = std::min(255, static_cast<int>(std::lround(a * gain)));
+            line[x] = qRgba(v, v, v, a);
+        }
+    }
+    return img;
+}
+
+// Keep ordinary QActions (native hover, keyboard navigation, icons, checks),
+// then paint optional secondary text ourselves. Kvantum's shortcut-column
+// painter does not reliably clip to a max-width menu, so using it for paths can
+// draw beyond the popup frame.
+class DetailMenu : public QMenu
+{
+public:
+    using QMenu::QMenu;
+
+protected:
+    void paintEvent(QPaintEvent *e) override
+    {
+        QMenu::paintEvent(e);
+        QPainter painter(this);
+        for (QAction *action : actions()) {
+            const QString detail = action->property(kDetailProperty).toString();
+            if (detail.isEmpty())
+                continue;
+            const QRect row = actionGeometry(action);
+            const QRect detailRect(row.right() - kMenuDetailRightInset - kMenuDetailMaxWidth,
+                                   row.top(), kMenuDetailMaxWidth, row.height());
+
+            // glyph layers are static for this one-shot menu process; cache
+            auto it = m_glyphCache.find(action);
+            if (it == m_glyphCache.end()) {
+                it = m_glyphCache.insert(
+                    action,
+                    detailGlyphImage(detailFont(action->font()), detail, devicePixelRatioF()));
+            }
+            const QImage &glyphs = *it;
+            const QSizeF logical = glyphs.deviceIndependentSize();
+            const int x = detailRect.right() - static_cast<int>(logical.width());
+            const int y = detailRect.top()
+                + (detailRect.height() - static_cast<int>(logical.height())) / 2;
+
+            painter.save();
+            painter.setClipRect(row.adjusted(1, 0, -1, 0));
+            painter.drawImage(QPoint(x, y), glyphs);
+            painter.restore();
+        }
+    }
+
+private:
+    QHash<const QAction *, QImage> m_glyphCache;
+};
 
 static QPixmap pixmapFromDataUri(const QString &uri)
 {
@@ -157,7 +296,7 @@ static QWidgetAction *createHeaderAction(QMenu *menu, const QString &label, cons
 // popup takes the keyboard/pointer grab, which deactivates THIS window — that
 // is browsing, not leaving, so the dismiss is suppressed while any submenu is
 // open and re-evaluated once the child closes (see submenu hooks in buildItems).
-class DockMenu : public QMenu
+class DockMenu : public DetailMenu
 {
 public:
     bool seenActive = false;
@@ -177,11 +316,10 @@ public:
             }
         });
     }
-
 protected:
     void paintEvent(QPaintEvent *e) override
     {
-        QMenu::paintEvent(e);
+        DetailMenu::paintEvent(e);
         // The first paint means the layer surface is mapped on screen. KWin's
         // blur only registers a translucent surface once it damages *after*
         // being mapped, so force a couple of follow-up repaints now — tying this
@@ -200,7 +338,7 @@ protected:
             if (openSubmenus == 0 && !QApplication::activePopupWidget())
                 hide();
         }
-        return QMenu::event(e);
+        return DetailMenu::event(e);
     }
 };
 
@@ -235,10 +373,13 @@ static void buildItems(QMenu *menu, const QJsonArray &items, MenuBuild &b)
         }
         const QString id = o.value(QStringLiteral("id")).toString();
         const QString label = o.value(QStringLiteral("label")).toString();
+        const QString detail = o.value(QStringLiteral("detail")).toString();
 
         const QJsonArray subItems = o.value(QStringLiteral("items")).toArray();
         if (!subItems.isEmpty()) {
-            QMenu *sub = menu->addMenu(QString());
+            auto *sub = new DetailMenu(menu);
+            menu->addMenu(sub);
+            DockMenu *root = b.root;
             setElidedActionText(sub->menuAction(), label);
             // Same translucent + Kvantum treatment as the root; the popup is a
             // child surface of the layer window, KWin blurs it like any menu.
@@ -249,7 +390,6 @@ static void buildItems(QMenu *menu, const QJsonArray &items, MenuBuild &b)
             const QIcon subIcon = iconFromSpec(o.value(QStringLiteral("icon")).toString());
             if (!subIcon.isNull())
                 sub->menuAction()->setIcon(subIcon);
-            DockMenu *root = b.root;
             QObject::connect(sub, &QMenu::aboutToShow, root,
                              [root]() { root->openSubmenus++; });
             QObject::connect(sub, &QMenu::aboutToHide, root, [root]() {
@@ -261,7 +401,12 @@ static void buildItems(QMenu *menu, const QJsonArray &items, MenuBuild &b)
         }
 
         QAction *a = menu->addAction(QString());
-        setElidedActionText(a, label);
+        setElidedActionText(a, label, detail);
+        // QMenu stretches item rects only from minimumWidth (a sizeHint
+        // override widens the popup but leaves actionGeometry at the natural
+        // row width, stranding the right-anchored detail column mid-menu).
+        if (!detail.isEmpty())
+            menu->setMinimumWidth(std::max(menu->minimumWidth(), kDetailedMenuMinWidth));
         if (o.value(QStringLiteral("disabled")).toBool())
             a->setEnabled(false);
         const QIcon leafIcon = iconFromSpec(o.value(QStringLiteral("icon")).toString());

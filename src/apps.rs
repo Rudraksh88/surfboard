@@ -63,7 +63,7 @@ impl Resolver {
             .unwrap_or(false)
     }
 
-    pub fn desktop_actions(&self, app_id: &str) -> Vec<(String, String)> {
+    pub fn desktop_actions(&self, app_id: &str) -> Vec<(String, String, Option<String>)> {
         let Some(entry) = find_desktop(app_id, &self.locales) else {
             return Vec::new();
         };
@@ -72,14 +72,19 @@ impl Resolver {
         };
         let mut out = Vec::new();
         for action in actions.into_iter().map(str::trim).filter(|action| !action.is_empty()) {
-            if entry.action_exec(action).is_none() || out.iter().any(|(id, _)| id == action) {
+            if entry.action_exec(action).is_none() || out.iter().any(|(id, _, _)| id == action) {
                 continue;
             }
             let label = entry
                 .action_name(action, &self.locales)
                 .map(|name| name.to_string())
                 .unwrap_or_else(|| action.to_string());
-            out.push((action.to_string(), label));
+            let icon = entry
+                .action_entry(action, "Icon")
+                .map(str::trim)
+                .filter(|icon| !icon.is_empty())
+                .map(str::to_string);
+            out.push((action.to_string(), label, icon));
         }
         out
     }

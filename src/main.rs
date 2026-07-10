@@ -1,10 +1,12 @@
 mod apps;
 mod bridge;
+mod config;
 mod monitor_shim;
 mod mpris;
 mod pins;
 mod places;
 mod process;
+mod recents;
 mod wl;
 
 use std::cell::{Cell, RefCell};
@@ -137,6 +139,31 @@ fn main() -> glib::ExitCode {
         return glib::ExitCode::SUCCESS;
     }
 
+    // Headless Recent Files probe: the same guarded, exact-first query the
+    // app menu uses. Example: --check-recents org.kde.dolphin org.kde.gwenview
+    if let Some(pos) = args.iter().position(|a| a == "--check-recents") {
+        let app_ids = &args[pos + 1..];
+        if app_ids.is_empty() {
+            eprintln!("usage: svelte-dock --check-recents <app_id>...");
+            return glib::ExitCode::FAILURE;
+        }
+        match recents::check(app_ids, config::RECENT_FILES_LIMIT_MAX) {
+            Ok(groups) => {
+                for (app_id, items) in groups {
+                    println!("{app_id}: {} recent item(s)", items.len());
+                    for item in items {
+                        println!("  {:?} icon={:?} uri={}", item.label, item.icon, item.uri);
+                    }
+                }
+                return glib::ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("FAIL: {e}");
+                return glib::ExitCode::FAILURE;
+            }
+        }
+    }
+
     // Headless MPRIS probe: list live players + the fields the menu matches on.
     if args.iter().any(|a| a == "--check-mpris") {
         match mpris::check() {
@@ -202,7 +229,7 @@ fn build_dock(app: &Application) {
     // Restore the persisted dock float mode (ZPR-9). Tell the plate NOW — before its
     // first size — so it presents flush/docked without a floating flash; the frontend
     // is told on Ready.
-    let config = Rc::new(RefCell::new(load_config()));
+    let config = Rc::new(RefCell::new(config::load()));
     plate_send(&plate, &format!("mode {}", config.borrow().dock_mode));
 
     // --- icon window: transparent webview on the Top layer, same as the plate, so
@@ -259,6 +286,21 @@ fn build_dock(app: &Application) {
     // Places/Devices (slice 4): global list, change-driven (xbel file monitor +
     // mount signals), resent on Ready like desktops/players.
     let last_places_json: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    // Recent Files (slice 5): unlike global providers, this is queried lazily
+    // for the app whose menu is opening. A worker owns D-Bus/SQLite/cache state.
+    let (recent_request_tx, recent_request_rx) =
+        async_channel::unbounded::<recents::Request>();
+    let (recent_response_tx, recent_response_rx) =
+        async_channel::unbounded::<recents::Response>();
+    recents::spawn(recent_request_rx, recent_response_tx);
+    {
+        let webview = webview.clone();
+        glib::spawn_future_local(async move {
+            while let Ok(response) = recent_response_rx.recv().await {
+                push_recent_files_result(&webview, &response);
+            }
+        });
+    }
     let last_tasks: Rc<RefCell<Vec<wl::Task>>> = Rc::new(RefCell::new(Vec::new()));
     // app_ids of the last task snapshot (to reship meta on a frontend reload) and
     // the set of app_ids whose name+icon the frontend already holds. Icons are
@@ -309,6 +351,7 @@ fn build_dock(app: &Application) {
         let mpris_conn = mpris_conn.clone();
         let last_players_json = last_players_json.clone();
         let last_places_json = last_places_json.clone();
+        let recent_request_tx = recent_request_tx.clone();
         ucm.connect_script_message_received(Some("dock"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(cmd) = bridge::parse(&raw) else {
@@ -333,6 +376,7 @@ fn build_dock(app: &Application) {
                         true,
                     );
                     send_dock_mode(&webview, &config.borrow().dock_mode);
+                    push_recent_files_config(&webview, &config.borrow().recent_files);
                     let desktops_json = last_desktops_json.borrow();
                     if !desktops_json.is_empty() {
                         push_desktops(&webview, &desktops_json);
@@ -350,9 +394,55 @@ fn build_dock(app: &Application) {
                     dismiss_native_menu(&menu_child, &menu_gen);
                     mpris::dispatch(mpris_conn.as_ref(), player, verb);
                 }
-                bridge::Command::OpenPlace { app_id, uri } => {
+                bridge::Command::OpenUri { app_id, uri } => {
                     dismiss_native_menu(&menu_child, &menu_gen);
-                    open_place(app_id, uri);
+                    open_uri(app_id, uri);
+                }
+                bridge::Command::RecentFiles {
+                    request_id,
+                    app_id,
+                } => {
+                    let recent = &config.borrow().recent_files;
+                    if !recent.enabled_for(app_id) || !recents::supports_app(app_id) {
+                        push_recent_files_result(
+                            &webview,
+                            &recents::Response {
+                                request_id: request_id.clone(),
+                                app_id: app_id.clone(),
+                                items: Vec::new(),
+                            },
+                        );
+                    } else if recent_request_tx
+                        .try_send(recents::Request {
+                            request_id: request_id.clone(),
+                            app_id: app_id.clone(),
+                            limit: recent.limit,
+                        })
+                        .is_err()
+                    {
+                        push_recent_files_result(
+                            &webview,
+                            &recents::Response {
+                                request_id: request_id.clone(),
+                                app_id: app_id.clone(),
+                                items: Vec::new(),
+                            },
+                        );
+                    }
+                }
+                bridge::Command::SetRecentsEnabled { enabled } => {
+                    config.borrow_mut().recent_files.enabled = *enabled;
+                    config::save(&config.borrow());
+                    push_recent_files_config(&webview, &config.borrow().recent_files);
+                }
+                bridge::Command::SetRecentsLimit { limit } => {
+                    {
+                        let mut config = config.borrow_mut();
+                        config.recent_files.limit = *limit;
+                        config.recent_files.normalize();
+                    }
+                    config::save(&config.borrow());
+                    push_recent_files_config(&webview, &config.borrow().recent_files);
                 }
                 bridge::Command::Layout { w, h, zone } => {
                     // fixed icon window (max zoom); the plate reserves the space
@@ -404,7 +494,7 @@ fn build_dock(app: &Application) {
                 }
                 bridge::Command::DockMode { mode } => {
                     config.borrow_mut().dock_mode = mode.clone();
-                    save_config(&config.borrow());
+                    config::save(&config.borrow());
                     plate_send(&plate, &format!("mode {mode}"));
                 }
                 bridge::Command::Launch { app_id } => {
@@ -954,16 +1044,36 @@ fn push_places(webview: &WebView, json: &str) {
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
 
-/// Open a Places/Devices URI with the file manager's own desktop entry.
-fn open_place(app_id: &str, uri: &str) {
+/// Return one lazy Recent Files result. JSON encoding every argument keeps the
+/// callback safe for arbitrary app ids, session request ids, and file names.
+fn push_recent_files_result(webview: &WebView, response: &recents::Response) {
+    let request_id = serde_json::to_string(&response.request_id).unwrap_or_else(|_| "\"\"".into());
+    let app_id = serde_json::to_string(&response.app_id).unwrap_or_else(|_| "\"\"".into());
+    let items = serde_json::to_string(&response.items).unwrap_or_else(|_| "[]".into());
+    let script = format!(
+        "window.__dock && window.__dock.recentFilesResult && window.__dock.recentFilesResult({request_id}, {app_id}, {items});"
+    );
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+fn push_recent_files_config(webview: &WebView, config: &config::RecentFilesConfig) {
+    let json = serde_json::to_string(config).unwrap_or_else(|_| "{}".into());
+    let script = format!(
+        "window.__dock && window.__dock.setRecentFilesConfig && window.__dock.setRecentFilesConfig({json});"
+    );
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+/// Open a provider-supplied URI with the app's own desktop entry.
+fn open_uri(app_id: &str, uri: &str) {
     let desktop_id = format!("{app_id}.desktop");
     match gio::DesktopAppInfo::new(&desktop_id) {
         Some(info) => {
             if let Err(e) = info.launch_uris(&[uri], None::<&gio::AppLaunchContext>) {
-                eprintln!("[places] {desktop_id} open {uri}: {e}");
+                eprintln!("[open] {desktop_id} open {uri}: {e}");
             }
         }
-        None => eprintln!("[places] no desktop entry for {app_id}"),
+        None => eprintln!("[open] no desktop entry for {app_id}"),
     }
 }
 
@@ -1043,7 +1153,7 @@ fn send_app_meta(
         let desktop_actions: Vec<pins::DesktopActionDto> = resolver
             .desktop_actions(id)
             .into_iter()
-            .map(|(id, label)| pins::DesktopActionDto { id, label })
+            .map(|(id, label, icon)| pins::DesktopActionDto { id, label, icon })
             .collect();
         let is_file_manager = resolver.is_file_manager(id);
         fresh.insert(
@@ -1084,7 +1194,7 @@ fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[Pin]) {
                     resolver
                         .desktop_actions(app_id)
                         .into_iter()
-                        .map(|(id, label)| pins::DesktopActionDto { id, label })
+                        .map(|(id, label, icon)| pins::DesktopActionDto { id, label, icon })
                         .collect()
                 })
                 .unwrap_or_default();
@@ -1355,51 +1465,6 @@ fn plate_send(child: &PlateChild, line: &str) {
             let _ = writeln!(stdin, "{line}");
             let _ = stdin.flush();
         }
-    }
-}
-
-/// Persisted dock config (ZPR-9; the seed of the future Settings store). Extend with
-/// more fields as settings land; unknown/missing fields fall back to defaults.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Config {
-    #[serde(default = "default_dock_mode")]
-    dock_mode: String,
-}
-
-fn default_dock_mode() -> String {
-    "floating".to_string()
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            dock_mode: default_dock_mode(),
-        }
-    }
-}
-
-fn config_path() -> std::path::PathBuf {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let cfg = std::env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| format!("{home}/.config"));
-    std::path::PathBuf::from(cfg)
-        .join("svelte-dock")
-        .join("config.json")
-}
-
-fn load_config() -> Config {
-    std::fs::read_to_string(config_path())
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
-}
-
-fn save_config(config: &Config) {
-    let path = config_path();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if let Ok(json) = serde_json::to_string_pretty(config) {
-        let _ = std::fs::write(path, json);
     }
 }
 

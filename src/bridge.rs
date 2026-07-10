@@ -147,9 +147,25 @@ pub enum Command {
         player: String,
         verb: String,
     },
-    /// Open a Places/Devices location (context-menu slice 4) with the app the
-    /// menu belongs to (a file manager), via its desktop entry.
-    OpenPlace {
+    /// Fetch Recent Files for one app menu. The opaque request id includes a
+    /// frontend-session nonce so a reply from before a reload cannot collide.
+    RecentFiles {
+        request_id: String,
+        app_id: String,
+    },
+    /// Global Recent Files gate. Per-app overrides remain in config and win
+    /// over this value when the full settings UI exposes them.
+    SetRecentsEnabled {
+        enabled: bool,
+    },
+    /// Persist the Recent Files cap, clamped by the host to 1..=10.
+    SetRecentsLimit {
+        limit: u8,
+    },
+    /// Open a provider-supplied URI through the app's own desktop entry.
+    /// `openplace` remains accepted as a compatibility alias for older builds.
+    #[serde(alias = "openplace")]
+    OpenUri {
         app_id: String,
         uri: String,
     },

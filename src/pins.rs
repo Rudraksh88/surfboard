@@ -161,6 +161,8 @@ pub struct PinDto {
 pub struct DesktopActionDto {
     pub id: String,
     pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 #[derive(serde::Serialize)]

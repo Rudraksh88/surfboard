@@ -74,7 +74,11 @@ function launchSection(g) {
   );
   if (!hasDesktopNewWindow) items.push({ id: 'newwindow', label: 'New Window' });
   for (const action of desktopActions) {
-    items.push({ id: `desktopaction:${action.id}`, label: action.label });
+    items.push({
+      id: `desktopaction:${action.id}`,
+      label: action.label,
+      ...(action.icon ? { icon: action.icon } : {}),
+    });
   }
   return items;
 }
@@ -103,6 +107,25 @@ function placesSection(g, ctx) {
     }
   }
   return sub.length ? [{ label: 'Places', icon: 'folder', items: sub }] : [];
+}
+
+// Recent Files (context-menu slice 5). The neutral "Recents" heading remains
+// correct for documents, directories, remote locations, and browser URLs.
+function recentsSection(g, ctx) {
+  const items = Array.isArray(ctx?.recents) ? ctx.recents : [];
+  if (!g.app_id || items.length === 0) return [];
+  return [
+    {
+      label: 'Recents',
+      icon: 'document-open-recent',
+      items: items.map((item) => ({
+        id: `recent:${item.uri}`,
+        label: item.label,
+        icon: item.icon || undefined,
+        ...(item.detail ? { detail: item.detail } : {}),
+      })),
+    },
+  ];
 }
 
 // Dock-side pin management. Presentation overrides belong to a stable pin,
@@ -186,15 +209,17 @@ function bulkSection(g) {
 }
 
 // The per-tile (app icon) menu. Order matters and mirrors the KDE taskmanager
-// where sections overlap: windows, media, launch, places, [recents — slice 5],
+// where sections overlap: windows, media, launch, places, recents,
 // pin management, window controls, bulk actions.
-// `ctx` carries provider-fed data from App.svelte: { desktops, players, places }.
+// `ctx` carries provider-fed data from App.svelte:
+// { desktops, players, places, recents }.
 export function appMenuItems(g, ctx = {}) {
   const sections = [
     windowsSection(g),
     mediaSection(g, ctx),
     launchSection(g),
     placesSection(g, ctx),
+    recentsSection(g, ctx),
     pinSection(g),
     windowSection(g, ctx),
     bulkSection(g),
@@ -209,11 +234,12 @@ export function appMenuItems(g, ctx = {}) {
 
 // ZPR-11: right-click on empty dock area — dock identity, a Settings stub for
 // the future full UI (ZPR-8), and quick-access dev toggles.
-export function dockMenuItems({ dockMode, debug, bounceVariant }) {
+export function dockMenuItems({ dockMode, debug, bounceVariant, recentFilesEnabled = true }) {
   return [
     { type: 'header', label: 'svelte-dock' },
     { type: 'sep' },
     { id: 'dock:addseparator', label: 'Add separator' }, // ZPR-26
+    { id: 'dock:recents', label: 'Show Recent Files', checkable: true, checked: recentFilesEnabled },
     { id: 'dock:settings', label: 'Settings…', disabled: true }, // full UI = ZPR-8
     { type: 'sep' },
     { id: 'dock:mode:floating', label: 'Dock style: Floating', radio: 'dockstyle', checked: dockMode === 'floating' },

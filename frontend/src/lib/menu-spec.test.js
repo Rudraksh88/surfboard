@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { appMenuItems, dockMenuItems, playerForTile, separatorMenuItems } from './menu-spec.js';
+import {
+  appMenuItems,
+  dockMenuItems,
+  playerForTile,
+  separatorMenuItems,
+} from './menu-spec.js';
 
 const group = (over = {}) => ({
   id: 'pin-1',
@@ -80,10 +85,15 @@ test('desktop action labelled New Window replaces the built-in', () => {
 
 test('other desktop actions append after the built-in New Window', () => {
   const items = appMenuItems(
-    group({ desktop_actions: [{ id: 'private', label: 'New Private Window' }] }),
+    group({
+      desktop_actions: [
+        { id: 'private', label: 'New Private Window', icon: 'window-new' },
+      ],
+    }),
   );
   const list = ids(items);
   assert.ok(list.indexOf('newwindow') < list.indexOf('desktopaction:private'));
+  assert.equal(items.find((item) => item.id === 'desktopaction:private').icon, 'window-new');
 });
 
 test('pin overrides gate their reset/reload entries', () => {
@@ -344,13 +354,60 @@ test('places sits between launch and pin management', () => {
   assert.ok(placesAt < at((i) => i.id === 'togglepin'));
 });
 
-test('dock menu reflects mode/debug/bounce state', () => {
-  const items = dockMenuItems({ dockMode: 'docked', debug: true, bounceVariant: 'c' });
+// --- Recent Files (slice 5) ---
+
+const recent = (over = {}) => ({
+  uri: 'file:///home/u/report.txt',
+  label: 'report.txt',
+  icon: 'text-x-generic',
+  ...over,
+});
+
+const recentsSub = (items) =>
+  items.find((i) => i.items && i.items.some((child) => child.id?.startsWith('recent:')));
+
+test('recents submenu is absent for empty data and maps URI ids/icons', () => {
+  assert.equal(recentsSub(appMenuItems(group(), { recents: [] })), undefined);
+  const sub = recentsSub(appMenuItems(group(), { recents: [recent()] }));
+  assert.equal(sub.label, 'Recents');
+  assert.deepEqual(sub.items[0], {
+    id: 'recent:file:///home/u/report.txt',
+    label: 'report.txt',
+    icon: 'text-x-generic',
+  });
+});
+
+test('duplicate-label path detail is forwarded only when supplied', () => {
+  const sub = recentsSub(
+    appMenuItems(group(), {
+      recents: [recent({ detail: '~/Downloads/report.txt' }), recent({ uri: 'file:///other' })],
+    }),
+  );
+  assert.equal(sub.items[0].detail, '~/Downloads/report.txt');
+  assert.equal(sub.items[1].detail, undefined);
+});
+
+test('recents sits after Places and before pin management', () => {
+  const items = appMenuItems(fileManager(), { ...placesCtx, recents: [recent()] });
+  const placesAt = items.findIndex((i) => i.label === 'Places' && i.items);
+  const recentsAt = items.findIndex((i) => i.label === 'Recents' && i.items);
+  const pinAt = items.findIndex((i) => i.id === 'togglepin');
+  assert.ok(placesAt < recentsAt && recentsAt < pinAt);
+});
+
+test('dock menu reflects mode/debug/bounce/recents state', () => {
+  const items = dockMenuItems({
+    dockMode: 'docked',
+    debug: true,
+    bounceVariant: 'c',
+    recentFilesEnabled: false,
+  });
   assert.ok(items.find((i) => i.id === 'dock:mode:docked').checked);
   assert.ok(!items.find((i) => i.id === 'dock:mode:floating').checked);
   assert.ok(items.find((i) => i.id === 'dev:debug').checked);
   assert.ok(items.find((i) => i.id === 'dev:bounce:c').checked);
   assert.ok(!items.find((i) => i.id === 'dev:bounce:a').checked);
+  assert.equal(items.find((i) => i.id === 'dock:recents').checked, false);
 });
 
 test('separator menu is the single remove entry', () => {

@@ -32,17 +32,12 @@ as items land or shift.
      surface. The full UI should expose app/window identity samples, rule
      validation, priority, mode, and launch timeout with room for richer controls;
      the dock itself keeps only lightweight name/icon overrides.
+   - **Recent Files controls:** the provider/config already support a global
+     gate, a 1–10 hard-clamped limit, and sparse per-app overrides. Add the
+     numeric slider and per-app inherit/show/hide controls here; the dock menu
+     already exposes the quick global toggle.
 
-3. **Context-menu follow-ups (ZPR-14)** _(medium — PLANNED, see
-   [docs/context-menu.md](docs/context-menu.md))_
-   Close out the contributor-based menu to full KDE-taskmanager parity. Five
-   slices; 1 (submenu infra), 2 (window controls + move-to-desktop), 3 (MPRIS
-   media controls) and 4 (Places/Devices for file managers) are DONE —
-   remaining: Recent Files (slice 5). Danger styling was ruled out. Skip list
-   + per-slice acceptance criteria in the doc. ZPR-15 (pin anything) builds on
-   the same `kind`/`source`/`launch` model when wanted.
-
-4. **Task thumbnail hover popup** _(medium)_
+3. **Task thumbnail hover popup** _(medium)_
    The window chooser, split out of the context-menu drop: hovering a grouped
    icon shows live per-window thumbnails (Windows 7/10/11 taskbar style) to pick
    / close individual windows. Replaces the old "window-chooser thumbnails in
@@ -72,6 +67,14 @@ as items land or shift.
 
 ## Done (recent)
 
+- Context-menu slice 5 — toggleable KActivities Recents (ZPR-14): lazy,
+  privacy-guarded per-app queries with exact-agent/alias matching, bounded LRU
+  cache, stale-request protection, MIME-specific icons, duplicate-label path
+  details, and native vibrancy-painted secondary text. The dock menu exposes a
+  global toggle; config supports a 1–10 cap and sparse per-app overrides for the
+  future settings UI. Menu composition refreshes tile/window/MPRIS state after
+  provider waits so the immutable native snapshot is current. All five context
+  menu slices are now complete; see [docs/context-menu.md](docs/context-menu.md).
 - Context-menu slice 4 — Places/Devices for file managers (ZPR-14): tiles
   whose desktop entry declares FileManager get a "Places" submenu (group
   headers Places / Remote / Devices) built from KDE's user-places.xbel

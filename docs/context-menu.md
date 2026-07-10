@@ -17,6 +17,7 @@ frontend assembles per tile. Nothing here changes pins, matching, or storage.
 - Spec item types today: `header`, `sep`, plain items, `disabled`,
   `checkable`/`checked`, named exclusive `radio` groups. **Flat only.**
 - Contributors so far: window activate list, New Window, `.desktop` Actions
+  (including each action's themed `Icon=` when present),
   (with New-Window label dedupe), pin toggle (`removepin` by id / `pin` by
   app_id), presentation overrides (rename / icon), Minimize all, Close all.
 
@@ -68,11 +69,18 @@ radio/dot groups; submenus get the same translucent/Kvantum treatment.
 **Validated on-screen:** QMenu submenus map as `xdg_popup`s parented on the
 layer surface and behave natively — hover open/swap, radio + checkbox
 indicators, disabled items, Escape closes child only, pick closes all,
-click-elsewhere-while-child-open folds everything. The deactivate-dismiss race
-is handled: the root suppresses its focus-out dismiss while `openSubmenus > 0`
-(tracked via `aboutToShow`/`aboutToHide`), and on child close re-evaluates a
-tick later (`submenuClosed()`: folds unless the root is active again, has an
-open popup, or is under the mouse). The inline-flatten fallback was NOT needed.
+and normal root dismissal. The root suppresses its focus-out dismiss while
+`openSubmenus > 0` (tracked via `aboutToShow`/`aboutToHide`) so browsing a child
+does not collapse the whole tree. One Wayland limitation remains: clicking
+outside while a child is open closes that child first, then needs another click
+to close the root. A child `WindowDeactivate` event-filter plus deferred root
+dismiss was tried and removed because it produced no observable behavior change;
+the xdg-popup route remains ruled out. The inline-flatten fallback was NOT needed.
+
+Current specs use one submenu level. The recursive builder can construct deeper
+trees, but their activation/dismissal behavior is not live-validated. Exercise a
+three-level synthetic spec before introducing one into the product menu, then
+extend the root/child bookkeeping only if that test exposes a real defect.
 
 **Danger styling: ruled out** (user call, 2026-07-10). A `DangerStyle`
 QProxyStyle palette-tint was built and then removed — plain items everywhere;
@@ -248,26 +256,146 @@ joined `sameDisplayTile` so a late meta arrival can't strand a stale tile.
   in real setups, promote this into a small KDE provider helper instead of
   growing compatibility shims in Rust.
 
-## Slice 5 — Recent Files (KActivities parity)
+## Slice 5 — Recent Files (KActivities parity) — DONE (2026-07-10)
 
-- Source: kactivitymanagerd's SQLite DB
-  (`~/.local/share/kactivitymanagerd/resources/database`), read-only
-  (`rusqlite`): `ResourceScoreCache`/`ResourceEvent` equivalent of the
-  plasmoid's query — agent = desktop-entry stem, current activity or global,
-  recently-used first, top 5. Copy the plasmoid's display heuristics loosely
-  (show basename; group "Downloads"-only lists, etc. — optional polish).
-- Current activity id: `org.kde.ActivityManager` D-Bus (`zbus` already in from
-  slice 3) or accept global-activity results as v1.
-- Launch: `DesktopAppInfo::launch_uris([resource_url])`. Optional later:
-  "Forget Recent Files" (plasmoid has it; needs KAMD D-Bus call).
+### Recon facts (verified live on this machine, 2026-07-10)
+
+- DB: `~/.local/share/kactivitymanagerd/resources/database`, **WAL mode**;
+  a `mode=ro` URI open works while kamd is live (queried repeatedly during
+  recon). Tables: `ResourceScoreCache (usedActivity, initiatingAgent,
+  targettedResource, scoreType, cachedScore, firstUpdate, lastUpdate;
+  PK(activity,agent,resource))`, `ResourceInfo (targettedResource, title,
+  mimetype, autoTitle, autoMimetype)`, plus `ResourceEvent`/`ResourceLink`
+  (not needed for v1).
+- Plasmoid reference (`backend.cpp:296 recentDocumentActions`): query is
+  `UsedResources | RecentlyUsedFirst | Agent(storageId) | Type::any() |
+  Activity::current()` with `storageId` = desktop-file name minus `.desktop`
+  — i.e. exactly our `app_id`. Top 5 valid URLs; label = `url.fileName()` for
+  local files, else display string; icon = `KIO::iconNameForUrl`. Upstream
+  dynamically classifies the heading as Recent Files / Downloads / Places /
+  Connections and appends a Forget action.
+- **Agent naming is inconsistent in real data:** this machine has entries under
+  both exact desktop ids (`org.kde.dolphin`, `org.kde.gwenview`) and short names
+  (`dolphin`, `gwenview`). Exact ids currently contain enough rows for both
+  apps, but the short-name population proves a fallback is still useful. Also
+  seen: `mpv`, `code`, `dev.zed.Zed`, `/usr/bin/plasmashell` (path-style).
+- `targettedResource` mixes absolute PATHS (`/home/rtx/dev`) and URIs
+  (`trash:/`) — paths must be converted to `file://` URIs before launch.
+  `ResourceInfo.mimetype` is present but sometimes empty.
+- `usedActivity` holds the activity UUID (single activity here). Current
+  activity confirmed via `org.kde.ActivityManager /ActivityManager/Activities
+  CurrentActivity` (busctl). No `:global` rows observed in UsedResources data.
+
+### Implemented design
+
+- **Settings:** `Config` moved to `src/config.rs` and now carries
+  `recent_files { enabled, limit, app_overrides }`. The global default is on,
+  the item limit defaults to and is hard-clamped at 10 (`1..=10`), and the
+  sparse per-app boolean map overrides the global value (missing = inherit).
+  The empty-dock menu exposes the global checkbox now. The future full settings
+  UI owns the 1–10 slider and per-app inherit/show/hide editor; values can be
+  edited in config.json meanwhile. Disabled apps are rejected in `main.rs`
+  before any provider request or KActivities read occurs.
+- **Lazy data flow:** `src/recents.rs` owns one worker thread. Right-clicking an
+  enabled app sends only that app id, limit, and an opaque request id. The
+  frontend waits at most 120ms before opening without recents; session-nonced
+  ids, app-id validation, cancellation, and a menu generation reject stale or
+  cross-reload replies. A late result warms the worker cache for next open but
+  never reopens or mutates a native menu. Queued obsolete requests collapse to
+  the latest, and each superseded requester receives an explicit empty response
+  instead of relying on frontend cancellation. After a provider wait, menu
+  composition re-resolves the current tile, index, and provider state before
+  creating the immutable native-menu snapshot. No global recents push,
+  wanted-app set, file monitor, Ready resend, or per-window/task signature
+  changes are needed.
+- **Cache/invalidation:** entries are keyed by app id, current activity, and
+  limit, with a cheap `(mtime,length)` fingerprint of both `database` and
+  `database-wal`. Every request resolves the current activity, so switching
+  activities cannot leave a stale pushed map. Cache size is bounded to 64
+  entries with least-recently-used eviction.
+- **Dependency/privacy guards:** the worker uses its own session-bus connection
+  with a 75ms method timeout, checks KDE's `what-to-remember=2` privacy setting
+  as a hard disable, requires a real database file, opens SQLite read-only +
+  query-only/no-create with a 25ms busy timeout, and treats absent service, an
+  existing malformed privacy config, locked/missing DB, or incompatible schema
+  as an empty section. A missing config/key keeps KDE's default-enabled
+  behavior. `rusqlite` uses system libsqlite3 (no bundled copy).
+- **Query:** exact `app_id` rows are selected in `lastUpdate DESC` order first.
+  Only if fewer than the configured limit survive validation does the final
+  dotted component (for example `gwenview`) fill unused slots. URI dedupe spans
+  both passes. This preserves Plasma's exact-agent ordering under the cap while
+  recovering short-agent rows without letting them displace stock results. Up
+  to 100 candidates per pass are considered so missing local files do not
+  prematurely starve the bounded 1–10 output.
+- **Entry DTO** carries `{ uri, label, icon, detail? }`. URI = path→`file://`
+  normalized (else verbatim); label = plasmoid rules (percent-decoded basename
+  for local files with a filename, else display form; ignore
+  `ResourceInfo.title` like the plasmoid does). Icons use GIO's first
+  MIME-specific themed candidate (`content_type_get_icon`, DB mimetype first,
+  else guess), which matches Dolphin more closely than a generic fallback. If
+  results share a label, each receives a home-abbreviated full location in
+  `detail`; remote display details omit query/fragment data and the scheme to
+  prioritize host/path information. Detail-bearing menus take a 390px minimum
+  width under the existing 420px cap; `DetailMenu` custom-paints medium-weight
+  glyph layers inside a hard-clipped 175px region aligned 16px from the right
+  edge (Kvantum's native shortcut column can overflow constrained menus). The
+  glyph treatment reproduces the dock's macOS-style white-label vibrancy recipe
+  in software and caches each row's image for the one-shot menu process. Elision
+  preserves a complete final component while middle-eliding its prefix,
+  retaining both root/host and parent context. A final component over 28
+  characters (or wider than the detail budget) falls back to middle-eliding the
+  complete detail.
+- **Menu** (`recentsSection(g, ctx)`, after `placesSection`, before
+  `pinSection`): one submenu, icon `document-open-recent`, with the stable
+  app-agnostic label "Recents" (documents, folders, remote URLs, and browser
+  sites all fit). Apps without KActivities data naturally have no section.
+  Generic recents are explicitly suppressed for `systemsettings` /
+  `org.kde.systemsettings`: useful KCM shortcuts remain in desktop Actions,
+  while those document-agent rows are unrelated helper/import files. Ids are
+  `recent:<uri>`, where the remainder is the full URI.
+  Places and Recents now share the generalized `OpenUri` bridge command
+  (`openplace` remains a compatibility alias), launching through the owning
+  app's desktop entry.
+- **Probes**: `--check-recents [app_id …]` — one-shot dump of the exact
+  guarded query for given ids. Live-verified against Dolphin and Gwenview: both
+  returned ten valid normalized entries; MIME-specific/folder icons follow the
+  current icon theme.
+
+### Tests
+
+- Rust unit (fixture DB via rusqlite): exact-first alias fill and URI dedupe;
+  nonexistent local files filtered; limit 10; path→URI normalization; remote
+  root classification; missing DB / bogus schema; KDE NoApplications and
+  malformed-config privacy gates; explicit superseded-request responses; LRU
+  cache eviction; System Settings suppression; MIME-specific icon choice;
+  duplicate-label path details; old config defaults, clamping, and per-app
+  inheritance.
+- menu-spec.test.js: section present only with non-empty ctx entry; placement
+  after Places, before pin management; id shape; stable Recents heading; and
+  optional duplicate-path detail forwarding.
+- `recent-requests.test.js`: session-scoped ids, app-id matching, timeout,
+  cancellation, late-response rejection, and effective per-app overrides.
+- **Live acceptance complete:** Dolphin/Gwenview/Kate-style contents and icons,
+  first/cached opens, URI dispatch, global toggle persistence, duplicate-detail
+  layout, rapid cross-icon requests, and window/MPRIS changes during menu
+  preparation were verified in the running dock. The final native snapshot
+  follows the latest state without delayed resurrection or stale anchoring.
+
+### Deferred / stretch (separate decisions, not v1)
+
+- "Forget Recent Files" (plasmoid parity): needs the KAMD forget call
+  (KActivitiesStats `forgetResources`; D-Bus surface under
+  `/ActivityManager/Resources/Scoring` — verify method before wiring). zbus
+  is in place; add only on demand.
+- Current-activity signal subscription is unnecessary while queries remain
+  menu-driven: every request asks KActivities for the current id and includes
+  it in the cache key.
 - **Expectation, recorded:** browsers (Chrome/Brave/Firefox) do not feed
   KActivities on many systems, so they may show no recent items — same as the
   stock plasmoid on those systems. If the stock plasmoid shows browser recents
   locally, this slice should pick them up from the same KActivities agent query.
   Do not scrape browser history directly; browsers' static `.desktop` Actions
   (already shipped) remain the platform-safe jumplist surface.
-- Acceptance: Kate/Dolphin/Gwenview show recent files matching the stock
-  plasmoid's list on the same machine; DB absent/locked degrades to no section.
 - Reliability note: direct SQLite is a best-effort compatibility path. If schema
   or locking behaviour diverges, move this behind a KDE provider helper using
   KActivitiesStats, matching how the plasmoid asks for the data.

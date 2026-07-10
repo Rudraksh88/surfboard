@@ -3,6 +3,7 @@
   import { flip } from 'svelte/animate';
   import { buildTaskGroups } from './lib/task-groups.js';
   import { appMenuItems, dockMenuItems, separatorMenuItems } from './lib/menu-spec.js';
+  import { createRecentRequestGate, recentsEnabledFor } from './lib/recent-requests.js';
 
   // Svelte -> Rust bridge (host injects window.webkit.messageHandlers.dock)
   let bridgeMuted = false; // profiler mutes host IPC to isolate webview render cost
@@ -10,6 +11,7 @@
     if (bridgeMuted) return;
     return window.webkit?.messageHandlers?.dock?.postMessage(JSON.stringify(msg));
   };
+  const recentRequests = createRecentRequestGate(toRust);
 
   // live state, fed by the Rust host
   let tasks = $state([]); // one entry per window, including host-assigned matched_pin_id
@@ -27,6 +29,9 @@
   // Places/Devices [{ group, label, icon, uri }] for file-manager menus;
   // change-only pushes (xbel monitor + mount signals) like desktops/players.
   let places = $state([]);
+  // Lazy Recent Files settings. The list itself is requested only for the app
+  // whose menu is opening; no global recents payload lives in frontend state.
+  let recentFilesConfig = $state({ enabled: true, limit: 10, app_overrides: {} });
   // A launch streams many window events (created -> activated -> titled ...),
   // and each host push is its own synchronous JS flush. Coalesce them into one
   // apply per frame so the reconcile/animation work never runs mid-frame against
@@ -91,6 +96,19 @@
     // Places/Devices list (rare pushes; applied immediately like setDesktops)
     setPlaces: (p) => {
       places = Array.isArray(p) ? p : [];
+    },
+    setRecentFilesConfig: (config) => {
+      const limit = Math.max(1, Math.min(10, Number(config?.limit) || 10));
+      recentFilesConfig = {
+        enabled: config?.enabled !== false,
+        limit,
+        app_overrides: config?.app_overrides && typeof config.app_overrides === 'object'
+          ? config.app_overrides
+          : {},
+      };
+    },
+    recentFilesResult: (requestId, appId, items) => {
+      recentRequests.resolve(requestId, appId, items);
     },
   };
 
@@ -382,6 +400,7 @@
   let tooltipX = $state(0);
   let tooltipVisible = $state(false);
   let menu = $state(null); // { g, key } while the native right-click menu is open
+  let menuOpenGeneration = 0;
   let launchingKeys = $state({});
   let bounceLinger = $state({});
   // launch-bounce style: 'a' double-hop (default) · 'c' squash & stretch. The
@@ -1112,28 +1131,55 @@
   // host, which pops a real QMenu and reports back the chosen action id.
   // The dock keeps handling hover/tooltip/magnification while the menu is open;
   // clicks back into the dock surface dismiss the native menu first. ---
-  function openMenu(g, e) {
+  async function openMenu(g, e) {
     e.preventDefault();
     if (dragKey != null || dragFalling || dropActive) return;
-    const idx = displayTiles.findIndex((t) => keyOf(t) === keyOf(g));
-    if (idx < 0) return;
-    menu = { g, key: keyOf(g) };
+    if (!displayTiles.some((tile) => keyOf(tile) === keyOf(g))) return;
+    const key = keyOf(g);
+    const requestedAppId = g.app_id;
+    const generation = ++menuOpenGeneration;
+    recentRequests.cancelAll();
+    menu = { g, key, pending: true };
+
+    let recents = [];
+    if (g.app_id && recentsEnabledFor(recentFilesConfig, g.app_id)) {
+      recents = await recentRequests.request(g.app_id);
+      // Task pushes are deliberately coalesced to animation frames. Let any
+      // task/MPRIS changes that arrived during the provider wait settle before
+      // taking the immutable native-menu snapshot.
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    // Another click, dismiss, reload-session response, or tile removal may have
+    // won the race while the worker was querying. Re-resolve both the group and
+    // its position so menu contents, dispatch state, and anchoring agree with
+    // the latest dock snapshot.
+    if (generation !== menuOpenGeneration || menu?.key !== key) return;
+    const currentIdx = displayTiles.findIndex((tile) => keyOf(tile) === key);
+    if (currentIdx < 0) {
+      closeMenu();
+      return;
+    }
+    const currentGroup = displayTiles[currentIdx];
+    if (currentGroup.app_id !== requestedAppId) recents = [];
+    menu = { ...menu, g: currentGroup, pending: false };
 
     toRust({
       type: 'menu',
       spec: {
         // icon centre as px offset from the (screen-centred) icon window centre
-        offsetX: restRow(displayTiles).centers[idx] ?? 0,
+        offsetX: restRow(displayTiles).centers[currentIdx] ?? 0,
         // menu bottom sits just above the raised icon
         bottom: bottomFill + ENVELOPE_H + 8,
-        name: g.name,
-        items: appMenuItems(g, { desktops, players, places }), // composed in lib/menu-spec.js (contributors)
+        name: currentGroup.name,
+        items: appMenuItems(currentGroup, { desktops, players, places, recents }), // composed in lib/menu-spec.js
       },
     });
   }
 
   function closeMenu() {
     if (!menu) return;
+    menuOpenGeneration++;
+    recentRequests.cancelAll();
     menu = null;
     // don't force a zoom reset: if the cursor is still on an icon (e.g. Escape),
     // leave it magnified; the normal hover/leave handlers keep the dock in sync.
@@ -1169,7 +1215,12 @@
       spec: {
         offsetX: e.clientX - window.innerWidth / 2,
         bottom: bottomFill + ENVELOPE_H + 8,
-        items: dockMenuItems({ dockMode, debug, bounceVariant }),
+        items: dockMenuItems({
+          dockMode,
+          debug,
+          bounceVariant,
+          recentFilesEnabled: recentFilesConfig.enabled,
+        }),
       },
     });
   }
@@ -1295,6 +1346,12 @@
         return;
       case 'dock:settings':
         return; // full Settings UI = ZPR-8
+      case 'dock:recents': {
+        const enabled = !recentFilesConfig.enabled;
+        recentFilesConfig = { ...recentFilesConfig, enabled };
+        toRust({ type: 'setrecentsenabled', enabled });
+        return;
+      }
     }
     if (!g) return; // dock menu dismissed / unknown id
     if (id.startsWith('activate:')) {
@@ -1317,7 +1374,9 @@
       }
     } else if (id.startsWith('place:')) {
       // the rest of the id IS the URI (URIs contain colons)
-      if (g.app_id) toRust({ type: 'openplace', app_id: g.app_id, uri: id.slice('place:'.length) });
+      if (g.app_id) toRust({ type: 'openuri', app_id: g.app_id, uri: id.slice('place:'.length) });
+    } else if (id.startsWith('recent:')) {
+      if (g.app_id) toRust({ type: 'openuri', app_id: g.app_id, uri: id.slice('recent:'.length) });
     } else if (id.startsWith('mpris:')) {
       // mpris:<verb>:<busName> — bus names contain dots but no colons, so the
       // verb ends at the next colon and the rest is the player bus name
@@ -1900,6 +1959,7 @@
   }
 
   function onWinPointerLeave() {
+    if (menu?.pending) dismissNativeMenu();
     if (dragKey != null && !dragCommitting) abandonDrag(); // cursor left the whole surface
   }
 
@@ -1921,6 +1981,11 @@
     if (editing) {
       e.preventDefault();
       cancelEdit();
+      return;
+    }
+    if (menu?.pending) {
+      e.preventDefault();
+      dismissNativeMenu();
       return;
     }
     // the native menu owns its own Escape/dismiss; only drag is ours to abandon

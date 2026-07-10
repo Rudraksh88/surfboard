@@ -201,14 +201,13 @@ fn run(conn: Connection, tx: Sender<Vec<Player>>) -> zbus::Result<()> {
                 else {
                     continue;
                 };
-                if !players.contains_key(&name) {
+                let Some(player) = players.get_mut(&name) else {
+                    // player claimed its name before its properties object was
+                    // up (initial GetAll failed); recover on its first signal
                     if let Some(fresh) = fetch_player(&conn, &dbus, &name) {
-                        players.insert(name.clone(), fresh);
+                        players.insert(name, fresh);
                         send_snapshot(&tx, &players)?;
                     }
-                    continue;
-                }
-                let Some(player) = players.get_mut(&name) else {
                     continue;
                 };
                 let before = player.clone();

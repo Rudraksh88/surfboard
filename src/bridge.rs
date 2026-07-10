@@ -140,6 +140,13 @@ pub enum Command {
     WindowNewDesktop {
         uuid: String,
     },
+    /// Media verb for an MPRIS player (context-menu slice 3): `player` is the
+    /// well-known org.mpris.MediaPlayer2.* bus name from the setPlayers push,
+    /// `verb` one of "previous" | "playpause" | "next" | "stop".
+    Mpris {
+        player: String,
+        verb: String,
+    },
     /// Icon window size to reserve (max zoom) + exclusive-zone height
     /// (resting, applied to the plate window). Sent on tile-count changes only.
     Layout {

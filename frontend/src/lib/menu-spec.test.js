@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { appMenuItems, dockMenuItems, separatorMenuItems } from './menu-spec.js';
+import { appMenuItems, dockMenuItems, playerForTile, separatorMenuItems } from './menu-spec.js';
 
 const group = (over = {}) => ({
   id: 'pin-1',
@@ -208,6 +208,89 @@ test('Move to Desktop hidden without capability or desktop list', () => {
 
   const noList = appMenuItems(group({ windows: [ctlWin()] }), { desktops: [] });
   assert.ok(!findSub(noList, 'Move to Desktop'));
+});
+
+// --- MPRIS media controls (slice 3) ---
+
+const player = (over = {}) => ({
+  bus_name: 'org.mpris.MediaPlayer2.example',
+  identity: 'Example Player',
+  desktop_entry: 'org.example.App',
+  pid: 4242,
+  status: 'Playing',
+  can_control: true,
+  can_play: true,
+  can_pause: true,
+  can_stop: true,
+  can_go_previous: true,
+  can_go_next: true,
+  can_quit: true,
+  can_raise: true,
+  ...over,
+});
+
+test('playerForTile matches DesktopEntry to app_id by case-insensitive stem', () => {
+  const g = group({ app_id: 'ORG.Example.APP', windows: [] });
+  // stem also strips a path and a .desktop suffix, like the plasmoid's launcher URL compare
+  const p = player({ desktop_entry: '/usr/share/applications/org.example.app.desktop', pid: null });
+  assert.equal(playerForTile(g, [p]), p);
+  assert.equal(playerForTile(g, [player({ desktop_entry: 'org.other.App', pid: null })]), null);
+});
+
+test('playerForTile falls back to window-PID match; DesktopEntry wins over PID', () => {
+  const g = group({ windows: [win('a', { pid: 4242 })] });
+  const byPid = player({ desktop_entry: '', pid: 4242 });
+  assert.equal(playerForTile(g, [byPid]), byPid);
+  assert.equal(playerForTile(g, [player({ desktop_entry: '', pid: 999 })]), null);
+
+  const byEntry = player({ desktop_entry: 'org.example.app', pid: null });
+  assert.equal(playerForTile(g, [byPid, byEntry]), byEntry);
+});
+
+test('media section sits between the window list and New Window', () => {
+  const items = appMenuItems(
+    group({ windows: [win('a'), win('b')] }),
+    { players: [player()] },
+  );
+  const list = ids(items);
+  assert.ok(list.indexOf('activate:b') < list.indexOf(`mpris:next:${player().bus_name}`));
+  assert.ok(list.indexOf(`mpris:next:${player().bus_name}`) < list.indexOf('newwindow'));
+});
+
+test('no matching player (or no players ctx): no media section', () => {
+  assert.ok(!ids(appMenuItems(group())).some((id) => id.startsWith('mpris:')));
+  const items = appMenuItems(group(), { players: [player({ desktop_entry: 'other', pid: null })] });
+  assert.ok(!ids(items).some((id) => id.startsWith('mpris:')));
+});
+
+test('play-pause reflects PlaybackStatus at open and gates on CanPause/CanPlay', () => {
+  const at = (p) => appMenuItems(group(), { players: [p] })
+    .find((i) => i.id?.startsWith('mpris:playpause:'));
+  const playing = at(player({ status: 'Playing', can_pause: false }));
+  assert.equal(playing.label, 'Pause');
+  assert.equal(playing.disabled, true);
+  const paused = at(player({ status: 'Paused' }));
+  assert.equal(paused.label, 'Play');
+  assert.equal(paused.disabled, false);
+});
+
+test('Previous/Next gate on their Can* bits; Stop only present when CanStop', () => {
+  const items = appMenuItems(
+    group(),
+    { players: [player({ can_go_previous: false, can_go_next: true, can_stop: false })] },
+  );
+  const bus = player().bus_name;
+  assert.equal(items.find((i) => i.id === `mpris:previous:${bus}`).disabled, true);
+  assert.equal(items.find((i) => i.id === `mpris:next:${bus}`).disabled, false);
+  assert.ok(!ids(items).includes(`mpris:stop:${bus}`));
+
+  const withStop = appMenuItems(group(), { players: [player()] });
+  assert.ok(ids(withStop).includes(`mpris:stop:${bus}`));
+});
+
+test('CanControl=false suppresses the whole media section', () => {
+  const items = appMenuItems(group(), { players: [player({ can_control: false })] });
+  assert.ok(!ids(items).some((id) => id.startsWith('mpris:')));
 });
 
 test('dock menu reflects mode/debug/bounce state', () => {

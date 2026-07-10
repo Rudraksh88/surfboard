@@ -21,6 +21,9 @@
   // virtual desktops [{ id, name, position, current }] for the context menu's
   // "Move to Desktop"; the host pushes it only when the list changes.
   let desktops = $state([]);
+  // MPRIS players [{ bus_name, identity, desktop_entry, pid, status, can_* }]
+  // for the context menu's media section; change-only pushes like desktops.
+  let players = $state([]);
   // A launch streams many window events (created -> activated -> titled ...),
   // and each host push is its own synchronous JS flush. Coalesce them into one
   // apply per frame so the reconcile/animation work never runs mid-frame against
@@ -77,6 +80,10 @@
     // virtual-desktop list (rare pushes; applied immediately like setAppMeta)
     setDesktops: (d) => {
       desktops = Array.isArray(d) ? d : [];
+    },
+    // MPRIS player list (rare pushes; applied immediately like setDesktops)
+    setPlayers: (p) => {
+      players = Array.isArray(p) ? p : [];
     },
   };
 
@@ -1112,7 +1119,7 @@
         // menu bottom sits just above the raised icon
         bottom: bottomFill + ENVELOPE_H + 8,
         name: g.name,
-        items: appMenuItems(g, { desktops }), // composed in lib/menu-spec.js (contributors)
+        items: appMenuItems(g, { desktops, players }), // composed in lib/menu-spec.js (contributors)
       },
     });
   }
@@ -1300,6 +1307,12 @@
       } else if (g.app_id) {
         toRust({ type: 'pin', app_id: g.app_id });
       }
+    } else if (id.startsWith('mpris:')) {
+      // mpris:<verb>:<busName> — bus names contain dots but no colons, so the
+      // verb ends at the next colon and the rest is the player bus name
+      const rest = id.slice('mpris:'.length);
+      const cut = rest.indexOf(':');
+      if (cut > 0) toRust({ type: 'mpris', verb: rest.slice(0, cut), player: rest.slice(cut + 1) });
     } else if (id === 'minimize') {
       for (const w of g.windows) if (!w.minimized && w.minimizable !== false) toRust({ type: 'minimize', uuid: w.uuid });
     } else if (id === 'close') {

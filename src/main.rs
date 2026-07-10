@@ -1,6 +1,7 @@
 mod apps;
 mod bridge;
 mod monitor_shim;
+mod mpris;
 mod pins;
 mod process;
 mod wl;
@@ -83,6 +84,47 @@ fn main() -> glib::ExitCode {
                     println!("    cgroup={:?}", task.process.cgroup);
                     println!("    active={} minimized={}", task.active, task.minimized);
                     println!("    state={:#x} desktops={:?}", task.state, task.desktops);
+                }
+                return glib::ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("FAIL: {e}");
+                return glib::ExitCode::FAILURE;
+            }
+        }
+    }
+
+    // Headless MPRIS watcher: print a line per snapshot as players come, go,
+    // and change state. Ctrl-C to stop.
+    if args.iter().any(|a| a == "--watch-mpris") {
+        let Some(conn) = mpris::connect() else {
+            return glib::ExitCode::FAILURE;
+        };
+        let (tx, rx) = async_channel::unbounded::<Vec<mpris::Player>>();
+        mpris::spawn(conn, tx);
+        while let Ok(players) = rx.recv_blocking() {
+            let line: Vec<String> = players
+                .iter()
+                .map(|p| format!("{} [{}] pid={:?}", p.bus_name, p.status, p.pid))
+                .collect();
+            println!("snapshot: {}", if line.is_empty() { "(none)".into() } else { line.join(" | ") });
+        }
+        return glib::ExitCode::SUCCESS;
+    }
+
+    // Headless MPRIS probe: list live players + the fields the menu matches on.
+    if args.iter().any(|a| a == "--check-mpris") {
+        match mpris::check() {
+            Ok(players) => {
+                println!("OK: {} MPRIS player(s)", players.len());
+                for p in players {
+                    println!("  {}", p.bus_name);
+                    println!("    identity={:?} desktop_entry={:?} pid={:?}", p.identity, p.desktop_entry, p.pid);
+                    println!(
+                        "    status={:?} control={} play={} pause={} stop={} prev={} next={}",
+                        p.status, p.can_control, p.can_play, p.can_pause, p.can_stop,
+                        p.can_go_previous, p.can_go_next
+                    );
                 }
                 return glib::ExitCode::SUCCESS;
             }
@@ -184,6 +226,11 @@ fn build_dock(app: &Application) {
     let proxies: ProxyMap = Rc::new(RefCell::new(HashMap::new()));
     let last_json: Rc<RefCell<String>> = Rc::new(RefCell::new("[]".into()));
     let last_desktops_json: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    // MPRIS (slice 3): one session-bus connection shared by the watcher thread
+    // and menu-verb dispatch; the last player-list JSON is resent on Ready
+    // (change-only pushes are lost if they land before window.__dock exists).
+    let mpris_conn = mpris::connect();
+    let last_players_json: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
     let last_tasks: Rc<RefCell<Vec<wl::Task>>> = Rc::new(RefCell::new(Vec::new()));
     // app_ids of the last task snapshot (to reship meta on a frontend reload) and
     // the set of app_ids whose name+icon the frontend already holds. Icons are
@@ -231,6 +278,8 @@ fn build_dock(app: &Application) {
         let last_input = last_input.clone();
         let edit_focus_active = edit_focus_active.clone();
         let config = config.clone();
+        let mpris_conn = mpris_conn.clone();
+        let last_players_json = last_players_json.clone();
         ucm.connect_script_message_received(Some("dock"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(cmd) = bridge::parse(&raw) else {
@@ -259,6 +308,14 @@ fn build_dock(app: &Application) {
                     if !desktops_json.is_empty() {
                         push_desktops(&webview, &desktops_json);
                     }
+                    let players_json = last_players_json.borrow();
+                    if !players_json.is_empty() {
+                        push_players(&webview, &players_json);
+                    }
+                }
+                bridge::Command::Mpris { player, verb } => {
+                    dismiss_native_menu(&menu_child, &menu_gen);
+                    mpris::dispatch(mpris_conn.as_ref(), player, verb);
                 }
                 bridge::Command::Layout { w, h, zone } => {
                     // fixed icon window (max zoom); the plate reserves the space
@@ -618,6 +675,29 @@ fn build_dock(app: &Application) {
         });
     }
 
+    // Rust -> Svelte: stream MPRIS player snapshots from the D-Bus thread. The
+    // watcher sends on every change; serialize once here and push only when
+    // the JSON actually differs (players re-announce identical state a lot).
+    if let Some(mpris_conn) = mpris_conn.clone() {
+        let (ptx, prx) = async_channel::unbounded::<Vec<mpris::Player>>();
+        mpris::spawn(mpris_conn, ptx);
+        let webview = webview.clone();
+        let last_players_json = last_players_json.clone();
+        glib::spawn_future_local(async move {
+            while let Ok(mut players) = prx.recv().await {
+                while let Ok(newer) = prx.try_recv() {
+                    players = newer; // collapse bursts like the task stream
+                }
+                let json = serde_json::to_string(&players).unwrap_or_else(|_| "[]".into());
+                if *last_players_json.borrow() == json {
+                    continue;
+                }
+                *last_players_json.borrow_mut() = json.clone();
+                push_players(&webview, &json);
+            }
+        });
+    }
+
     // Rust -> Svelte: stream window snapshots from the wl thread
     if let Some(conn) = conn {
         let (tx, rx) = async_channel::unbounded::<wl::Snapshot>();
@@ -801,6 +881,13 @@ fn push_tasks(webview: &WebView, json: &str) {
 fn push_desktops(webview: &WebView, json: &str) {
     let script =
         format!("window.__dock && window.__dock.setDesktops && window.__dock.setDesktops({json});");
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+/// Push the MPRIS player list used by the context menu's media section.
+fn push_players(webview: &WebView, json: &str) {
+    let script =
+        format!("window.__dock && window.__dock.setPlayers && window.__dock.setPlayers({json});");
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
 

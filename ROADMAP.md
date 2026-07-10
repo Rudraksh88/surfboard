@@ -36,8 +36,8 @@ as items land or shift.
 3. **Context-menu follow-ups (ZPR-14)** _(medium — PLANNED, see
    [docs/context-menu.md](docs/context-menu.md))_
    Close out the contributor-based menu to full KDE-taskmanager parity. Five
-   slices; slices 1 (submenu infra) and 2 (window controls + move-to-desktop)
-   are DONE — remaining: MPRIS media controls, Places/Devices for file
+   slices; slices 1 (submenu infra), 2 (window controls + move-to-desktop) and
+   3 (MPRIS media controls) are DONE — remaining: Places/Devices for file
    managers, Recent Files. Danger styling was ruled out. Skip list + per-slice
    acceptance criteria in the doc. ZPR-15 (pin anything) builds on the same
    `kind`/`source`/`launch` model when wanted.
@@ -72,6 +72,15 @@ as items land or shift.
 
 ## Done (recent)
 
+- Context-menu slice 3 — MPRIS media controls (ZPR-14): a zbus session-bus
+  watcher (first Rust D-Bus dep) tracks org.mpris.MediaPlayer2.* players
+  (identity, DesktopEntry, PID, PlaybackStatus, Can* caps) and streams the
+  list to the frontend (setPlayers; change-only, resent on Ready). Tiles match
+  a player by DesktopEntry↔app_id stem, else player PID vs window PIDs (the
+  live path for Chromium-family players, which ship no DesktopEntry). Matched
+  tiles get Previous / Play-Pause (status-labelled) / Next (+ Stop if CanStop)
+  before New Window, each capability-gated; picks dispatch over a new Mpris
+  bridge command on a per-pick thread. Debug: --check-mpris / --watch-mpris.
 - Context-menu slice 2 — window controls + move-to-desktop (ZPR-14):
   single-window tiles get "Move to Desktop" (All Desktops / per-desktop radios /
   New Desktop, from a newly-bound org_kde_plasma_virtual_desktop_management

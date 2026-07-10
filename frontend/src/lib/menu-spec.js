@@ -25,6 +25,44 @@ function windowsSection(g) {
   }));
 }
 
+// MPRIS media controls (context-menu slice 3). The host streams the live
+// player list (setPlayers); matching mirrors the plasmoid's
+// playerForLauncherUrl: DesktopEntry == app_id by case-insensitive stem,
+// else player PID == any of the tile's window PIDs. One player per tile.
+const mprisStem = (s) => {
+  const base = (s || '').toLowerCase().split('/').pop();
+  return base.endsWith('.desktop') ? base.slice(0, -'.desktop'.length) : base;
+};
+
+export function playerForTile(g, players) {
+  const list = Array.isArray(players) ? players : [];
+  const appStem = mprisStem(g.app_id);
+  if (appStem) {
+    const byEntry = list.find((p) => mprisStem(p.desktop_entry) === appStem);
+    if (byEntry) return byEntry;
+  }
+  const pids = new Set(g.windows.map((w) => w.pid).filter(Boolean));
+  return list.find((p) => p.pid && pids.has(p.pid)) ?? null;
+}
+
+// Previous / Play-Pause / Next (+ Stop only if CanStop), each gated on its
+// Can* bit; Play vs Pause reflects PlaybackStatus at menu-open time. A player
+// with CanControl=false declares all verbs meaningless -> no section.
+function mediaSection(g, ctx) {
+  const p = playerForTile(g, ctx?.players);
+  if (!p || p.can_control === false) return [];
+  const playing = p.status === 'Playing';
+  const items = [
+    { id: `mpris:previous:${p.bus_name}`, label: 'Previous Track', disabled: !p.can_go_previous },
+    playing
+      ? { id: `mpris:playpause:${p.bus_name}`, label: 'Pause', disabled: !p.can_pause }
+      : { id: `mpris:playpause:${p.bus_name}`, label: 'Play', disabled: !p.can_play },
+    { id: `mpris:next:${p.bus_name}`, label: 'Next Track', disabled: !p.can_go_next },
+  ];
+  if (p.can_stop) items.push({ id: `mpris:stop:${p.bus_name}`, label: 'Stop' });
+  return items;
+}
+
 // Launch verbs: New Window + .desktop Actions. An action whose label IS
 // "New Window" replaces the built-in (launches what the app declares).
 function launchSection(g) {
@@ -122,12 +160,13 @@ function bulkSection(g) {
 }
 
 // The per-tile (app icon) menu. Order matters and mirrors the KDE taskmanager
-// where sections overlap: windows, [media — slice 3], launch, [places/recents —
+// where sections overlap: windows, media, launch, [places/recents —
 // slices 4/5], pin management, window controls, bulk actions.
-// `ctx` carries provider-fed data from App.svelte: { desktops }.
+// `ctx` carries provider-fed data from App.svelte: { desktops, players }.
 export function appMenuItems(g, ctx = {}) {
   const sections = [
     windowsSection(g),
+    mediaSection(g, ctx),
     launchSection(g),
     pinSection(g),
     windowSection(g, ctx),

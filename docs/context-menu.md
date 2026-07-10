@@ -141,24 +141,63 @@ render only for single-window tiles (group-ambiguity decision).
   `virtual_desktop_left` argument `is` (typo), so the generated Rust event field
   may not be called `id`. Match the generated binding, not the intended spelling.
 
-## Slice 3 — MPRIS media controls (new dep: `zbus`)
+## Slice 3 — MPRIS media controls ✅ DONE (2026-07-10, live-verified on real players)
 
-- Watcher task on the D-Bus session bus: enumerate + track
-  `org.mpris.MediaPlayer2.*` names; cache per player: `Identity`,
-  `DesktopEntry`, PID (`org.freedesktop.DBus.GetConnectionUnixProcessID`),
-  `PlaybackStatus`, `CanControl/CanPlay/CanPause/CanStop/CanGoPrevious/CanGoNext/CanQuit/CanRaise`.
-- Matching (mirror plasmoid `playerForLauncherUrl`): `DesktopEntry` ==
-  tile app_id (case-insensitive stem match), else player PID == any window PID
-  (we already carry PIDs on tasks). One player per tile; skip section if none.
-- Menu section (before New Window, like KDE): Previous / Play-Pause / Next
-  (+ Stop only if `CanStop`), each gated on its Can* bit. Commands:
-  `MprisCmd { player, verb }` from the frontend via a new bridge command.
-- Playback state is read at menu-open time (spec is static per open — fine,
-  matches the plasmoid's practical behaviour).
+Shipped as designed below (first new Rust dep: `zbus` 5, blocking API).
+Implementation facts + field notes:
+
+- `src/mpris.rs`: one watcher thread on the session bus. A single
+  `MessageIterator` on the connection + two manual `AddMatch` rules
+  (`NameOwnerChanged` filtered by `arg0ns("org.mpris.MediaPlayer2")`, and
+  `PropertiesChanged` path-scoped to `/org/mpris/MediaPlayer2`) covers add /
+  remove / rename and live property updates — no per-player signal streams.
+  PropertiesChanged arrives from the *unique* name, so the watcher keeps an
+  owner→bus-name map. Property keys are unique across the two MPRIS
+  interfaces, so one `apply_props` folds both `GetAll`s and every delta.
+  Can* caps default FALSE and only widen from what the player reports — a
+  broken/incomplete player hides its section (CanControl stays false) rather
+  than exposing verbs that fail. Startup race covered: if a player claims its
+  bus name before its properties object is up (initial GetAll fails), the
+  owner mapping is still recorded and the first PropertiesChanged from that
+  owner re-fetches and inserts the player.
+- Concurrency fact (proven live): blocking property calls on the same
+  connection the MessageIterator iterates are fine — zbus routes method
+  replies to their caller; the iterator only sees (filtered) signals.
+- Player list ships whole via `window.__dock.setPlayers` (JSON-compare
+  change-only push, resent on frontend `Ready` — setDesktops precedent). It is
+  NOT per-window, so `windowSignature` is untouched; the spec is composed at
+  open time from the latest push, which is what "playback state read at
+  menu-open" needs.
+- Matching is frontend-pure in `menu-spec.js` (`playerForTile`, unit-tested):
+  `DesktopEntry` vs tile app_id by case-insensitive stem (strips any path and
+  a `.desktop` suffix), else player PID == any window PID; first match wins.
+  **Field note:** Chromium-family players (Brave, Chromium, youtube-music)
+  publish an EMPTY `DesktopEntry` — the PID fallback is the live path for
+  them, and their `.instance<pid>` bus-name PID equals the plasma window PID.
+- Section (`mediaSection`, between windows and launch, before New Window):
+  Previous Track / Play-Pause (label Pause iff status Playing; gated on
+  CanPause resp. CanPlay) / Next Track, + Stop only if CanStop.
+  `CanControl == false` suppresses the whole section (spec: other Can* are
+  then meaningless). Ids: `mpris:<verb>:<busName>` — bus names contain dots
+  but never colons, so the verb ends at the second colon.
+- Bridge: `Mpris { player, verb }` (verbs previous/playpause/next/stop) →
+  `mpris::dispatch`: refuses non-`org.mpris.MediaPlayer2.*` names, then calls
+  the Player method on a per-pick thread with a clone of the shared session
+  connection (a hung player must never stall the GTK loop; zbus has no
+  per-call timeout). If a broken player ever makes repeated clicks accumulate
+  blocked dispatch threads, harden this provider with a bounded worker and/or
+  explicit timeout around the method call.
+- Debug probes (pattern of `--check-wm`): `--check-mpris` (one-shot player
+  dump: identity/desktop_entry/pid/status/caps), `--watch-mpris` (streams the
+  watcher's snapshots; validated add/change/remove against a scripted fake
+  player and real browsers).
 - Deliberately NOT: PulseAudio mute (libpulse dep, stream matching — separate
   decision later if wanted).
 - Acceptance: play/pause reflects current status when opening the menu for a
   playing app (test: any MPRIS player, e.g. mpv with mpris plugin, browsers).
+  Verified headless (puppeteer harness: composition, gating, dispatch; fake
+  D-Bus player: watcher lifecycle) AND live on real players (2026-07-10):
+  section composition, status labels, and verb round-trips all behave.
 
 ## Slice 4 — Places / Devices for file managers (no KDE deps)
 

@@ -20,3 +20,4 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 # v2_46 gates the WebKitFeature API (Settings::all_features / set_feature_enabled),
 # used to disable the default 60fps rendering-update clamp for high-refresh displays.
 webkit6 = { version = "0.4", features = ["v2_46"] }
+zbus = "5.17.0"

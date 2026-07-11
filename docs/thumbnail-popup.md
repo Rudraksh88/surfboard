@@ -1,6 +1,8 @@
 # Task thumbnail hover popup (design — ROADMAP backlog 3)
 
-Status: **approved 2026-07-11; in progress (slice 1 done).**
+Status: **COMPLETE (2026-07-11).** All four slices shipped and live-accepted
+(three acceptance rounds; commits cea0c23, 3879f5a, bf3a500). Kept as the
+feature's design record + field notes.
 
 Goal: hovering a grouped dock icon (≥2 windows) shows live per-window
 thumbnails (Windows 7/10/11 taskbar style) to activate or close individual
@@ -337,7 +339,7 @@ better-blur-dx excludes, IN Round-Corners Exclusions (menu precedent).
      uint (`parseInt`, not `Number`, from argv in scripts/pwview.qml).
    - Minimized dim updates only via replacement specs — the dock feeds them
      in slice 3 (a standalone pipe test shows it static; expected).
-3. **Dock wiring.** ⏳ IMPLEMENTED (2026-07-11), live acceptance pending.
+3. **Dock wiring.** ✅ DONE (2026-07-11, three live acceptance rounds).
    - Frontend (App.svelte): `noteThumbHover` hangs off the existing hover walk
      (`applyHoverForTiles` nearest-tile + `resetZoomState`; the ZPR-29
      mousemove/mouseleave model untouched). `THUMB_DWELL_MS` 350 opens on
@@ -391,12 +393,16 @@ better-blur-dx excludes, IN Round-Corners Exclusions (menu precedent).
      (`iconColumnAt`), which survives so the click can toggle it; drag start
      (`startDrag`) and right-click (`openMenu`) on that icon still dismiss
      explicitly.
-4. **Live updates + polish.** Spec updates on task reconcile while open,
-   empty-group auto-close, retarget-across-groups behavior, sizing cap
-   tuning, blur/rounding wiring, ROADMAP + docs close-out.
+4. **Live updates + polish.** ✅ FOLDED INTO SLICE 3 (2026-07-11): spec
+   updates on task reconcile, empty-group auto-close, and retargeting all
+   landed there; blur worked by default on this setup (helper class not in
+   the better-blur-dx excludes — keep it IN Round-Corners Exclusions since
+   the panel draws its own radius). Left as knobs, tune on demand: the
+   screen/2 row cap + 240×150 base tile size (popup.qml constants),
+   dwell/grace timings (App.svelte constants).
 
-Slices 1→2→3 are strictly ordered; 4 rides on 3. Each slice = one commit +
-this file updated, menu-doc style.
+Slices 1→2→3 were strictly ordered; each shipped as one commit with this
+file updated, menu-doc style.
 
 ## Skip list (deliberate, with reasons)
 

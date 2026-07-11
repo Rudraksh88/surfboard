@@ -15,9 +15,11 @@ as items land or shift.
    - Includes the **launch-bounce A/C toggle** (already wired as `bounceVariant`
      + `.dock.b-*`, just needs a control).
    - Persistence store already seeded: `~/.config/svelte-dock/config.json`
-     (`Config` in main.rs, currently holds `dock_mode`); extend it here.
+     (`Config` in src/config.rs: `dock_mode`, `recent_files`,
+     `thumb_single_window`); extend it here.
    - The dock menu (ZPR-11) already hosts quick toggles (dock style, launch bounce,
-     hit-bounds); the full UI mirrors them and wires the disabled `Settings…` item.
+     hit-bounds, Recent Files, single-window previews); the full UI mirrors them
+     and wires the disabled `Settings…` item.
    - **Top-clearance knob:** expose the reserved gap above the plate (how far
      windows stay off the dock — the layer-shell exclusive-zone strut). Today it's
      a fixed `WINDOW_MARGIN_BOTTOM` (8px) of slack folded into the exclusive zone
@@ -37,37 +39,6 @@ as items land or shift.
      numeric slider and per-app inherit/show/hide controls here; the dock menu
      already exposes the quick global toggle.
 
-3. **Task thumbnail hover popup** _(medium)_
-   The window chooser, split out of the context-menu drop: hovering a grouped
-   icon shows live per-window thumbnails (Windows 7/10/11 taskbar style) to pick
-   / close individual windows. Replaces the old "window-chooser thumbnails in
-   the menu" idea and resolves the click-vs-scroll ambiguity noted below.
-   - **Design doc: [docs/thumbnail-popup.md](docs/thumbnail-popup.md)**
-     (approved 2026-07-11; slices 1–2 of 4 done — helper + zkde v6 client +
-     probe + grant; popup UI live-verified incl. current frames from
-     minimized windows)
-     — decisions D1–D6, 4 slices, skip list,
-     plus a second probe round: minimized windows DO stream, N concurrent
-     streams fine, `failed` immediate, node ids reused (use v6 serial), and
-     the GStreamer fallback is dead (`object.register=false` → WirePlumber
-     "target not found"; KPipeWire-only consumption).
-   - **Feasibility probe (2026-07-11): live thumbnails are viable without the
-     portal permission dialog.** KWin hides privileged globals from arbitrary
-     clients but unhides those declared via `X-KDE-Wayland-Interfaces` in the
-     client exe's desktop file — the mechanism the dock already uses for
-     `org_kde_plasma_window_management` (`~/.local/share/applications/
-     svelte-dock.desktop`). Adding `zkde_screencast_unstable_v1` there (or to
-     a thumbnail helper's own desktop file) exposes direct KWin screencast:
-     `stream_window(window_uuid)` — same uuids `wl.rs` already tracks — and
-     the protocol surface is tiny (stream object → `created(node)` /
-     `failed` / `closed`). Consumption: KPipeWire is installed and provides
-     `PipeWireSourceStream`/`PipeWireSourceItem` (plasmoid-grade rendering
-     from a PipeWire node id), but NOT the `Screencasting` client wrapper —
-     the zkde protocol client is ours to generate (qtwayland
-     protocol-client-sources, same pattern as LayerShellQt in the menu
-     helper). GStreamer `pipewiresrc` exists as the GTK-side alternative.
-     Natural shape: a Qt helper process like `svelte-dock-menu` (positioning,
-     layer surface, kill-and-respawn, result protocol all transfer).
 
 ## Far Future / On Demand
 
@@ -93,7 +64,27 @@ as items land or shift.
 
 ## Done (recent)
 
-- Context-menu slice 5 — toggleable KActivities Recents (ZPR-14): lazy,
+- **Task thumbnail hover popup** (2026-07-11, design + field notes in
+  [docs/thumbnail-popup.md](docs/thumbnail-popup.md)): hovering (350ms dwell)
+  or clicking a multi-window dock icon shows live per-window thumbnails —
+  KWin direct screencast (`zkde_screencast_unstable_v1` v6, unlocked by an
+  `X-KDE-Wayland-Interfaces` desktop-file grant installed by
+  `install-desktop.sh`; no portal dialog) rendered by a new QML helper
+  (`thumbnailer/`, `svelte-dock-thumbnailer`) via KPipeWire's
+  PipeWireSourceItem on a non-focusable Overlay layer surface. Click a tile
+  (or its title) to activate; ✕ / middle-click closes just that window
+  (popup stays, streams survive spec updates); minimized windows stream
+  current frames and render dimmed; scroll-cycling keeps the popup up with
+  a live active-window outline. Dismissal is frontend-owned (250ms corridor
+  grace + helper hover events; hard dismissals on click/scroll/menu/drag/
+  drop/edit/reload). Click contract redesigned along the way: bulk
+  restore-all/minimize-cascade retired for groups (click = popup toggle),
+  single windows keep click = minimize/restore, icon middle-click = new
+  window. Opt-in "Window previews for single windows" quick toggle persists
+  as `thumb_single_window`. Absent grant / non-KWin → helper reports
+  `unavailable`, feature silently disables. Probed dead ends recorded:
+  GStreamer consumption (unregistered PipeWire nodes), transparent-envelope
+  resize animation (blur region lags), stacked-TapHandler double-fire.
   privacy-guarded per-app queries with exact-agent/alias matching, bounded LRU
   cache, stale-request protection, MIME-specific icons, duplicate-label path
   details, and native vibrancy-painted secondary text. The dock menu exposes a

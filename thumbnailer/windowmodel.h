@@ -12,8 +12,9 @@ struct WindowRow
 {
     QString uuid;
     QString title;
-    QString appIcon; // freedesktop icon name for the placeholder
+    QString appIcon; // icon for the placeholder (data: URI or theme name)
     bool minimized = false;
+    bool active = false; // outline tracks the active window during scroll-cycle
     quint32 node = 0;   // PipeWire node id once the stream reports created
     bool failed = false; // stream_window failed -> permanent placeholder
 };
@@ -27,6 +28,7 @@ public:
         TitleRole,
         AppIconRole,
         MinimizedRole,
+        ActiveRole,
         NodeRole,
         FailedRole,
     };

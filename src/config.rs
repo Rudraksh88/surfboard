@@ -12,6 +12,9 @@ pub struct Config {
     pub dock_mode: String,
     #[serde(default)]
     pub recent_files: RecentFilesConfig,
+    /// Thumbnail hover popup also on single-window tiles (default: groups only).
+    #[serde(default)]
+    pub thumb_single_window: bool,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -55,6 +58,7 @@ impl Default for Config {
         Self {
             dock_mode: default_dock_mode(),
             recent_files: RecentFilesConfig::default(),
+            thumb_single_window: false,
         }
     }
 }

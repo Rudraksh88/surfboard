@@ -313,6 +313,11 @@ fn build_dock(app: &Application) {
     // so a superseded/killed menu's result can't act on the newer menu.
     let menu_child: Rc<RefCell<Option<std::process::Child>>> = Rc::new(RefCell::new(None));
     let menu_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    // the currently-open thumbnail popup helper (docs/thumbnail-popup.md): same
+    // one-at-a-time + generation scheme as the menu, but the session keeps the
+    // child's stdin open (replacement specs) and streams NDJSON events back.
+    let thumb_session: ThumbSession = Rc::new(RefCell::new(None));
+    let thumb_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
     // Minimize-geometry: the invisible anchor surface (published by the wl thread)
     // used as the panel reference and the frontend's resting icon rects keyed by
     // window uuid, so custom-matched windows target their owning pin's icon.
@@ -342,6 +347,8 @@ fn build_dock(app: &Application) {
         let plate = plate.clone();
         let menu_child = menu_child.clone();
         let menu_gen = menu_gen.clone();
+        let thumb_session = thumb_session.clone();
+        let thumb_gen = thumb_gen.clone();
         let anchor = anchor.clone();
         let min_geoms = min_geoms.clone();
         let icon_size = icon_size.clone();
@@ -359,7 +366,10 @@ fn build_dock(app: &Application) {
             };
             match &cmd {
                 bridge::Command::Ready => {
-                    // frontend (re)loaded -> it has forgotten all meta; reship it
+                    // frontend (re)loaded -> it has forgotten all meta; reship it.
+                    // It has also forgotten any open thumbnail popup: reap it so a
+                    // reload can't leave an orphaned surface up.
+                    dismiss_thumbs(&thumb_session, &thumb_gen);
                     sent_meta.borrow_mut().clear();
                     send_app_meta(
                         &webview,
@@ -377,6 +387,7 @@ fn build_dock(app: &Application) {
                     );
                     send_dock_mode(&webview, &config.borrow().dock_mode);
                     push_recent_files_config(&webview, &config.borrow().recent_files);
+                    push_thumbs_config(&webview, config.borrow().thumb_single_window);
                     let desktops_json = last_desktops_json.borrow();
                     if !desktops_json.is_empty() {
                         push_desktops(&webview, &desktops_json);
@@ -435,6 +446,11 @@ fn build_dock(app: &Application) {
                     config::save(&config.borrow());
                     push_recent_files_config(&webview, &config.borrow().recent_files);
                 }
+                bridge::Command::SetThumbsSingle { enabled } => {
+                    config.borrow_mut().thumb_single_window = *enabled;
+                    config::save(&config.borrow());
+                    push_thumbs_config(&webview, config.borrow().thumb_single_window);
+                }
                 bridge::Command::SetRecentsLimit { limit } => {
                     {
                         let mut config = config.borrow_mut();
@@ -486,6 +502,15 @@ fn build_dock(app: &Application) {
                 }
                 bridge::Command::CloseMenu => {
                     dismiss_native_menu(&menu_child, &menu_gen);
+                }
+                bridge::Command::Thumbs { spec } => {
+                    show_thumbs(&webview, spec, &thumb_session, &thumb_gen)
+                }
+                bridge::Command::UpdateThumbs { spec } => {
+                    update_thumbs(&thumb_session, spec);
+                }
+                bridge::Command::CloseThumbs => {
+                    dismiss_thumbs(&thumb_session, &thumb_gen);
                 }
                 bridge::Command::Inspector => {
                     if let Some(inspector) = webview.inspector() {
@@ -1064,6 +1089,13 @@ fn push_recent_files_config(webview: &WebView, config: &config::RecentFilesConfi
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
 
+fn push_thumbs_config(webview: &WebView, single_window: bool) {
+    let script = format!(
+        "window.__dock && window.__dock.setThumbsConfig && window.__dock.setThumbsConfig({{single_window:{single_window}}});"
+    );
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
 /// Open a provider-supplied URI with the app's own desktop entry.
 fn open_uri(app_id: &str, uri: &str) {
     let desktop_id = format!("{app_id}.desktop");
@@ -1437,6 +1469,136 @@ fn menu_bin_path() -> Option<std::path::PathBuf> {
     std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("svelte-dock-menu")))
+}
+
+/// The open thumbnail popup helper: unlike the one-shot menu, its stdin stays
+/// open for replacement specs while its stdout streams NDJSON events.
+struct ThumbChild {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+}
+type ThumbSession = Rc<RefCell<Option<ThumbChild>>>;
+
+/// Spawn the thumbnail popup helper for one hover session (docs/thumbnail-popup.md).
+/// The spec goes out as the first stdin line; every NDJSON event on stdout is
+/// validated and forwarded to window.__dock.thumbEvent while the session is
+/// still current (generation check — the same staleness scheme as the menu).
+fn show_thumbs(
+    webview: &WebView,
+    spec: &serde_json::Value,
+    session: &ThumbSession,
+    thumb_gen: &Rc<Cell<u64>>,
+) {
+    use std::io::{BufRead, Write};
+    use std::process::Stdio;
+
+    let Some(path) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("svelte-dock-thumbnailer")))
+    else {
+        eprintln!("[thumbs] could not locate svelte-dock-thumbnailer binary");
+        return;
+    };
+    let spec_line = serde_json::to_string(spec).unwrap_or_else(|_| "{}".into());
+
+    // supersede any popup that's still open
+    let gen = thumb_gen.get().wrapping_add(1);
+    thumb_gen.set(gen);
+    kill_thumbs_child(session);
+
+    let mut child = match std::process::Command::new(&path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("[thumbs] spawn {path:?} failed: {e}");
+            return;
+        }
+    };
+    let Some(mut stdin) = child.stdin.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return;
+    };
+    if writeln!(stdin, "{spec_line}").is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return;
+    }
+    let stdout = child.stdout.take();
+    *session.borrow_mut() = Some(ThumbChild { child, stdin });
+
+    let (tx, rx) = async_channel::unbounded::<String>();
+    std::thread::spawn(move || {
+        if let Some(so) = stdout {
+            for line in std::io::BufReader::new(so).lines() {
+                let Ok(line) = line else { break };
+                if tx.send_blocking(line).is_err() {
+                    break;
+                }
+            }
+        }
+        // channel drop = EOF signal to the forwarding future
+    });
+
+    let webview = webview.clone();
+    let session = session.clone();
+    let thumb_gen = thumb_gen.clone();
+    glib::spawn_future_local(async move {
+        while let Ok(line) = rx.recv().await {
+            if thumb_gen.get() != gen {
+                return; // superseded: a newer popup owns the webview events now
+            }
+            // validate before injecting into JS; skip anything malformed
+            let Ok(event) = serde_json::from_str::<serde_json::Value>(&line) else {
+                eprintln!("[thumbs] ignoring malformed event line {line:?}");
+                continue;
+            };
+            let event_json = serde_json::to_string(&event).unwrap_or_else(|_| "{}".into());
+            let js = format!(
+                "window.__dock && window.__dock.thumbEvent && window.__dock.thumbEvent({event_json});"
+            );
+            webview.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+        }
+        // helper exited on its own (EOF, empty spec, or crash): reap it and let
+        // the frontend clear its popup state if this session is still current
+        if thumb_gen.get() != gen {
+            return;
+        }
+        if let Some(mut s) = session.borrow_mut().take() {
+            let _ = s.child.wait();
+        }
+        let js = "window.__dock && window.__dock.thumbEvent && \
+                  window.__dock.thumbEvent({event:'exit'});";
+        webview.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
+    });
+}
+
+/// Send a replacement spec line to the open popup, if any.
+fn update_thumbs(session: &ThumbSession, spec: &serde_json::Value) {
+    use std::io::Write;
+    let spec_line = serde_json::to_string(spec).unwrap_or_else(|_| "{}".into());
+    if let Some(s) = session.borrow_mut().as_mut() {
+        if writeln!(s.stdin, "{spec_line}").is_err() {
+            eprintln!("[thumbs] update write failed (helper gone?)");
+        }
+    }
+}
+
+/// Dismiss the open thumbnail popup, if any, and invalidate any events still
+/// in flight from it.
+fn dismiss_thumbs(session: &ThumbSession, thumb_gen: &Rc<Cell<u64>>) {
+    thumb_gen.set(thumb_gen.get().wrapping_add(1));
+    kill_thumbs_child(session);
+}
+
+fn kill_thumbs_child(session: &ThumbSession) {
+    if let Some(mut s) = session.borrow_mut().take() {
+        let _ = s.child.kill();
+        let _ = s.child.wait(); // reap it (dropping a Child would leave a zombie)
+    }
 }
 
 type PlateChild = Rc<RefCell<Option<std::process::Child>>>;

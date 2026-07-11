@@ -118,6 +118,11 @@
     recentFilesResult: (requestId, appId, items) => {
       recentRequests.resolve(requestId, appId, items);
     },
+    // NDJSON events from the thumbnail popup helper (hover/pick/unavailable/exit)
+    thumbEvent: (e) => onThumbEvent(e),
+    setThumbsConfig: (c) => {
+      thumbSingleWindow = Boolean(c?.single_window);
+    },
   };
 
   $effect(() => toRust({ type: 'ready' }));
@@ -201,6 +206,10 @@
   const MENU_HEADROOM = 0;
   const PLATE_TARGET_EPS = 3; // px: ignore 1px plate flutter without step-bucketing
   const HOVER_INTENT_MS = 0; // ignore fast pass-through events
+  // Thumbnail hover popup (docs/thumbnail-popup.md): its own dwell — the name
+  // tooltip is instant (HOVER_INTENT_MS 0), the popup is deliberate.
+  const THUMB_DWELL_MS = 350;
+  const THUMB_GRACE_MS = 250; // corridor grace between icon and popup surfaces
   const WHEEL_STEP = 40; // wheel delta accumulated before cycling one window
   const WHEEL_COOLDOWN_MS = 150; // min time between cycles (rate-limits trackpads)
   const TOOLTIP_H = 32;
@@ -453,6 +462,15 @@
   let hoverInside = false;
   let hoverActive = false;
   let hoverIntentTimer = 0;
+  // thumbnail popup session (native surface, no DOM): { g, key, token } | null
+  let thumbs = null;
+  let thumbsAvailable = true; // latched off on the helper's 'unavailable' event
+  let thumbSingleWindow = false; // popup also on single-window tiles (persisted toggle)
+  let thumbHoverKey = null; // key of the tile the cursor is nearest to (null off-dock)
+  let thumbPopupHovered = false; // pointer is inside the popup surface (helper events)
+  let thumbDwellTimer = 0;
+  let thumbGraceTimer = 0;
+  let lastThumbWindowsJson = '';
   let wheelAccum = 0;
   let wheelKey = null;
   let lastWheelAt = 0;
@@ -485,6 +503,7 @@
     if (raf) cancelAnimationFrame(raf), (raf = 0);
     tooltipVisible = false;
     scales = [];
+    noteThumbHover(null);
   }
   function magnify(e) {
     if (!startupDone) {
@@ -522,6 +541,9 @@
     if (raf) cancelAnimationFrame(raf), (raf = 0);
     tooltipVisible = false;
     scales = [];
+    // pointer left the dock: the popup (if any) survives on the corridor grace
+    // timer — the helper's hover events keep it alive if the pointer lands on it
+    noteThumbHover(null);
     sendPlateW(restingPlateW, true);
     sendInput(restingPlateW, INPUT_REST_H);
   }
@@ -615,6 +637,7 @@
     }
     scales = s;
     setTooltipForTiles(nextTiles, nearest, nearestX);
+    noteThumbHover(nearest >= 0 ? nextTiles[nearest] : null);
     sendPlateW(total + 2 * PADX);
     sendInput(total + 2 * PADX, INPUT_HOVER_H); // zoom envelope while hovering, to the edge
   }
@@ -629,7 +652,8 @@
     setTooltipForTiles(displayTiles, index, x);
   }
   function setTooltipForTiles(nextTiles, index, x = 0) {
-    if (!startupDone || index < 0 || !nextTiles[index]) {
+    // the popup carries per-window titles; the name tooltip stays out of its way
+    if (thumbs || !startupDone || index < 0 || !nextTiles[index]) {
       tooltipVisible = false;
       return;
     }
@@ -1100,7 +1124,10 @@
     scheduleStartupReveal();
   });
 
-  // left-click: activate the app (cycle its windows) or launch it if not running
+  // left-click: launch when not running; single windows keep the classic
+  // minimize/restore toggle; multi-window groups toggle the thumbnail popup
+  // instead (bulk restore/minimize-all retired — the popup is the precise
+  // per-window surface, docs/thumbnail-popup.md redesign #1).
   function primary(g) {
     if (!isRunning(g)) {
       if (g.app_id) {
@@ -1109,15 +1136,19 @@
       }
       return;
     }
-    const active = g.windows.find((w) => w.active);
-    if (active) {
-      toRust({ type: 'minimize', uuid: active.uuid });
+    if (g.windows.length >= 2) {
+      // pointerdown spared the popup when the press was on its own icon, so
+      // this click can toggle it; any other icon's popup died at pointerdown
+      if (thumbs?.key === keyOf(g)) dismissThumbs();
+      else openThumbsNow(g);
       return;
     }
-
-    // no active window: bring the whole app forward, restoring EVERY minimized
-    // window (not just the first) so a fully-minimized group fully restores
-    for (const w of g.windows) toRust({ type: 'activate', uuid: w.uuid });
+    const w = g.windows[0];
+    if (w.active) toRust({ type: 'minimize', uuid: w.uuid });
+    else toRust({ type: 'activate', uuid: w.uuid });
+    // the click completed the action; a single-window popup (opt-in toggle)
+    // lingering above it is noise — consistent with activate-picks dismissing
+    dismissThumbs();
   }
   function togglePin(g, e) {
     e.preventDefault();
@@ -1128,10 +1159,12 @@
       toRust({ type: 'pin', app_id: g.app_id });
     }
   }
+  // middle-click an icon: open a NEW window (platform taskbar convention).
+  // Closing individual windows lives on the popup tiles (middle-click / ✕).
   function auxclick(g, e) {
     if (e.button !== 1) return;
     e.preventDefault();
-    for (const w of g.windows) toRust({ type: 'close', uuid: w.uuid });
+    if (g.app_id) toRust({ type: 'launch', app_id: g.app_id });
   }
 
   // --- right-click context menu (native Qt/Kvantum via the svelte-dock-menu
@@ -1142,6 +1175,9 @@
   async function openMenu(g, e) {
     e.preventDefault();
     if (dragKey != null || dragFalling || dropActive) return;
+    // pointerdown spares the popup when pressing its own icon (click-toggle);
+    // a right-click there must still yield to the menu
+    dismissThumbs();
     if (!displayTiles.some((tile) => keyOf(tile) === keyOf(g))) return;
     const key = keyOf(g);
     const requestedAppId = g.app_id;
@@ -1193,12 +1229,191 @@
     menu = null;
     // don't force a zoom reset: if the cursor is still on an icon (e.g. Escape),
     // leave it magnified; the normal hover/leave handlers keep the dock in sync.
+    // re-arm the thumbnail dwell: with the cursor parked on a grouped icon the
+    // hover key wouldn't change again, so the popup could never dwell-open
+    thumbHoverKey = null;
   }
 
   function dismissNativeMenu() {
     closeMenu();
     toRust({ type: 'closemenu' });
   }
+
+  // --- task thumbnail hover popup (native surface via svelte-dock-thumbnailer;
+  // docs/thumbnail-popup.md). The dock owns the whole lifecycle: dwell on a
+  // grouped icon opens it, a corridor grace timer plus the helper's own hover
+  // events keep it alive between the icon and the popup, and clicks / scroll /
+  // menus / drags / drops hard-dismiss it. Picks come back through
+  // window.__dock.thumbEvent with the session token echoed; dispatch re-resolves
+  // the live group exactly like menu picks do. ---
+  const thumbEligible = (g) =>
+    thumbsAvailable &&
+    g &&
+    !isSeparator(g) &&
+    (g.windows?.length ?? 0) >= (thumbSingleWindow ? 1 : 2);
+
+  // Called from the hover walk with the tile nearest the cursor (null = off-dock).
+  function noteThumbHover(g) {
+    const key = g ? keyOf(g) : null;
+    if (key === thumbHoverKey) return;
+    thumbHoverKey = key;
+    if (thumbDwellTimer) {
+      clearTimeout(thumbDwellTimer);
+      thumbDwellTimer = 0;
+    }
+    if (thumbs) {
+      // off the popup's own icon -> grace countdown; back on it -> keep alive
+      if (key === thumbs.key) cancelThumbGrace();
+      else startThumbGrace();
+      if (key === thumbs.key) return; // already showing this group
+    }
+    if (!thumbEligible(g)) return;
+    if (menu || dragKey != null || dropActive || dropSettling || editing) return;
+    thumbDwellTimer = window.setTimeout(() => {
+      thumbDwellTimer = 0;
+      openThumbs(key);
+    }, THUMB_DWELL_MS);
+  }
+
+  // Click-open (multi-window primary action): immediate, no dwell.
+  function openThumbsNow(g) {
+    if (thumbDwellTimer) {
+      clearTimeout(thumbDwellTimer);
+      thumbDwellTimer = 0;
+    }
+    thumbHoverKey = keyOf(g); // the pointer is on it — that's what the click says
+    openThumbs(thumbHoverKey);
+  }
+
+  function openThumbs(key) {
+    if (!startupDone || menu || dragKey != null || dropActive || dropSettling || editing) return;
+    if (thumbHoverKey !== key) return; // cursor moved on during the dwell
+    const idx = displayTiles.findIndex((t) => keyOf(t) === key);
+    const g = idx >= 0 ? displayTiles[idx] : null;
+    if (!thumbEligible(g)) return;
+    thumbs = { g, key, token: nextMenuToken() };
+    cancelThumbGrace();
+    thumbPopupHovered = false;
+    tooltipVisible = false; // the popup replaces the name tooltip
+    lastThumbWindowsJson = JSON.stringify(thumbWindows(g));
+    toRust({ type: 'thumbs', spec: thumbSpec(g, idx) });
+  }
+
+  const thumbWindows = (g) =>
+    g.windows.map((w) => ({
+      uuid: w.uuid,
+      title: w.title || g.name,
+      minimized: Boolean(w.minimized),
+      active: Boolean(w.active), // popup outlines the active window (scroll-cycle)
+    }));
+
+  function thumbSpec(g, idx) {
+    return {
+      token: thumbs.token,
+      // rest-centre offset (NOT the magnified centre): the popup must not chase
+      // icon zoom, and the pointer travelling up into it relaxes the zoom anyway
+      offsetX: restRow(displayTiles).centers[idx] ?? 0,
+      bottom: bottomFill + ENVELOPE_H + 8, // same shelf as the tooltip / menu
+      icon: g.icon || '',
+      windows: thumbWindows(g),
+    };
+  }
+
+  function startThumbGrace() {
+    if (!thumbs || thumbGraceTimer || thumbPopupHovered) return;
+    thumbGraceTimer = window.setTimeout(() => {
+      thumbGraceTimer = 0;
+      // close ONLY the popup: a dwell timer armed for another group must
+      // survive this expiry, or hover-retargeting can never complete
+      if (!thumbPopupHovered && thumbHoverKey !== thumbs?.key) closeThumbPopup();
+    }, THUMB_GRACE_MS);
+  }
+
+  function cancelThumbGrace() {
+    if (thumbGraceTimer) {
+      clearTimeout(thumbGraceTimer);
+      thumbGraceTimer = 0;
+    }
+  }
+
+  // Close the popup itself (grace expiry / group gone). Pending dwells survive.
+  function closeThumbPopup() {
+    cancelThumbGrace();
+    thumbPopupHovered = false;
+    if (!thumbs) return;
+    thumbs = null;
+    toRust({ type: 'closethumbs' });
+  }
+
+  // Hard dismissal (click, scroll, menu, drag, drop, reload): popup AND dwell die.
+  function dismissThumbs() {
+    if (thumbDwellTimer) {
+      clearTimeout(thumbDwellTimer);
+      thumbDwellTimer = 0;
+    }
+    closeThumbPopup();
+  }
+
+  function onThumbEvent(e) {
+    if (!e || typeof e !== 'object') return;
+    if (e.event === 'unavailable') {
+      // whitelist missing / not KWin / QML stack broken: feature off this session
+      thumbsAvailable = false;
+      thumbs = null;
+      return;
+    }
+    if (e.event === 'exit') {
+      // helper exited on its own while still current (crash / empty spec)
+      if (thumbs) thumbs = null;
+      return;
+    }
+    if (!thumbs || e.token !== thumbs.token) return; // stale session
+    if (e.event === 'hover') {
+      thumbPopupHovered = Boolean(e.inside);
+      if (thumbPopupHovered) cancelThumbGrace();
+      else startThumbGrace();
+    } else if (e.event === 'pick' && typeof e.id === 'string') {
+      runThumbAction(e.id, e.token);
+    }
+  }
+
+  function runThumbAction(id, token) {
+    const session = thumbs;
+    if (!isCurrentMenuResult(session, token)) return;
+    // same freshness rules as menu picks: re-resolve the live group, intersect
+    // with the uuids the popup was showing (session.g tracks spec updates)
+    const g = resolveCurrentMenuGroup(session, displayTiles, keyOf);
+    const wins = resolveOriginalWindows(session, g);
+    if (id.startsWith('activate:')) {
+      const uuid = id.slice('activate:'.length);
+      if (wins.some((w) => w.uuid === uuid)) toRust({ type: 'activate', uuid });
+      dismissThumbs(); // a window was picked: the popup's job is done
+    } else if (id.startsWith('close:')) {
+      const uuid = id.slice('close:'.length);
+      const w = wins.find((win) => win.uuid === uuid);
+      if (w && w.closeable !== false) toRust({ type: 'close', uuid });
+      // popup stays open; the task stream prunes the tile via updatethumbs
+    }
+  }
+
+  // While open, the popup follows the live task stream (rename / minimize /
+  // close / new window): ship a replacement spec whenever the window set
+  // changes; dismiss if the group vanishes or empties.
+  $effect(() => {
+    const tiles = displayTiles;
+    if (!thumbs) return;
+    const idx = tiles.findIndex((t) => keyOf(t) === thumbs.key);
+    const g = idx >= 0 ? tiles[idx] : null;
+    if (!g || g.app_id !== thumbs.g.app_id || g.windows.length === 0) {
+      closeThumbPopup();
+      return;
+    }
+    const json = JSON.stringify(thumbWindows(g));
+    if (json === lastThumbWindowsJson) return;
+    lastThumbWindowsJson = json;
+    thumbs = { ...thumbs, g };
+    toRust({ type: 'updatethumbs', spec: thumbSpec(g, idx) });
+  });
 
   // ZPR-9: switch dock float mode. The reactive `bottomFill` re-drives the icon
   // window/input/zone via the layout effect; the plate is told directly so it can
@@ -1232,13 +1447,22 @@
           debug,
           bounceVariant,
           recentFilesEnabled: recentFilesConfig.enabled,
+          thumbSingleWindow,
         }),
       },
     });
   }
 
-  function onDockPointerDown() {
+  function onDockPointerDown(e) {
     dismissNativeMenu();
+    // any dock press outranks the hover popup — EXCEPT a press on the open
+    // popup's own icon, which must survive to let the click toggle it closed
+    if (thumbs) {
+      const hit = e ? iconColumnAt(e.clientX) : null;
+      if (!(hit?.onColumn && keyOf(hit.g) === thumbs.key)) dismissThumbs();
+    } else {
+      dismissThumbs(); // no popup: still clear any pending dwell
+    }
   }
 
   // ZPR-26: right-click a separator -> a minimal native menu to remove it.
@@ -1374,6 +1598,10 @@
         toRust({ type: 'setrecentsenabled', enabled });
         return;
       }
+      case 'dock:thumbsingle':
+        thumbSingleWindow = !thumbSingleWindow;
+        toRust({ type: 'setthumbssingle', enabled: thumbSingleWindow });
+        return;
     }
     if (!g) return; // dock menu dismissed / unknown id
     if (id.startsWith('activate:')) {
@@ -1688,6 +1916,7 @@
   }
 
   function startDrag(p, e) {
+    dismissThumbs(); // a press on the popup's own icon is spared; a drag is not
     dragKey = p.key;
     dragHomeIndex = tileIndex(p.key);
     dragTargetIndex = dragHomeIndex;
@@ -2129,6 +2358,7 @@
     e.preventDefault();
     dropDepth += 1;
     dropActive = true;
+    dismissThumbs(); // an external drop owns the row geometry now
     freezeForDrop();
     openDropGap(e.clientX);
   }
@@ -2232,6 +2462,9 @@
     const ws = g.windows;
     if (ws.length < 2) return;
     e.preventDefault();
+    // scrolling the popup's own group keeps it up — the active outline tracks
+    // the cycle live via spec updates; any other group's popup is stale
+    if (thumbs && thumbs.key !== keyOf(g)) dismissThumbs();
     const key = keyOf(g);
     if (key !== wheelKey) {
       wheelKey = key;

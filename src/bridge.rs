@@ -78,6 +78,20 @@ pub enum Command {
     },
     /// Dismiss any currently-open native context menu without running an action.
     CloseMenu,
+    /// Open (or retarget) the thumbnail hover popup (docs/thumbnail-popup.md).
+    /// `spec` (token / offsetX / bottom / icon / windows) goes verbatim to the
+    /// svelte-dock-thumbnailer helper; its NDJSON events come back via
+    /// window.__dock.thumbEvent.
+    Thumbs {
+        spec: serde_json::Value,
+    },
+    /// Replacement spec for the open popup (window set/state changed).
+    UpdateThumbs {
+        spec: serde_json::Value,
+    },
+    /// Dismiss the thumbnail popup (frontend-owned grace timer expired, or a
+    /// hard dismissal: click, scroll, menu, drag, drop, edit).
+    CloseThumbs,
     /// Open the WebKit web inspector on the icon webview (Dev menu, ZPR-11).
     Inspector,
     /// Dock float mode (ZPR-9): "floating" | "docked". Forwarded to the plate so it
@@ -161,6 +175,10 @@ pub enum Command {
     /// Persist the Recent Files cap, clamped by the host to 1..=10.
     SetRecentsLimit {
         limit: u8,
+    },
+    /// Thumbnail popup on single-window tiles too (dock-menu quick toggle).
+    SetThumbsSingle {
+        enabled: bool,
     },
     /// Open a provider-supplied URI through the app's own desktop entry.
     /// `openplace` remains accepted as a compatibility alias for older builds.

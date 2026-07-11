@@ -84,19 +84,24 @@ recommendations are defaults, not verdicts.
 
 ### D1 — Trigger: hover dwell, groups only
 
-- **(a) Hover-intent dwell on grouped icons — RECOMMENDED.** A dedicated
-  dwell (~350 ms, its own constant `THUMB_DWELL_MS`) on tiles with ≥2
-  windows. Click and scroll semantics stay exactly as decided in ROADMAP
-  Notes — the popup adds precision without touching them. Note the existing
-  `HOVER_INTENT_MS` is currently 0 (tooltip is effectively instant), so the
-  popup needs its own timer, not a reuse of that one.
-- (b) Click-to-open — rejected: collides head-on with the established
-  click = bulk restore/minimize contract this feature exists to preserve.
-- (c) Both — rejected with (b).
+- **(a) Hover-intent dwell on grouped icons — RECOMMENDED, shipped.** A
+  dedicated dwell (~350 ms, its own constant `THUMB_DWELL_MS`) on tiles with
+  ≥2 windows. Note the existing `HOVER_INTENT_MS` is currently 0 (tooltip is
+  effectively instant), so the popup needs its own timer, not a reuse of it.
+- (b) Click-to-open — originally rejected (collided with click = bulk
+  restore/minimize). **Superseded during slice-3 acceptance (user redesign
+  #1, 2026-07-11): bulk actions are retired for multi-window groups.**
+  Left-click on a ≥2-window tile now *toggles* the popup (open on click,
+  close on a second click of the same icon); the popup is the precise
+  per-window surface, so restore-all / minimize-cascade no longer exist.
+  Single-window tiles keep the classic click = minimize/restore toggle.
+  Scroll-cycle and middle-click-close-all are unchanged. Both triggers
+  (dwell AND click) are live.
 
-Single-window tiles keep the name tooltip only. The click ambiguity being
-resolved doesn't exist for them, and a one-thumbnail popup adds churn for
-no decision value. Revisit as a later option if it feels inconsistent in use.
+Single-window tiles keep the name tooltip by default; a persisted quick
+toggle ("Window previews for single windows", dock menu →
+`thumb_single_window` in config.json) extends the dwell trigger to them.
+Their click semantics stay minimize/restore regardless of the toggle.
 
 Tooltip interplay: while the popup is open the native tooltip is suppressed
 (`tooltipVisible = false` path); each thumbnail carries its window title, so
@@ -146,8 +151,20 @@ streams start; helper kill/exit = client teardown closes every stream.
   `close:<uuid>`, **popup stays open**. The thumbnail's removal is driven by
   the real task stream (see live updates below), not optimistically.
 - Middle-click a thumbnail = close (plasmoid/Windows parity, zero UI cost).
-- No scroll-to-cycle inside the popup: scroll on the icon already cycles,
-  and cycling under an open popup would fight the activation clicks.
+  Middle-click on the dock ICON now opens a new window instead (taskbar
+  convention; the old close-all moved into the popup — user call, round 2).
+- No scroll-to-cycle inside the popup itself — but scrolling the ICON while
+  its popup is open keeps the popup up, and each tile carries an `active`
+  outline that tracks the cycle live through spec updates (round-2
+  enhancement). Scrolling a different group's icon still dismisses.
+- Minimize/restore click on a single-window tile dismisses its (opt-in)
+  popup: the click completed the action, consistent with activate-picks
+  dismissing (user decision left to us, round 2 — flip in `primary()` if it
+  feels wrong in use).
+- **Qt gotcha (was a live bug):** stacked `TapHandler`s take passive grabs
+  and BOTH fire on one release — every ✕ click also emitted `activate:`,
+  which dismissed the popup. The tile handler now bails while the close
+  button is hovered.
 
 **Result protocol — the one real departure from the menu:** the menu speaks
 one result then exits; the popup emits a *stream* of newline-delimited JSON
@@ -252,7 +269,7 @@ Absence is not an error state (D5): dock runs, popup silently disabled.
 
 ## Architecture sketch
 
-    frontend (App.svelte + lib/thumb-session.js)
+    frontend (App.svelte, session helpers reused from lib/menu-session.js)
       dwell/grace state machine, spec composition (uuid/title/minimized/rest-cx),
       token source, event dispatch via existing bridge verbs
         │  toRust {type:'thumbs', spec} / {type:'closethumbs'}
@@ -320,11 +337,60 @@ better-blur-dx excludes, IN Round-Corners Exclusions (menu precedent).
      uint (`parseInt`, not `Number`, from argv in scripts/pwview.qml).
    - Minimized dim updates only via replacement specs — the dock feeds them
      in slice 3 (a standalone pipe test shows it static; expected).
-3. **Dock wiring.** Frontend dwell/grace state machine + `thumb-session.js`
-   (token + resolution helpers shared with menu-session), Rust spawn/kill/
-   generation lifecycle + event forwarding, dispatch through existing
-   Activate/Close verbs, all hard-dismissal hooks (menu open, drag, drop,
-   edit, scroll, click), tooltip suppression.
+3. **Dock wiring.** ⏳ IMPLEMENTED (2026-07-11), live acceptance pending.
+   - Frontend (App.svelte): `noteThumbHover` hangs off the existing hover walk
+     (`applyHoverForTiles` nearest-tile + `resetZoomState`; the ZPR-29
+     mousemove/mouseleave model untouched). `THUMB_DWELL_MS` 350 opens on
+     grouped tiles (≥2 windows); `THUMB_GRACE_MS` 250 + the helper's hover
+     events own the corridor. Hard dismissals: any dock pointerdown (click /
+     right-click / drag start), scroll-cycle, external drag-enter; menu/edit
+     gates block opening. Tooltip suppressed while open. An `$effect` ships
+     replacement specs off the live task stream (JSON-compared) and dismisses
+     when the group vanishes/empties.
+   - Deviation from the sketch: no new `thumb-session.js` — the popup session
+     reuses `menu-session.js` unchanged (`createMenuTokenSource`,
+     `isCurrentMenuResult`, `resolveCurrentMenuGroup`,
+     `resolveOriginalWindows`); picks re-resolve the live group and intersect
+     uuids exactly like menu dispatch.
+   - Rust: `Thumbs`/`UpdateThumbs`/`CloseThumbs` bridge commands;
+     `show_thumbs` mirrors the menu lifecycle (kill-and-respawn + generation)
+     but keeps the child's stdin open for updates and streams validated NDJSON
+     stdout lines to `window.__dock.thumbEvent`; helper EOF forwards an `exit`
+     event; `Ready` (frontend reload) reaps any open popup so it can't orphan.
+   - Dispatch: existing `activate`/`close` verbs; `close` gated on
+     `closeable !== false` (menu parity).
+   - First live acceptance round (2026-07-11) passed corridor, picks, zoom
+     anchoring, reload safety, hard dismissals. Fixes from it:
+     - **Retarget bug:** the grace expiry called the full `dismissThumbs`,
+       which also cleared the dwell timer the *next* group had just armed —
+       hover-retargeting could never complete. Split `closeThumbPopup`
+       (popup only; grace / group-gone) from `dismissThumbs` (popup + dwell;
+       hard dismissals).
+     - **Pointer ejection on end-tile close:** closing the popup's last/first
+       tile shrank + re-centred the surface out from under the pointer →
+       hover-exit → grace dismissal. popup.qml now ratchets its width while
+       hovered (grows immediately, never shrinks until the pointer leaves;
+       row centred in the held width). Round 2: the release/growth animates
+       (180ms OutCubic) instead of snapping, and the "✕ always closes the
+       popup" report turned out to be the stacked-TapHandler double-fire
+       (see D3), not geometry. Round 3, settled by eye: animating the window
+       itself resizes the layer surface per frame — compositor-paced, below
+       120fps — but a transparent-ENVELOPE variant (GPU-smooth inner panel,
+       two surface resizes per cycle) was tried and REJECTED: the compositor
+       blur rectangle lagged the animated panel, which reads worse than the
+       slower-but-coherent whole-surface animation. Whole-surface animation
+       stays (dead end recorded in popup.qml's header too). Tile hover/click
+       handlers moved up to the whole tile column, so the title text
+       activates too.
+     - **Menu-dismiss re-arm:** `closeMenu` resets the hover key so the dwell
+       re-arms without crossing a tile boundary.
+     - **Click redesign (user redesign #1)** and the single-window toggle —
+       see D1.
+   - Pointerdown handling after the click redesign: any dock press kills the
+     popup EXCEPT a press on the open popup's own icon column
+     (`iconColumnAt`), which survives so the click can toggle it; drag start
+     (`startDrag`) and right-click (`openMenu`) on that icon still dismiss
+     explicitly.
 4. **Live updates + polish.** Spec updates on task reconcile while open,
    empty-group auto-close, retarget-across-groups behavior, sizing cap
    tuning, blur/rounding wiring, ROADMAP + docs close-out.

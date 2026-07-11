@@ -234,12 +234,13 @@ export function appMenuItems(g, ctx = {}) {
 
 // ZPR-11: right-click on empty dock area — dock identity, a Settings stub for
 // the future full UI (ZPR-8), and quick-access dev toggles.
-export function dockMenuItems({ dockMode, debug, bounceVariant, recentFilesEnabled = true }) {
+export function dockMenuItems({ dockMode, debug, bounceVariant, recentFilesEnabled = true, thumbSingleWindow = false }) {
   return [
     { type: 'header', label: 'svelte-dock' },
     { type: 'sep' },
     { id: 'dock:addseparator', label: 'Add separator' }, // ZPR-26
     { id: 'dock:recents', label: 'Show Recent Files', checkable: true, checked: recentFilesEnabled },
+    { id: 'dock:thumbsingle', label: 'Window previews for single windows', checkable: true, checked: thumbSingleWindow },
     { id: 'dock:settings', label: 'Settings…', disabled: true }, // full UI = ZPR-8
     { type: 'sep' },
     { id: 'dock:mode:floating', label: 'Dock style: Floating', radio: 'dockstyle', checked: dockMode === 'floating' },

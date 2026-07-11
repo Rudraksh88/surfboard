@@ -322,11 +322,15 @@ as items land or shift.
   has no Menu role, no grab, no popup_done (verified against the installed
   v8 XML), so it buys positioning we already have and zero dismissal. Full
   reasoning in docs/context-menu.md skip list.
-- **Click vs scroll for grouped windows:** left-click = bulk (restore-all /
-  minimize which cascades one-by-one via KWin refocus). Scroll = step through
-  windows one at a time (each restores the next). One-by-one restore on *click*
-  is intentionally not done — it's ambiguous against click-to-minimize; the
-  task thumbnail hover popup (backlog item 4) is the real fix.
+- **Click vs scroll for grouped windows — RESOLVED by the thumbnail popup
+  (2026-07-11, user redesign #1):** bulk click actions are retired for
+  multi-window groups. Left-click on a ≥2-window tile toggles the thumbnail
+  popup (the precise per-window surface); single-window tiles keep click =
+  minimize/restore. Scroll = step through windows one at a time (with the
+  popup staying up and outlining the active window when it's open on that
+  group); middle-click on an icon = new window (close-individual moved onto
+  the popup tiles: ✕ or middle-click). The popup also opens on hover dwell.
+  See [docs/thumbnail-popup.md](docs/thumbnail-popup.md) D1/D3.
 - **Dev:** the icon webview's WebKit inspector + dev toggles are reached from the
   **dock menu** (right-click empty dock area -> Web Inspector / Reload / Hit-bounds
   overlay / Launch bounce) since ZPR-11; WebKit's own (clipped) context menu is

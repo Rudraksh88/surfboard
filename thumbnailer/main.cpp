@@ -140,6 +140,7 @@ static Spec parseSpec(const QString &text)
         row.uuid = w.value(QStringLiteral("uuid")).toString();
         row.title = w.value(QStringLiteral("title")).toString();
         row.minimized = w.value(QStringLiteral("minimized")).toBool();
+        row.active = w.value(QStringLiteral("active")).toBool();
         row.appIcon = w.value(QStringLiteral("icon")).toString(groupIcon);
         if (!row.uuid.isEmpty())
             s.windows.append(row);

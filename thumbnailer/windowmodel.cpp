@@ -19,6 +19,8 @@ QVariant WindowModel::data(const QModelIndex &index, int role) const
         return r.appIcon;
     case MinimizedRole:
         return r.minimized;
+    case ActiveRole:
+        return r.active;
     case NodeRole:
         return r.node;
     case FailedRole:
@@ -34,6 +36,7 @@ QHash<int, QByteArray> WindowModel::roleNames() const
         {TitleRole, QByteArrayLiteral("title")},
         {AppIconRole, QByteArrayLiteral("appIcon")},
         {MinimizedRole, QByteArrayLiteral("minimized")},
+        {ActiveRole, QByteArrayLiteral("active")},
         {NodeRole, QByteArrayLiteral("node")},
         {FailedRole, QByteArrayLiteral("failed")},
     };
@@ -80,12 +83,14 @@ QStringList WindowModel::sync(const QList<WindowRow> &next)
             endMoveRows();
         }
         WindowRow &row = m_rows[target];
-        if (row.title != n.title || row.minimized != n.minimized || row.appIcon != n.appIcon) {
+        if (row.title != n.title || row.minimized != n.minimized || row.active != n.active
+            || row.appIcon != n.appIcon) {
             row.title = n.title;
             row.minimized = n.minimized;
+            row.active = n.active;
             row.appIcon = n.appIcon;
             const QModelIndex idx = index(target);
-            Q_EMIT dataChanged(idx, idx, {TitleRole, MinimizedRole, AppIconRole});
+            Q_EMIT dataChanged(idx, idx, {TitleRole, MinimizedRole, ActiveRole, AppIconRole});
         }
     }
     return added;

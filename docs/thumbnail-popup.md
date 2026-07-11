@@ -297,11 +297,29 @@ better-blur-dx excludes, IN Round-Corners Exclusions (menu precedent).
      the subclass ctor) does NOT bind synchronously here — wait for
      `activeChanged` on the event loop (observed near-instant; 1s deadline
      before declaring `unavailable`).
-2. **Popup UI.** Layer-surface positioning above a given rest-cx, spec on
-   stdin, thumbnail row with placeholder→crossfade, minimized dimming,
-   close buttons, hover events, NDJSON out. Testable standalone by piping a
-   handcrafted spec (no dock changes yet). Includes the minimized-freshness
-   eye check.
+2. **Popup UI.** ✅ DONE (2026-07-11, live-verified 1–6 by eye). QQuickView +
+   qrc `popup.qml`; uniform 16:10 tiles (240×150 base, uniform shrink under a
+   screen/2 row cap) — PipeWireSourceItem letterboxes within the tile
+   (verified), so the popup never reflows on first frames. `WindowModel`
+   (QAbstractListModel) syncs replacement specs from stdin by uuid with
+   in-place row edits so delegates — and their streams — survive
+   title/minimized changes; add/remove/reorder are proper model ops.
+   Placeholder app icon crossfades to frames; spec `icon` takes a theme name
+   or (slice 3) a data: URI. Close button on tile hover + middle-click close;
+   HoverHandler → NDJSON `hover` events; picks echo the token. Field notes:
+   - **Minimized windows verified live: frames are current, not stale.** The
+     design's one open eye-check is closed.
+   - Blur: the popup frosts by default under the user's better-blur-dx setup
+     (class not excluded); rounding via our own `radius` — keep the class in
+     Round-Corners Exclusions.
+   - The placeholder is a micro-flash (~100ms) on healthy streams — by
+     design; it exists for slow/failed streams.
+   - QML gotchas: an `Image`'s own `source` property shadows an outer
+     `source` id (renamed to `pwSource`); `model.rowCount()` doesn't notify —
+     use `Repeater.count` for reactive counts; `PipeWireSourceItem.nodeId` is
+     uint (`parseInt`, not `Number`, from argv in scripts/pwview.qml).
+   - Minimized dim updates only via replacement specs — the dock feeds them
+     in slice 3 (a standalone pipe test shows it static; expected).
 3. **Dock wiring.** Frontend dwell/grace state machine + `thumb-session.js`
    (token + resolution helpers shared with menu-session), Rust spawn/kill/
    generation lifecycle + event forwarding, dispatch through existing

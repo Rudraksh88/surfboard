@@ -43,8 +43,9 @@ as items land or shift.
    / close individual windows. Replaces the old "window-chooser thumbnails in
    the menu" idea and resolves the click-vs-scroll ambiguity noted below.
    - **Design doc: [docs/thumbnail-popup.md](docs/thumbnail-popup.md)**
-     (approved 2026-07-11; slice 1 of 4 done — helper skeleton + zkde v6
-     client + `--check-cast` probe + desktop-file grant)
+     (approved 2026-07-11; slices 1–2 of 4 done — helper + zkde v6 client +
+     probe + grant; popup UI live-verified incl. current frames from
+     minimized windows)
      — decisions D1–D6, 4 slices, skip list,
      plus a second probe round: minimized windows DO stream, N concurrent
      streams fine, `failed` immediate, node ids reused (use v6 serial), and

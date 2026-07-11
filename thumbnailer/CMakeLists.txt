@@ -5,6 +5,7 @@ project(svelte_dock_thumbnailer LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick WaylandClient)
 find_package(LayerShellQt REQUIRED)
@@ -13,7 +14,8 @@ find_package(LayerShellQt REQUIRED)
 # not; consumption prefers PipeWireSourceItem.objectSerial).
 find_package(PlasmaWaylandProtocols REQUIRED)
 
-add_executable(svelte-dock-thumbnailer main.cpp screencasting.cpp)
+add_executable(svelte-dock-thumbnailer
+  main.cpp screencasting.cpp windowmodel.cpp resources.qrc)
 qt6_generate_wayland_protocol_client_sources(svelte-dock-thumbnailer
   FILES ${PLASMA_WAYLAND_PROTOCOLS_DIR}/zkde-screencast-unstable-v1.xml)
 target_link_libraries(svelte-dock-thumbnailer

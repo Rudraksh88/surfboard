@@ -52,15 +52,18 @@ as items land or shift.
   file/theme monitors for `auto` and persisted owned bytes for `never` only when
   those policies have a settings surface and a demonstrated use case.
 
-- **Native startup readiness handshake**
-  The current startup sequence intentionally uses a frontend-controlled timing
-  handoff: wait for row centering, then show the native plate shortly before the
-  icon reveal. If real setups ever show plate/icon paint desync again, add an
-  explicit `svelte-dock-plate` → Rust host → Svelte readiness signal so the icon
-  reveal starts only after the native plate confirms its first painted frame.
-  This adds IPC, lifecycle handling, and timeout fallback, so defer it unless the
-  need is proven; it likely fits better once a plugin/extension framework or a
-  broader native orchestration layer exists.
+- **Compositor-side dock surface profiling and startup orchestration**
+  Profile the complete KWin stack before attempting another startup timing fix:
+  the WebKit icon layer, native GTK plate and tooltip layer-shell surfaces,
+  surface commits/damage, frame callbacks, same-layer ordering, and the
+  compositor blur effect. A detached icon-only instance reached the full 120 Hz;
+  with the plate/tooltips present the dock was observed around 100 Hz, dipping to
+  70–90 under load. The icon layer also shows the visible corruption and appears
+  to inherit compositor-side stalls/pulls, so do not assume this is solely
+  frontend animation cost. A plate-first readiness/remap experiment was discarded
+  after introducing stacking regressions. Use the icon-only result as a baseline,
+  measure each native/blur surface incrementally, then design any startup
+  synchronization from those traces rather than adding another timing handshake.
 
 ## Done (recent)
 
@@ -85,6 +88,7 @@ as items land or shift.
   `unavailable`, feature silently disables. Probed dead ends recorded:
   GStreamer consumption (unregistered PipeWire nodes), transparent-envelope
   resize animation (blur region lags), stacked-TapHandler double-fire.
+- Context-menu slice 5 — toggleable KActivities Recents (ZPR-14): lazy,
   privacy-guarded per-app queries with exact-agent/alias matching, bounded LRU
   cache, stale-request protection, MIME-specific icons, duplicate-label path
   details, and native vibrancy-painted secondary text. The dock menu exposes a

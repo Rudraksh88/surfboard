@@ -11,6 +11,12 @@
     resolveOriginalWindows,
   } from './lib/menu-session.js';
   import { createRecentRequestGate, recentsEnabledFor } from './lib/recent-requests.js';
+  import {
+    buildThumbnailWindows,
+    isThumbnailEligible,
+    resolveThumbnailPick,
+    thumbnailSpecKey,
+  } from './lib/thumbnail-session.js';
 
   // Svelte -> Rust bridge (host injects window.webkit.messageHandlers.dock)
   let bridgeMuted = false; // profiler mutes host IPC to isolate webview render cost
@@ -470,7 +476,7 @@
   let thumbPopupHovered = false; // pointer is inside the popup surface (helper events)
   let thumbDwellTimer = 0;
   let thumbGraceTimer = 0;
-  let lastThumbWindowsJson = '';
+  let lastThumbSpecJson = '';
   let wheelAccum = 0;
   let wheelKey = null;
   let lastWheelAt = 0;
@@ -1078,6 +1084,10 @@
     // slide when the row width changes.
     rowCx = Math.round((window.innerWidth - plateRestingW) / 2);
     armSlideWhenStable();
+    // This effect owns structural row-width changes. Refresh the popup anchor
+    // explicitly here; relying only on task-state reconciliation can miss an
+    // unrelated transient tile that shifts this group's resting center.
+    refreshThumbSpec();
 
     // FIXED full-monitor-width window, sized ONCE — never resized as tiles come
     // and go (a resize would shift the viewport under animate:flip and jitter it).
@@ -1247,10 +1257,11 @@
   // window.__dock.thumbEvent with the session token echoed; dispatch re-resolves
   // the live group exactly like menu picks do. ---
   const thumbEligible = (g) =>
-    thumbsAvailable &&
-    g &&
-    !isSeparator(g) &&
-    (g.windows?.length ?? 0) >= (thumbSingleWindow ? 1 : 2);
+    isThumbnailEligible(g, {
+      available: thumbsAvailable,
+      singleWindow: thumbSingleWindow,
+      isSeparator,
+    });
 
   // Called from the hover walk with the tile nearest the cursor (null = off-dock).
   function noteThumbHover(g) {
@@ -1295,17 +1306,10 @@
     cancelThumbGrace();
     thumbPopupHovered = false;
     tooltipVisible = false; // the popup replaces the name tooltip
-    lastThumbWindowsJson = JSON.stringify(thumbWindows(g));
-    toRust({ type: 'thumbs', spec: thumbSpec(g, idx) });
+    const spec = thumbSpec(g, idx);
+    lastThumbSpecJson = thumbnailSpecKey(spec);
+    toRust({ type: 'thumbs', spec });
   }
-
-  const thumbWindows = (g) =>
-    g.windows.map((w) => ({
-      uuid: w.uuid,
-      title: w.title || g.name,
-      minimized: Boolean(w.minimized),
-      active: Boolean(w.active), // popup outlines the active window (scroll-cycle)
-    }));
 
   function thumbSpec(g, idx) {
     return {
@@ -1315,7 +1319,7 @@
       offsetX: restRow(displayTiles).centers[idx] ?? 0,
       bottom: bottomFill + ENVELOPE_H + 8, // same shelf as the tooltip / menu
       icon: g.icon || '',
-      windows: thumbWindows(g),
+      windows: buildThumbnailWindows(g),
     };
   }
 
@@ -1378,28 +1382,17 @@
   }
 
   function runThumbAction(id, token) {
-    const session = thumbs;
-    if (!isCurrentMenuResult(session, token)) return;
-    // same freshness rules as menu picks: re-resolve the live group, intersect
-    // with the uuids the popup was showing (session.g tracks spec updates)
-    const g = resolveCurrentMenuGroup(session, displayTiles, keyOf);
-    const wins = resolveOriginalWindows(session, g);
-    if (id.startsWith('activate:')) {
-      const uuid = id.slice('activate:'.length);
-      if (wins.some((w) => w.uuid === uuid)) toRust({ type: 'activate', uuid });
+    const action = resolveThumbnailPick(thumbs, token, id, displayTiles, keyOf);
+    if (action?.type === 'activate') {
+      toRust(action);
       dismissThumbs(); // a window was picked: the popup's job is done
-    } else if (id.startsWith('close:')) {
-      const uuid = id.slice('close:'.length);
-      const w = wins.find((win) => win.uuid === uuid);
-      if (w && w.closeable !== false) toRust({ type: 'close', uuid });
+    } else if (action?.type === 'close') {
+      toRust(action);
       // popup stays open; the task stream prunes the tile via updatethumbs
     }
   }
 
-  // While open, the popup follows the live task stream (rename / minimize /
-  // close / new window): ship a replacement spec whenever the window set
-  // changes; dismiss if the group vanishes or empties.
-  $effect(() => {
+  function refreshThumbSpec() {
     const tiles = displayTiles;
     if (!thumbs) return;
     const idx = tiles.findIndex((t) => keyOf(t) === thumbs.key);
@@ -1408,11 +1401,21 @@
       closeThumbPopup();
       return;
     }
-    const json = JSON.stringify(thumbWindows(g));
-    if (json === lastThumbWindowsJson) return;
-    lastThumbWindowsJson = json;
+    const spec = thumbSpec(g, idx);
+    const json = thumbnailSpecKey(spec);
+    if (json === lastThumbSpecJson) return;
+    lastThumbSpecJson = json;
     thumbs = { ...thumbs, g };
-    toRust({ type: 'updatethumbs', spec: thumbSpec(g, idx) });
+    toRust({ type: 'updatethumbs', spec });
+  }
+
+  // Task-state/presentation changes can alter the popup without changing row
+  // width. Structural width changes also call refreshThumbSpec() directly from
+  // the layout owner above; the full-spec key deduplicates both paths.
+  $effect(() => {
+    displayTiles;
+    bottomFill;
+    refreshThumbSpec();
   });
 
   // ZPR-9: switch dock float mode. The reactive `bottomFill` re-drives the icon

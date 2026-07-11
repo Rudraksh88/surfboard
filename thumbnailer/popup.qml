@@ -1,5 +1,5 @@
 // Thumbnail popup scene. Context properties from main.cpp:
-//   windowModel  - WindowModel (uuid/title/appIcon/minimized/active/node/failed)
+//   windowModel  - WindowModel (uuid/title/appIcon/minimized/active/serial/node/failed)
 //   host         - Host bridge: activate(uuid), closeWindow(uuid), hovered(bool)
 //   maxRowWidth  - px cap for the tile row (tiles shrink uniformly beyond it)
 // Thumbnails render into uniform 16:10 tiles (PipeWireSourceItem letterboxes
@@ -74,6 +74,7 @@ Rectangle {
                 required property string appIcon
                 required property bool minimized
                 required property bool active
+                required property var serial
                 required property int node
                 required property bool failed
 
@@ -113,8 +114,12 @@ Rectangle {
                         id: pwSource
                         anchors.fill: parent
                         anchors.margins: 1
-                        visible: tile.node > 0 && !tile.failed
-                        nodeId: tile.node > 0 ? tile.node : 0
+                        visible: (tile.serial > 0 || tile.node > 0) && !tile.failed
+                        // v6 serial is stable across aggressive PipeWire node-id
+                        // reuse. Never let the later `created(node)` event replace
+                        // an already-bound serial stream; nodeId is pre-v6 fallback.
+                        objectSerial: tile.serial > 0 ? tile.serial : 0
+                        nodeId: tile.serial > 0 ? 0 : (tile.node > 0 ? tile.node : 0)
                         opacity: ready ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: 160 } }
                     }

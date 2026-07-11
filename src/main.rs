@@ -504,7 +504,7 @@ fn build_dock(app: &Application) {
                     dismiss_native_menu(&menu_child, &menu_gen);
                 }
                 bridge::Command::Thumbs { spec } => {
-                    show_thumbs(&webview, spec, &thumb_session, &thumb_gen)
+                    show_thumbs(&webview, &win, spec, &thumb_session, &thumb_gen)
                 }
                 bridge::Command::UpdateThumbs { spec } => {
                     update_thumbs(&thumb_session, spec);
@@ -1485,6 +1485,7 @@ type ThumbSession = Rc<RefCell<Option<ThumbChild>>>;
 /// still current (generation check — the same staleness scheme as the menu).
 fn show_thumbs(
     webview: &WebView,
+    window: &ApplicationWindow,
     spec: &serde_json::Value,
     session: &ThumbSession,
     thumb_gen: &Rc<Cell<u64>>,
@@ -1492,19 +1493,52 @@ fn show_thumbs(
     use std::io::{BufRead, Write};
     use std::process::Stdio;
 
+    // Supersede first: even a launch failure must retire the previous popup and
+    // resolve the frontend's newly-created session.
+    let gen = thumb_gen.get().wrapping_add(1);
+    thumb_gen.set(gen);
+    kill_thumbs_child(session);
+
     let Some(path) = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("svelte-dock-thumbnailer")))
     else {
         eprintln!("[thumbs] could not locate svelte-dock-thumbnailer binary");
+        push_thumb_event(
+            webview,
+            &serde_json::json!({
+                "event": "unavailable",
+                "reason": "could not locate svelte-dock-thumbnailer binary"
+            }),
+        );
         return;
     };
-    let spec_line = serde_json::to_string(spec).unwrap_or_else(|_| "{}".into());
-
-    // supersede any popup that's still open
-    let gen = thumb_gen.get().wrapping_add(1);
-    thumb_gen.set(gen);
-    kill_thumbs_child(session);
+    if !path.is_file() {
+        eprintln!("[thumbs] helper binary is missing at {path:?}");
+        push_thumb_event(
+            webview,
+            &serde_json::json!({
+                "event": "unavailable",
+                "reason": "svelte-dock-thumbnailer binary is not installed"
+            }),
+        );
+        return;
+    }
+    let mut helper_spec = spec.clone();
+    if let (Some(surface), Some(object)) = (window.surface(), helper_spec.as_object_mut()) {
+        if let Some(monitor) = surface.display().monitor_at_surface(&surface) {
+            if let Some(connector) = monitor.connector() {
+                object.insert(
+                    "screen".into(),
+                    serde_json::Value::String(connector.to_string()),
+                );
+            }
+        }
+    }
+    let Ok(spec_line) = serde_json::to_string(&helper_spec) else {
+        push_thumb_event(webview, &serde_json::json!({"event": "exit"}));
+        return;
+    };
 
     let mut child = match std::process::Command::new(&path)
         .stdin(Stdio::piped())
@@ -1514,30 +1548,45 @@ fn show_thumbs(
         Ok(c) => c,
         Err(e) => {
             eprintln!("[thumbs] spawn {path:?} failed: {e}");
+            push_thumb_event(
+                webview,
+                &serde_json::json!({
+                    "event": "unavailable",
+                    "reason": format!("could not start thumbnail helper: {e}")
+                }),
+            );
             return;
         }
     };
     let Some(mut stdin) = child.stdin.take() else {
         let _ = child.kill();
         let _ = child.wait();
+        push_thumb_event(webview, &serde_json::json!({"event": "exit"}));
         return;
     };
     if writeln!(stdin, "{spec_line}").is_err() {
         let _ = child.kill();
         let _ = child.wait();
+        push_thumb_event(webview, &serde_json::json!({"event": "exit"}));
         return;
     }
-    let stdout = child.stdout.take();
+    let Some(stdout) = child.stdout.take() else {
+        // Drop stdin before wait so a helper blocked on its first line cannot
+        // deadlock this main-loop path.
+        drop(stdin);
+        let _ = child.kill();
+        let _ = child.wait();
+        push_thumb_event(webview, &serde_json::json!({"event": "exit"}));
+        return;
+    };
     *session.borrow_mut() = Some(ThumbChild { child, stdin });
 
     let (tx, rx) = async_channel::unbounded::<String>();
     std::thread::spawn(move || {
-        if let Some(so) = stdout {
-            for line in std::io::BufReader::new(so).lines() {
-                let Ok(line) = line else { break };
-                if tx.send_blocking(line).is_err() {
-                    break;
-                }
+        for line in std::io::BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if tx.send_blocking(line).is_err() {
+                break;
             }
         }
         // channel drop = EOF signal to the forwarding future
@@ -1556,11 +1605,7 @@ fn show_thumbs(
                 eprintln!("[thumbs] ignoring malformed event line {line:?}");
                 continue;
             };
-            let event_json = serde_json::to_string(&event).unwrap_or_else(|_| "{}".into());
-            let js = format!(
-                "window.__dock && window.__dock.thumbEvent && window.__dock.thumbEvent({event_json});"
-            );
-            webview.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+            push_thumb_event(&webview, &event);
         }
         // helper exited on its own (EOF, empty spec, or crash): reap it and let
         // the frontend clear its popup state if this session is still current
@@ -1570,10 +1615,16 @@ fn show_thumbs(
         if let Some(mut s) = session.borrow_mut().take() {
             let _ = s.child.wait();
         }
-        let js = "window.__dock && window.__dock.thumbEvent && \
-                  window.__dock.thumbEvent({event:'exit'});";
-        webview.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
+        push_thumb_event(&webview, &serde_json::json!({"event": "exit"}));
     });
+}
+
+fn push_thumb_event(webview: &WebView, event: &serde_json::Value) {
+    let event_json = serde_json::to_string(event).unwrap_or_else(|_| "{}".into());
+    let js = format!(
+        "window.__dock && window.__dock.thumbEvent && window.__dock.thumbEvent({event_json});"
+    );
+    webview.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
 }
 
 /// Send a replacement spec line to the open popup, if any.

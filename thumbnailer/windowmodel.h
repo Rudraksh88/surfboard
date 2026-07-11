@@ -15,7 +15,8 @@ struct WindowRow
     QString appIcon; // icon for the placeholder (data: URI or theme name)
     bool minimized = false;
     bool active = false; // outline tracks the active window during scroll-cycle
-    quint32 node = 0;   // PipeWire node id once the stream reports created
+    quint64 serial = 0; // authoritative PipeWire identity from protocol v6
+    quint32 node = 0;   // compatibility fallback for compositors below v6
     bool failed = false; // stream_window failed -> permanent placeholder
 };
 
@@ -29,6 +30,7 @@ public:
         AppIconRole,
         MinimizedRole,
         ActiveRole,
+        SerialRole,
         NodeRole,
         FailedRole,
     };
@@ -44,6 +46,7 @@ public:
     /// Returns the uuids that are new (caller starts streams for them).
     QStringList sync(const QList<WindowRow> &next);
 
+    void setStreamSerial(const QString &uuid, quint64 serial);
     void setStreamNode(const QString &uuid, quint32 node);
     void setStreamFailed(const QString &uuid);
 

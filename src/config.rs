@@ -112,6 +112,7 @@ mod tests {
         assert!(config.recent_files.enabled);
         assert_eq!(config.recent_files.limit, 10);
         assert!(config.recent_files.app_overrides.is_empty());
+        assert!(!config.thumb_single_window);
     }
 
     #[test]

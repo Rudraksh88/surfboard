@@ -7,9 +7,10 @@ feature's design record + field notes.
 Goal: hovering a grouped dock icon (≥2 windows) shows live per-window
 thumbnails (Windows 7/10/11 taskbar style) to activate or close individual
 windows. This is the designated resolution of the click-vs-scroll ambiguity
-(ROADMAP Notes): left-click stays bulk, scroll stays cycle, and the popup
-becomes the precise per-window surface. It also unlocks the per-window menu
-sections that slice 2 deliberately withheld from multi-window groups.
+(ROADMAP Notes): grouped-icon left-click toggles the popup, scroll stays cycle,
+and the popup becomes the precise per-window surface. It also unlocks the
+per-window menu sections that slice 2 deliberately withheld from multi-window
+groups.
 
 Reference implementation for the capture stack: the stock taskmanager
 plasmoid's window thumbnails (`plasma-desktop/applets/taskmanager/`, local
@@ -190,8 +191,9 @@ verbs — no new Rust control paths.
 spec line; the frontend sends a fresh spec line whenever the group's window
 set changes (task stream reconcile). Removed windows drop their tiles,
 new windows get placeholder tiles + streams. If the group empties, the
-frontend kills the popup. The stream's own `closed` event doubles as a
-belt-and-braces local removal signal.
+frontend kills the popup. A stream's own `closed` event immediately returns
+that tile to its app-icon fallback; the task stream remains authoritative for
+removing the window row, avoiding false removal on capture-only failures.
 
 ### D4 — Dismissal: frontend-owned grace timer, no focus games
 
@@ -277,13 +279,15 @@ Absence is not an error state (D5): dock runs, popup silently disabled.
         │  toRust {type:'thumbs', spec} / {type:'closethumbs'}
         ▼
     Rust host (main.rs, clone of show_native_menu lifecycle)
-      spawn svelte-dock-thumbnailer, spec+updates on stdin,
+      resolve the icon surface's GDK monitor connector, spawn
+      svelte-dock-thumbnailer, spec+updates on stdin,
       NDJSON events on stdout → window.__dock.thumbEvent(json)
         │
         ▼
     thumbnailer/ (C++ + QML, CMake via build.rs like menu/)
       QQuickView + LayerShellQt (Overlay layer, AnchorBottom|Left,
-      margins from rest-cx, KeyboardInteractivityNone)
+      select the matching QScreen, margins from rest-cx,
+      KeyboardInteractivityNone)
       QWaylandClientExtensionTemplate<Screencasting> from generated
       zkde v6 client (qt6_generate_wayland_protocol_client_sources,
       system XML) → object serial → PipeWireSourceItem.objectSerial
@@ -335,8 +339,10 @@ better-blur-dx excludes, IN Round-Corners Exclusions (menu precedent).
      design; it exists for slow/failed streams.
    - QML gotchas: an `Image`'s own `source` property shadows an outer
      `source` id (renamed to `pwSource`); `model.rowCount()` doesn't notify —
-     use `Repeater.count` for reactive counts; `PipeWireSourceItem.nodeId` is
-     uint (`parseInt`, not `Number`, from argv in scripts/pwview.qml).
+     use `Repeater.count` for reactive counts. Runtime tiles bind the v6
+     `serial` event to `PipeWireSourceItem.objectSerial`; deprecated `nodeId`
+     is retained only as a pre-v6 fallback. The standalone `pwview.qml` probe
+     still accepts a uint node id (`parseInt`, not `Number`, from argv).
    - Minimized dim updates only via replacement specs — the dock feeds them
      in slice 3 (a standalone pipe test shows it static; expected).
 3. **Dock wiring.** ✅ DONE (2026-07-11, three live acceptance rounds).
@@ -347,13 +353,18 @@ better-blur-dx excludes, IN Round-Corners Exclusions (menu precedent).
      events own the corridor. Hard dismissals: any dock pointerdown (click /
      right-click / drag start), scroll-cycle, external drag-enter; menu/edit
      gates block opening. Tooltip suppressed while open. An `$effect` ships
-     replacement specs off the live task stream (JSON-compared) and dismisses
-     when the group vanishes/empties.
-   - Deviation from the sketch: no new `thumb-session.js` — the popup session
-     reuses `menu-session.js` unchanged (`createMenuTokenSource`,
-     `isCurrentMenuResult`, `resolveCurrentMenuGroup`,
-     `resolveOriginalWindows`); picks re-resolve the live group and intersect
-     uuids exactly like menu dispatch.
+     complete replacement specs (JSON-compared) when task state changes; the
+     row-layout owner explicitly refreshes the same deduplicated path when
+     structural width changes shift an icon's resting center. The helper retargets
+     its left layer-shell margin over the row's matching 220ms easing curve; initial
+     placement and width-driven recentering remain direct. The popup dismisses when
+     its group vanishes/empties.
+   - Session identity still reuses `menu-session.js` unchanged
+     (`createMenuTokenSource`, `isCurrentMenuResult`,
+     `resolveCurrentMenuGroup`, `resolveOriginalWindows`). Pure thumbnail
+     eligibility, spec-key, window projection, and pick-resolution logic lives
+     in `thumbnail-session.js` with focused tests; picks re-resolve the live
+     group and intersect uuids exactly like menu dispatch.
    - Rust: `Thumbs`/`UpdateThumbs`/`CloseThumbs` bridge commands;
      `show_thumbs` mirrors the menu lifecycle (kill-and-respawn + generation)
      but keeps the child's stdin open for updates and streams validated NDJSON

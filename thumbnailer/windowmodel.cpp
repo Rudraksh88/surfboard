@@ -21,6 +21,8 @@ QVariant WindowModel::data(const QModelIndex &index, int role) const
         return r.minimized;
     case ActiveRole:
         return r.active;
+    case SerialRole:
+        return QVariant::fromValue(r.serial);
     case NodeRole:
         return r.node;
     case FailedRole:
@@ -37,6 +39,7 @@ QHash<int, QByteArray> WindowModel::roleNames() const
         {AppIconRole, QByteArrayLiteral("appIcon")},
         {MinimizedRole, QByteArrayLiteral("minimized")},
         {ActiveRole, QByteArrayLiteral("active")},
+        {SerialRole, QByteArrayLiteral("serial")},
         {NodeRole, QByteArrayLiteral("node")},
         {FailedRole, QByteArrayLiteral("failed")},
     };
@@ -70,7 +73,7 @@ QStringList WindowModel::sync(const QList<WindowRow> &next)
         const WindowRow &n = next.at(target);
         int cur = indexOf(n.uuid);
         if (cur < 0) {
-            WindowRow fresh = n; // node/failed start at defaults
+            WindowRow fresh = n; // serial/node/failed start at defaults
             beginInsertRows({}, target, target);
             m_rows.insert(target, fresh);
             endInsertRows();
@@ -94,6 +97,17 @@ QStringList WindowModel::sync(const QList<WindowRow> &next)
         }
     }
     return added;
+}
+
+void WindowModel::setStreamSerial(const QString &uuid, quint64 serial)
+{
+    const int i = indexOf(uuid);
+    if (i < 0)
+        return;
+    m_rows[i].serial = serial;
+    m_rows[i].failed = false;
+    const QModelIndex idx = index(i);
+    Q_EMIT dataChanged(idx, idx, {SerialRole, FailedRole});
 }
 
 void WindowModel::setStreamNode(const QString &uuid, quint32 node)

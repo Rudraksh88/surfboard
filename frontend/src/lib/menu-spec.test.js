@@ -395,12 +395,13 @@ test('recents sits after Places and before pin management', () => {
   assert.ok(placesAt < recentsAt && recentsAt < pinAt);
 });
 
-test('dock menu reflects mode/debug/bounce/recents state', () => {
+test('dock menu reflects mode/debug/bounce/recents/thumbnail state', () => {
   const items = dockMenuItems({
     dockMode: 'docked',
     debug: true,
     bounceVariant: 'c',
     recentFilesEnabled: false,
+    thumbSingleWindow: true,
   });
   assert.ok(items.find((i) => i.id === 'dock:mode:docked').checked);
   assert.ok(!items.find((i) => i.id === 'dock:mode:floating').checked);
@@ -408,6 +409,7 @@ test('dock menu reflects mode/debug/bounce/recents state', () => {
   assert.ok(items.find((i) => i.id === 'dev:bounce:c').checked);
   assert.ok(!items.find((i) => i.id === 'dev:bounce:a').checked);
   assert.equal(items.find((i) => i.id === 'dock:recents').checked, false);
+  assert.equal(items.find((i) => i.id === 'dock:thumbsingle').checked, true);
 });
 
 test('separator menu is the single remove entry', () => {

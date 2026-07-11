@@ -48,4 +48,5 @@ install_entry svelte-dock-thumbnailer zkde_screencast_unstable_v1 0
 kbuildsycoca6 >/dev/null 2>&1 || true
 echo "refreshed KService cache"
 echo "verify: target/${profile}/svelte-dock --check-wm"
-echo "verify: target/${profile}/svelte-dock-thumbnailer   (expect {\"event\":\"ready\",...})"
+echo "verify thumbnails: copy a uuid from --check-wm, then run:"
+echo "  target/${profile}/svelte-dock-thumbnailer --check-cast <uuid>"

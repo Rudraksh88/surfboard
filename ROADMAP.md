@@ -42,6 +42,14 @@ as items land or shift.
    icon shows live per-window thumbnails (Windows 7/10/11 taskbar style) to pick
    / close individual windows. Replaces the old "window-chooser thumbnails in
    the menu" idea and resolves the click-vs-scroll ambiguity noted below.
+   - **Design doc: [docs/thumbnail-popup.md](docs/thumbnail-popup.md)**
+     (approved 2026-07-11; slice 1 of 4 done — helper skeleton + zkde v6
+     client + `--check-cast` probe + desktop-file grant)
+     — decisions D1–D6, 4 slices, skip list,
+     plus a second probe round: minimized windows DO stream, N concurrent
+     streams fine, `failed` immediate, node ids reused (use v6 serial), and
+     the GStreamer fallback is dead (`object.register=false` → WirePlumber
+     "target not found"; KPipeWire-only consumption).
    - **Feasibility probe (2026-07-11): live thumbnails are viable without the
      portal permission dialog.** KWin hides privileged globals from arbitrary
      clients but unhides those declared via `X-KDE-Wayland-Interfaces` in the

@@ -22,6 +22,11 @@ scripts/install-desktop.sh debug     # or: release
 ./target/debug/svelte-dock --check-wm   # expect: OK + live window identity fields
 ```
 
+The same script also grants `zkde_screencast_unstable_v1` to
+`svelte-dock-thumbnailer` (live window thumbnails on grouped-icon hover,
+[docs/thumbnail-popup.md](docs/thumbnail-popup.md)). That grant is optional:
+without it the popup silently disables itself and everything else works.
+
 ## Run (dev)
 
 Terminal A — Svelte dev server:

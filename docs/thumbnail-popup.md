@@ -1,0 +1,359 @@
+# Task thumbnail hover popup (design — ROADMAP backlog 3)
+
+Status: **approved 2026-07-11; in progress (slice 1 done).**
+
+Goal: hovering a grouped dock icon (≥2 windows) shows live per-window
+thumbnails (Windows 7/10/11 taskbar style) to activate or close individual
+windows. This is the designated resolution of the click-vs-scroll ambiguity
+(ROADMAP Notes): left-click stays bulk, scroll stays cycle, and the popup
+becomes the precise per-window surface. It also unlocks the per-window menu
+sections that slice 2 deliberately withheld from multi-window groups.
+
+Reference implementation for the capture stack: the stock taskmanager
+plasmoid's window thumbnails (`plasma-desktop/applets/taskmanager/`, local
+checkout at `~/Desktop/plasma-desktop/applets/taskmanager/`), which use the
+same KWin screencast → PipeWire → `PipeWireSourceItem` chain.
+
+## Verified plumbing facts (probed live on this machine, 2026-07-11)
+
+All of the below was verified with a throwaway Rust probe + a QML consumer
+against the running KWin session (recipes in Field notes at the bottom).
+
+- **The desktop-file whitelist works and is instant.** Without a matching
+  `.desktop`, neither `zkde_screencast_unstable_v1` nor
+  `org_kde_plasma_window_management` appears in the probe's registry. After
+  writing `~/.local/share/applications/<name>.desktop` with
+  `Exec=<canonical exe path>` and
+  `X-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1`, the global appears
+  for the *next* connection — no `kbuildsycoca6`, no KWin restart, no relogin.
+  KWin matches the `.desktop`'s `Exec=` canonical path against the client's
+  `/proc/PID/exe` (same mechanism `scripts/install-desktop.sh` documents for
+  the window-management interface).
+- **KWin offers `zkde_screencast_unstable_v1` v6** (system XML at
+  `/usr/share/plasma-wayland-protocols/zkde-screencast-unstable-v1.xml`).
+  `created(node)` is deprecated-since-6 in favor of the `serial` event —
+  and the deprecation is earned: observed node ids were reused aggressively
+  across runs (111, 100, 96, 98…). Prefer the 64-bit object serial
+  (`PipeWireSourceItem.objectSerial` exists to consume exactly that).
+- **`stream_window(uuid)` accepts the same uuids `src/wl.rs` tracks.**
+  `created` arrives ~100 ms after the request (async in KWin — a client that
+  only spins fast roundtrips sees nothing; wait on the event loop).
+  A bogus uuid gets an immediate `failed` with a human-readable message
+  ("Could not find window id …").
+- **Minimized windows stream.** A window that was already minimized
+  (`state` bit 0x2 set) produced a stream that reached Streaming state with
+  the correct full size in `PipeWireSourceItem`. So the design does NOT need
+  a cached-snapshot fallback for minimized windows. One thing eyes must
+  confirm during slice testing: that the delivered frames are current content
+  (KWin renders screencast targets off-screen) rather than stale/black.
+- **N simultaneous streams work.** Two concurrent `stream_window` streams
+  from two connections both reached Streaming and rendered concurrently.
+  (The plasmoid does this per-group too; KWin tolerates it.)
+- **The GStreamer fallback is dead.** KWin's screencast nodes carry
+  `object.register = "false"`; `pipewiresrc` (both `path=` and
+  `target-object=<serial>`) fails with "target not found" — WirePlumber
+  won't link a node it can't see. KPipeWire's `PipeWireSourceStream`
+  connects directly to the node id/serial and works. Consumption is
+  therefore KPipeWire (or a hand-rolled `pw_stream`) — there is no
+  GTK-process alternative, which independently confirms the helper-process
+  shape.
+- **`PipeWireSourceItem` is a `QQuickItem`** (`QML_ELEMENT`), not a widget.
+  The thumbnail helper is a QML/`QQuickView` program, not a QWidget program
+  like `svelte-dock-menu`. LayerShellQt wraps any `QWindow`, so the
+  layer-surface positioning pattern transfers unchanged. Properties of
+  interest: `nodeId` (deprecated), `objectSerial`, `state`, `ready`,
+  `streamSize`, `paintedRect`, `allowDmaBuf`.
+- **KPipeWire ships no `Screencasting` client wrapper** (headers checked:
+  source/encode/record only). The zkde protocol client is ours to generate:
+  `qt6_generate_wayland_protocol_client_sources` is available
+  (`Qt6WaylandScannerTools`, qt6-wayland 6.11.1) and
+  `QWaylandClientExtensionTemplate` handles the registry bind — same overall
+  pattern as LayerShellQt's own implementation. The Rust-side
+  `wayland-protocols-plasma` crate only carries protocol v4 (no `serial`
+  event), which is fine: Rust never needs to bind screencast at all in this
+  design.
+- Versions at probe time: kwin/kpipewire/layer-shell-qt 6.7.0, qt6-wayland
+  6.11.1. (`org_kde_plasma_window_management` is offered at v20 now; the dock
+  binds 13..=18 — unrelated, no action.)
+- Cold QML process start is ~0.1 s (`qml6` with a trivial scene, warm cache).
+
+## Decisions
+
+Each decision lists options + a recommendation. These are the user's calls;
+recommendations are defaults, not verdicts.
+
+### D1 — Trigger: hover dwell, groups only
+
+- **(a) Hover-intent dwell on grouped icons — RECOMMENDED.** A dedicated
+  dwell (~350 ms, its own constant `THUMB_DWELL_MS`) on tiles with ≥2
+  windows. Click and scroll semantics stay exactly as decided in ROADMAP
+  Notes — the popup adds precision without touching them. Note the existing
+  `HOVER_INTENT_MS` is currently 0 (tooltip is effectively instant), so the
+  popup needs its own timer, not a reuse of that one.
+- (b) Click-to-open — rejected: collides head-on with the established
+  click = bulk restore/minimize contract this feature exists to preserve.
+- (c) Both — rejected with (b).
+
+Single-window tiles keep the name tooltip only. The click ambiguity being
+resolved doesn't exist for them, and a one-thumbnail popup adds churn for
+no decision value. Revisit as a later option if it feels inconsistent in use.
+
+Tooltip interplay: while the popup is open the native tooltip is suppressed
+(`tooltipVisible = false` path); each thumbnail carries its window title, so
+the name information moves into the popup. On dismiss the tooltip may return
+naturally via the existing hover recompute.
+
+Icon zoom interplay: magnification stays live (menu precedent). The popup
+anchors to the tile's **rest center** (the same `restRow` centers `mingeom`
+uses), not the magnified visual center, so it never chases the zoom and is
+correctly aligned when the pointer travels up into it (zoom relaxes to rest).
+The `.dock` mousemove/mouseleave hover model is load-bearing (ZPR-29 field
+note) and is NOT restructured — the popup state machine only *observes*
+hover state from the existing handlers.
+
+### D2 — Helper shape: spawn-per-open (menu model), placeholder-first
+
+- **(a) Spawn per popup, kill-and-respawn — RECOMMENDED for v1.** The entire
+  proven menu lifecycle transfers: spec on stdin, kill previous + generation
+  guard on open, session token echo, `menu-session.js`-style staleness
+  handling. Measured costs say the persistent variant buys less than it
+  seems: process + QML start is ~0.1 s, while the per-open costs that
+  dominate time-to-first-frame — `created` at ~100 ms plus PipeWire stream
+  negotiation — are paid on every popup open in *either* model (streams must
+  not run while no popup is visible; N idle window streams per group would
+  keep KWin compositing them constantly).
+- (b) One persistent helper (spawn at first hover, live over stdin
+  show/hide/update commands) — the recorded upgrade path, not v1. Its real
+  win is prefetch: start streams at hover-enter so the dwell expiry shows
+  frames already flowing. Costs: a resident QML engine, a second lifecycle
+  model to maintain alongside the menu's, crash/respawn supervision, and
+  hidden-layer-surface bookkeeping. Adopt only if v1 feels sluggish in use.
+
+Perceived latency is handled UI-side: the popup maps immediately at dwell
+with each tile showing the app icon dimmed as a placeholder, and each
+thumbnail crossfades in when its `PipeWireSourceItem` flips `ready`. Total
+expected placeholder duration ≈ 200–350 ms. KWin's window-open animation
+applies to the mapping layer surface, same as the menu (accepted there).
+
+Stream lifecycle in v1 is trivially correct by construction: helper start =
+streams start; helper kill/exit = client teardown closes every stream.
+
+### D3 — In-popup interactions
+
+- **Click a thumbnail → activate that window, popup closes.** Result id
+  `activate:<uuid>`.
+- **Per-thumbnail close button** (× on thumbnail hover, Windows style) →
+  `close:<uuid>`, **popup stays open**. The thumbnail's removal is driven by
+  the real task stream (see live updates below), not optimistically.
+- Middle-click a thumbnail = close (plasmoid/Windows parity, zero UI cost).
+- No scroll-to-cycle inside the popup: scroll on the icon already cycles,
+  and cycling under an open popup would fight the activation clicks.
+
+**Result protocol — the one real departure from the menu:** the menu speaks
+one result then exits; the popup emits a *stream* of newline-delimited JSON
+events on stdout and keeps running until killed or dismissed:
+
+    { "event": "pick",  "id": "activate:<uuid>", "token": t }
+    { "event": "pick",  "id": "close:<uuid>",    "token": t }
+    { "event": "hover", "inside": true|false,    "token": t }
+    { "event": "unavailable", "reason": "..." }  // at startup, before any UI
+
+Every event echoes the session-scoped token from the spec (created by the
+existing `createMenuTokenSource` machinery); the frontend rejects events that
+don't name the popup its state still represents — the exact
+back-to-back-opens hardening the menu needed, inherited for free. Dispatch
+re-resolves the current group by render key and intersects uuids via
+`resolveOriginalWindows` (`menu-session.js`) so a window closed or retiled
+mid-popup can't be retargeted. `activate`/`close` reuse the existing bridge
+verbs — no new Rust control paths.
+
+**Live updates while open:** the helper keeps reading stdin after the first
+spec line; the frontend sends a fresh spec line whenever the group's window
+set changes (task stream reconcile). Removed windows drop their tiles,
+new windows get placeholder tiles + streams. If the group empties, the
+frontend kills the popup. The stream's own `closed` event doubles as a
+belt-and-braces local removal signal.
+
+### D4 — Dismissal: frontend-owned grace timer, no focus games
+
+The popup is a **non-focusable** hover surface:
+`KeyboardInteractivityNone`, no grab, no `popup_done` (it's a layer surface,
+not an xdg_popup). None of the menu's focus-out machinery applies — and none
+of its Qt-Wayland close-event subtleties either. Dismissal is a pointer
+problem, and the frontend owns it, because the frontend already owns hover
+state:
+
+- Icon hover of a grouped tile starts the dwell; dwell fires → popup opens.
+- Pointer leaves the dock (existing `.dock` mouseleave) → start a grace
+  timer (~250 ms, `THUMB_GRACE_MS`) instead of closing immediately. This is
+  the corridor answer: the gap between icon top and popup bottom is covered
+  by time, not by hit-zone geometry — ZPR-29 already proved geometry
+  extensions poison the zoom model.
+- Helper reports `hover inside:true/false` for its own surface (QML
+  HoverHandler). `inside:true` cancels the grace timer; `inside:false`
+  restarts it.
+- Grace expiry → frontend sends `closethumbs` → Rust kills the helper
+  (generation-bumped, menu pattern).
+- Hovering a *different* grouped tile while open: retarget = send new spec
+  to Rust → kill-and-respawn with the new group (menu behavior for
+  back-to-back opens; instant enough with placeholder-first).
+  Hovering a single-window tile or empty dock space: normal grace-timer path.
+- Hard dismissals, all frontend-driven: any dock click (the bulk action
+  still fires), scroll on the icon (cycle wins; popup would be stale),
+  right-click/menu open, drag start, external drop activity, edit mode,
+  startup/reload. `openMenu` and the drag handlers get one
+  `dismissThumbs()` call each.
+- Escape: the helper can't see it (never has keyboard focus) — accepted;
+  pointer-leave covers it.
+- Clicking a non-dock window: invisible to us (no grab), but doing so means
+  the pointer already left both surfaces — the grace timer has closed the
+  popup. Same accepted class as the menu's SSD-titlebar edge, but with a
+  timer backstop the menu doesn't have.
+
+### D5 — Fallbacks
+
+- **`failed` event** (per window): tile falls back to the dimmed app icon +
+  title permanently (placeholder just never crossfades); activate/close still
+  work. Verified `failed` is immediate and carries a readable message — log
+  it, don't surface it.
+- **Minimized windows**: stream normally (verified). Render them slightly
+  dimmed with a small state glyph so restore-targets read at a glance.
+  Live-verify frame freshness during slice 2 (the one probe eyes must do).
+- **Global absent** (whitelist not installed, non-KWin compositor, or a
+  future KWin change): the helper prints `unavailable` at startup and exits;
+  Rust forwards it; the frontend latches the feature off for the session —
+  hover shows the tooltip exactly as today. No error UI: the dock's
+  behavior without the popup is simply the current, fully-functional dock.
+  First-open probing is cheap (~0.1 s helper start), so no startup
+  pre-flight is needed.
+- **KWin's "hide from screencast" window flag**: those windows presumably
+  deliver `failed` or blank frames — either lands in the fallback tile path.
+  Note for live testing, no special handling.
+
+### D6 — Whitelist install: extend `scripts/install-desktop.sh`
+
+The helper is its own executable → its own KWin class (blur/rounding wiring
+like the menu) → its own `.desktop`. Options:
+
+- **(a) Extend `scripts/install-desktop.sh` — RECOMMENDED.** It already owns
+  exactly this concern (writes `svelte-dock.desktop`, documents the
+  Exec-path-matching rule, warns about debug/release path changes). It
+  additionally writes `svelte-dock-thumbnailer.desktop` with
+  `X-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1` and
+  `NoDisplay=true`, pointing at the helper binary in the same profile dir.
+  README gains one line next to the existing whitelist paragraph.
+- (b) Dock self-installs the file at startup — rejected: silently editing
+  `~/.local/share/applications` from a running app is surprising, and it
+  fights the script's explicit debug/release profile handling.
+- (c) README-only manual step — rejected: the script exists precisely so
+  this isn't manual.
+
+Absence is not an error state (D5): dock runs, popup silently disabled.
+
+## Architecture sketch
+
+    frontend (App.svelte + lib/thumb-session.js)
+      dwell/grace state machine, spec composition (uuid/title/minimized/rest-cx),
+      token source, event dispatch via existing bridge verbs
+        │  toRust {type:'thumbs', spec} / {type:'closethumbs'}
+        ▼
+    Rust host (main.rs, clone of show_native_menu lifecycle)
+      spawn svelte-dock-thumbnailer, spec+updates on stdin,
+      NDJSON events on stdout → window.__dock.thumbEvent(json)
+        │
+        ▼
+    thumbnailer/ (C++ + QML, CMake via build.rs like menu/)
+      QQuickView + LayerShellQt (Overlay layer, AnchorBottom|Left,
+      margins from rest-cx, KeyboardInteractivityNone)
+      QWaylandClientExtensionTemplate<Screencasting> from generated
+      zkde v6 client (qt6_generate_wayland_protocol_client_sources,
+      system XML) → object serial → PipeWireSourceItem.objectSerial
+
+Sizing: fixed thumbnail height (~140–160 logical px), per-tile width from
+`streamSize` aspect (clamped), horizontal row, title ellipsized under each
+tile, total width capped (~screen/2) — beyond the cap, tiles shrink; a
+scrolling strip is out of scope for v1. Styling matches the menu's
+translucent/Kvantum-adjacent look; helper class goes OUT of the
+better-blur-dx excludes, IN Round-Corners Exclusions (menu precedent).
+
+## Slices
+
+1. **Helper skeleton + protocol client.** ✅ DONE (2026-07-11). CMake target
+   `thumbnailer/` (build.rs generalized to build both helpers), zkde v6 client
+   codegen from the system XML (`PLASMA_WAYLAND_PROTOCOLS_DIR` via the
+   PlasmaWaylandProtocols cmake package), `--check-cast <uuid>` probe mode
+   (prints serial/created/failed/closed NDJSON, holds the stream `SDT_HOLD_MS`,
+   default 5s), desktop-file grant added to `install-desktop.sh` (optional:
+   script skips it if the binary isn't built) + README note. Live-verified:
+   `ready` v6 / `unavailable` rc 2 without the grant / `serial`+`created` on a
+   real uuid / immediate `failed` on a bogus one; the dock's own wm grant
+   unregressed. Field notes:
+   - `project(LANGUAGES C CXX)` — the qt macro's wayland-scanner half emits a
+     `.c`; without the C language cmake silently doesn't compile it (undefined
+     `*_interface` symbols at link).
+   - `version()` is ambiguous on the extension class (QWaylandClientExtension
+     base vs the generated protocol class) — qualify the base.
+   - `QWaylandClientExtensionTemplate::initialize()` (protected, callable from
+     the subclass ctor) does NOT bind synchronously here — wait for
+     `activeChanged` on the event loop (observed near-instant; 1s deadline
+     before declaring `unavailable`).
+2. **Popup UI.** Layer-surface positioning above a given rest-cx, spec on
+   stdin, thumbnail row with placeholder→crossfade, minimized dimming,
+   close buttons, hover events, NDJSON out. Testable standalone by piping a
+   handcrafted spec (no dock changes yet). Includes the minimized-freshness
+   eye check.
+3. **Dock wiring.** Frontend dwell/grace state machine + `thumb-session.js`
+   (token + resolution helpers shared with menu-session), Rust spawn/kill/
+   generation lifecycle + event forwarding, dispatch through existing
+   Activate/Close verbs, all hard-dismissal hooks (menu open, drag, drop,
+   edit, scroll, click), tooltip suppression.
+4. **Live updates + polish.** Spec updates on task reconcile while open,
+   empty-group auto-close, retarget-across-groups behavior, sizing cap
+   tuning, blur/rounding wiring, ROADMAP + docs close-out.
+
+Slices 1→2→3 are strictly ordered; 4 rides on 3. Each slice = one commit +
+this file updated, menu-doc style.
+
+## Skip list (deliberate, with reasons)
+
+- **GStreamer/GTK consumption path** — dead on arrival: KWin's nodes are
+  unregistered (`object.register=false`) and WirePlumber refuses the link
+  ("target not found", probed). KPipeWire-only is not a preference, it's
+  the only path.
+- **xdg-desktop-portal screencast** — the permission dialog per session is
+  exactly the UX this design's whitelist mechanism exists to avoid.
+- **Persistent helper with stream prefetch** — recorded upgrade path in D2,
+  not v1.
+- **Scroll-to-cycle inside the popup** — icon scroll already owns cycling.
+- **Single-window tile popups** — no ambiguity to resolve there (D1).
+- **Scrolling strip for huge groups** — v1 shrinks tiles under a width cap.
+- **Thumbnails inside the context menu** — superseded by this feature
+  (original ZPR-14 scope decision).
+- **Keyboard navigation in the popup** — it's a non-focusable hover surface
+  by design; keyboard users have the menu's window list.
+
+## Field notes / probe recipes (2026-07-11)
+
+- Probe source lived in the session scratchpad (`sc-probe`, ~250 lines:
+  wayland-client + wayland-protocols-plasma, `screencast` feature-module).
+  Recreate cheaply: bind registry, print the two globals, bind wm 13..=18 for
+  the uuid list, `stream_window(uuid, pointer=1)`, poll the queue with sleeps
+  (~100 ms latency), then consume with:
+  `qml6 pwtest.qml -- <node>` where pwtest.qml is a `Window` holding a
+  `PipeWireSourceItem { nodeId: … }` logging `state`/`streamSize`/`ready`.
+- Whitelist test desktop file (removed after probing):
+  `~/.local/share/applications/sc-probe.desktop` with
+  `Exec=<canonical probe path>`,
+  `X-KDE-Wayland-Interfaces=org_kde_plasma_window_management,zkde_screencast_unstable_v1`,
+  `NoDisplay=true`. Effect was immediate for new connections.
+- Qt logging gotcha: `qml6` console output goes to journald when stderr is
+  not a tty — set `QT_FORCE_STDERR_LOGGING=1` when scripting it.
+- `gst-launch-1.0 pipewiresrc path=<node>` and `target-object=<serial>` both
+  fail against KWin nodes with `stream error: target not found`
+  (`gstpipewiresrc.c on_state_changed`); `pw-cli info <node>` *can* inspect
+  the node (`media.name = kwin-screencast-<app_id>`, `Stream/Output/Video`,
+  suspended until a consumer attaches).
+- Observed stream sizes match full window pixel size (e.g. 2423×1607,
+  2726×1563 on this 2.5K display) — thumbnails downscale client-side;
+  consider `allowDmaBuf` default (on) and only revisit if GPU-path artifacts
+  appear.

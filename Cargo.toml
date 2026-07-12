@@ -16,7 +16,8 @@ regex = "1.11"
 rusqlite = "0.32.1"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
-wayland-client = "0.31.14"
+wayland-client = { version = "0.31.14", features = ["system"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 wayland-protocols-plasma = { version = "0.3.12", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 # v2_46 gates the WebKitFeature API (Settings::all_features / set_feature_enabled),

@@ -67,6 +67,15 @@ as items land or shift.
 
 ## Done (recent)
 
+- **Squircle dock surface** (2026-07-12, architecture and extension guide in
+  [docs/squircle-surfaces.md](docs/squircle-surfaces.md)): the native GTK plate
+  now renders a cubic-Bezier squircle with matching dual outlines, GDK input
+  mask, and compositor blur region. One scan-converted geometry drives every
+  representation and follows animated width/docked-mode changes. Blur negotiates
+  KWin 6.7's `ext_background_effect_v1` with legacy KDE blur/contrast fallback;
+  wayland-client wraps GTK's connection in guest mode. The build explicitly
+  preserves gtk4-layer-shell-before-libwayland linker order so both the plate
+  and tooltip retain their layer-surface roles.
 - **Task thumbnail hover popup** (2026-07-11, design + field notes in
   [docs/thumbnail-popup.md](docs/thumbnail-popup.md)): hovering (350ms dwell)
   or clicking a multi-window dock icon shows live per-window thumbnails —

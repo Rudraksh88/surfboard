@@ -20,6 +20,11 @@ fn main() {
     // Scoped to the main bin; the plate/menu helpers don't need it.
     println!("cargo:rustc-link-arg-bin=svelte-dock=-rdynamic");
 
+    // wayland-client's system backend is needed to wrap GTK's wl_display for
+    // plate blur regions. gtk4-layer-shell interposes Wayland symbols and must
+    // be loaded first or it cannot assign layer-surface roles.
+    println!("cargo:rustc-link-lib=gtk4-layer-shell");
+
     build_helper("menu", "svelte-dock-menu");
     build_helper("thumbnailer", "svelte-dock-thumbnailer");
 }

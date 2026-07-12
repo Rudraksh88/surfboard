@@ -1,0 +1,127 @@
+# Squircle surfaces
+
+The dock plate uses one canonical squircle geometry for painting, input, and
+compositor blur. Keeping those three representations in sync is the important
+part of this feature: a custom visible path alone still leaves rectangular hit
+testing and rectangular or leaking blur.
+
+## Geometry
+
+The source geometry lives in `src/bin/svelte_dock_plate/shape.rs`:
+
+- corner radius: `16px`
+- cubic handle factor: `0.8 * radius`
+- four cubic Bezier corners joined by straight edges
+- radius clamped to half the available width and height for small surfaces
+
+`append_path()` emits the exact Cairo path used for the plate fill and both
+outlines. `region_spans()` samples the same cubic curve, scan-converts it into
+horizontal integer spans, and merges adjacent identical rows. The resulting
+rectangles are suitable for both Cairo/GDK regions and Wayland `wl_region`
+requests without sending a rectangle for every pixel.
+
+Do not independently approximate the corners with CSS `border-radius`, circular
+arcs, or a second set of constants. Any visual or tuning change belongs in the
+canonical geometry and must be reflected by both path and region tests.
+
+## Plate rendering
+
+`src/bin/svelte-dock-plate.rs` renders the plate in a GTK `DrawingArea`:
+
+1. Fill the outer squircle with the translucent plate tint.
+2. Stroke the outer dark outline on the same path.
+3. Stroke an inset squircle for the inner white highlight.
+
+The previous nested GTK boxes and rounded CSS borders were removed because GTK
+rounded rectangles cannot express this cubic shape. The plate still uses its
+existing width animation and docked-mode height/margin offset; every applied
+size queues a redraw and updates the matching regions.
+
+## Surface regions
+
+`src/bin/svelte_dock_plate/wayland_mask.rs` applies the scan-converted spans to:
+
+- the GDK input region, via `GdkSurface::set_input_region()`
+- KWin's compositor blur region
+- legacy KWin background contrast when that protocol is available
+
+The Wayland objects target GTK's actual `wl_surface`. They therefore wrap GTK's
+existing `wl_display` in wayland-client guest mode; creating a second Wayland
+connection would make the surface object unusable on that connection.
+
+Protocol selection is runtime negotiated:
+
+- KWin 6.7+: `ext_background_effect_v1` from wayland-protocols staging
+- older KDE/KWin: `org_kde_kwin_blur` with optional
+  `org_kde_kwin_contrast`
+
+The modern protocol applies its region on the next `wl_surface.commit`. The
+plate queues GTK damage after initial attachment and leaves the commit to GTK;
+code outside GDK must not manually commit a GDK-owned surface.
+
+If no supported compositor protocol exists, the visible squircle and GDK input
+mask still work. Only compositor frost degrades. Empty regions are never sent
+to the legacy protocol because an empty legacy blur region may mean the whole
+surface.
+
+## Lifecycle and linking
+
+gtk4-layer-shell assigns the layer-surface role while the window maps. Do not
+request or manually realize the plate's GDK surface before `present()`. The mask
+is attached from the first mapped frame, after the layer role exists.
+
+wayland-client's `system` feature is required for wrapping a foreign
+`wl_display`, but it introduces a native linker-order constraint.
+`libgtk4-layer-shell` interposes Wayland symbols and must load before
+`libwayland-client`. `build.rs` explicitly links gtk4-layer-shell so the ELF
+`DT_NEEDED` order remains correct. A broken order produces regular detached
+windows and warnings such as:
+
+```text
+Failed to initialize layer surface, GTK4 Layer Shell may have been linked after libwayland.
+GtkWindow is not a layer surface.
+```
+
+Verify after dependency or build-system changes:
+
+```sh
+readelf -d target/debug/svelte-dock-plate \
+  | rg 'NEEDED.*(gtk4-layer|wayland-client)'
+```
+
+`libgtk4-layer-shell` must appear first.
+
+## Extending the shape
+
+For another GTK surface:
+
+1. Render it from `shape::append_path()` or move the geometry module into a
+   shared library module if more than the plate needs it.
+2. Build its GDK and compositor regions from `shape::region_spans()`.
+3. Initialize layer-shell before mapping and attach `PlateMask` only after the
+   surface is mapped. Rename/generalize `PlateMask` when it gains a second user.
+4. Update regions only when integer dimensions change.
+5. Test small dimensions, animated resizing, floating/docked placement, bright
+   and dark backgrounds, blur disabled, and a compositor without either blur
+   protocol.
+
+For Qt/QML surfaces, reuse the geometry contract rather than the GTK wrapper.
+Expose the same sampled polygon to `QRegion`, call `setMask()`, and use
+`KWindowEffects` for blur/contrast, as the custom notification toast does.
+
+Likely future consumers are the native tooltip and task-thumbnail popup. Their
+window lifecycles and toolkits differ, so migrate them independently; sharing a
+shape does not justify sharing surface-management code across GTK and Qt.
+
+## Verification
+
+The shape module tests assert center coverage, rejected extreme corners, full
+row coverage, and valid clamping for tiny surfaces. Runtime acceptance should
+also confirm:
+
+- the plate and tooltips remain layer-shell surfaces
+- all four blur corners follow the visible path
+- the dual outlines remain intact during width breathing
+- docked mode hides only the intended lower portion
+- no layer-shell or "blur mask unavailable" warnings appear
+- resizing does not introduce visible stalls or stale blur rectangles

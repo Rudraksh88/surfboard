@@ -2,7 +2,7 @@
 //! executable name (= KWin window class "svelte-dock-plate"), which better-blur-dx
 //! force-blurs while the icon process ("svelte-dock") is excluded.
 //!
-//! It draws translucent rounded boxes and takes commands on stdin from the main
+//! It draws a translucent squircle and takes commands on stdin from the main
 //! process: "size <w> <h>", "zone <z>", and "tooltip ...". Exits on stdin EOF
 //! (parent gone).
 
@@ -16,6 +16,11 @@ use gtk4::prelude::*;
 use gtk4::{gdk, glib, Application, ApplicationWindow};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 
+#[path = "svelte_dock_plate/shape.rs"]
+mod shape;
+#[path = "svelte_dock_plate/wayland_mask.rs"]
+mod wayland_mask;
+
 const APP_ID: &str = "org.dock.svelte.plate";
 const EDGE_BLEED: i32 = 0;
 const WINDOW_MARGIN_BOTTOM: i32 = 8;
@@ -24,7 +29,6 @@ const WINDOW_MARGIN_BOTTOM: i32 = 8;
 // paint before the first "size" command arrives.
 const INITIAL_PLATE_H: i32 = 74;
 const STARTUP_PLATE_Y_OFFSET: i32 = 24;
-const PLATE_OUTLINE_GAP: i32 = 0;
 const TOOLTIP_PAD_X: i32 = 10;
 const TOOLTIP_PAD_Y: i32 = 4;
 const TOOLTIP_OUTLINE_GAP: i32 = 0;
@@ -66,12 +70,8 @@ fn main() -> glib::ExitCode {
 }
 
 fn build(app: &Application) {
-    let radius = match blur_corner_radius() {
-        r if r > 0.0 => r,
-        _ => 2.0,
-    };
+    let radius = shape::RADIUS;
     let tip_radius = TOOLTIP_RADIUS;
-    let inner_plate_radius = (radius - 1.0 - PLATE_OUTLINE_GAP as f64).max(0.0);
     let inner_tip_radius = (tip_radius - 1.0 - TOOLTIP_OUTLINE_GAP as f64).max(0.0);
     let provider = gtk4::CssProvider::new();
     provider.load_from_data(&format!(
@@ -79,14 +79,6 @@ fn build(app: &Application) {
          background-color: transparent; background-image: none; \
          box-shadow: none; border: none; outline: none; }}\n\
          decoration {{ background: transparent; border: none; box-shadow: none; }}\n\
-         .plate-frame {{ \
-         background-color: transparent; \
-         border: 1px solid #121212; \
-         border-radius: {radius}px; }}\n\
-         .plate-bg {{ \
-         background-color: rgba(0, 0, 0, 0.3); \
-         border: 1px solid rgba(255, 255, 255, 0.2); \
-         border-radius: {inner_plate_radius}px; }}\n\
          .tooltip-frame {{ \
          background-color: transparent; \
          border: 1px solid #121212; \
@@ -129,23 +121,32 @@ fn build(app: &Application) {
     window.set_exclusive_zone(60);
     window.set_namespace(Some("svelte-dock-plate"));
 
-    let plate_frame = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-    plate_frame.add_css_class("plate-frame");
-    plate_frame.set_margin_start(EDGE_BLEED);
-    plate_frame.set_margin_end(EDGE_BLEED);
-    plate_frame.set_hexpand(true);
-    plate_frame.set_vexpand(true);
+    let plate_canvas = gtk4::DrawingArea::new();
+    plate_canvas.set_hexpand(true);
+    plate_canvas.set_vexpand(true);
+    plate_canvas.set_draw_func(|_, cr, width, height| {
+        cr.set_antialias(gtk4::cairo::Antialias::Best);
 
-    let plate_bg = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-    plate_bg.add_css_class("plate-bg");
-    plate_bg.set_hexpand(true);
-    plate_bg.set_vexpand(true);
-    plate_bg.set_margin_start(PLATE_OUTLINE_GAP);
-    plate_bg.set_margin_end(PLATE_OUTLINE_GAP);
-    plate_bg.set_margin_top(PLATE_OUTLINE_GAP);
-    plate_bg.set_margin_bottom(PLATE_OUTLINE_GAP);
-    plate_frame.append(&plate_bg);
-    window.set_child(Some(&plate_frame));
+        shape::append_path(cr, width as f64, height as f64, 0.5);
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.3);
+        let _ = cr.fill_preserve();
+        cr.set_source_rgb(
+            0x12 as f64 / 255.0,
+            0x12 as f64 / 255.0,
+            0x12 as f64 / 255.0,
+        );
+        cr.set_line_width(1.0);
+        let _ = cr.stroke();
+
+        shape::append_path(cr, width as f64, height as f64, 1.5);
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.2);
+        cr.set_line_width(1.0);
+        let _ = cr.stroke();
+    });
+    window.set_child(Some(&plate_canvas));
+    // gtk-layer-shell assigns the surface role while mapping. Do not request
+    // the GDK/Wayland surface before present(), or GTK realizes a toplevel.
+    let plate_mask = Rc::new(RefCell::new(None::<wayland_mask::PlateMask>));
 
     let tooltip_window = ApplicationWindow::builder()
         .application(app)
@@ -217,6 +218,8 @@ fn build(app: &Application) {
     }));
     {
         let window = window.clone();
+        let plate_canvas = plate_canvas.clone();
+        let plate_mask = plate_mask.clone();
         let size = size.clone();
         glib::timeout_add_local(Duration::from_millis(16), move || {
             const EASE: f64 = 0.42;
@@ -243,6 +246,10 @@ fn build(app: &Application) {
             let next = (s.current.0.round() as i32, s.current.1.round() as i32);
             if next != s.applied {
                 window.set_size_request((next.0 + EDGE_BLEED * 2).max(1), next.1.max(1));
+                plate_canvas.queue_draw();
+                if let Some(mask) = plate_mask.borrow().as_ref() {
+                    mask.apply(&shape::region_spans(next.0 + EDGE_BLEED * 2, next.1));
+                }
                 s.applied = next;
             }
             let next_bottom = s.bottom_current.round() as i32;
@@ -346,6 +353,7 @@ fn build(app: &Application) {
                             s.startup_slide_started = true;
                         }
                         window.set_size_request((next.0 + EDGE_BLEED * 2).max(1), next.1.max(1));
+                        plate_canvas.queue_draw();
                         window.set_margin(Edge::Bottom, start_margin);
                         window.present();
                         plate_presented = true;
@@ -353,7 +361,16 @@ fn build(app: &Application) {
                         // the icon window above us (ZPR-25). Emit on the first frame
                         // (not right after present) so KWin has really committed the
                         // surface first — otherwise the re-raise could race us.
-                        window.add_tick_callback(|_, _| {
+                        let plate_mask = plate_mask.clone();
+                        let initial_spans = shape::region_spans(next.0 + EDGE_BLEED * 2, next.1);
+                        window.add_tick_callback(move |window, _| {
+                            if let Some(mask) = wayland_mask::PlateMask::new(window) {
+                                mask.apply(&initial_spans);
+                                *plate_mask.borrow_mut() = Some(mask);
+                                // ext_background_effect_v1 applies on the next
+                                // wl_surface commit; let GTK own that commit.
+                                window.queue_draw();
+                            }
                             use std::io::Write;
                             let mut out = std::io::stdout().lock();
                             let _ = writeln!(out, "PLATE_MAPPED");
@@ -446,28 +463,4 @@ fn monitor_width() -> i32 {
         .and_then(|obj| obj.downcast::<gdk::Monitor>().ok())
         .map(|monitor| monitor.geometry().width())
         .unwrap_or(1920)
-}
-
-/// Match better-blur-dx's corner radius so the plate shape matches the blur.
-fn blur_corner_radius() -> f64 {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let cfg = std::env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| format!("{home}/.config"));
-    let text = match std::fs::read_to_string(std::path::PathBuf::from(cfg).join("kwinrc")) {
-        Ok(t) => t,
-        Err(_) => return 0.0,
-    };
-    let mut in_group = false;
-    for line in text.lines() {
-        let l = line.trim();
-        if l.starts_with('[') {
-            in_group = l == "[Effect-better-blur-dx]";
-        } else if in_group {
-            if let Some(v) = l.strip_prefix("CornerRadius=") {
-                if let Ok(r) = v.trim().parse::<f64>() {
-                    return r;
-                }
-            }
-        }
-    }
-    0.0
 }

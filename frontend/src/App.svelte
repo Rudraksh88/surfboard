@@ -156,9 +156,16 @@
   const isSeparator = (g) => g?.kind === 'separator'; // ZPR-26
 
   // --- parabolic magnification (macOS-style, GPU only) ---
-  const BASE = 50; // resting icon size (px)
-  const INDICATOR_GAP = 6; // resting icon-to-indicator gap at the 50px design size
-  const GEOMETRY = dockGeometry(BASE, INDICATOR_GAP);
+  // These are semantic inputs; every surface dimension and anchor is derived.
+  // The Settings UI will replace this literal with persisted reactive values.
+  const GEOMETRY = dockGeometry({
+    iconSize: 50,
+    tileGap: 20,
+    padX: 16,
+    padY: 16,
+    indicatorBottomOffset: 6,
+  });
+  const BASE = GEOMETRY.base;
   const SEP_W = GEOMETRY.separatorWidth;
   const GAP = GEOMETRY.tileGap;
   const PADX = GEOMETRY.padX;
@@ -418,6 +425,7 @@
   // only when they actually change; the native plate process eases between them.
   let restingPlateW = 0;
   let lastPlateW = -1;
+  let lastPlateH = -1;
   let lastLayoutKey = '';
   let lastInputKey = '';
   let winW = 0; // current icon-window size (from the layout effect), for the menu
@@ -558,10 +566,12 @@
   }
   function sendPlateW(w, force = false) {
     const iw = Math.max(1, Math.round(w));
-    if (!force && lastPlateW > 0 && Math.abs(iw - lastPlateW) < PLATE_TARGET_EPS) return;
-    if (iw === lastPlateW) return;
+    const ih = Math.max(1, Math.round(PLATE_H));
+    if (!force && lastPlateH === ih && lastPlateW > 0 && Math.abs(iw - lastPlateW) < PLATE_TARGET_EPS) return;
+    if (iw === lastPlateW && ih === lastPlateH) return;
     lastPlateW = iw;
-    toRust({ type: 'plate', w: iw, h: PLATE_H });
+    lastPlateH = ih;
+    toRust({ type: 'plate', w: iw, h: ih });
   }
   // Restrict the icon window's clickable region to the dock silhouette so the
   // transparent margins fall through. Quantized + deduped to avoid churn.

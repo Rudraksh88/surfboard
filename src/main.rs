@@ -221,7 +221,10 @@ fn build_dock(app: &Application) {
     // The frosted plate is a SEPARATE process so it has its own executable name
     // (KWin class "svelte-dock-plate") that better-blur-dx force-blurs, while
     // this process ("svelte-dock") is excluded. It takes size/zone on stdin.
-    let plate = spawn_plate();
+    let plate = spawn_surface_helper("svelte-dock-plate", true);
+    // Tooltips live in their own process/class so compositor blur policy and
+    // per-window color/radius overrides are independent from the dock plate.
+    let tooltip = spawn_surface_helper("svelte-dock-tooltip", false);
     // The plate emits "PLATE_MAPPED" on stdout once its surface is really on
     // screen; read below to re-raise the icon window above it (ZPR-25).
     let plate_stdout = plate.borrow_mut().as_mut().and_then(|c| c.stdout.take());
@@ -230,7 +233,7 @@ fn build_dock(app: &Application) {
     // first size — so it presents flush/docked without a floating flash; the frontend
     // is told on Ready.
     let config = Rc::new(RefCell::new(config::load()));
-    plate_send(&plate, &format!("mode {}", config.borrow().dock_mode));
+    surface_send(&plate, &format!("mode {}", config.borrow().dock_mode));
 
     // --- icon window: transparent webview on the Top layer, same as the plate, so
     // the whole dock is covered by fullscreen apps like a stock Plasma panel
@@ -465,10 +468,12 @@ fn build_dock(app: &Application) {
                     let (iw, ih) = ((*w as i32).max(1), (*h as i32).max(1));
                     win.set_size_request(iw, ih);
                     icon_size.set((iw, ih));
-                    plate_send(&plate, &format!("zone {}", *zone as i32));
+                    let zone = *zone as i32;
+                    surface_send(&plate, &format!("zone {zone}"));
+                    surface_send(&tooltip, &format!("zone {zone}"));
                 }
                 bridge::Command::Plate { w, h } => {
-                    plate_send(&plate, &format!("size {} {}", *w as i32, *h as i32));
+                    surface_send(&plate, &format!("size {} {}", *w as i32, *h as i32));
                 }
                 bridge::Command::Input { w, h } => {
                     let (iw, ih) = (*w as i32, *h as i32);
@@ -484,8 +489,8 @@ fn build_dock(app: &Application) {
                     name,
                 } => {
                     let encoded_name = BASE64_STANDARD.encode(name.as_bytes());
-                    plate_send(
-                        &plate,
+                    surface_send(
+                        &tooltip,
                         &format!(
                             "tooltip {} {} {} {} {} {}",
                             if *visible { 1 } else { 0 },
@@ -520,7 +525,7 @@ fn build_dock(app: &Application) {
                 bridge::Command::DockMode { mode } => {
                     config.borrow_mut().dock_mode = mode.clone();
                     config::save(&config.borrow());
-                    plate_send(&plate, &format!("mode {mode}"));
+                    surface_send(&plate, &format!("mode {mode}"));
                 }
                 bridge::Command::Launch { app_id } => {
                     dismiss_native_menu(&menu_child, &menu_gen);
@@ -1677,34 +1682,33 @@ fn kill_thumbs_child(session: &ThumbSession) {
     }
 }
 
-type PlateChild = Rc<RefCell<Option<std::process::Child>>>;
+type SurfaceChild = Rc<RefCell<Option<std::process::Child>>>;
 
-/// Spawn the sibling "svelte-dock-plate" binary (the frosted background). It
-/// gets its own exe name -> own KWin class, so better-blur-dx blurs it while
-/// this process is excluded. Communicates via the child's stdin.
-fn spawn_plate() -> PlateChild {
+/// Spawn a native dock surface with its own executable name/KWin class.
+fn spawn_surface_helper(name: &str, capture_stdout: bool) -> SurfaceChild {
     let path = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|d| d.join("svelte-dock-plate")));
+        .and_then(|p| p.parent().map(|directory| directory.join(name)));
     let Some(path) = path else {
-        eprintln!("[plate] could not locate plate binary");
+        eprintln!("[surface] could not locate {name}");
         return Rc::new(RefCell::new(None));
     };
-    match std::process::Command::new(&path)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-    {
+    let mut command = std::process::Command::new(&path);
+    command.stdin(std::process::Stdio::piped()).stdout(if capture_stdout {
+        std::process::Stdio::piped()
+    } else {
+        std::process::Stdio::null()
+    });
+    match command.spawn() {
         Ok(child) => Rc::new(RefCell::new(Some(child))),
         Err(e) => {
-            eprintln!("[plate] spawn {path:?} failed: {e}");
+            eprintln!("[surface] spawn {path:?} failed: {e}");
             Rc::new(RefCell::new(None))
         }
     }
 }
 
-/// Send a line to the plate process's stdin ("size w h" / "zone z").
-fn plate_send(child: &PlateChild, line: &str) {
+fn surface_send(child: &SurfaceChild, line: &str) {
     use std::io::Write;
     if let Some(c) = child.borrow_mut().as_mut() {
         if let Some(stdin) = c.stdin.as_mut() {

@@ -32,32 +32,34 @@ canonical geometry and must be reflected by both path and region tests.
 ## Adaptive dock layout
 
 The squircle path and the layout surrounding its contents are separate geometry
-layers. `frontend/src/lib/dock-geometry.js` owns the latter. Its primary inputs
-are the resting icon size and icon-to-indicator gap; related dimensions scale
-from the `50px` design baseline.
+layers. `frontend/src/lib/dock-geometry.js` owns the latter. It accepts semantic
+inputs (icon size, spacing, top/bottom padding, indicator size and bottom offset,
+and related gaps). Each setting is an independent absolute pixel value.
 
 Current default output:
 
 - resting icon: `50px`
-- top plate padding: `15px`
+- top plate padding: `16px`
 - icon-to-indicator gap: `6px`
 - indicator: `4px`
-- clearance below the indicator: `7px`
-- bottom plate padding: `17px` (`6 + 4 + 7`)
-- total plate height: `82px` (`15 + 50 + 17`)
+- clearance below the indicator: `6px`
+- bottom plate padding: `16px` (`6 + 4 + 6`)
+- total plate height: `82px` (`16 + 50 + 16`)
 - side padding: `16px`; tile gap: `18px`; separator width: `14px`
 
-Changing the base icon size scales padding, gaps, indicator dimensions, float
-margin, magnification falloff, and tooltip clearance proportionally. Changing
-the indicator gap automatically changes its offset, bottom padding, and plate
-height while preserving the indicator's edge clearance. Horizontal tile widths
-and centers continue through `restRow()`, so icon-count, separator, and icon-size
-changes retain a centered row without separately tuned plate dimensions.
+Changing icon size leaves spacing and padding unchanged. Plate height is always
+derived as `icon size + top padding + bottom padding`, while row width is derived
+from icon/separator widths, tile gaps, and side padding.
+Equal X and Y padding therefore produces uniform visible clearance. The
+indicator is anchored to the plate's bottom edge; `indicatorBottomOffset` moves
+it toward or away from that edge without changing plate height. Its icon gap is
+an output of bottom padding, indicator size, and bottom offset. Horizontal tile
+widths and centers continue through `restRow()`, so icon-count, separator, and icon-size changes
+retain a centered row without separately tuned plate dimensions.
 
 The frontend is authoritative for live plate dimensions and sends the derived
-height to the native helper. `INITIAL_PLATE_H` in `svelte-dock-plate.rs` only
-matches the default to prevent a wrong-sized first paint before frontend state
-arrives.
+height to the native helper. The helper stays unmapped at a `1x1` sentinel size
+until the first authoritative size arrives; it has no logical default height.
 
 ## Plate rendering
 
@@ -109,6 +111,23 @@ be expected to equal the squircle's Bezier radius. For the current `28px`,
 the blur beneath the painted edge. Re-tune that override whenever the canonical
 radius or handle factor changes.
 
+### Independent surface classes
+
+Native dock surfaces use separate executables so Better Blur DX can independently
+include/exclude them and override radius, brightness, contrast, and saturation:
+
+- `svelte-dock` - transparent WebKit icon layer
+- `svelte-dock-plate` - GTK squircle plate
+- `svelte-dock-tooltip` - GTK tooltip surface
+- `svelte-dock-menu` - Qt context-menu helper
+- `svelte-dock-thumbnailer` - Qt/QML task-thumbnail popup
+
+The tooltip used to share the plate process and therefore inherited its larger
+corner override. It now preserves the same mapped-offscreen lifecycle and visual
+implementation in `src/bin/svelte-dock-tooltip.rs`, but exposes an independent
+KWin class. Future native surface types should follow this process boundary when
+they need distinct compositor policy.
+
 ## Lifecycle and linking
 
 gtk4-layer-shell assigns the layer-surface role while the window maps. Do not
@@ -154,13 +173,14 @@ For Qt/QML surfaces, reuse the geometry contract rather than the GTK wrapper.
 Expose the same sampled polygon to `QRegion`, call `setMask()`, and use
 `KWindowEffects` for blur/contrast, as the custom notification toast does.
 
-Likely future consumers are the native tooltip and task-thumbnail popup. Their
-window lifecycles and toolkits differ, so migrate them independently; sharing a
-shape does not justify sharing surface-management code across GTK and Qt.
+Likely future shape consumers are the native tooltip and task-thumbnail popup.
+Their window lifecycles and toolkits differ, so migrate them independently;
+sharing a shape does not justify sharing surface-management code across GTK and
+Qt.
 
 The Settings UI should expose semantic geometry inputs rather than calculated
 surface dimensions. `frontend/src/lib/dock-geometry.js` is the intended reactive
-boundary: icon size, padding, indicator gap, and related controls feed it, while
+boundary: icon size, padding, indicator bottom offset, and related controls feed it, while
 plate height, regions, offsets, and anchors remain derived. See the Settings UI
 roadmap entry for the required runtime synchronization work.
 

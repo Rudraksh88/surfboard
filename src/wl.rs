@@ -61,9 +61,11 @@ const IGNORED_APP_IDS: &[&str] = &[
     "org.kde.plasmashell",
     "org.dock.svelte",
     "org.dock.svelte.plate",
+    "org.dock.svelte.tooltip",
     "svelte-dock",
     "svelte-dock-menu",
     "svelte-dock-plate",
+    "svelte-dock-tooltip",
     "svelte_dock_menu",
 ];
 

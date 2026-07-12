@@ -1,33 +1,36 @@
 export const DESIGN_BASE = 50;
 
-export function dockGeometry(base = DESIGN_BASE, indicatorGapAtDesignSize = 6) {
-  const requestedBase = Number(base);
-  const iconSize = Number.isFinite(requestedBase) && requestedBase > 0 ? requestedBase : DESIGN_BASE;
-  const requestedIndicatorGap = Number(indicatorGapAtDesignSize);
-  const designIndicatorGap = Number.isFinite(requestedIndicatorGap) ? Math.max(0, requestedIndicatorGap) : 6;
-  const scale = iconSize / DESIGN_BASE;
-  const px = (value) => Math.round(value * scale);
+const finite = (value, fallback) => {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
+};
 
-  const indicatorSize = Math.max(1, px(4));
-  const indicatorGap = px(designIndicatorGap);
-  const indicatorEdgeClearance = Math.max(0, px(7));
-  const padTop = Math.max(0, px(15));
-  const padBottom = indicatorGap + indicatorSize + indicatorEdgeClearance;
+export function dockGeometry(options = {}) {
+  const requestedBase = finite(options.iconSize, DESIGN_BASE);
+  const iconSize = requestedBase > 0 ? requestedBase : DESIGN_BASE;
+  const metric = (name, designValue, minimum = 0) =>
+    Math.max(minimum, Math.round(finite(options[name], designValue)));
+
+  const indicatorSize = metric('indicatorSize', 4, 1);
+  const indicatorBottomOffset = metric('indicatorBottomOffset', 6);
+  const padY = metric('padY', 16);
+  const padTop = options.padTop == null ? padY : metric('padTop', 16);
+  const padBottom = options.padBottom == null ? padY : metric('padBottom', 16);
 
   return {
     base: iconSize,
-    separatorWidth: Math.max(1, px(14)),
-    tileGap: Math.max(0, px(18)),
-    padX: Math.max(0, px(16)),
+    separatorWidth: metric('separatorWidth', 14, 1),
+    tileGap: metric('tileGap', 18),
+    padX: metric('padX', 16),
     padTop,
     padBottom,
-    marginBottom: Math.max(0, px(8)),
-    falloffRadius: Math.max(1, px(120)),
-    tooltipGap: Math.max(0, px(6)),
+    marginBottom: metric('marginBottom', 8),
+    falloffRadius: metric('falloffRadius', 120, 1),
+    tooltipGap: metric('tooltipGap', 6),
     indicatorSize,
-    indicatorGap,
-    indicatorEdgeClearance,
-    indicatorBottom: -(indicatorGap + indicatorSize),
+    indicatorBottomOffset,
+    indicatorGap: padBottom - indicatorBottomOffset - indicatorSize,
+    indicatorBottom: indicatorBottomOffset - padBottom,
     plateHeight: iconSize + padTop + padBottom,
   };
 }

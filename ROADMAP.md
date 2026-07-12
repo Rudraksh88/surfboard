@@ -25,16 +25,17 @@ as items land or shift.
      a fixed `WINDOW_MARGIN_BOTTOM` (8px) of slack folded into the exclusive zone
      in `svelte-dock-plate.rs`; make it a configurable tunable.
    - **Reactive dock geometry contract:** expose semantic inputs such as resting
-     icon size, top padding, icon-to-indicator gap, tile gap, side padding, and
+     icon size, top/bottom padding, indicator bottom offset, tile gap, side
+     padding, and
      float margin; do not expose or persist companion width/height offsets. Extend
      `frontend/src/lib/dock-geometry.js` to accept the settings object and make its
      result a Svelte `$derived`, then route plate size, input region, exclusive
      zone, tooltip position, minimize targets, drag homes, and popup anchors
-     through it. Persist only the inputs in `config.json`. Plate IPC deduplication
-     must become width+height-aware (currently `sendPlateW` dedupes by width), so a
-     padding-only setting updates the native plate immediately. The native
-     `INITIAL_PLATE_H` remains only a startup fallback; frontend geometry stays
-     authoritative.
+     through it. Persist only the inputs in `config.json`. Plate IPC now dedupes
+     width and height together, so preserve that behavior when geometry becomes
+     reactive and padding-only changes update the native plate. The plate now
+     stays unmapped at a 1x1 sentinel until the frontend sends its authoritative
+     derived height; preserve that contract when settings become reactive.
    - **Normalize `dock_mode` as an enum:** it's currently a `String` persisted
      verbatim (`main.rs` DockMode handler). Invalid input is benign today (plate +
      frontend both fall back to floating, so no visual desync) but `config.json`
@@ -89,7 +90,9 @@ as items land or shift.
   and tooltip retain their layer-surface roles. Adaptive frontend geometry now
   derives plate height, padding, indicator placement, spacing, and related
   regions from semantic icon-size/gap inputs, establishing the base that the
-  future Settings UI will make reactive and persistent.
+  future Settings UI will make reactive and persistent. The tooltip is now a
+  separate `svelte-dock-tooltip` helper/class, so Better Blur DX policy and
+  radius/color overrides no longer have to match the plate.
 - **Task thumbnail hover popup** (2026-07-11, design + field notes in
   [docs/thumbnail-popup.md](docs/thumbnail-popup.md)): hovering (350ms dwell)
   or clicking a multi-window dock icon shows live per-window thumbnails —

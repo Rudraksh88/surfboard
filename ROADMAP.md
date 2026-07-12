@@ -24,6 +24,17 @@ as items land or shift.
      windows stay off the dock — the layer-shell exclusive-zone strut). Today it's
      a fixed `WINDOW_MARGIN_BOTTOM` (8px) of slack folded into the exclusive zone
      in `svelte-dock-plate.rs`; make it a configurable tunable.
+   - **Reactive dock geometry contract:** expose semantic inputs such as resting
+     icon size, top padding, icon-to-indicator gap, tile gap, side padding, and
+     float margin; do not expose or persist companion width/height offsets. Extend
+     `frontend/src/lib/dock-geometry.js` to accept the settings object and make its
+     result a Svelte `$derived`, then route plate size, input region, exclusive
+     zone, tooltip position, minimize targets, drag homes, and popup anchors
+     through it. Persist only the inputs in `config.json`. Plate IPC deduplication
+     must become width+height-aware (currently `sendPlateW` dedupes by width), so a
+     padding-only setting updates the native plate immediately. The native
+     `INITIAL_PLATE_H` remains only a startup fallback; frontend geometry stays
+     authoritative.
    - **Normalize `dock_mode` as an enum:** it's currently a `String` persisted
      verbatim (`main.rs` DockMode handler). Invalid input is benign today (plate +
      frontend both fall back to floating, so no visual desync) but `config.json`
@@ -75,7 +86,10 @@ as items land or shift.
   KWin 6.7's `ext_background_effect_v1` with legacy KDE blur/contrast fallback;
   wayland-client wraps GTK's connection in guest mode. The build explicitly
   preserves gtk4-layer-shell-before-libwayland linker order so both the plate
-  and tooltip retain their layer-surface roles.
+  and tooltip retain their layer-surface roles. Adaptive frontend geometry now
+  derives plate height, padding, indicator placement, spacing, and related
+  regions from semantic icon-size/gap inputs, establishing the base that the
+  future Settings UI will make reactive and persistent.
 - **Task thumbnail hover popup** (2026-07-11, design + field notes in
   [docs/thumbnail-popup.md](docs/thumbnail-popup.md)): hovering (350ms dwell)
   or clicking a multi-window dock icon shows live per-window thumbnails —

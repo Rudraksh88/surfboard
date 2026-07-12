@@ -5,11 +5,16 @@ compositor blur. Keeping those three representations in sync is the important
 part of this feature: a custom visible path alone still leaves rectangular hit
 testing and rectangular or leaking blur.
 
+This is the canonical surface-shape architecture for the project, not a cosmetic
+one-off. New native frosted surfaces should reuse its geometry contract and the
+appropriate toolkit-specific masking path instead of introducing independent
+rounded rectangles.
+
 ## Geometry
 
 The source geometry lives in `src/bin/svelte_dock_plate/shape.rs`:
 
-- corner radius: `16px`
+- corner radius: `28px`
 - cubic handle factor: `0.8 * radius`
 - four cubic Bezier corners joined by straight edges
 - radius clamped to half the available width and height for small surfaces
@@ -23,6 +28,36 @@ requests without sending a rectangle for every pixel.
 Do not independently approximate the corners with CSS `border-radius`, circular
 arcs, or a second set of constants. Any visual or tuning change belongs in the
 canonical geometry and must be reflected by both path and region tests.
+
+## Adaptive dock layout
+
+The squircle path and the layout surrounding its contents are separate geometry
+layers. `frontend/src/lib/dock-geometry.js` owns the latter. Its primary inputs
+are the resting icon size and icon-to-indicator gap; related dimensions scale
+from the `50px` design baseline.
+
+Current default output:
+
+- resting icon: `50px`
+- top plate padding: `15px`
+- icon-to-indicator gap: `6px`
+- indicator: `4px`
+- clearance below the indicator: `7px`
+- bottom plate padding: `17px` (`6 + 4 + 7`)
+- total plate height: `82px` (`15 + 50 + 17`)
+- side padding: `16px`; tile gap: `18px`; separator width: `14px`
+
+Changing the base icon size scales padding, gaps, indicator dimensions, float
+margin, magnification falloff, and tooltip clearance proportionally. Changing
+the indicator gap automatically changes its offset, bottom padding, and plate
+height while preserving the indicator's edge clearance. Horizontal tile widths
+and centers continue through `restRow()`, so icon-count, separator, and icon-size
+changes retain a centered row without separately tuned plate dimensions.
+
+The frontend is authoritative for live plate dimensions and sends the derived
+height to the native helper. `INITIAL_PLATE_H` in `svelte-dock-plate.rs` only
+matches the default to prevent a wrong-sized first paint before frontend state
+arrives.
 
 ## Plate rendering
 
@@ -69,10 +104,10 @@ surface.
 The client region already defines the squircle, but Better Blur DX can apply an
 additional circular corner-radius pass through its per-window overrides. That
 radius is a compositor-edge safety clip, not the source shape, and it should not
-be expected to equal the squircle's Bezier radius. For the current `16px`,
-`K=0.8` plate, a `12px` `svelte-dock-plate` override empirically keeps the blur
-beneath the painted edge. Re-tune that override whenever the canonical radius
-or handle factor changes.
+be expected to equal the squircle's Bezier radius. For the current `28px`,
+`K=0.8` plate, a roughly `12-13px` `svelte-dock-plate` override empirically keeps
+the blur beneath the painted edge. Re-tune that override whenever the canonical
+radius or handle factor changes.
 
 ## Lifecycle and linking
 
@@ -122,6 +157,12 @@ Expose the same sampled polygon to `QRegion`, call `setMask()`, and use
 Likely future consumers are the native tooltip and task-thumbnail popup. Their
 window lifecycles and toolkits differ, so migrate them independently; sharing a
 shape does not justify sharing surface-management code across GTK and Qt.
+
+The Settings UI should expose semantic geometry inputs rather than calculated
+surface dimensions. `frontend/src/lib/dock-geometry.js` is the intended reactive
+boundary: icon size, padding, indicator gap, and related controls feed it, while
+plate height, regions, offsets, and anchors remain derived. See the Settings UI
+roadmap entry for the required runtime synchronization work.
 
 ## Verification
 

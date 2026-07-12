@@ -1,6 +1,6 @@
 use gtk4::cairo;
 
-pub const RADIUS: f64 = 16.0;
+pub const RADIUS: f64 = 28.0;
 pub const K: f64 = 0.8;
 const CORNER_STEPS: usize = 12;
 

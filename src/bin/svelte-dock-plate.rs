@@ -24,10 +24,10 @@ mod wayland_mask;
 const APP_ID: &str = "org.dock.svelte.plate";
 const EDGE_BLEED: i32 = 0;
 const WINDOW_MARGIN_BOTTOM: i32 = 8;
-// Matches the frontend's resting plate height (BASE + 2 * PADY). The frontend
+// Matches the frontend's resting plate height (BASE + PAD_TOP + PAD_BOTTOM). The frontend
 // still owns the authoritative size; this only avoids a short 60px-tall first
 // paint before the first "size" command arrives.
-const INITIAL_PLATE_H: i32 = 74;
+const INITIAL_PLATE_H: i32 = 82;
 const STARTUP_PLATE_Y_OFFSET: i32 = 24;
 const TOOLTIP_PAD_X: i32 = 10;
 const TOOLTIP_PAD_Y: i32 = 4;

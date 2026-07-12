@@ -1,6 +1,7 @@
 <script>
   import { tick, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
+  import { dockGeometry } from './lib/dock-geometry.js';
   import { buildTaskGroups } from './lib/task-groups.js';
   import { appMenuItems, dockMenuItems, separatorMenuItems } from './lib/menu-spec.js';
   import {
@@ -156,14 +157,16 @@
 
   // --- parabolic magnification (macOS-style, GPU only) ---
   const BASE = 50; // resting icon size (px)
-  const SEP_W = 14; // separator divider slot width (narrow; not an icon-width slot)
-  const GAP = 18; // gap between icons at rest
-  const PADX = 16; // pill horizontal padding
-  const PADY = 12; // pill vertical padding
-  const MARGIN_BOTTOM = 8; // FLOATING-mode dock float above the screen edge.
+  const INDICATOR_GAP = 6; // resting icon-to-indicator gap at the 50px design size
+  const GEOMETRY = dockGeometry(BASE, INDICATOR_GAP);
+  const SEP_W = GEOMETRY.separatorWidth;
+  const GAP = GEOMETRY.tileGap;
+  const PADX = GEOMETRY.padX;
+  const PAD_BOTTOM = GEOMETRY.padBottom;
+  const MARGIN_BOTTOM = GEOMETRY.marginBottom; // FLOATING-mode dock float above the screen edge.
   const BUMP = 0.8; // max extra scale directly under the cursor
-  const RADIUS = 120; // px falloff radius
-  const PLATE_H = BASE + 2 * PADY; // plate height stays at rest
+  const RADIUS = GEOMETRY.falloffRadius; // px falloff radius
+  const PLATE_H = GEOMETRY.plateHeight; // plate height stays at rest
   const ENVELOPE_H = PLATE_H + Math.ceil(BUMP * BASE); // interactive height incl. zoom rise
 
   // ZPR-26: the row is no longer uniform-pitch. Each tile has its own RESTING base
@@ -202,7 +205,7 @@
   const FACE_MAX = BASE * (1 + BUMP); // 50 * 1.9 = 95
   // Height of the invisible anchor surface KWin animates minimize/restore toward.
   // It's anchored to the true screen bottom, so an icon's y within it is
-  // ANCHOR_H - bottomFill - PADY - BASE. MUST match ANCHOR_H in wl.rs.
+  // ANCHOR_H - bottomFill - PAD_BOTTOM - BASE. MUST match ANCHOR_H in wl.rs.
   const ANCHOR_H = 128;
   const INPUT_STEP = 4; // px: quantize the input-region rect to avoid churn
   const EDITOR_INPUT_W = 420;
@@ -219,13 +222,13 @@
   const WHEEL_STEP = 40; // wheel delta accumulated before cycling one window
   const WHEEL_COOLDOWN_MS = 150; // min time between cycles (rate-limits trackpads)
   const TOOLTIP_H = 32;
-  const TOOLTIP_GAP = 6;
+  const TOOLTIP_GAP = GEOMETRY.tooltipGap;
   const TOOLTIP_MAX_W = 340;
   const TOOLTIP_PAD_X = 10;
   const TOOLTIP_PAD_Y = 4;
   const TOOLTIP_WIDTH_FUDGE = 4;
   const TOOLTIP_CX_NUDGE = -2; // px: tooltip horizontal centering correction (ZPR-27, calibrated by eye)
-  const TOOLTIP_BOTTOM = PADY + BASE * (1 + BUMP) + TOOLTIP_GAP;
+  const TOOLTIP_BOTTOM = PAD_BOTTOM + BASE * (1 + BUMP) + TOOLTIP_GAP;
   const LAUNCH_TIMEOUT_MS = 15000;
   const ENTER_MS = 460;
   const EXIT_MS = 300;
@@ -580,7 +583,7 @@
     if (dragKey != null) return;
     const n = displayTiles.length;
     const { centers } = restRow(displayTiles);
-    const y = ANCHOR_H - bottomFill - PADY - BASE;
+    const y = ANCHOR_H - bottomFill - PAD_BOTTOM - BASE;
     const rects = [];
     for (let i = 0; i < n; i++) {
       const g = displayTiles[i];
@@ -1062,7 +1065,7 @@
     // sized off the visual tile count (including an external drop gap) so the
     // window + plate grow for incoming pins, but do not recalc while an internal
     // reorder gap moves through an unchanged row.
-    const restingH = BASE + 2 * PADY;
+    const restingH = PLATE_H;
 
     // exact pill width — sum of the visible tiles' base widths (icons + separators),
     // read as a NUMBER (layoutRestW) so a reorder, which changes tile order but not
@@ -1095,7 +1098,7 @@
 
     // extra headroom above the dock so context menus have room to open upward
     const hoverHeadroomH = restingH + Math.ceil(BUMP * BASE) + TOOLTIP_H + TOOLTIP_GAP + 8 + MENU_HEADROOM;
-    const dragSafeH = DRAG_SAFE_UP + PADY + BASE + DRAG_EDGE_SLACK;
+    const dragSafeH = DRAG_SAFE_UP + PAD_BOTTOM + BASE + DRAG_EDGE_SLACK;
     // + bottomFill extends the window DOWN to the screen edge (the icon window's Rust
     // margin is 0). The window top is unchanged, so top-anchored content doesn't move
     // (ZPR-10). The row is re-floated by .dock's padding-bottom.
@@ -1524,7 +1527,7 @@
   function edgeStripTarget(e) {
     if (!startupDone || dragKey != null || dropActive) return null;
     if (e.target.closest('.icon')) return null; // the icon handles its own events
-    if (e.clientY < window.innerHeight - (PADY + bottomFill)) return null; // strip only
+    if (e.clientY < window.innerHeight - (PAD_BOTTOM + bottomFill)) return null; // strip only
     const hit = iconColumnAt(e.clientX);
     if (!hit || !hit.onColumn || isSeparator(hit.g)) return null; // separators: no-op
     return hit.g;
@@ -2037,7 +2040,7 @@
     const centers = restRow(displayTiles).centers;
     return {
       x: window.innerWidth / 2 + (centers[index] ?? 0),
-      y: window.innerHeight - PADY - bottomFill - BASE / 2,
+      y: window.innerHeight - PAD_BOTTOM - bottomFill - BASE / 2,
     };
   }
 
@@ -2164,7 +2167,7 @@
 
     const idx = dragHomeIndex >= 0 ? dragHomeIndex : Math.max(0, from);
     const homeX = window.innerWidth / 2 + (restRow(displayTiles).centers[idx] ?? 0);
-    const homeY = window.innerHeight - PADY - bottomFill - BASE / 2; // resting icon centre
+    const homeY = window.innerHeight - PAD_BOTTOM - bottomFill - BASE / 2; // resting icon centre
     const startX = lastDragX;
     const startY = lastDragY;
     const startScale = dragScale;
@@ -2543,7 +2546,7 @@
   class:startup-done={startupDone}
   class:startup-reveal={startupReveal}
   class:debug
-  style={`--base: ${BASE}px; --face-max: ${FACE_MAX}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-y: ${PADY}px; --tooltip-bottom: ${TOOLTIP_BOTTOM + bottomFill}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --ico-shadow-filter: ${iconShadowFilterMag}; --drag-follower-lift-filter: ${dragFollowerLiftFilter}; --bottom-fill: ${bottomFill}px; --sep-w: ${SEP_W}px;`}
+  style={`--base: ${BASE}px; --face-max: ${FACE_MAX}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-bottom: ${PAD_BOTTOM}px; --indicator-size: ${GEOMETRY.indicatorSize}px; --indicator-bottom: ${GEOMETRY.indicatorBottom}px; --tooltip-bottom: ${TOOLTIP_BOTTOM + bottomFill}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --ico-shadow-filter: ${iconShadowFilterMag}; --drag-follower-lift-filter: ${dragFollowerLiftFilter}; --bottom-fill: ${bottomFill}px; --sep-w: ${SEP_W}px;`}
   use:dockPointer
 >
   <div
@@ -2691,7 +2694,7 @@
   {#if dropActive}
     <div
       class="drop-ring"
-      style={`width: ${dropRingW}px; height: ${PLATE_H}px;`}
+      style={`width: ${dropRingW - 3}px; height: ${PLATE_H - 3}px;`}
       aria-hidden="true"
     ></div>
   {/if}
@@ -2699,7 +2702,7 @@
     <!-- ZPR-10 debug: red = last input region (captured pixels); blue = the strip
          where a pointer routes to the icon column above it. -->
     <div class="dbg dbg-input" style={`width: ${dbgInputW}px; height: ${dbgInputH}px;`} aria-hidden="true"></div>
-    <div class="dbg dbg-strip" style={`width: ${dbgInputW}px; height: ${PADY + bottomFill}px;`} aria-hidden="true"></div>
+    <div class="dbg dbg-strip" style={`width: ${dbgInputW}px; height: ${PAD_BOTTOM + bottomFill}px;`} aria-hidden="true"></div>
   {/if}
   {#if dragIcon}
     <div
@@ -2770,7 +2773,7 @@
        — which is centred by the transform below, unlike .dock's left-anchored box —
        down through the floating gap to the edge, as one solid strip (no gaps → no
        hover jitter). */
-    padding: 0 var(--pad-x) calc(var(--pad-y) + var(--bottom-fill));
+    padding: 0 var(--pad-x) calc(var(--pad-bottom) + var(--bottom-fill));
     /* #app does NOT centre — this transform is the sole horizontal placement, so a
        width change slides the row (transition below) instead of teleporting it */
     transform: translateX(var(--row-cx, 0px));
@@ -2796,9 +2799,9 @@
     transform: translateX(-50%);
     z-index: 0;
     pointer-events: none;
-    border-radius: 16px;
+    border-radius: 9px;
     box-shadow:
-      0 0 0 2px rgba(130, 180, 255, 0.6),
+      0 0 0 1px rgba(130, 180, 255, 0.6),
       0 0 22px 6px rgba(130, 180, 255, 0.3);
   }
   .tooltip-track {
@@ -2847,7 +2850,7 @@
     z-index: 6;
     left: 50%;
     width: min(420px, calc(100vw - 24px));
-    bottom: calc(var(--bottom-fill) + var(--pad-y));
+    bottom: calc(var(--bottom-fill) + var(--pad-bottom));
     display: flex;
     justify-content: center;
     align-items: center;
@@ -3187,9 +3190,9 @@
     content: '';
     position: absolute;
     left: 50%;
-    bottom: -10px;
-    width: 4px;
-    height: 4px;
+    bottom: var(--indicator-bottom);
+    width: var(--indicator-size);
+    height: var(--indicator-size);
     border-radius: 50%;
     background: rgba(255, 255, 255, 0.45);
     opacity: 0;
@@ -3206,8 +3209,8 @@
     transform: translateX(-50%) scale(1);
   }
   .icon.active::after {
-    width: 4px;
-    height: 4px;
+    width: var(--indicator-size);
+    height: var(--indicator-size);
     box-shadow: 0 0 16px 4px rgba(255, 255, 255, 0.6);
     background: rgba(255, 255, 255, 1);
   }

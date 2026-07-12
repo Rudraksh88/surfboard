@@ -42,9 +42,15 @@
 #include <QTimer>
 #include <QVariantAnimation>
 
+#include <QtGui/qguiapplication_platform.h> // QNativeInterface::QWaylandApplication
+
 #include <LayerShellQt/Window>
 
+#include <wayland-client.h> // wl_display_flush/_get_fd (clean unmap flush on dismiss)
+
+#include <cerrno>
 #include <iostream>
+#include <poll.h> // drain the wl socket on teardown without blocking indefinitely
 #include <string>
 
 #include "screencasting.h"
@@ -310,15 +316,25 @@ int main(int argc, char **argv)
 
     // Anchor bottom-left with margins, centred on the tile's rest center; the
     // popup must never take keyboard focus (dismissal is frontend-owned).
-    const auto targetMargins = [&view, sr, &spec]() {
-        const QSize sz = view.rootObject()
-                             ? QSize(static_cast<int>(view.rootObject()->width()),
-                                     static_cast<int>(view.rootObject()->height()))
-                             : view.size();
-        int left = sr.width() / 2 + static_cast<int>(spec.offsetX) - sz.width() / 2;
-        left = std::clamp(left, 4, std::max(4, sr.width() - sz.width() - 4));
+    // Round a logical coordinate down to an even value. At fractional display
+    // scaling (1.5x here) an odd logical margin puts the surface edge on a half
+    // physical pixel, which blurs/clips the outline; even * 1.5 is integer. The
+    // QML side snaps the surface *size* the same way (gridSnap in popup.qml).
+    const auto snapEven = [](int v) { return v & ~1; };
+    const auto targetMargins = [&view, sr, &spec, &snapEven]() {
+        QQuickItem *root = view.rootObject();
+        // Centre on targetW (the FINAL width), never the animating `width`: the
+        // left edge is fixed for the whole grow/shrink so only the surface size
+        // moves each frame (no per-frame re-centre = no wobble). See popup.qml.
+        const qreal finalW = root ? root->property("targetW").toReal() : 0.0;
+        const int w = finalW > 0.0        ? static_cast<int>(finalW)
+                      : root              ? static_cast<int>(root->width())
+                                          : view.size().width();
+        const int h = root ? static_cast<int>(root->height()) : view.size().height();
+        int left = sr.width() / 2 + static_cast<int>(spec.offsetX) - w / 2;
+        left = snapEven(std::clamp(left, 4, std::max(4, sr.width() - w - 4)));
         const int bottom =
-            std::clamp(static_cast<int>(spec.bottom), 4, sr.height() - sz.height() - 4);
+            snapEven(std::clamp(static_cast<int>(spec.bottom), 4, sr.height() - h - 4));
         return QMargins(left, 0, 0, bottom);
     };
 
@@ -347,8 +363,8 @@ int main(int argc, char **argv)
 
     if (ls) {
         QObject::connect(&marginAnimation, &QVariantAnimation::valueChanged, &view,
-                         [ls, &animatedBottom](const QVariant &value) {
-                             ls->setMargins(QMargins(value.toInt(), 0, 0, animatedBottom));
+                         [ls, &animatedBottom, &snapEven](const QVariant &value) {
+                             ls->setMargins(QMargins(snapEven(value.toInt()), 0, 0, animatedBottom));
                          });
         ls->setScreen(targetScreen);
         ls->setLayer(LayerShellQt::Window::LayerOverlay);
@@ -358,19 +374,59 @@ int main(int argc, char **argv)
         ls->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
         ls->setScope(QStringLiteral("svelte-dock-thumbnailer"));
         placeMargins(ls, false);
-        // re-centre when spec updates change the tile count (popup width)
+        // widthChanged fires every frame of the width Behavior; only re-place the
+        // margin when the FINAL width (targetW) actually changes (a tile added or
+        // removed), so the left edge holds still during the resize animation.
         if (QQuickItem *root = view.rootObject()) {
             QObject::connect(root, &QQuickItem::widthChanged, &view,
-                             [&placeMargins, ls]() { placeMargins(ls, false); });
+                             [&placeMargins, ls, root,
+                              last = root->property("targetW").toReal()]() mutable {
+                                 const qreal tw = root->property("targetW").toReal();
+                                 if (tw == last)
+                                     return;
+                                 last = tw;
+                                 placeMargins(ls, false);
+                             });
         }
     }
+
+    // Dismissal is a clean unmap, not a process kill: tear the layer surface down
+    // and flush its destroy to the compositor *before* we exit, so KWin drops the
+    // buffer and blur region in the same frame. The host dismisses us by closing
+    // our stdin (EOF); a SIGKILL would yank us mid-map and leave a ghost of the
+    // popup for a few frames — see kill_thumbs_child in src/main.rs.
+    const auto gracefulQuit = [&view]() {
+        // hide() runs QtWayland's reset() which synchronously issues the wl_surface
+        // destroy; destroy() then tears the platform window down now. NO
+        // processEvents() here — re-entering the event loop during teardown can
+        // render one more frame onto a surface that is being unmapped, which is
+        // what let a ghost slip through occasionally.
+        view.hide();
+        view.destroy();
+        // Guarantee the destroy is fully on the wire before we exit. A single
+        // wl_display_flush can leave bytes buffered under socket backpressure
+        // (returns -1/EAGAIN) — and that is exactly the moment the process would
+        // die first, leaving KWin compositing the stale buffer + blur. Drain it,
+        // waiting for writability, but bounded so a dead socket can never hang us.
+        if (auto *wl = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()) {
+            if (wl_display *dpy = wl->display()) {
+                const int fd = wl_display_get_fd(dpy);
+                while (wl_display_flush(dpy) == -1 && errno == EAGAIN) {
+                    struct pollfd pfd{fd, POLLOUT, 0};
+                    if (poll(&pfd, 1, 50) <= 0)
+                        break; // socket not draining; don't block on teardown
+                }
+            }
+        }
+        qApp->quit();
+    };
 
     // Further stdin lines are replacement specs; EOF means the host is gone.
     StdinReader reader;
     QObject::connect(&reader, &StdinReader::line, &app, [&](const QString &text) {
         const Spec next = parseSpec(text);
         if (next.windows.isEmpty()) {
-            app.quit(); // group emptied; host will usually have killed us already
+            gracefulQuit(); // group emptied; host will usually have closed stdin already
             return;
         }
         if (!next.token.isEmpty())
@@ -381,7 +437,7 @@ int main(int argc, char **argv)
         if (ls)
             placeMargins(ls, true);
     });
-    QObject::connect(&reader, &StdinReader::eof, &app, &QCoreApplication::quit);
+    QObject::connect(&reader, &StdinReader::eof, &app, gracefulQuit);
     reader.start();
 
     view.show();

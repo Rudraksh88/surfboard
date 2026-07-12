@@ -1646,9 +1646,34 @@ fn dismiss_thumbs(session: &ThumbSession, thumb_gen: &Rc<Cell<u64>>) {
 }
 
 fn kill_thumbs_child(session: &ThumbSession) {
-    if let Some(mut s) = session.borrow_mut().take() {
-        let _ = s.child.kill();
-        let _ = s.child.wait(); // reap it (dropping a Child would leave a zombie)
+    if let Some(s) = session.borrow_mut().take() {
+        let ThumbChild { child, stdin } = s;
+        // Closing stdin sends EOF, which the helper handles by unmapping its layer
+        // surface cleanly before it exits (compositor drops the blur in the same
+        // frame) — see gracefulQuit in thumbnailer/main.cpp.
+        drop(stdin);
+        // Reap on a detached thread, NOT on the dock's main loop. Blocking here to
+        // wait for the exit means a short (150ms) guillotine: if the helper's own
+        // event loop is busy rendering streams, its EOF handler can run *after*
+        // that window, so the fallback SIGKILL fires before the graceful unmap and
+        // leaves a frozen ghost on screen. Off-thread, the main loop returns at
+        // once and the helper always gets to unmap at its own pace; the SIGKILL is
+        // a true last resort (2s) only if it genuinely wedges.
+        std::thread::spawn(move || {
+            let mut child = child;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => return, // exited cleanly, already reaped
+                    Ok(None) if std::time::Instant::now() < deadline => {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    _ => break,
+                }
+            }
+            let _ = child.kill();
+            let _ = child.wait(); // reap it (dropping a Child would leave a zombie)
+        });
     }
 }
 

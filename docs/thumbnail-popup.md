@@ -458,3 +458,58 @@ file updated, menu-doc style.
   2726×1563 on this 2.5K display) — thumbnails downscale client-side;
   consider `allowDmaBuf` default (on) and only revisit if GPU-path artifacts
   appear.
+
+## Field notes — geometry/lifecycle hardening (2026-07-12)
+
+Three live-reported artifacts fixed; test rig was the standalone helper driven
+by a handcrafted spec (icons render as placeholders — streams fail without real
+window uuids, which is fine for chrome/geometry work).
+
+- **Bottom edge + outline clipped ~1–2px.** Cause is fractional display scaling
+  (this laptop is 1.5×): an odd *logical* size or margin maps to a half physical
+  pixel, and KWin drops the bottom/right physical row (taking the edge outline
+  with it). Fix = snap both to an even logical value, because even × 1.5 is
+  always integer: `gridSnap()` on the surface size in popup.qml, `snapEven()`
+  on the layer margins in main.cpp. (Even is the pragmatic snap for 1.5×; a
+  general fix would snap to `round(v*dpr)/dpr`, but even covers 1.25× partially
+  and 1.5×/2× fully.)
+- **Ghost of the popup lingers a few ms after dismissal.** Cause: the host tore
+  the helper down with `child.kill()` (SIGKILL) — the process died before it
+  could unmap its wl surface, so KWin kept compositing the last buffer + blur
+  until it noticed the dead client. Fix = graceful dismissal: `kill_thumbs_child`
+  now closes the helper's stdin (EOF) with a 150ms SIGKILL fallback, and the
+  helper's `gracefulQuit` hides the view + `wl_display_flush`es the unmap before
+  exiting. NOTE: use `wl_display_flush` (write-only), NOT `wl_display_roundtrip`
+  — a roundtrip DEADLOCKS against QtWayland's own event dispatcher (it waits for
+  a sync callback the dispatcher consumes). The EOF path was previously untested
+  because SIGKILL always fired first; it exits cleanly in ~sub-frame time.
+  Beware when testing standalone: a backgrounded helper inherits the shell's
+  fifo write fd, so it never sees EOF — feed via `cat spec | helper` instead.
+- **Stuttery width/height change on add/remove.** Cause: the C++ margin was
+  recomputed from the *animating* `width` every frame to keep the popup centred,
+  so at bottom-left anchor the surface grew rightward then slid left each frame
+  (resize + reposition in separate wl commits = wobble); the 220ms anchor
+  animation you'd added was also dead code (`widthChanged → placeMargins(false)`
+  called `marginAnimation.stop()` on frame 1). Fix (settled by eye, kept): anchor
+  the margin to `targetW` — the *un-animated* final width, exposed from popup.qml
+  — and re-place only when targetW actually changes (tile added/removed), so the
+  left edge holds still for the whole resize (one commit/frame). Tradeoff: growth
+  is edge-anchored, not perfectly symmetric about centre; accepted as "a good
+  sweetspot" live.
+- **DEAD END — fixed-surface + client blur region.** Considered making the layer
+  surface a fixed max size and animating the inner panel on the GPU (no surface
+  resize), driving the blur to follow the panel via a client region. IMPOSSIBLE
+  on this blur stack: the popup is force-blurred by **better-blur-dx**, whose
+  `updateForceBlurRegion` (src/window.cpp) always sets the blur region to the
+  whole `frameGeometry()` and ignores client-provided regions. A fixed surface
+  would therefore blur as a fixed full-surface rounded rect — the blur can only
+  track the panel if surface == panel (i.e. resize the surface, the current
+  approach). The lone escape — exclude the popup from force-blur and use stock
+  KWin blur (which *does* honour a client region) — would make the popup's blur
+  read differently from the rest of the dock (plain gaussian vs better-blur-dx
+  refraction + noise), so not worth it. **Whole-surface resize animation (the
+  current constant-margin form) is the practical ceiling for this blur stack.**
+  Only remaining lever is compositor-side: `RefractionMode=1` recomputes liquid-
+  glass refraction every resize frame; a per-class `WindowOverride` toning it
+  down for `svelte-dock-thumbnailer` could cheapen the resize (untried, kwinrc
+  experiment, not app code).

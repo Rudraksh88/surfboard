@@ -15,42 +15,118 @@
 
 import QtQuick
 import org.kde.pipewire as PW
+import QtQuick.Effects
 
 Rectangle {
     id: panel
 
-    readonly property real baseTileW: 240
-    readonly property real baseTileH: 150
-    readonly property real tileGap: 10
+    readonly property real baseTileW: 280
+    readonly property real baseTileH: 160
+    readonly property real tileGap: 16
     readonly property real pad: 12
     readonly property real titleH: 20
+    readonly property real titlePad: 14 // left/right inset on the title text
     readonly property int n: repeater.count
     readonly property real naturalRowW: n * baseTileW + Math.max(0, n - 1) * tileGap
     readonly property real shrink: Math.min(1, (maxRowWidth - 2 * pad) / Math.max(1, naturalRowW))
     readonly property real tileW: baseTileW * shrink
     readonly property real tileH: baseTileH * shrink
 
-    // While the pointer is inside, never shrink: closing an end tile would
-    // pull the surface out from under the pointer -> hover-exit -> the dock's
-    // grace timer dismisses the popup (seen live). Growth can't eject the
-    // pointer, so it stays immediate; the ratchet releases on pointer exit.
+    // Once shown, the popup only ever grows, never shrinks: closing an end tile
+    // would otherwise pull the surface out from under the pointer -> hover-exit
+    // -> the grace timer dismisses it (seen live). The hold is a high-water mark
+    // that is grown while hovered and never released (see panelHover), so there
+    // is no shrink+recentre on the dismiss path — that resize was the source of
+    // the left/right-edge dismiss ghost. Growth can't eject the pointer.
     readonly property real naturalW: row.width + 2 * pad
     property real holdW: 0
     onNaturalWChanged: if (panelHover.hovered && naturalW > holdW) holdW = naturalW
 
-    width: Math.max(naturalW, holdW)
-    height: row.height + 2 * pad
-    // smooth the ratchet release (and growth) instead of snapping
-    Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-    radius: 12
-    color: Qt.rgba(0.11, 0.11, 0.12, 0.62)
+    // Fractional display scaling (this laptop runs at 1.5x): an odd logical
+    // dimension maps to a half physical pixel, so the compositor drops the
+    // bottom/right physical row and the edge outline clips. Snap the surface
+    // to an even logical size — even * 1.5 always lands on the physical grid.
+    // (SizeViewToRootObject copies these straight onto the layer surface; the
+    // C++ side snaps the margins to match, see targetMargins in main.cpp.)
+    function gridSnap(v) { return 2 * Math.ceil(v / 2) }
+    // Grouped popup: drop the trailing " — AppName" that apps append after a
+    // spaced dash / en-dash / em-dash / pipe / middle-dot. Only the LAST segment
+    // goes, so "file - project - Visual Studio Code" keeps "file - project".
+    // Never returns empty: titles that are just the app name, or have no such
+    // separator, pass through unchanged.
+    function titleOnly(t) {
+        if (!t)
+            return t
+        var seps = [" — ", " – ", " - ", " | ", " · "]
+        var cut = -1
+        for (var i = 0; i < seps.length; ++i) {
+            var idx = t.lastIndexOf(seps[i])
+            if (idx > cut)
+                cut = idx
+        }
+        if (cut > 0) {
+            var head = t.substring(0, cut).trim()
+            if (head.length > 0)
+                return head
+        }
+        return t
+    }
+    // Final (un-animated) surface width. C++ anchors the layer margin to THIS,
+    // not to the animating `width`, so the left edge holds still for the whole
+    // resize (one wl commit per frame) instead of being re-centred every frame
+    // -> no grow-right-then-slide-left wobble. See placeMargins in main.cpp.
+    readonly property real targetW: gridSnap(Math.max(naturalW, holdW))
+    width: targetW
+    height: gridSnap(row.height + 2 * pad)
+    // Animate width only AFTER the popup has opened. On first open the width
+    // binding settles from its initial value to the full row width; animating
+    // that — with the left-anchored constant margin — makes a wide popup slide
+    // in from the right. Snap the open, animate later add/remove growth.
+    property bool wReady: false
+    Timer { interval: 150; running: true; onTriggered: panel.wReady = true }
+    Behavior on width {
+        enabled: panel.wReady
+        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+    }
+    radius: 10
+    color: Qt.rgba(0, 0, 0, 0.5)
     border.width: 1
-    border.color: Qt.rgba(1, 1, 1, 0.09)
+    border.color: Qt.rgba(0, 0, 0, 0.5)
+
+    // Draw the outer border also as a separate Rectangle so that it doesnt get clipped by masking
+    // Rectangle {
+    //     id: outerBorder
+    //     anchors.fill: parent
+    //     color: "transparent"
+    //     border.width: 0.5
+    //     border.color: Qt.rgba(1, 1, 1, 0.12)
+    //     radius: panel.radius
+    //     z: 100
+    // }
+
+    // 2. Dual Outline - White Inner Outline Inset
+    Rectangle {
+        id: innerBorder
+        anchors.fill: parent
+        anchors.margins: 1
+        color: "transparent"
+        border.width: 0.8
+        border.color: Qt.rgba(1, 1, 1, 0.2) // Matches your original subtle white-tint spec
+        radius: Math.max(0, panel.radius - panel.border.width)
+        z: 100
+    }
 
     HoverHandler {
         id: panelHover
         onHoveredChanged: {
-            panel.holdW = hovered ? panel.naturalW : 0
+            // Grow the hold on enter; NEVER release it on exit. Releasing (holdW
+            // = 0) let the surface shrink+recentre on pointer-leave, which — with
+            // the centred constant-margin anchor — moves BOTH side edges inward at
+            // once. If a dismiss follows (grace timer), KWin clears the blur from
+            // those vacated edges a frame late: the left/right-edge dismiss ghost.
+            // Holding the width means zero resize on the dismiss path.
+            if (hovered)
+                panel.holdW = Math.max(panel.holdW, panel.naturalW)
             host.hovered(hovered)
         }
     }
@@ -67,7 +143,7 @@ Rectangle {
 
             delegate: Column {
                 id: tile
-                spacing: 4
+                spacing: 8
 
                 required property string uuid
                 required property string title
@@ -99,16 +175,12 @@ Rectangle {
                     id: thumbBox
                     width: panel.tileW
                     height: panel.tileH
-                    radius: 6
+                    radius: 4
                     clip: true
-                    color: Qt.rgba(1, 1, 1, 0.05)
-                    // outline: pointer hover wins, then the active window
-                    // (tracks scroll-cycling live via spec updates)
-                    border.width: tileHover.hovered || tile.active ? 2 : 1
-                    border.color: tileHover.hovered ? Qt.rgba(1, 1, 1, 0.55)
-                                : tile.active       ? Qt.rgba(1, 1, 1, 0.38)
-                                                    : Qt.rgba(1, 1, 1, 0.12)
-                    opacity: tile.minimized ? 0.55 : 1.0
+                    color: Qt.rgba(1, 1, 1, 0.08)
+                    border.width: 0
+                    // opacity: tile.minimized ? 0.55 : 1.0
+                    opacity: 1
 
                     PW.PipeWireSourceItem {
                         id: pwSource
@@ -143,6 +215,20 @@ Rectangle {
                         Behavior on opacity { NumberAnimation { duration: 160 } }
                     }
 
+                    // A Rectangle paints its own border before its children, so
+                    // PipeWireSourceItem would cover the hover/active stroke. Draw
+                    // the stroke as a final overlay instead.
+                    Rectangle {
+                        anchors.fill: parent
+                        color: "transparent"
+                        radius: thumbBox.radius
+                        border.width: tileHover.hovered || tile.active ? 2 : 1
+                        border.color: tileHover.hovered ? Qt.rgba(1, 1, 1, 0.32)
+                                    : tile.active       ? Qt.rgba(1, 1, 1, 0.22)
+                                                        : Qt.rgba(1, 1, 1, 0)
+                        z: 2
+                    }
+
                     // close button, revealed on tile hover (Windows style)
                     Rectangle {
                         anchors.top: parent.top
@@ -151,9 +237,11 @@ Rectangle {
                         width: 20
                         height: 20
                         radius: 10
-                        color: closeHover.hovered ? Qt.rgba(0.86, 0.21, 0.18, 0.95)
-                                                  : Qt.rgba(0, 0, 0, 0.55)
+                        color: closeHover.hovered ? Qt.rgba(1, 1, 1, 0.5)
+                                                  : Qt.rgba(1, 1, 1, 0.2)
                         visible: tileHover.hovered || closeHover.hovered
+                        z: 3
+
                         Text {
                             anchors.centerIn: parent
                             text: "✕"
@@ -168,11 +256,32 @@ Rectangle {
                 }
 
                 Text {
+                    id: titleText
                     width: panel.tileW
                     height: panel.titleH
-                    text: tile.title
-                    color: Qt.rgba(1, 1, 1, 0.9)
-                    font.pixelSize: 12
+                    leftPadding: panel.titlePad
+                    rightPadding: panel.titlePad
+                    text: panel.titleOnly(tile.title)
+                    color: "white"
+                    opacity: 0.35
+                    font: Qt.font({
+                        family: "Inter Variable",
+                        weight: 600,
+                        letterSpacing: -0.3,
+                        features: { "cpsp": 1, "ss04": 1, "cv03": 1, "cv04": 1 },
+                        variableAxes: { "wght": 600, "opsz": 19 },
+                        hintingPreference: Font.PreferNoHinting,
+                        pixelSize: 14
+                    })
+
+                    layer.enabled: true
+                    layer.smooth: true
+                    layer.textureSize: Qt.size(Math.ceil(width * 2), Math.ceil(height * 2))
+                    layer.effect: MultiEffect {
+                        brightness: 0.88
+                        contrast: 0.1
+                        saturation: 1.0
+                    }
                     elide: Text.ElideMiddle
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter

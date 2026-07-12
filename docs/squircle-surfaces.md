@@ -134,6 +134,37 @@ remains functional but may expose aliased corner pixels. The same client mask
 must remain in place for protocol compatibility, fallback blur, and input
 geometry.
 
+### Runtime corner modes
+
+The dock path expresses corner character through its cubic handle factor:
+
+- regular circular rounding: `K = 4 * (sqrt(2) - 1) / 3`, approximately
+  `0.55228475`
+- current squircle: `K = 0.8`
+
+These should become discrete runtime modes when plate geometry moves into the
+Settings UI. Better Blur already compiles both corresponding paths: disabling
+the Squircle override selects its circular rounded-box SDF, while enabling it
+selects the superellipse SDF. Switching between **Rounded** and **Squircle**
+therefore requires only updating dock geometry, the Better Blur shape override,
+and the shared radius. It must not require rebuilding or reinstalling either
+project.
+
+The dock setting should be the source of truth. A future settings integration
+must update the plate's runtime radius and mode, synchronize the
+`svelte-dock-plate` Better Blur override, and request an effect reconfigure over
+D-Bus. This synchronization must preserve unrelated Better Blur per-window
+rules. Until that integration exists, radius and mode are synchronized
+manually.
+
+An arbitrary curvature slider is a different feature. Better Blur currently
+compiles the squircle exponent (`3.0`) into its shader, so values between the
+two supported corner modes would not necessarily match the dock's cubic path.
+Before exposing freeform `K`, promote the exponent to a serialized per-window
+setting and shader uniform, define and test the `K`-to-exponent approximation,
+and update both values together at runtime. Once implemented, freeform
+curvature changes should also require no rebuild.
+
 ### Independent surface classes
 
 Native dock surfaces use separate executables so Better Blur DX can independently

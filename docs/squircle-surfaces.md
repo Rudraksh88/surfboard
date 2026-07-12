@@ -101,15 +101,38 @@ mask still work. Only compositor frost degrades. Empty regions are never sent
 to the legacy protocol because an empty legacy blur region may mean the whole
 surface.
 
-### Better Blur DX radius
+### Better Blur DX squircle pass
 
-The client region already defines the squircle, but Better Blur DX can apply an
-additional circular corner-radius pass through its per-window overrides. That
-radius is a compositor-edge safety clip, not the source shape, and it should not
-be expected to equal the squircle's Bezier radius. For the current `28px`,
-`K=0.8` plate, a roughly `12-13px` `svelte-dock-plate` override empirically keeps
-the blur beneath the painted edge. Re-tune that override whenever the canonical
-radius or handle factor changes.
+Wayland blur regions are unions of integer rectangles and cannot encode
+fractional edge coverage. The client-provided mask therefore preserves the
+squircle's coarse geometry but aliases at its corners when rendered directly.
+Our Better Blur DX fork adds a per-window **Squircle corner shape** override to
+solve this at the compositor's final composite stage.
+
+For `svelte-dock-plate`, configure:
+
+- corner radius: `28px` (the same value as `shape::RADIUS`)
+- Squircle corner shape: enabled
+
+This override deliberately transfers boundary ownership from the binary client
+region to Better Blur. The effect uses the full undecorated surface as its
+coarse blur bounds, then applies a derivative-antialiased superellipse SDF as
+the final screen operation. Its exponent `3.0` approximates the plate's `K=0.8`
+cubic and its `1.5` feather strengthens edge coverage without moving the
+geometric boundary. Radius changes are therefore authoritative and do not
+require changing the client mask.
+
+The SDF runs only for windows whose override selects Squircle. It adds a small
+amount of fragment work to the final plate composite, but does not add blur
+passes, framebuffer allocations, CPU work, surface synchronization, or layout
+work. Better Blur already filters the rectangular bounding texture, so moving
+shape ownership to the full bounds does not increase the filtering footprint.
+The Kawase blur remains substantially more expensive than this final mask.
+
+Without the patched Better Blur effect, the standard binary compositor region
+remains functional but may expose aliased corner pixels. The same client mask
+must remain in place for protocol compatibility, fallback blur, and input
+geometry.
 
 ### Independent surface classes
 

@@ -64,6 +64,16 @@ mask still work. Only compositor frost degrades. Empty regions are never sent
 to the legacy protocol because an empty legacy blur region may mean the whole
 surface.
 
+### Better Blur DX radius
+
+The client region already defines the squircle, but Better Blur DX can apply an
+additional circular corner-radius pass through its per-window overrides. That
+radius is a compositor-edge safety clip, not the source shape, and it should not
+be expected to equal the squircle's Bezier radius. For the current `16px`,
+`K=0.8` plate, a `12px` `svelte-dock-plate` override empirically keeps the blur
+beneath the painted edge. Re-tune that override whenever the canonical radius
+or handle factor changes.
+
 ## Lifecycle and linking
 
 gtk4-layer-shell assigns the layer-surface role while the window maps. Do not

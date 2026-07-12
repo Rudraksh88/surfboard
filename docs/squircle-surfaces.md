@@ -117,7 +117,7 @@ For `svelte-dock-plate`, configure:
 This override deliberately transfers boundary ownership from the binary client
 region to Better Blur. The effect uses the full undecorated surface as its
 coarse blur bounds, then applies a derivative-antialiased superellipse SDF as
-the final screen operation. Its exponent `3.0` approximates the plate's `K=0.8`
+the final screen operation. Its exponent `3.1` closely approximates the plate's `K=0.8`
 cubic and its `1.5` feather strengthens edge coverage without moving the
 geometric boundary. Radius changes are therefore authoritative and do not
 require changing the client mask.
@@ -157,13 +157,32 @@ D-Bus. This synchronization must preserve unrelated Better Blur per-window
 rules. Until that integration exists, radius and mode are synchronized
 manually.
 
-An arbitrary curvature slider is a different feature. Better Blur currently
-compiles the squircle exponent (`3.0`) into its shader, so values between the
-two supported corner modes would not necessarily match the dock's cubic path.
+The planned Settings UI has two independent controls:
+
+- **Rounded radius** controls the corner extent.
+- **Squircle-ness** controls the dock's cubic `K` value and the corresponding
+  Better Blur superellipse exponent.
+
+Today, Better Blur's radius and Rounded/Squircle selection are runtime
+overrides, but the dock's `RADIUS` and `K` values are Rust constants and the
+effect's exponent (`3.1`) is a shader constant. Changing those constants still
+requires rebuilding the owning project; changing only the existing Better Blur
+radius or shape override does not.
+
 Before exposing freeform `K`, promote the exponent to a serialized per-window
-setting and shader uniform, define and test the `K`-to-exponent approximation,
-and update both values together at runtime. Once implemented, freeform
-curvature changes should also require no rebuild.
+override and shader uniform. A useful midpoint-matching approximation is:
+
+```text
+q = 0.5 + 0.375K
+exponent = -ln(2) / ln(q)
+```
+
+The settings integration must update the dock path and computed exponent as one
+operation, then reconfigure and repaint the effect. With both values represented
+as runtime state, neither slider should require rebuilding, reinstalling,
+logging out, or restarting KWin. The conversion matches the cubic and
+superellipse at their diagonal midpoint; it is intentionally an approximation
+rather than proof that the two complete curves are identical.
 
 ### Independent surface classes
 

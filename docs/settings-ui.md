@@ -1,6 +1,31 @@
 # Settings UI architecture plan
 
-Status: accepted design, implementation pending.
+Status: accepted design; shell/lifecycle slice implemented, interactive controls
+pending.
+
+## Implementation progress
+
+The first vertical slice landed on 2026-07-14:
+
+- the dock menu's `Settings...` action is live;
+- one lazy, single-instance related WebView is created in the existing Rust host;
+- a separate `settings.html` / `SettingsApp.svelte` entry renders the custom
+  shell;
+- the page receives a revisioned canonical Config snapshot from Rust;
+- close destroys the Settings page, view, window buffers, and host session slot;
+- Settings uses a centered Overlay layer surface with on-demand keyboard focus.
+
+The Overlay role is intentional. A regular Wayland toplevel opened after the
+native menu helper returns has no activation token and can be placed behind the
+active application. The centered layer surface presents deterministically
+without focus-stealing workarounds; it remains non-exclusive and exists only
+while explicitly open.
+
+Initial profiling confirmed that dock plus Settings retained one WebKit web
+process and one network process. WebKit's related-view contract is therefore
+working on the installed build. The production bundle also emits the settings
+entry separately while sharing the Svelte/vendor chunk. Teardown and recreation
+remain acceptance tests as interactive pages are added.
 
 This document is the durable plan for svelte-dock's Settings UI. The primary
 requirements are a fully custom and fluid interface, real compositor blur,

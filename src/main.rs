@@ -30,6 +30,13 @@ const APP_ID: &str = "org.dock.svelte";
 
 type ProxyMap = Rc<RefCell<HashMap<String, OrgKdePlasmaWindow>>>;
 
+struct SettingsSession {
+    window: ApplicationWindow,
+    webview: WebView,
+}
+
+type SettingsSlot = Rc<RefCell<Option<SettingsSession>>>;
+
 fn main() -> glib::ExitCode {
     let args: Vec<String> = std::env::args().collect();
 
@@ -233,6 +240,7 @@ fn build_dock(app: &Application) {
     // first size — so it presents flush/docked without a floating flash; the frontend
     // is told on Ready.
     let config = Rc::new(RefCell::new(config::load()));
+    let settings_revision = Rc::new(Cell::new(1u64));
     surface_send(&plate, &format!("mode {}", config.borrow().dock_mode));
     sync_surface_helpers(&plate, &tooltip, &config.borrow().surfaces);
     // KConfig and D-Bus process launches must never stall GTK while a settings
@@ -350,10 +358,14 @@ fn build_dock(app: &Application) {
     let icon_size: Rc<Cell<(i32, i32)>> = Rc::new(Cell::new((0, 0)));
     let last_input: Rc<Cell<(i32, i32)>> = Rc::new(Cell::new((0, 0)));
     let edit_focus_active = Rc::new(Cell::new(false));
+    // The settings page is a lazy related WebView. Keeping only this slot means
+    // close drops the page/DOM/window buffers instead of parking them resident.
+    let settings_session: SettingsSlot = Rc::new(RefCell::new(None));
 
     // Svelte -> Rust
     {
         let proxies = proxies.clone();
+        let app = app.clone();
         let last_json = last_json.clone();
         let last_desktops_json = last_desktops_json.clone();
         let last_tasks = last_tasks.clone();
@@ -375,6 +387,8 @@ fn build_dock(app: &Application) {
         let last_input = last_input.clone();
         let edit_focus_active = edit_focus_active.clone();
         let config = config.clone();
+        let settings_revision = settings_revision.clone();
+        let settings_session = settings_session.clone();
         let surface_sync_tx = surface_sync_tx.clone();
         let mpris_conn = mpris_conn.clone();
         let last_players_json = last_players_json.clone();
@@ -467,11 +481,13 @@ fn build_dock(app: &Application) {
                     config.borrow_mut().recent_files.enabled = *enabled;
                     config::save(&config.borrow());
                     push_recent_files_config(&webview, &config.borrow().recent_files);
+                    settings_changed(&settings_session, &settings_revision, &config.borrow());
                 }
                 bridge::Command::SetThumbsSingle { enabled } => {
                     config.borrow_mut().thumb_single_window = *enabled;
                     config::save(&config.borrow());
                     push_thumbs_config(&webview, config.borrow().thumb_single_window);
+                    settings_changed(&settings_session, &settings_revision, &config.borrow());
                 }
                 bridge::Command::SetSurfaceSettings { settings } => {
                     let mut next = settings.clone();
@@ -481,6 +497,7 @@ fn build_dock(app: &Application) {
                     sync_surface_helpers(&plate, &tooltip, &next);
                     let _ = surface_sync_tx.try_send(next.clone());
                     push_surface_settings(&webview, &next);
+                    settings_changed(&settings_session, &settings_revision, &config.borrow());
                 }
                 bridge::Command::SetRecentsLimit { limit } => {
                     {
@@ -490,6 +507,7 @@ fn build_dock(app: &Application) {
                     }
                     config::save(&config.borrow());
                     push_recent_files_config(&webview, &config.borrow().recent_files);
+                    settings_changed(&settings_session, &settings_revision, &config.borrow());
                 }
                 bridge::Command::Layout { w, h, zone } => {
                     // fixed icon window (max zoom); the plate reserves the space
@@ -550,10 +568,20 @@ fn build_dock(app: &Application) {
                         inspector.show();
                     }
                 }
+                bridge::Command::OpenSettings => {
+                    open_settings(
+                        &app,
+                        &webview,
+                        &config,
+                        &settings_revision,
+                        &settings_session,
+                    );
+                }
                 bridge::Command::DockMode { mode } => {
                     config.borrow_mut().dock_mode = mode.clone();
                     config::save(&config.borrow());
                     surface_send(&plate, &format!("mode {mode}"));
+                    settings_changed(&settings_session, &settings_revision, &config.borrow());
                 }
                 bridge::Command::Launch { app_id } => {
                     dismiss_native_menu(&menu_child, &menu_gen);
@@ -1006,6 +1034,18 @@ fn build_dock(app: &Application) {
     window.set_child(Some(&webview));
     window.present();
 
+    // Development/profiling hook: exercise the lazy related-view lifecycle
+    // without synthesizing a native context-menu click.
+    if std::env::var_os("SVELTE_DOCK_OPEN_SETTINGS").is_some() {
+        open_settings(
+            app,
+            &webview,
+            &config,
+            &settings_revision,
+            &settings_session,
+        );
+    }
+
     // ZPR-25: the plate shares the Top layer with this icon window. KWin stacks
     // same-layer surfaces by map order, and the plate maps last (it waits for the
     // frontend's first size), so it lands ON TOP of the icons. When the plate
@@ -1135,6 +1175,125 @@ fn push_surface_settings(webview: &WebView, settings: &config::SurfaceSettings) 
         "window.__dock && window.__dock.setSurfaceSettings && window.__dock.setSurfaceSettings({json});"
     );
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+fn open_settings(
+    app: &Application,
+    dock_webview: &WebView,
+    config: &Rc<RefCell<config::Config>>,
+    revision: &Rc<Cell<u64>>,
+    slot: &SettingsSlot,
+) {
+    if let Some(session) = slot.borrow().as_ref() {
+        session.window.present();
+        return;
+    }
+
+    let content = UserContentManager::new();
+    content.register_script_message_handler("settings", None);
+    let settings_webview = WebView::builder()
+        .related_view(dock_webview)
+        .user_content_manager(&content)
+        .build();
+    settings_webview.set_background_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
+    settings_webview.connect_context_menu(|_, _, _| true);
+    if let Some(settings) = webkit6::prelude::WebViewExt::settings(&settings_webview) {
+        settings.set_enable_developer_extras(true);
+        unlock_high_refresh(&settings);
+    }
+
+    let settings_window = ApplicationWindow::builder()
+        .application(app)
+        .title("svelte-dock Settings")
+        .default_width(900)
+        .default_height(650)
+        .decorated(false)
+        .resizable(true)
+        .build();
+    settings_window.init_layer_shell();
+    settings_window.set_layer(Layer::Overlay);
+    settings_window.set_keyboard_mode(KeyboardMode::OnDemand);
+    settings_window.set_exclusive_zone(0);
+    settings_window.set_namespace(Some("svelte-dock-settings-content"));
+    settings_window.set_child(Some(&settings_webview));
+
+    {
+        let config = config.clone();
+        let revision = revision.clone();
+        let webview = settings_webview.clone();
+        let window = settings_window.clone();
+        content.connect_script_message_received(Some("settings"), move |_, value| {
+            let raw = value.to_str().to_string();
+            let Some(command) = bridge::parse_settings(&raw) else {
+                return;
+            };
+            match command {
+                bridge::SettingsCommand::Ready => {
+                    push_settings_snapshot(&webview, revision.get(), &config.borrow());
+                }
+                bridge::SettingsCommand::Close => window.close(),
+                bridge::SettingsCommand::Inspector => {
+                    if let Some(inspector) = webview.inspector() {
+                        inspector.show();
+                    }
+                }
+            }
+        });
+    }
+
+    {
+        let slot = slot.clone();
+        settings_window.connect_close_request(move |_| {
+            // Let GTK finish dispatching close on the current window before
+            // dropping the last host references to its view and page.
+            let slot = slot.clone();
+            glib::idle_add_local_once(move || {
+                if slot.borrow_mut().take().is_some() {
+                    eprintln!("[settings] destroyed related WebView");
+                }
+            });
+            glib::Propagation::Proceed
+        });
+    }
+
+    let base = std::env::var("DOCK_URL").unwrap_or_else(|_| "http://127.0.0.1:5173".into());
+    let settings_url = format!("{}/settings.html", base.trim_end_matches('/'));
+    settings_webview.load_uri(&settings_url);
+    *slot.borrow_mut() = Some(SettingsSession {
+        window: settings_window.clone(),
+        webview: settings_webview,
+    });
+    eprintln!("[settings] opened related WebView");
+    settings_window.present();
+    if let Some(delay) = std::env::var("SVELTE_DOCK_SETTINGS_AUTOCLOSE_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+    {
+        let window = settings_window;
+        glib::timeout_add_local_once(std::time::Duration::from_millis(delay), move || {
+            window.close();
+        });
+    }
+}
+
+fn push_settings_snapshot(webview: &WebView, revision: u64, config: &config::Config) {
+    let payload = serde_json::json!({
+        "revision": revision,
+        "config": config,
+    });
+    let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
+    let script = format!(
+        "window.__settings && window.__settings.applySnapshot && window.__settings.applySnapshot({json});"
+    );
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+fn settings_changed(slot: &SettingsSlot, revision: &Cell<u64>, config: &config::Config) {
+    let next = revision.get().wrapping_add(1).max(1);
+    revision.set(next);
+    if let Some(session) = slot.borrow().as_ref() {
+        push_settings_snapshot(&session.webview, next, config);
+    }
 }
 
 /// Open a provider-supplied URI with the app's own desktop entry.

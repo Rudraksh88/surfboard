@@ -410,6 +410,7 @@ test('dock menu reflects mode/debug/bounce/recents/thumbnail state', () => {
   assert.ok(!items.find((i) => i.id === 'dev:bounce:a').checked);
   assert.equal(items.find((i) => i.id === 'dock:recents').checked, false);
   assert.equal(items.find((i) => i.id === 'dock:thumbsingle').checked, true);
+  assert.equal(items.find((i) => i.id === 'dock:settings').disabled, undefined);
 });
 
 test('separator menu is the single remove entry', () => {

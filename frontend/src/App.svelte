@@ -1634,7 +1634,8 @@
         setDockMode('docked');
         return;
       case 'dock:settings':
-        return; // full Settings UI = ZPR-8
+        toRust({ type: 'opensettings' });
+        return;
       case 'dock:recents': {
         const enabled = !recentFilesConfig.enabled;
         recentFilesConfig = { ...recentFilesConfig, enabled };

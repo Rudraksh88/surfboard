@@ -94,6 +94,8 @@ pub enum Command {
     CloseThumbs,
     /// Open the WebKit web inspector on the icon webview (Dev menu, ZPR-11).
     Inspector,
+    /// Open or raise the lazy related Settings WebView.
+    OpenSettings,
     /// Dock float mode (ZPR-9): "floating" | "docked". Forwarded to the plate so it
     /// repositions (docked = flush + bottom off-screen); the frontend geometry keys
     /// off it too.
@@ -258,6 +260,24 @@ pub fn parse(raw: &str) -> Option<Command> {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum SettingsCommand {
+    Ready,
+    Close,
+    Inspector,
+}
+
+pub fn parse_settings(raw: &str) -> Option<SettingsCommand> {
+    match serde_json::from_str(raw) {
+        Ok(command) => Some(command),
+        Err(error) => {
+            eprintln!("[settings] ignoring bad message {raw:?}: {error}");
+            None
+        }
+    }
+}
+
 /// Apply a window-control command against the live proxies, then flush.
 pub fn control(cmd: &Command, proxies: &HashMap<String, OrgKdePlasmaWindow>, conn: &Connection) {
     match cmd {
@@ -345,4 +365,25 @@ pub fn control(cmd: &Command, proxies: &HashMap<String, OrgKdePlasmaWindow>, con
         _ => {}
     }
     let _ = conn.flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_commands_use_separate_typed_protocols() {
+        assert!(matches!(
+            parse(r#"{"type":"opensettings"}"#),
+            Some(Command::OpenSettings)
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"ready"}"#),
+            Some(SettingsCommand::Ready)
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"close"}"#),
+            Some(SettingsCommand::Close)
+        ));
+    }
 }

@@ -1,7 +1,9 @@
 //! Native tooltip surface for the dock. It is a separate process so KWin and
 //! Better Blur DX can identify and configure it independently from the plate.
 
+use std::cell::RefCell;
 use std::io::BufRead;
+use std::rc::Rc;
 use std::time::Duration;
 
 use base64::prelude::*;
@@ -9,11 +11,17 @@ use gtk4::prelude::*;
 use gtk4::{gdk, glib, Application, ApplicationWindow};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 
+#[path = "svelte_dock_plate/wayland_mask.rs"]
+mod wayland_mask;
+
 const APP_ID: &str = "org.dock.svelte.tooltip";
-const TOOLTIP_PAD_X: i32 = 10;
-const TOOLTIP_PAD_Y: i32 = 4;
-const TOOLTIP_OUTLINE_GAP: i32 = 0;
-const TOOLTIP_RADIUS: f64 = 7.0;
+const TOOLTIP_PAD_X: i32 = 15;
+const TOOLTIP_PAD_Y: i32 = 6;
+const TOOLTIP_RADIUS: f64 = 5.0;
+const TOOLTIP_ARROW_H: i32 = 8;
+const TOOLTIP_ARROW_HALF: f64 = 6.3;
+const TOOLTIP_ARROW_SHOULDER: f64 = 4.0;
+const TOOLTIP_TIP_RADIUS: f64 = 1.6;
 
 enum Msg {
     Zone(i32),
@@ -35,29 +43,20 @@ fn main() -> glib::ExitCode {
 }
 
 fn build(app: &Application) {
-    let inner_radius = (TOOLTIP_RADIUS - 1.0 - TOOLTIP_OUTLINE_GAP as f64).max(0.0);
     let provider = gtk4::CssProvider::new();
-    provider.load_from_data(&format!(
-        "window, window.background, window.csd, window.solid-csd {{ \
+    provider.load_from_data(
+        "window, window.background, window.csd, window.solid-csd { \
          background-color: transparent; background-image: none; \
-         box-shadow: none; border: none; outline: none; }}\n\
-         decoration {{ background: transparent; border: none; box-shadow: none; }}\n\
-         .tooltip-frame {{ \
-         background-color: transparent; \
-         border: 1px solid #121212; \
-         border-radius: {TOOLTIP_RADIUS}px; }}\n\
-         .tooltip-bg {{ \
-         background-color: rgba(5, 5, 5, 0.5); \
-         border: 1px solid rgba(255, 255, 255, 0.2); \
-         border-radius: {inner_radius}px; }}\n\
-         .tooltip-label {{ \
+         box-shadow: none; border: none; outline: none; }\n\
+         decoration { background: transparent; border: none; box-shadow: none; }\n\
+         .tooltip-label { \
          color: rgba(255, 255, 255, 0.85); \
          font-family: system-ui, sans-serif; \
          font-variation-settings: 'opsz' 19; \
          font-size: 14px; \
          letter-spacing: -0.2px; \
-         font-weight: 660; }}"
-    ));
+         font-weight: 660; }",
+    );
     if let Some(display) = gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(
             &display,
@@ -78,23 +77,29 @@ fn build(app: &Application) {
     window.set_exclusive_zone(0);
     window.set_namespace(Some("svelte-dock-tooltip"));
 
-    let frame = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-    frame.add_css_class("tooltip-frame");
-    frame.set_halign(gtk4::Align::Center);
-    frame.set_valign(gtk4::Align::Center);
-    frame.set_hexpand(true);
-    frame.set_vexpand(true);
+    let overlay = gtk4::Overlay::new();
+    let bubble = gtk4::DrawingArea::new();
+    bubble.set_hexpand(true);
+    bubble.set_vexpand(true);
+    bubble.set_draw_func(|_, cr, width, height| {
+        cr.set_antialias(gtk4::cairo::Antialias::Best);
 
-    let background = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-    background.add_css_class("tooltip-bg");
-    background.set_halign(gtk4::Align::Center);
-    background.set_valign(gtk4::Align::Center);
-    background.set_hexpand(true);
-    background.set_vexpand(true);
-    background.set_margin_start(TOOLTIP_OUTLINE_GAP);
-    background.set_margin_end(TOOLTIP_OUTLINE_GAP);
-    background.set_margin_top(TOOLTIP_OUTLINE_GAP);
-    background.set_margin_bottom(TOOLTIP_OUTLINE_GAP);
+        append_tooltip_path(cr, width as f64, height as f64, 1.0);
+        cr.set_source_rgba(5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 0.5);
+        let _ = cr.fill_preserve();
+        cr.set_source_rgb(
+            0x12 as f64 / 255.0,
+            0x12 as f64 / 255.0,
+            0x12 as f64 / 255.0,
+        );
+        cr.set_line_width(1.0);
+        let _ = cr.stroke();
+
+        append_tooltip_path(cr, width as f64, height as f64, 2.0);
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.2);
+        cr.set_line_width(1.0);
+        let _ = cr.stroke();
+    });
 
     let label = gtk4::Label::new(None);
     label.add_css_class("tooltip-label");
@@ -106,17 +111,32 @@ fn build(app: &Application) {
     label.set_single_line_mode(true);
     label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
     label.set_halign(gtk4::Align::Center);
-    label.set_valign(gtk4::Align::Center);
-    label.set_hexpand(true);
-    background.append(&label);
-    frame.append(&background);
-    window.set_child(Some(&frame));
+    label.set_valign(gtk4::Align::Start);
+    overlay.set_child(Some(&bubble));
+    overlay.add_overlay(&label);
+    window.set_child(Some(&overlay));
 
     // Keep one mapped surface and park it offscreen when hidden. Remapping made
     // the compositor briefly reuse stale blur content at tooltip boundaries.
     window.set_margin(Edge::Left, monitor_width() + 64);
     window.set_margin(Edge::Bottom, 0);
     window.present();
+
+    let effect = Rc::new(RefCell::new(None::<wayland_mask::SurfaceEffect>));
+    {
+        let effect = effect.clone();
+        window.add_tick_callback(move |window, _| {
+            if let Some(surface) = window.surface() {
+                surface.set_input_region(&gtk4::cairo::Region::create());
+            }
+            if let Some(surface_effect) = wayland_mask::SurfaceEffect::new(window) {
+                surface_effect.apply(&tooltip_region_spans(1, 1 + TOOLTIP_ARROW_H));
+                *effect.borrow_mut() = Some(surface_effect);
+                window.queue_draw();
+            }
+            glib::ControlFlow::Break
+        });
+    }
 
     let (tx, rx) = async_channel::unbounded::<Msg>();
     std::thread::spawn(move || {
@@ -178,17 +198,19 @@ fn build(app: &Application) {
                     }
 
                     let w = w.max(1);
-                    let h = h.max(1);
-                    let inner_w = (w - TOOLTIP_OUTLINE_GAP * 2).max(1);
-                    let inner_h = (h - TOOLTIP_OUTLINE_GAP * 2).max(1);
+                    let body_h = h.max(1);
+                    let total_h = body_h + TOOLTIP_ARROW_H;
                     label.set_label(&name);
-                    frame.set_size_request(w, h);
-                    background.set_size_request(inner_w, inner_h);
+                    overlay.set_size_request(w, total_h);
+                    bubble.set_size_request(w, total_h);
                     label.set_size_request(
-                        (inner_w - TOOLTIP_PAD_X * 2).max(1),
-                        (inner_h - TOOLTIP_PAD_Y * 2).max(1),
+                        (w - TOOLTIP_PAD_X * 2).max(1),
+                        (body_h - TOOLTIP_PAD_Y * 2).max(1),
                     );
-                    window.set_size_request(w, h);
+                    window.set_size_request(w, total_h);
+                    if let Some(effect) = effect.borrow().as_ref() {
+                        effect.apply(&tooltip_region_spans(w, total_h));
+                    }
                     window.set_margin(Edge::Left, (monitor_width() / 2 + cx - w / 2).max(0));
                     window.set_margin(Edge::Bottom, (bottom - current_zone).max(0));
 
@@ -208,10 +230,187 @@ fn build(app: &Application) {
     });
 }
 
+fn append_tooltip_path(cr: &gtk4::cairo::Context, width: f64, height: f64, inset: f64) {
+    const KAPPA: f64 = 0.552_284_749_8;
+
+    let left = inset;
+    let top = inset;
+    let right = (width - inset).max(left);
+    let tip_y = (height - inset).max(top);
+    let body_bottom = (height - TOOLTIP_ARROW_H as f64 - inset).max(top);
+    let radius = TOOLTIP_RADIUS
+        .min((right - left) / 2.0)
+        .min((body_bottom - top) / 2.0)
+        .max(0.0);
+    let handle = radius * KAPPA;
+    let cx = (left + right) / 2.0;
+    let arrow_half = TOOLTIP_ARROW_HALF.min((right - left) * 0.22).max(0.0);
+    let shoulder = TOOLTIP_ARROW_SHOULDER.min(arrow_half * 0.8);
+    let tip_radius = TOOLTIP_TIP_RADIUS
+        .min((tip_y - body_bottom) * 0.3)
+        .min(arrow_half * 0.3)
+        .max(0.0);
+
+    cr.new_sub_path();
+    cr.move_to(left + radius, top);
+    cr.line_to(right - radius, top);
+    cr.curve_to(
+        right - radius + handle,
+        top,
+        right,
+        top + radius - handle,
+        right,
+        top + radius,
+    );
+    cr.line_to(right, body_bottom - radius);
+    cr.curve_to(
+        right,
+        body_bottom - radius + handle,
+        right - radius + handle,
+        body_bottom,
+        right - radius,
+        body_bottom,
+    );
+
+    // Keep each shoulder fillet outside the body baseline while it turns into
+    // the arrow flank. Pulling these controls upward rounds the inside of the
+    // joint instead and makes the pointer look pinched into the bubble.
+    cr.line_to(cx + arrow_half + shoulder, body_bottom);
+    cr.curve_to(
+        cx + arrow_half + shoulder * 0.325,
+        body_bottom,
+        cx + arrow_half + shoulder * 0.175,
+        body_bottom + shoulder * 0.35,
+        cx + arrow_half - shoulder * 0.25,
+        body_bottom + shoulder * 0.55,
+    );
+    cr.line_to(cx + tip_radius * 1.15, tip_y - tip_radius);
+    cr.curve_to(
+        cx + tip_radius * 0.85,
+        tip_y - tip_radius * 0.35,
+        cx + tip_radius * 0.45,
+        tip_y,
+        cx,
+        tip_y,
+    );
+    cr.curve_to(
+        cx - tip_radius * 0.45,
+        tip_y,
+        cx - tip_radius * 0.85,
+        tip_y - tip_radius * 0.35,
+        cx - tip_radius * 1.15,
+        tip_y - tip_radius,
+    );
+    cr.line_to(
+        cx - arrow_half + shoulder * 0.25,
+        body_bottom + shoulder * 0.55,
+    );
+    cr.curve_to(
+        cx - arrow_half - shoulder * 0.175,
+        body_bottom + shoulder * 0.35,
+        cx - arrow_half - shoulder * 0.325,
+        body_bottom,
+        cx - arrow_half - shoulder,
+        body_bottom,
+    );
+
+    cr.line_to(left + radius, body_bottom);
+    cr.curve_to(
+        left + radius - handle,
+        body_bottom,
+        left,
+        body_bottom - radius + handle,
+        left,
+        body_bottom - radius,
+    );
+    cr.line_to(left, top + radius);
+    cr.curve_to(
+        left,
+        top + radius - handle,
+        left + radius - handle,
+        top,
+        left + radius,
+        top,
+    );
+    cr.close_path();
+}
+
+fn tooltip_region_spans(width: i32, height: i32) -> Vec<wayland_mask::SpanRect> {
+    if width <= 0 || height <= 0 {
+        return Vec::new();
+    }
+    let Ok(surface) = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::A8, 1, 1) else {
+        return vec![wayland_mask::SpanRect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        }];
+    };
+    let Ok(cr) = gtk4::cairo::Context::new(&surface) else {
+        return Vec::new();
+    };
+    append_tooltip_path(&cr, width as f64, height as f64, 0.0);
+
+    let mut rows = Vec::with_capacity(height as usize);
+    for y in 0..height {
+        let first =
+            (0..width).find(|x| cr.in_fill(*x as f64 + 0.5, y as f64 + 0.5).unwrap_or(false));
+        let last = (0..width)
+            .rev()
+            .find(|x| cr.in_fill(*x as f64 + 0.5, y as f64 + 0.5).unwrap_or(false));
+        if let (Some(x), Some(end)) = (first, last) {
+            rows.push(wayland_mask::SpanRect {
+                x,
+                y,
+                width: end - x + 1,
+                height: 1,
+            });
+        }
+    }
+
+    let mut merged: Vec<wayland_mask::SpanRect> = Vec::new();
+    for row in rows {
+        if let Some(last) = merged.last_mut() {
+            if last.x == row.x && last.width == row.width && last.y + last.height == row.y {
+                last.height += 1;
+                continue;
+            }
+        }
+        merged.push(row);
+    }
+    merged
+}
+
 fn monitor_width() -> i32 {
     gdk::Display::default()
         .and_then(|display| display.monitors().item(0))
         .and_then(|obj| obj.downcast::<gdk::Monitor>().ok())
         .map(|monitor| monitor.geometry().width())
         .unwrap_or(1920)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tooltip_region_includes_body_and_centered_arrow() {
+        let width = 120;
+        let height = 36;
+        let spans = tooltip_region_spans(width, height);
+
+        assert!(spans.iter().any(|span| {
+            span.y <= 12
+                && span.y + span.height > 12
+                && span.x <= width / 2
+                && span.x + span.width > width / 2
+        }));
+        assert!(spans.iter().any(|span| {
+            span.y + span.height == height && span.x <= width / 2 && span.x + span.width > width / 2
+        }));
+        assert!(!spans.iter().any(|span| {
+            span.y + span.height == height && (span.x == 0 || span.x + span.width == width)
+        }));
+    }
 }

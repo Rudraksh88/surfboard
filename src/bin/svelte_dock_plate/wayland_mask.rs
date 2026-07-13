@@ -1,7 +1,6 @@
 use std::error::Error;
 use std::ffi::c_void;
 
-use gtk4::cairo::{RectangleInt, Region};
 use gtk4::glib::translate::ToGlibPtr;
 use gtk4::prelude::*;
 use gtk4::{gdk, ApplicationWindow};
@@ -17,41 +16,40 @@ use wayland_protocols_plasma::contrast::client::{
     org_kde_kwin_contrast, org_kde_kwin_contrast_manager,
 };
 
-use super::shape::SpanRect;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpanRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
 
 unsafe extern "C" {
     fn gdk_wayland_display_get_wl_display(display: *mut gdk::ffi::GdkDisplay) -> *mut c_void;
     fn gdk_wayland_surface_get_wl_surface(surface: *mut gdk::ffi::GdkSurface) -> *mut c_void;
 }
 
-pub struct PlateMask {
-    gdk_surface: gdk::Surface,
+pub struct SurfaceEffect {
     wayland: Option<WaylandMask>,
 }
 
-impl PlateMask {
+impl SurfaceEffect {
     pub fn new(window: &ApplicationWindow) -> Option<Self> {
-        let gdk_surface = window.surface()?;
-        let wayland = match WaylandMask::new(&gdk_surface) {
+        Some(Self::from_surface(&window.surface()?))
+    }
+
+    fn from_surface(gdk_surface: &gdk::Surface) -> Self {
+        let wayland = match WaylandMask::new(gdk_surface) {
             Ok(mask) => Some(mask),
             Err(error) => {
-                eprintln!("[plate] squircle blur mask unavailable: {error}");
+                eprintln!("[surface-effect] compositor effect unavailable: {error}");
                 None
             }
         };
-        Some(Self {
-            gdk_surface,
-            wayland,
-        })
+        Self { wayland }
     }
 
     pub fn apply(&self, spans: &[SpanRect]) {
-        let rectangles: Vec<_> = spans
-            .iter()
-            .map(|r| RectangleInt::new(r.x, r.y, r.width, r.height))
-            .collect();
-        self.gdk_surface
-            .set_input_region(&Region::create_rectangles(&rectangles));
         if let Some(wayland) = &self.wayland {
             wayland.apply(spans);
         }

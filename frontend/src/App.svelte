@@ -231,8 +231,8 @@
   const TOOLTIP_H = 32;
   const TOOLTIP_GAP = GEOMETRY.tooltipGap;
   const TOOLTIP_MAX_W = 340;
-  const TOOLTIP_PAD_X = 10;
-  const TOOLTIP_PAD_Y = 4;
+  const TOOLTIP_PAD_X = 15;
+  const TOOLTIP_PAD_Y = 6;
   const TOOLTIP_WIDTH_FUDGE = 4;
   const TOOLTIP_CX_NUDGE = -2; // px: tooltip horizontal centering correction (ZPR-27, calibrated by eye)
   const TOOLTIP_BOTTOM = PAD_BOTTOM + BASE * (1 + BUMP) + TOOLTIP_GAP;

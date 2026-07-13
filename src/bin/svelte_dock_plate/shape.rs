@@ -1,16 +1,10 @@
 use gtk4::cairo;
 
+use super::wayland_mask::SpanRect;
+
 pub const RADIUS: f64 = 28.0;
 pub const K: f64 = 0.8;
 const CORNER_STEPS: usize = 12;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SpanRect {
-    pub x: i32,
-    pub y: i32,
-    pub width: i32,
-    pub height: i32,
-}
 
 pub fn append_path(cr: &cairo::Context, width: f64, height: f64, inset: f64) {
     let left = inset;

@@ -33,6 +33,30 @@ enum Msg {
     Quit,
 }
 
+struct PlateMask {
+    gdk_surface: gdk::Surface,
+    effect: wayland_mask::SurfaceEffect,
+}
+
+impl PlateMask {
+    fn new(window: &ApplicationWindow) -> Option<Self> {
+        Some(Self {
+            gdk_surface: window.surface()?,
+            effect: wayland_mask::SurfaceEffect::new(window)?,
+        })
+    }
+
+    fn apply(&self, spans: &[wayland_mask::SpanRect]) {
+        let rectangles: Vec<_> = spans
+            .iter()
+            .map(|r| gtk4::cairo::RectangleInt::new(r.x, r.y, r.width, r.height))
+            .collect();
+        self.gdk_surface
+            .set_input_region(&gtk4::cairo::Region::create_rectangles(&rectangles));
+        self.effect.apply(spans);
+    }
+}
+
 struct SizeAnim {
     current: (f64, f64),
     target: (f64, f64),
@@ -109,7 +133,7 @@ fn build(app: &Application) {
     window.set_child(Some(&plate_canvas));
     // gtk-layer-shell assigns the surface role while mapping. Do not request
     // the GDK/Wayland surface before present(), or GTK realizes a toplevel.
-    let plate_mask = Rc::new(RefCell::new(None::<wayland_mask::PlateMask>));
+    let plate_mask = Rc::new(RefCell::new(None::<PlateMask>));
 
     let size = Rc::new(RefCell::new(SizeAnim {
         current: (1.0, UNMAPPED_SIZE as f64),
@@ -246,7 +270,7 @@ fn build(app: &Application) {
                         let plate_mask = plate_mask.clone();
                         let initial_spans = shape::region_spans(next.0 + EDGE_BLEED * 2, next.1);
                         window.add_tick_callback(move |window, _| {
-                            if let Some(mask) = wayland_mask::PlateMask::new(window) {
+                            if let Some(mask) = PlateMask::new(window) {
                                 mask.apply(&initial_spans);
                                 *plate_mask.borrow_mut() = Some(mask);
                                 // ext_background_effect_v1 applies on the next

@@ -30,6 +30,7 @@ enum Msg {
     Zone(i32),
     /// Dock float mode (ZPR-9): true = docked (flush, bottom pushed off-screen).
     Mode(bool),
+    Shape(shape::Shape),
     Quit,
 }
 
@@ -67,6 +68,26 @@ struct SizeAnim {
     startup_slide_started: bool,
 }
 
+fn shape_radius_px(shape: &shape::Shape) -> i32 {
+    shape.radius.round().max(0.0) as i32
+}
+
+fn resting_margin(docked: bool, shape: &shape::Shape) -> i32 {
+    if docked {
+        -shape_radius_px(shape)
+    } else {
+        WINDOW_MARGIN_BOTTOM
+    }
+}
+
+fn applied_height(height: i32, docked: bool, shape: &shape::Shape) -> i32 {
+    height + if docked { shape_radius_px(shape) } else { 0 }
+}
+
+fn applied_zone(zone: i32, docked: bool, shape: &shape::Shape) -> i32 {
+    zone + WINDOW_MARGIN_BOTTOM - resting_margin(docked, shape)
+}
+
 fn main() -> glib::ExitCode {
     let app = Application::builder().application_id(APP_ID).build();
     app.connect_activate(build);
@@ -74,7 +95,7 @@ fn main() -> glib::ExitCode {
 }
 
 fn build(app: &Application) {
-    let radius = shape::RADIUS;
+    let plate_shape = Rc::new(RefCell::new(shape::Shape::default()));
     let provider = gtk4::CssProvider::new();
     provider.load_from_data(
         "window, window.background, window.csd, window.solid-csd { \
@@ -111,25 +132,29 @@ fn build(app: &Application) {
     let plate_canvas = gtk4::DrawingArea::new();
     plate_canvas.set_hexpand(true);
     plate_canvas.set_vexpand(true);
-    plate_canvas.set_draw_func(|_, cr, width, height| {
-        cr.set_antialias(gtk4::cairo::Antialias::Best);
+    {
+        let plate_shape = plate_shape.clone();
+        plate_canvas.set_draw_func(move |_, cr, width, height| {
+            cr.set_antialias(gtk4::cairo::Antialias::Best);
+            let shape = plate_shape.borrow();
 
-        shape::append_path(cr, width as f64, height as f64, 0.5);
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.3);
-        let _ = cr.fill_preserve();
-        cr.set_source_rgb(
-            0x12 as f64 / 255.0,
-            0x12 as f64 / 255.0,
-            0x12 as f64 / 255.0,
-        );
-        cr.set_line_width(1.0);
-        let _ = cr.stroke();
+            shape::append_path(cr, width as f64, height as f64, 0.5, &shape);
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.3);
+            let _ = cr.fill_preserve();
+            cr.set_source_rgb(
+                0x12 as f64 / 255.0,
+                0x12 as f64 / 255.0,
+                0x12 as f64 / 255.0,
+            );
+            cr.set_line_width(1.0);
+            let _ = cr.stroke();
 
-        shape::append_path(cr, width as f64, height as f64, 1.5);
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.2);
-        cr.set_line_width(1.0);
-        let _ = cr.stroke();
-    });
+            shape::append_path(cr, width as f64, height as f64, 1.5, &shape);
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.2);
+            cr.set_line_width(1.0);
+            let _ = cr.stroke();
+        });
+    }
     window.set_child(Some(&plate_canvas));
     // gtk-layer-shell assigns the surface role while mapping. Do not request
     // the GDK/Wayland surface before present(), or GTK realizes a toplevel.
@@ -149,6 +174,7 @@ fn build(app: &Application) {
         let plate_canvas = plate_canvas.clone();
         let plate_mask = plate_mask.clone();
         let size = size.clone();
+        let plate_shape = plate_shape.clone();
         glib::timeout_add_local(Duration::from_millis(16), move || {
             const EASE: f64 = 0.42;
             const Y_EASE: f64 = 0.22;
@@ -176,7 +202,11 @@ fn build(app: &Application) {
                 window.set_size_request((next.0 + EDGE_BLEED * 2).max(1), next.1.max(1));
                 plate_canvas.queue_draw();
                 if let Some(mask) = plate_mask.borrow().as_ref() {
-                    mask.apply(&shape::region_spans(next.0 + EDGE_BLEED * 2, next.1));
+                    mask.apply(&shape::region_spans(
+                        next.0 + EDGE_BLEED * 2,
+                        next.1,
+                        &plate_shape.borrow(),
+                    ));
                 }
                 s.applied = next;
             }
@@ -213,6 +243,14 @@ fn build(app: &Application) {
                 Some("mode") => {
                     let _ = tx.send_blocking(Msg::Mode(it.next() == Some("docked")));
                 }
+                Some("shape") => {
+                    let radius = it.next().and_then(|s| s.parse().ok());
+                    let k = it.next().and_then(|s| s.parse().ok());
+                    if let (Some(radius), Some(k)) = (radius, k) {
+                        let _ =
+                            tx.send_blocking(Msg::Shape(shape::Shape { radius, k }.normalized()));
+                    }
+                }
                 _ => {}
             }
         }
@@ -223,38 +261,36 @@ fn build(app: &Application) {
     glib::spawn_future_local(async move {
         let mut current_zone = 60;
         let mut plate_presented = false;
-        // ZPR-9 float mode. `r` = corner radius: in docked mode the plate is grown by
-        // `r` and its margin set to `-r` so the rounded bottom corners fall below the
+        // ZPR-9 float mode. In docked mode the plate is grown by its corner radius
+        // and its margin set negative so the rounded bottom corners fall below the
         // screen edge (flush bottom, rounded top). `last_h` is the frontend's logical
         // plate height, so a mode flip can recompute the applied height.
-        let r = radius.round().max(0.0) as i32;
         let mut docked = false;
         let mut last_h = UNMAPPED_SIZE;
-        let resting_margin = |docked: bool| if docked { -r } else { WINDOW_MARGIN_BOTTOM };
-        let applied_h = |h: i32, docked: bool| h + if docked { r } else { 0 };
         // KWin's reserved strut (and where it pushes the zero-zone tooltip surface above
         // the plate) is `exclusive_zone + bottom_margin`. Docked mode's negative margin
         // (-r, the off-screen-corner trick) would shrink both by r — letting windows
         // overlap the plate and dragging the tooltip r lower. Add the margin's deviation
         // from the normal +MARGIN_BOTTOM back into the exclusive zone so the strut lands
         // at the plate's visible top + the same gap in both modes (floating: +0). ZPR-9.
-        let zone_comp = |docked: bool| WINDOW_MARGIN_BOTTOM - resting_margin(docked);
-        let applied_zone = move |z: i32, docked: bool| z + zone_comp(docked);
-
         while let Ok(msg) = rx.recv().await {
             match msg {
                 Msg::Size(w, h) => {
                     last_h = h.max(1);
-                    let next = (w.max(1), applied_h(last_h, docked));
+                    let next = (
+                        w.max(1),
+                        applied_height(last_h, docked, &plate_shape.borrow()),
+                    );
                     if !plate_presented {
-                        let start_margin = resting_margin(docked) - STARTUP_PLATE_Y_OFFSET;
+                        let start_margin =
+                            resting_margin(docked, &plate_shape.borrow()) - STARTUP_PLATE_Y_OFFSET;
                         {
                             let mut s = size.borrow_mut();
                             s.current = (next.0 as f64, next.1 as f64);
                             s.target = s.current;
                             s.applied = next;
                             s.bottom_current = start_margin as f64;
-                            s.bottom_target = resting_margin(docked) as f64;
+                            s.bottom_target = resting_margin(docked, &plate_shape.borrow()) as f64;
                             s.bottom_applied = start_margin;
                             s.startup_slide_started = true;
                         }
@@ -268,7 +304,11 @@ fn build(app: &Application) {
                         // (not right after present) so KWin has really committed the
                         // surface first — otherwise the re-raise could race us.
                         let plate_mask = plate_mask.clone();
-                        let initial_spans = shape::region_spans(next.0 + EDGE_BLEED * 2, next.1);
+                        let initial_spans = shape::region_spans(
+                            next.0 + EDGE_BLEED * 2,
+                            next.1,
+                            &plate_shape.borrow(),
+                        );
                         window.add_tick_callback(move |window, _| {
                             if let Some(mask) = PlateMask::new(window) {
                                 mask.apply(&initial_spans);
@@ -292,22 +332,52 @@ fn build(app: &Application) {
                     // keep current_zone as the RAW frontend value (the tooltip's
                     // placement subtracts it); apply the margin-compensated zone.
                     current_zone = z;
-                    window.set_exclusive_zone(applied_zone(z, docked));
+                    window.set_exclusive_zone(applied_zone(z, docked, &plate_shape.borrow()));
                 }
                 Msg::Mode(d) => {
                     docked = d;
                     // the compensation depends on the (now-changed) margin, so reapply
-                    window.set_exclusive_zone(applied_zone(current_zone, docked));
+                    window.set_exclusive_zone(applied_zone(
+                        current_zone,
+                        docked,
+                        &plate_shape.borrow(),
+                    ));
                     if plate_presented {
                         // Snap (don't ease) so the plate stays aligned with the icon
                         // row, which repositions instantly on the frontend. The extra
                         // `r` of height in docked mode lives below the screen edge, so
                         // the visible height is unchanged — only the top edge shifts.
                         let mut s = size.borrow_mut();
-                        s.target.1 = applied_h(last_h, docked) as f64;
+                        s.target.1 = applied_height(last_h, docked, &plate_shape.borrow()) as f64;
                         s.current.1 = s.target.1;
-                        s.bottom_target = resting_margin(docked) as f64;
+                        s.bottom_target = resting_margin(docked, &plate_shape.borrow()) as f64;
                         s.bottom_current = s.bottom_target;
+                    }
+                }
+                Msg::Shape(next_shape) => {
+                    *plate_shape.borrow_mut() = next_shape;
+                    window.set_exclusive_zone(applied_zone(
+                        current_zone,
+                        docked,
+                        &plate_shape.borrow(),
+                    ));
+                    if plate_presented {
+                        let next_height =
+                            applied_height(last_h, docked, &plate_shape.borrow()) as f64;
+                        let next_margin = resting_margin(docked, &plate_shape.borrow()) as f64;
+                        let mut s = size.borrow_mut();
+                        s.target.1 = next_height;
+                        s.current.1 = next_height;
+                        s.bottom_target = next_margin;
+                        s.bottom_current = next_margin;
+                        if let Some(mask) = plate_mask.borrow().as_ref() {
+                            mask.apply(&shape::region_spans(
+                                s.applied.0 + EDGE_BLEED * 2,
+                                next_height.round() as i32,
+                                &plate_shape.borrow(),
+                            ));
+                        }
+                        plate_canvas.queue_draw();
                     }
                 }
                 Msg::Quit => {

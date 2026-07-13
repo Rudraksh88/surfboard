@@ -2,20 +2,52 @@ use gtk4::cairo;
 
 use super::wayland_mask::SpanRect;
 
-pub const RADIUS: f64 = 28.0;
-pub const K: f64 = 0.8;
+pub const DEFAULT_RADIUS: f64 = 28.0;
+pub const DEFAULT_K: f64 = 0.8;
 const CORNER_STEPS: usize = 12;
 
-pub fn append_path(cr: &cairo::Context, width: f64, height: f64, inset: f64) {
+#[derive(Clone, Copy, Debug)]
+pub struct Shape {
+    pub radius: f64,
+    pub k: f64,
+}
+
+impl Default for Shape {
+    fn default() -> Self {
+        Self {
+            radius: DEFAULT_RADIUS,
+            k: DEFAULT_K,
+        }
+    }
+}
+
+impl Shape {
+    pub fn normalized(mut self) -> Self {
+        self.radius = finite_or(self.radius, DEFAULT_RADIUS).clamp(1.0, 64.0);
+        self.k = finite_or(self.k, DEFAULT_K).clamp(0.552_284_749_8, 0.95);
+        self
+    }
+}
+
+fn finite_or(value: f64, fallback: f64) -> f64 {
+    if value.is_finite() {
+        value
+    } else {
+        fallback
+    }
+}
+
+pub fn append_path(cr: &cairo::Context, width: f64, height: f64, inset: f64, shape: &Shape) {
     let left = inset;
     let top = inset;
     let right = (width - inset).max(left);
     let bottom = (height - inset).max(top);
-    let radius = RADIUS
+    let radius = shape
+        .radius
         .min((right - left) / 2.0)
         .min((bottom - top) / 2.0)
         .max(0.0);
-    let handle = K * radius;
+    let handle = shape.k * radius;
 
     cr.new_sub_path();
     cr.move_to((left + right) / 2.0, top);
@@ -58,11 +90,11 @@ pub fn append_path(cr: &cairo::Context, width: f64, height: f64, inset: f64) {
     cr.close_path();
 }
 
-pub fn region_spans(width: i32, height: i32) -> Vec<SpanRect> {
+pub fn region_spans(width: i32, height: i32, shape: &Shape) -> Vec<SpanRect> {
     if width <= 0 || height <= 0 {
         return Vec::new();
     }
-    let points = sampled_outline(width as f64, height as f64);
+    let points = sampled_outline(width as f64, height as f64, shape);
     let mut rows = Vec::with_capacity(height as usize);
 
     for y in 0..height {
@@ -106,9 +138,9 @@ pub fn region_spans(width: i32, height: i32) -> Vec<SpanRect> {
     merged
 }
 
-fn sampled_outline(width: f64, height: f64) -> Vec<(f64, f64)> {
-    let radius = RADIUS.min(width / 2.0).min(height / 2.0).max(0.0);
-    let handle = K * radius;
+fn sampled_outline(width: f64, height: f64, shape: &Shape) -> Vec<(f64, f64)> {
+    let radius = shape.radius.min(width / 2.0).min(height / 2.0).max(0.0);
+    let handle = shape.k * radius;
     let mut points = vec![(width / 2.0, 0.0), (width - radius, 0.0)];
     append_cubic(
         &mut points,
@@ -172,7 +204,7 @@ mod tests {
 
     #[test]
     fn region_covers_center_and_rejects_extreme_corners() {
-        let spans = region_spans(300, 74);
+        let spans = region_spans(300, 74, &Shape::default());
         assert!(spans
             .iter()
             .any(|r| r.y <= 37 && r.y + r.height > 37 && r.x == 0 && r.width == 300));
@@ -182,7 +214,7 @@ mod tests {
 
     #[test]
     fn tiny_shapes_remain_valid() {
-        let spans = region_spans(8, 6);
+        let spans = region_spans(8, 6, &Shape::default());
         assert!(!spans.is_empty());
         assert!(spans
             .iter()

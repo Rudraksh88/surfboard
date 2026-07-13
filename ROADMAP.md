@@ -16,7 +16,8 @@ as items land or shift.
      + `.dock.b-*`, just needs a control).
    - Persistence store already seeded: `~/.config/svelte-dock/config.json`
      (`Config` in src/config.rs: `dock_mode`, `recent_files`,
-     `thumb_single_window`); extend it here.
+     `thumb_single_window`, and the live native/compositor `surfaces` contract);
+     extend it here.
    - The dock menu (ZPR-11) already hosts quick toggles (dock style, launch bounce,
      hit-bounds, Recent Files, single-window previews); the full UI mirrors them
      and wires the disabled `Settings…` item.

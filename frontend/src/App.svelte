@@ -47,6 +47,20 @@
   // Lazy Recent Files settings. The list itself is requested only for the app
   // whose menu is opening; no global recents payload lives in frontend state.
   let recentFilesConfig = $state({ enabled: true, limit: 10, app_overrides: {} });
+  // One geometry contract for the native Cairo paths and Better Blur's SDFs.
+  // updateSurfaceSettings is the runtime API used by the eventual settings UI.
+  let surfaceSettings = $state({
+    plate: { radius: 28, blur_radius: 32, k: 0.8 },
+    tooltip: {
+      radius: 5,
+      arrow_height: 8,
+      arrow_half: 6.3,
+      shoulder: 4,
+      tip_radius: 1.6,
+      inset: 1,
+      feather: 1,
+    },
+  });
   // A launch streams many window events (created -> activated -> titled ...),
   // and each host push is its own synchronous JS flush. Coalesce them into one
   // apply per frame so the reconcile/animation work never runs mid-frame against
@@ -129,6 +143,19 @@
     thumbEvent: (e) => onThumbEvent(e),
     setThumbsConfig: (c) => {
       thumbSingleWindow = Boolean(c?.single_window);
+    },
+    setSurfaceSettings: (settings) => {
+      if (!settings || typeof settings !== 'object') return;
+      surfaceSettings = settings;
+    },
+    getSurfaceSettings: () => JSON.parse(JSON.stringify(surfaceSettings)),
+    updateSurfaceSettings: (patch = {}) => {
+      const next = {
+        plate: { ...surfaceSettings.plate, ...(patch.plate || {}) },
+        tooltip: { ...surfaceSettings.tooltip, ...(patch.tooltip || {}) },
+      };
+      toRust({ type: 'setsurfacesettings', settings: next });
+      return next;
     },
   };
 

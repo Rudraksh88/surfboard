@@ -180,6 +180,10 @@ pub enum Command {
     SetThumbsSingle {
         enabled: bool,
     },
+    /// Replace the complete native/compositor surface geometry contract.
+    SetSurfaceSettings {
+        settings: crate::config::SurfaceSettings,
+    },
     /// Open a provider-supplied URI through the app's own desktop entry.
     /// `openplace` remains accepted as a compatibility alias for older builds.
     #[serde(alias = "openplace")]

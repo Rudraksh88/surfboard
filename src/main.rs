@@ -234,6 +234,23 @@ fn build_dock(app: &Application) {
     // is told on Ready.
     let config = Rc::new(RefCell::new(config::load()));
     surface_send(&plate, &format!("mode {}", config.borrow().dock_mode));
+    sync_surface_helpers(&plate, &tooltip, &config.borrow().surfaces);
+    // KConfig and D-Bus process launches must never stall GTK while a settings
+    // slider is moving. One worker drains queued snapshots before every write,
+    // preserving order while naturally coalescing bursts to the newest shape.
+    let (surface_sync_tx, surface_sync_rx) =
+        async_channel::unbounded::<config::SurfaceSettings>();
+    std::thread::spawn(move || {
+        while let Ok(mut settings) = surface_sync_rx.recv_blocking() {
+            while let Ok(newer) = surface_sync_rx.try_recv() {
+                settings = newer;
+            }
+            if let Err(error) = sync_better_blur_settings(&settings) {
+                eprintln!("[surfaces] Better Blur sync failed: {error}");
+            }
+        }
+    });
+    let _ = surface_sync_tx.try_send(config.borrow().surfaces.clone());
 
     // --- icon window: transparent webview on the Top layer, same as the plate, so
     // the whole dock is covered by fullscreen apps like a stock Plasma panel
@@ -358,6 +375,7 @@ fn build_dock(app: &Application) {
         let last_input = last_input.clone();
         let edit_focus_active = edit_focus_active.clone();
         let config = config.clone();
+        let surface_sync_tx = surface_sync_tx.clone();
         let mpris_conn = mpris_conn.clone();
         let last_players_json = last_players_json.clone();
         let last_places_json = last_places_json.clone();
@@ -391,6 +409,7 @@ fn build_dock(app: &Application) {
                     send_dock_mode(&webview, &config.borrow().dock_mode);
                     push_recent_files_config(&webview, &config.borrow().recent_files);
                     push_thumbs_config(&webview, config.borrow().thumb_single_window);
+                    push_surface_settings(&webview, &config.borrow().surfaces);
                     let desktops_json = last_desktops_json.borrow();
                     if !desktops_json.is_empty() {
                         push_desktops(&webview, &desktops_json);
@@ -453,6 +472,15 @@ fn build_dock(app: &Application) {
                     config.borrow_mut().thumb_single_window = *enabled;
                     config::save(&config.borrow());
                     push_thumbs_config(&webview, config.borrow().thumb_single_window);
+                }
+                bridge::Command::SetSurfaceSettings { settings } => {
+                    let mut next = settings.clone();
+                    next.normalize();
+                    config.borrow_mut().surfaces = next.clone();
+                    config::save(&config.borrow());
+                    sync_surface_helpers(&plate, &tooltip, &next);
+                    let _ = surface_sync_tx.try_send(next.clone());
+                    push_surface_settings(&webview, &next);
                 }
                 bridge::Command::SetRecentsLimit { limit } => {
                     {
@@ -1101,6 +1129,14 @@ fn push_thumbs_config(webview: &WebView, single_window: bool) {
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
 
+fn push_surface_settings(webview: &WebView, settings: &config::SurfaceSettings) {
+    let json = serde_json::to_string(settings).unwrap_or_else(|_| "{}".into());
+    let script = format!(
+        "window.__dock && window.__dock.setSurfaceSettings && window.__dock.setSurfaceSettings({json});"
+    );
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
 /// Open a provider-supplied URI with the app's own desktop entry.
 fn open_uri(app_id: &str, uri: &str) {
     let desktop_id = format!("{app_id}.desktop");
@@ -1715,6 +1751,152 @@ fn surface_send(child: &SurfaceChild, line: &str) {
             let _ = writeln!(stdin, "{line}");
             let _ = stdin.flush();
         }
+    }
+}
+
+fn sync_surface_helpers(
+    plate: &SurfaceChild,
+    tooltip: &SurfaceChild,
+    settings: &config::SurfaceSettings,
+) {
+    surface_send(
+        plate,
+        &format!("shape {} {}", settings.plate.radius, settings.plate.k),
+    );
+    let t = &settings.tooltip;
+    surface_send(
+        tooltip,
+        &format!(
+            "shape {} {} {} {} {} {} {}",
+            t.radius,
+            t.arrow_height,
+            t.arrow_half,
+            t.shoulder,
+            t.tip_radius,
+            t.inset,
+            t.feather
+        ),
+    );
+}
+
+fn sync_better_blur_settings(settings: &config::SurfaceSettings) -> Result<(), String> {
+    let t = &settings.tooltip;
+    let values = [
+        ("SquircleExponent", settings.plate.squircle_exponent()),
+        ("PointedTooltipRadius", t.radius),
+        ("PointedTooltipArrowHeight", t.arrow_height),
+        ("PointedTooltipArrowHalf", t.arrow_half),
+        ("PointedTooltipShoulder", t.shoulder),
+        ("PointedTooltipTipRadius", t.tip_radius),
+        ("PointedTooltipInset", t.inset),
+        ("PointedTooltipFeather", t.feather),
+    ];
+    for (key, value) in values {
+        run_checked(
+            "kwriteconfig6",
+            &[
+                "--file",
+                "kwinrc",
+                "--group",
+                "Effect-better-blur-dx",
+                "--key",
+                key,
+                &value.to_string(),
+            ],
+        )?;
+    }
+
+    let output = std::process::Command::new("kreadconfig6")
+        .args([
+            "--file",
+            "kwinrc",
+            "--group",
+            "Effect-better-blur-dx",
+            "--key",
+            "WindowOverrides",
+        ])
+        .output()
+        .map_err(|error| format!("kreadconfig6: {error}"))?;
+    if !output.status.success() {
+        return Err(format!("kreadconfig6 exited with {}", output.status));
+    }
+    let current = String::from_utf8_lossy(&output.stdout);
+    let overrides = update_plate_blur_override(&current, settings.plate.blur_radius);
+    run_checked(
+        "kwriteconfig6",
+        &[
+            "--file",
+            "kwinrc",
+            "--group",
+            "Effect-better-blur-dx",
+            "--key",
+            "WindowOverrides",
+            &overrides,
+        ],
+    )?;
+    run_checked(
+        "qdbus6",
+        &[
+            "org.kde.KWin",
+            "/Effects",
+            "org.kde.kwin.Effects.reconfigureEffect",
+            "better_blur_dx",
+        ],
+    )
+}
+
+fn update_plate_blur_override(current: &str, radius: f64) -> String {
+    let mut found = false;
+    let mut lines: Vec<String> = current
+        .lines()
+        .map(|line| {
+            let mut fields: Vec<String> = line.split('\t').map(str::to_owned).collect();
+            if fields.first().map(String::as_str) == Some("svelte-dock-plate") {
+                fields.resize(6, String::new());
+                fields[1] = radius.to_string();
+                fields[5] = "squircle".to_string();
+                found = true;
+            }
+            fields.join("\t")
+        })
+        .collect();
+    if !found {
+        lines.push(format!(
+            "svelte-dock-plate\t{}\t\t\t\tsquircle",
+            radius
+        ));
+    }
+    lines.join("\n")
+}
+
+fn run_checked(program: &str, args: &[&str]) -> Result<(), String> {
+    let status = std::process::Command::new(program)
+        .args(args)
+        .status()
+        .map_err(|error| format!("{program}: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{program} exited with {status}"))
+    }
+}
+
+#[cfg(test)]
+mod surface_settings_tests {
+    use super::update_plate_blur_override;
+
+    #[test]
+    fn plate_override_update_preserves_every_unrelated_field_and_rule() {
+        let current = "zed-editor\t10\t84\t\t\n\
+svelte-dock-plate\t32\t\t130\t\tsquircle\n\
+svelte-dock-tooltip\t\t\t\t\t";
+        let updated = update_plate_blur_override(current, 27.5);
+        assert_eq!(
+            updated,
+            "zed-editor\t10\t84\t\t\n\
+svelte-dock-plate\t27.5\t\t130\t\tsquircle\n\
+svelte-dock-tooltip\t\t\t\t\t"
+        );
     }
 }
 

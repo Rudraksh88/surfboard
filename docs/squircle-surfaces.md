@@ -142,20 +142,12 @@ The dock path expresses corner character through its cubic handle factor:
   `0.55228475`
 - current squircle: `K = 0.8`
 
-These should become discrete runtime modes when plate geometry moves into the
-Settings UI. Better Blur already compiles both corresponding paths: disabling
-the Squircle override selects its circular rounded-box SDF, while enabling it
-selects the superellipse SDF. Switching between **Rounded** and **Squircle**
-therefore requires only updating dock geometry, the Better Blur shape override,
-and the shared radius. It must not require rebuilding or reinstalling either
-project.
-
-The dock setting should be the source of truth. A future settings integration
-must update the plate's runtime radius and mode, synchronize the
-`svelte-dock-plate` Better Blur override, and request an effect reconfigure over
-D-Bus. This synchronization must preserve unrelated Better Blur per-window
-rules. Until that integration exists, radius and mode are synchronized
-manually.
+These are now runtime values even though the visual Settings surface has not
+landed yet. The dock is the source of truth: `Config.surfaces` is normalized and
+persisted, sent live to both GTK helpers, translated into Better Blur uniforms,
+and followed by an effect reconfigure over D-Bus. Synchronization rewrites only
+the `svelte-dock-plate` row and preserves unrelated Better Blur per-window
+rules. It runs on a coalescing worker so slider traffic cannot block GTK.
 
 The planned Settings UI has two independent controls:
 
@@ -163,26 +155,25 @@ The planned Settings UI has two independent controls:
 - **Squircle-ness** controls the dock's cubic `K` value and the corresponding
   Better Blur superellipse exponent.
 
-Today, Better Blur's radius and Rounded/Squircle selection are runtime
-overrides, but the dock's `RADIUS` and `K` values are Rust constants and the
-effect's exponent (`3.1`) is a shader constant. Changing those constants still
-requires rebuilding the owning project; changing only the existing Better Blur
-radius or shape override does not.
-
-Before exposing freeform `K`, promote the exponent to a serialized per-window
-override and shader uniform. A useful midpoint-matching approximation is:
+The Cairo plate radius and Better Blur radius are intentionally independent
+settings (`radius` and `blur_radius`). The tuned defaults are 28 and 32
+respectively; collapsing them would change the already matched outer fringe.
+The cubic `K` and shader exponent remain coupled through this midpoint-matching
+approximation:
 
 ```text
 q = 0.5 + 0.375K
 exponent = -ln(2) / ln(q)
 ```
 
-The settings integration must update the dock path and computed exponent as one
-operation, then reconfigure and repaint the effect. With both values represented
-as runtime state, neither slider should require rebuilding, reinstalling,
-logging out, or restarting KWin. The conversion matches the cubic and
-superellipse at their diagonal midpoint; it is intentionally an approximation
-rather than proof that the two complete curves are identical.
+The complete contract can be inspected with
+`window.__dock.getSurfaceSettings()` and updated with
+`window.__dock.updateSurfaceSettings({ plate: {...}, tooltip: {...} })` until a
+dedicated Settings UI calls the same API. Existing shape changes require no
+rebuild, reinstall, logout, or KWin restart. New surface topology still needs a
+shader implementation. The conversion matches the cubic and superellipse at
+their diagonal midpoint; it is intentionally an approximation rather than proof
+that the two complete curves are identical.
 
 ### Independent surface classes
 

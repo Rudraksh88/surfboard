@@ -15,6 +15,118 @@ pub struct Config {
     /// Thumbnail hover popup also on single-window tiles (default: groups only).
     #[serde(default)]
     pub thumb_single_window: bool,
+    /// Geometry shared by the native Cairo surfaces and Better Blur's SDF pass.
+    #[serde(default)]
+    pub surfaces: SurfaceSettings,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+pub struct SurfaceSettings {
+    #[serde(default)]
+    pub plate: PlateShapeSettings,
+    #[serde(default)]
+    pub tooltip: TooltipShapeSettings,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+pub struct PlateShapeSettings {
+    /// Cairo surface radius. Better Blur currently needs a small independently
+    /// tuned SDF compensation to match this path exactly at the outer fringe.
+    #[serde(default = "default_plate_radius")]
+    pub radius: f64,
+    #[serde(default = "default_plate_blur_radius")]
+    pub blur_radius: f64,
+    /// Cubic corner handle as a fraction of radius (0.8 = current squircle).
+    #[serde(default = "default_plate_k")]
+    pub k: f64,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+pub struct TooltipShapeSettings {
+    #[serde(default = "default_tooltip_radius")]
+    pub radius: f64,
+    #[serde(default = "default_tooltip_arrow_height")]
+    pub arrow_height: f64,
+    #[serde(default = "default_tooltip_arrow_half")]
+    pub arrow_half: f64,
+    #[serde(default = "default_tooltip_shoulder")]
+    pub shoulder: f64,
+    #[serde(default = "default_tooltip_tip_radius")]
+    pub tip_radius: f64,
+    #[serde(default = "default_tooltip_inset")]
+    pub inset: f64,
+    #[serde(default = "default_tooltip_feather")]
+    pub feather: f64,
+}
+
+impl SurfaceSettings {
+    pub fn normalize(&mut self) {
+        self.plate.normalize();
+        self.tooltip.normalize();
+    }
+}
+
+impl PlateShapeSettings {
+    pub fn normalize(&mut self) {
+        self.radius = finite_or(self.radius, default_plate_radius()).clamp(1.0, 64.0);
+        self.blur_radius =
+            finite_or(self.blur_radius, default_plate_blur_radius()).clamp(1.0, 64.0);
+        self.k = finite_or(self.k, default_plate_k()).clamp(0.552_284_749_8, 0.95);
+    }
+
+    /// Superellipse exponent whose midpoint matches the configured cubic.
+    pub fn squircle_exponent(&self) -> f64 {
+        let midpoint = 0.5 + 0.375 * self.k;
+        -std::f64::consts::LN_2 / midpoint.ln()
+    }
+}
+
+impl TooltipShapeSettings {
+    pub fn normalize(&mut self) {
+        self.radius = finite_or(self.radius, default_tooltip_radius()).clamp(0.5, 32.0);
+        self.arrow_height =
+            finite_or(self.arrow_height, default_tooltip_arrow_height()).clamp(1.0, 32.0);
+        self.arrow_half = finite_or(self.arrow_half, default_tooltip_arrow_half()).clamp(0.5, 32.0);
+        self.shoulder =
+            finite_or(self.shoulder, default_tooltip_shoulder()).clamp(0.0, self.arrow_half * 0.8);
+        self.tip_radius = finite_or(self.tip_radius, default_tooltip_tip_radius())
+            .clamp(0.0, (self.arrow_height * 0.3).min(self.arrow_half * 0.3));
+        self.inset = finite_or(self.inset, default_tooltip_inset()).clamp(0.0, 8.0);
+        self.feather = finite_or(self.feather, default_tooltip_feather()).clamp(0.25, 4.0);
+    }
+}
+
+impl Default for SurfaceSettings {
+    fn default() -> Self {
+        Self {
+            plate: PlateShapeSettings::default(),
+            tooltip: TooltipShapeSettings::default(),
+        }
+    }
+}
+
+impl Default for PlateShapeSettings {
+    fn default() -> Self {
+        Self {
+            radius: default_plate_radius(),
+            blur_radius: default_plate_blur_radius(),
+            k: default_plate_k(),
+        }
+    }
+}
+
+impl Default for TooltipShapeSettings {
+    fn default() -> Self {
+        Self {
+            radius: default_tooltip_radius(),
+            arrow_height: default_tooltip_arrow_height(),
+            arrow_half: default_tooltip_arrow_half(),
+            shoulder: default_tooltip_shoulder(),
+            tip_radius: default_tooltip_tip_radius(),
+            inset: default_tooltip_inset(),
+            feather: default_tooltip_feather(),
+        }
+    }
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -59,8 +171,48 @@ impl Default for Config {
             dock_mode: default_dock_mode(),
             recent_files: RecentFilesConfig::default(),
             thumb_single_window: false,
+            surfaces: SurfaceSettings::default(),
         }
     }
+}
+
+fn finite_or(value: f64, fallback: f64) -> f64 {
+    if value.is_finite() {
+        value
+    } else {
+        fallback
+    }
+}
+
+fn default_plate_radius() -> f64 {
+    28.0
+}
+fn default_plate_blur_radius() -> f64 {
+    32.0
+}
+fn default_plate_k() -> f64 {
+    0.8
+}
+fn default_tooltip_radius() -> f64 {
+    5.0
+}
+fn default_tooltip_arrow_height() -> f64 {
+    8.0
+}
+fn default_tooltip_arrow_half() -> f64 {
+    6.3
+}
+fn default_tooltip_shoulder() -> f64 {
+    4.0
+}
+fn default_tooltip_tip_radius() -> f64 {
+    1.6
+}
+fn default_tooltip_inset() -> f64 {
+    1.0
+}
+fn default_tooltip_feather() -> f64 {
+    1.0
 }
 
 fn default_true() -> bool {
@@ -89,6 +241,7 @@ pub fn load() -> Config {
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
     config.recent_files.normalize();
+    config.surfaces.normalize();
     config
 }
 
@@ -113,6 +266,7 @@ mod tests {
         assert_eq!(config.recent_files.limit, 10);
         assert!(config.recent_files.app_overrides.is_empty());
         assert!(!config.thumb_single_window);
+        assert_eq!(config.surfaces, SurfaceSettings::default());
     }
 
     #[test]
@@ -139,5 +293,33 @@ mod tests {
         };
         assert!(recent.enabled_for("org.example.App"));
         assert!(!recent.enabled_for("org.other.App"));
+    }
+
+    #[test]
+    fn surface_settings_are_normalized_as_one_contract() {
+        let mut settings = SurfaceSettings {
+            plate: PlateShapeSettings {
+                radius: -4.0,
+                blur_radius: f64::INFINITY,
+                k: 5.0,
+            },
+            tooltip: TooltipShapeSettings {
+                radius: 5.0,
+                arrow_height: 4.0,
+                arrow_half: 2.0,
+                shoulder: 10.0,
+                tip_radius: 10.0,
+                inset: -1.0,
+                feather: 0.0,
+            },
+        };
+        settings.normalize();
+        assert_eq!(settings.plate.radius, 1.0);
+        assert_eq!(settings.plate.blur_radius, 32.0);
+        assert_eq!(settings.plate.k, 0.95);
+        assert_eq!(settings.tooltip.shoulder, 1.6);
+        assert_eq!(settings.tooltip.tip_radius, 0.6);
+        assert_eq!(settings.tooltip.inset, 0.0);
+        assert_eq!(settings.tooltip.feather, 0.25);
     }
 }

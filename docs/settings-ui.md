@@ -1,7 +1,7 @@
 # Settings UI architecture plan
 
-Status: accepted design; shell/lifecycle slice implemented, interactive controls
-pending.
+Status: accepted design; shell/lifecycle and compositor-blurred visual pass
+implemented, interactive controls pending.
 
 ## Implementation progress
 
@@ -14,6 +14,26 @@ The first vertical slice landed on 2026-07-14:
 - the page receives a revisioned canonical Config snapshot from Rust;
 - close destroys the Settings page, view, window buffers, and host session slot;
 - Settings uses a centered Overlay layer surface with on-demand keyboard focus.
+
+The second visual/surface pass landed on 2026-07-14:
+
+- a lazy `svelte-dock-settings-surface` GTK helper now sits exactly behind the
+  related WebView and has no input region;
+- its circular Cairo path, integer Wayland fallback region, `20px` CSS radius,
+  and Better Blur rounded SDF use one 900x650 geometry contract;
+- Better Blur owns the final derivative-antialiased fractional edge while the
+  helper owns the glass tint and native inner/outer outlines;
+- content mapping waits for the backing surface's first committed frame, so two
+  Overlay surfaces stack deterministically without a timing guess;
+- the clipped exterior CSS shadow/margin was removed, eliminating the faint
+  rectangular allocation visible around the original shell;
+- closing Settings tears down both the related WebView and native backing helper;
+- the shell was redesigned around an integrated warm-glass sidebar, SVG
+  navigation, a large live surface stage, and a compact surface inspector.
+
+The current pair is deliberately fixed at 900x650. Arbitrary resizing will be
+enabled only after the host and helper share a typed resize protocol, because a
+WebView/backing size disagreement would violate the exact blur contract.
 
 The Overlay role is intentional. A regular Wayland toplevel opened after the
 native menu helper returns has no activation token and can be placed behind the
@@ -51,12 +71,13 @@ design avoids a second independent browser stack and makes all incremental
 resources temporary. Closing Settings destroys the view and releases that
 state. No settings WebView or renderer is kept resident while the UI is closed.
 
-If the settings glass needs a separately identifiable KWin class, a small
-native backing-surface helper may sit behind the content window, following the
-existing plate/content split. That helper contains Cairo/Wayland blur plumbing
-only, not another WebView. We should first verify whether Better Blur can
-reliably distinguish the settings content surface itself; the backing helper is
-the robust fallback.
+The settings glass uses a small native backing-surface helper behind the content
+window, following the existing plate/content split. The main `svelte-dock`
+class must remain excluded from forced blur because it also owns the transparent
+dock icon WebView. The `svelte-dock-settings-surface` class lets Better Blur
+apply a dedicated rounded override without broadening blur to the dock content
+surface. The helper contains Cairo/Wayland blur plumbing only, not another
+WebView.
 
 ```text
 One svelte-dock Rust host process
@@ -73,7 +94,7 @@ One svelte-dock Rust host process
   |     +-- thumbnail surfaces
   |     `-- Better Blur runtime + KConfig
   |
-  `-- optional lightweight settings blur backing surface (no WebView)
+  `-- lightweight settings blur backing surface (no WebView; open only with Settings)
 ```
 
 This arrangement keeps state transport direct, reuses WebKit resources, and

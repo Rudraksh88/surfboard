@@ -7,6 +7,7 @@ mod pins;
 mod places;
 mod process;
 mod recents;
+mod settings_surface;
 mod wl;
 
 use std::cell::{Cell, RefCell};
@@ -33,9 +34,16 @@ type ProxyMap = Rc<RefCell<HashMap<String, OrgKdePlasmaWindow>>>;
 struct SettingsSession {
     window: ApplicationWindow,
     webview: WebView,
+    backing: SurfaceChild,
 }
 
 type SettingsSlot = Rc<RefCell<Option<SettingsSession>>>;
+
+impl Drop for SettingsSession {
+    fn drop(&mut self) {
+        retire_surface_helper(&self.backing);
+    }
+}
 
 fn main() -> glib::ExitCode {
     let args: Vec<String> = std::env::args().collect();
@@ -1189,6 +1197,16 @@ fn open_settings(
         return;
     }
 
+    // The main `svelte-dock` class is intentionally excluded from forced blur.
+    // A tiny native helper supplies a separately classed, input-transparent
+    // glass surface. Wait for its first committed frame before mapping content,
+    // which makes same-layer stacking deterministic without a timer.
+    let backing = spawn_surface_helper("svelte-dock-settings-surface", true);
+    let backing_stdout = backing
+        .borrow_mut()
+        .as_mut()
+        .and_then(|child| child.stdout.take());
+
     let content = UserContentManager::new();
     content.register_script_message_handler("settings", None);
     let settings_webview = WebView::builder()
@@ -1205,10 +1223,12 @@ fn open_settings(
     let settings_window = ApplicationWindow::builder()
         .application(app)
         .title("svelte-dock Settings")
-        .default_width(900)
-        .default_height(650)
+        .default_width(settings_surface::WIDTH)
+        .default_height(settings_surface::HEIGHT)
         .decorated(false)
-        .resizable(true)
+        // The native blur backing is the same exact logical allocation. Keep
+        // this first shell fixed until both surfaces share a resize protocol.
+        .resizable(false)
         .build();
     settings_window.init_layer_shell();
     settings_window.set_layer(Layer::Overlay);
@@ -1262,9 +1282,32 @@ fn open_settings(
     *slot.borrow_mut() = Some(SettingsSession {
         window: settings_window.clone(),
         webview: settings_webview,
+        backing,
     });
-    eprintln!("[settings] opened related WebView");
-    settings_window.present();
+    if let Some(stdout) = backing_stdout {
+        let (tx, rx) = async_channel::bounded::<()>(1);
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if line.trim() == "SETTINGS_SURFACE_MAPPED" {
+                    let _ = tx.send_blocking(());
+                    break;
+                }
+            }
+        });
+        let window = settings_window.clone();
+        glib::spawn_future_local(async move {
+            if rx.recv().await.is_ok() {
+                window.present();
+            }
+        });
+    } else {
+        // Keep Settings usable in partial/developer builds where the helper was
+        // not installed beside the main executable.
+        settings_window.present();
+    }
+    eprintln!("[settings] opened related WebView with native blur backing");
     if let Some(delay) = std::env::var("SVELTE_DOCK_SETTINGS_AUTOCLOSE_MS")
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
@@ -1280,6 +1323,12 @@ fn push_settings_snapshot(webview: &WebView, revision: u64, config: &config::Con
     let payload = serde_json::json!({
         "revision": revision,
         "config": config,
+        "settings_surface": {
+            "width": settings_surface::WIDTH,
+            "height": settings_surface::HEIGHT,
+            "radius": settings_surface::RADIUS,
+            "cubic_k": settings_surface::CIRCLE_K,
+        },
     });
     let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
     let script = format!(
@@ -1913,6 +1962,30 @@ fn surface_send(child: &SurfaceChild, line: &str) {
     }
 }
 
+fn retire_surface_helper(child: &SurfaceChild) {
+    surface_send(child, "quit");
+    let Some(mut child) = child.borrow_mut().take() else {
+        return;
+    };
+    // Never wait for a helper process from GTK's main thread. Closing stdin is
+    // also an EOF fallback if the command could not be delivered.
+    std::thread::spawn(move || {
+        drop(child.stdin.take());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                _ => break,
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    });
+}
+
 fn sync_surface_helpers(
     plate: &SurfaceChild,
     tooltip: &SurfaceChild,
@@ -1980,7 +2053,7 @@ fn sync_better_blur_settings(settings: &config::SurfaceSettings) -> Result<(), S
         return Err(format!("kreadconfig6 exited with {}", output.status));
     }
     let current = String::from_utf8_lossy(&output.stdout);
-    let overrides = update_plate_blur_override(&current, settings.plate.blur_radius);
+    let overrides = update_dock_blur_overrides(&current, settings.plate.blur_radius);
     run_checked(
         "kwriteconfig6",
         &[
@@ -2004,25 +2077,43 @@ fn sync_better_blur_settings(settings: &config::SurfaceSettings) -> Result<(), S
     )
 }
 
-fn update_plate_blur_override(current: &str, radius: f64) -> String {
-    let mut found = false;
+fn update_dock_blur_overrides(current: &str, radius: f64) -> String {
+    let mut plate_found = false;
+    let mut settings_found = false;
     let mut lines: Vec<String> = current
         .lines()
         .map(|line| {
             let mut fields: Vec<String> = line.split('\t').map(str::to_owned).collect();
-            if fields.first().map(String::as_str) == Some("svelte-dock-plate") {
-                fields.resize(6, String::new());
-                fields[1] = radius.to_string();
-                fields[5] = "squircle".to_string();
-                found = true;
+            match fields.first().map(String::as_str) {
+                Some("svelte-dock-plate") => {
+                    fields.resize(6, String::new());
+                    fields[1] = radius.to_string();
+                    fields[5] = "squircle".to_string();
+                    plate_found = true;
+                }
+                Some("svelte-dock-settings-surface") => {
+                    fields.resize(6, String::new());
+                    fields[1] = settings_surface::RADIUS.to_string();
+                    // Settings uses a circular rounded rectangle rather than
+                    // the dock plate's superellipse.
+                    fields[5].clear();
+                    settings_found = true;
+                }
+                _ => {}
             }
             fields.join("\t")
         })
         .collect();
-    if !found {
+    if !plate_found {
         lines.push(format!(
             "svelte-dock-plate\t{}\t\t\t\tsquircle",
             radius
+        ));
+    }
+    if !settings_found {
+        lines.push(format!(
+            "svelte-dock-settings-surface\t{}\t\t\t\t",
+            settings_surface::RADIUS
         ));
     }
     lines.join("\n")
@@ -2042,19 +2133,32 @@ fn run_checked(program: &str, args: &[&str]) -> Result<(), String> {
 
 #[cfg(test)]
 mod surface_settings_tests {
-    use super::update_plate_blur_override;
+    use super::update_dock_blur_overrides;
 
     #[test]
     fn plate_override_update_preserves_every_unrelated_field_and_rule() {
         let current = "zed-editor\t10\t84\t\t\n\
 svelte-dock-plate\t32\t\t130\t\tsquircle\n\
 svelte-dock-tooltip\t\t\t\t\t";
-        let updated = update_plate_blur_override(current, 27.5);
+        let updated = update_dock_blur_overrides(current, 27.5);
         assert_eq!(
             updated,
             "zed-editor\t10\t84\t\t\n\
 svelte-dock-plate\t27.5\t\t130\t\tsquircle\n\
-svelte-dock-tooltip\t\t\t\t\t"
+svelte-dock-tooltip\t\t\t\t\t\n\
+svelte-dock-settings-surface\t20\t\t\t\t"
+        );
+    }
+
+    #[test]
+    fn settings_override_is_normalized_without_touching_other_fields() {
+        let current = "svelte-dock-settings-surface\t7\t91\t88\t77\tsquircle\n\
+svelte-dock-plate\t32\t\t\t\tsquircle";
+        let updated = update_dock_blur_overrides(current, 30.0);
+        assert_eq!(
+            updated,
+            "svelte-dock-settings-surface\t20\t91\t88\t77\t\n\
+svelte-dock-plate\t30\t\t\t\tsquircle"
         );
     }
 }

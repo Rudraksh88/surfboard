@@ -1,0 +1,266 @@
+# Settings UI architecture plan
+
+Status: accepted design, implementation pending.
+
+This document is the durable plan for svelte-dock's Settings UI. The primary
+requirements are a fully custom and fluid interface, real compositor blur,
+live reactive updates without restarting the dock or KWin, strict rendering
+fidelity, and bounded resource cost while Settings is open.
+
+## Architectural decision
+
+Settings will be a separate frameless window with a Svelte UI inside WebKitGTK,
+but it will be owned by the existing `svelte-dock` Rust process. It will not be
+a second always-running helper with an independent WebKit process stack, and it
+will not use native GTK controls for the visible UI.
+
+The settings `WebView` will be created lazily as a **related view** of the dock
+`WebView`, using the same origin, `WebKitWebContext`, network session, cache,
+GPU/network infrastructure, frontend toolchain, design tokens, and shared code
+chunks. The settings page will be a separate Vite entry such as
+`settings.html` / `SettingsApp.svelte`.
+
+A second `WebView` cannot be literally free: while the window is open it has
+its own page, DOM, Svelte state, compositing layers, and window buffers. The
+design avoids a second independent browser stack and makes all incremental
+resources temporary. Closing Settings destroys the view and releases that
+state. No settings WebView or renderer is kept resident while the UI is closed.
+
+If the settings glass needs a separately identifiable KWin class, a small
+native backing-surface helper may sit behind the content window, following the
+existing plate/content split. That helper contains Cairo/Wayland blur plumbing
+only, not another WebView. We should first verify whether Better Blur can
+reliably distinguish the settings content surface itself; the backing helper is
+the robust fallback.
+
+```text
+One svelte-dock Rust host process
+  |
+  +-- Dock WebView (always present)
+  |
+  +-- Settings WebView (related view; exists only while open)
+  |     `-- SettingsApp.svelte
+  |
+  +-- Authoritative settings store
+  |     +-- config.json
+  |     +-- dock frontend runtime
+  |     +-- native plate and tooltip
+  |     +-- thumbnail surfaces
+  |     `-- Better Blur runtime + KConfig
+  |
+  `-- optional lightweight settings blur backing surface (no WebView)
+```
+
+This arrangement keeps state transport direct, reuses WebKit resources, and
+avoids permanently coupling a large settings DOM to the dock's hot render tree.
+It does mean the two related pages may contend for the same WebKit web process
+while Settings is open. That tradeoff must be profiled against the alternative
+of an isolated renderer; isolation will be considered only if measured dock
+jank justifies its extra memory.
+
+## Window and rendering model
+
+The Settings window will provide:
+
+- a transparent, frameless Wayland surface;
+- a real compositor-blurred rounded or squircle glass shell;
+- custom Svelte buttons, toggles, sliders, numeric fields, navigation, cards,
+  dialogs, and toasts;
+- proper keyboard focus, text input, scrolling, focus rings, and shortcuts;
+- custom close/minimize behavior and a draggable header if the selected Wayland
+  surface role permits it;
+- reduced-motion support and responsive layout;
+- single-instance behavior: opening Settings again raises the existing window;
+- automatic teardown when either the window or dock exits.
+
+The main glass comes from Better Blur rather than CSS `backdrop-filter`, because
+only the compositor can sample the desktop behind the Wayland surface. Internal
+cards use translucency and local CSS effects; they do not each become native
+surfaces. The blur mask must use the same fractional SDF approach as the plate
+and tooltip.
+
+The dock remains visible while Settings is open so every change can be judged
+against the real surface immediately.
+
+## Source of truth and reactive state flow
+
+The Rust host remains the only authoritative owner of persisted settings. The
+Settings UI must never edit `config.json` or Better Blur configuration directly.
+
+```text
+Settings control input
+        |
+        v
+small typed preview/commit patch
+        |
+        v
+Rust settings store: validate + normalize + revise
+        |
+        +-- canonical state back to Settings
+        +-- dock Svelte runtime
+        +-- native surface IPC
+        +-- Better Blur runtime preview
+        `-- debounced persistence
+```
+
+The state protocol will use:
+
+- a versioned settings schema with migrations;
+- a monotonically increasing revision number;
+- complete canonical snapshots on open/reload;
+- small typed patches during interaction;
+- host-side normalization even when the UI already constrains a value;
+- canonical echoes so clamped values cannot leave UI and renderer out of sync;
+- capability data for optional integrations such as Better Blur.
+
+The existing `window.__dock.updateSurfaceSettings()` API is the first prototype
+of this path. It should remain compatible while its implementation moves behind
+the central settings store.
+
+## Preview, commit, and persistence
+
+There will be no Apply button. Settings preview immediately and auto-save.
+
+- Continuous slider input is coalesced to at most one runtime patch per animation
+  frame.
+- Native surfaces and dock frontend geometry update immediately.
+- The canonical normalized value is echoed to the Settings UI.
+- Disk persistence is debounced until pointer release or a short idle period.
+- Config writes become atomic (temporary file plus rename).
+- Closing the window flushes any pending commit.
+- Each control and section supports reset; recent changes support an undo toast.
+
+The current Better Blur KConfig/reconfigure worker is non-blocking but is not a
+frame-grade preview transport. Before exposing continuous SDF sliders, Better
+Blur should gain a lightweight in-memory preview interface, preferably a Qt
+D-Bus object registered by the effect. The dock will use its existing persistent
+Rust D-Bus infrastructure to send runtime parameter snapshots without launching
+processes or reparsing KConfig for every slider frame. The final idle/release
+value is still persisted to Better Blur KConfig, preserving automatic startup
+synchronization.
+
+If Better Blur is unavailable, native/client rendering continues to update and
+the UI reports compositor preview as unavailable instead of failing the setting.
+
+## Initial information architecture
+
+### Appearance
+
+- plate corner radius;
+- squircle character;
+- advanced blur-radius compensation;
+- tooltip radius;
+- arrow height and half-width;
+- shoulder and tip rounding;
+- tooltip blur inset;
+- derivative-AA feather;
+- later: glass tint, opacity, border, and shadow.
+
+### Layout
+
+- resting icon size and maximum zoom;
+- tile gap and side padding;
+- top and bottom padding;
+- indicator offset;
+- floating margin;
+- reserved top clearance.
+
+Only semantic inputs are persisted. Plate dimensions, input regions, exclusive
+zone, tooltip anchors, minimize targets, drag homes, and popup anchors remain
+derived from the reactive geometry contract.
+
+### Behavior
+
+- floating/docked style;
+- launch animation variant;
+- hover and timing behavior;
+- later: fixed, dodge-windows, and auto-hide modes.
+
+### Window previews
+
+- single-window preview toggle;
+- thumbnail dimensions and spacing;
+- popup timing;
+- future thumbnail surface appearance and SDF integration.
+
+### Files and menus
+
+- Recent Files global gate and result limit;
+- per-application Recent Files overrides;
+- context-menu preferences.
+
+### Advanced
+
+- Better Blur capability and synchronization status;
+- exact SDF values and blur compensation;
+- reset/re-synchronize compositor settings;
+- diagnostics useful for development and fidelity checks.
+
+Better Blur's own KCM may expose the new SDF fields under an advanced custom
+surface section for standalone/manual use. It must clearly indicate that
+svelte-dock-managed values are overwritten by dock synchronization. Ordinary
+users tune the dock through this Settings UI.
+
+## Resource and performance rules
+
+The Settings implementation must satisfy these rules:
+
+- no settings WebView exists while Settings is closed;
+- no duplicate frontend dependency bundle is shipped solely for Settings;
+- shared components and vendor modules are emitted as common Vite chunks;
+- both pages use the same origin, related view, WebKit context, and network
+  session;
+- the Settings page does not subscribe to task/window streams it does not need;
+- only changed settings fields cross the hot bridge;
+- no synchronous shell commands, KConfig writes, or D-Bus waits run on GTK's
+  main thread;
+- expensive lists render lazily, and hidden settings pages stop animating;
+- animations prefer transform and opacity and respect reduced motion;
+- closing Settings destroys its DOM, WebView, native window buffers, and any
+  optional backing surface;
+- resource sharing claims must be confirmed by profiling rather than assumed.
+
+Before calling the shell complete, capture idle and animated measurements for:
+
+- dock-only RSS, WebKit processes, GPU process, and frame cadence;
+- dock plus an idle Settings window;
+- dock plus an actively animated/dragged settings slider;
+- memory and process state after closing Settings;
+- display scales 1.0, 1.25, 1.5, and 2.0;
+- Better Blur present and absent.
+
+Acceptance requires no persistent post-close WebView overhead and no material
+dock frame regression while interacting with Settings. If a related view still
+creates unexpected extra WebKit processes on the installed WebKitGTK version,
+that behavior must be measured and the design revisited before adding more UI.
+
+## Delivery sequence
+
+1. Refactor settings mutations behind a typed, revisioned Rust store.
+2. Add schema versioning, migrations, atomic writes, and debounced commits.
+3. Add the lazy related Settings WebView and second Vite entry.
+4. Establish window lifecycle, focus, single-instance behavior, and teardown.
+5. Implement the compositor-blurred settings shell and fractional mask.
+6. Build shared design tokens and core custom controls.
+7. Connect the disabled `Settings...` dock-menu item.
+8. Add Better Blur's direct in-memory preview interface.
+9. Ship the Surface Appearance section using the existing runtime contract.
+10. Make the full dock geometry contract reactive and ship Layout controls.
+11. Add Behavior, Window Previews, Files, and Advanced sections.
+12. Add Better Blur's advanced KCM controls for manual/standalone tuning.
+
+Each slice must remain usable and testable on its own. New controls are not
+added until all of their consumers can update live or the UI explicitly labels
+the setting as restart-required. The intended normal case is always zero
+restart.
+
+## Non-negotiable outcomes
+
+- The UI is custom, fluid, and visually consistent with the dock.
+- The dock remains responsive while Settings is open.
+- Ordinary settings never require restarting the dock or KWin.
+- Every renderer consumes the same normalized state revision.
+- Better Blur remains synchronized without damaging unrelated window rules.
+- Rendering fidelity takes precedence over hiding necessary advanced controls.
+- Resource use is lazy, shared where WebKit permits, measured, and fully released
+  when Settings closes.

@@ -9,9 +9,10 @@ as items land or shift.
    Dodge-windows, always-on-top, auto-hide, fixed (current). Plus edge-trigger
    to reveal the dock when auto-hidden (a thin always-present hot strip).
 
-2. **Settings UI** _(meaty)_
-   In-dock surface to configure the tunables/knobs (sizes, gaps, radius, blur,
-   behaviour mode, etc.) and persist them.
+2. **Settings UI** _(meaty; accepted architecture in
+   [docs/settings-ui.md](docs/settings-ui.md))_
+   Custom blurred Svelte window to configure the tunables/knobs (sizes, gaps,
+   radius, blur, behaviour mode, etc.) and persist them.
    - Includes the **launch-bounce A/C toggle** (already wired as `bounceVariant`
      + `.dock.b-*`, just needs a control).
    - Persistence store already seeded: `~/.config/svelte-dock/config.json`

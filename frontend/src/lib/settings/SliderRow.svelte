@@ -132,7 +132,7 @@
       onkeydown={numberKeydown}
       aria-label={`${label} value`}
     />
-    {#if unit}<span>{unit}</span>{/if}
+    <span class="row-unit">{unit}</span>
   </div>
 </div>
 
@@ -140,7 +140,7 @@
   .slider-row {
     min-height: 46px;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 168px 74px;
+    grid-template-columns: minmax(0, 1fr) 168px auto;
     align-items: center;
     gap: 14px;
     padding: 7px 14px;
@@ -213,7 +213,7 @@
     gap: 5px;
   }
   .row-value input {
-    width: 52px;
+    width: 64px;
     height: 24px;
     padding: 0 5px;
     border: 1px solid rgba(255, 255, 255, 0.08);
@@ -238,9 +238,11 @@
       0 0 0 3px var(--accent-soft),
       inset 0 1px 1.5px rgba(0, 0, 0, 0.18);
   }
-  .row-value span {
+  /* constant-width unit slot so every field's right edge lines up,
+     with or without a unit */
+  .row-unit {
+    width: 16px;
     color: var(--ink-lo);
     font-size: 11px;
-    min-width: 12px;
   }
 </style>

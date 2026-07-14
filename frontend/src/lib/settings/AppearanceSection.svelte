@@ -12,11 +12,6 @@
     <header class="group-head">
       <div class="group-title">
         <h2>Dock plate</h2>
-        <span
-          class="shape-window plate-shape"
-          style={`--r: ${Math.min(7, plate.radius * 0.25)}px`}
-          aria-hidden="true"
-        ><i></i></span>
       </div>
       <button class="ghost-button" onclick={() => channel.reset({ target: 'plate' })} title="Reset dock plate defaults" aria-label="Reset dock plate defaults">
         <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.2 5.2A6 6 0 1 1 3 9m1.2-3.8V2.8m0 2.4h2.4"></path></svg>
@@ -34,11 +29,6 @@
     <header class="group-head">
       <div class="group-title">
         <h2>Tooltip</h2>
-        <span
-          class="shape-window tooltip-shape"
-          style={`--r: ${Math.min(6, tooltip.radius * 0.8)}px; --arrow: ${Math.min(7, tooltip.arrow_height * 0.7)}px`}
-          aria-hidden="true"
-        ><i></i></span>
       </div>
       <button class="ghost-button" onclick={() => channel.reset({ target: 'tooltip' })} title="Reset tooltip defaults" aria-label="Reset tooltip defaults">
         <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.2 5.2A6 6 0 1 1 3 9m1.2-3.8V2.8m0 2.4h2.4"></path></svg>

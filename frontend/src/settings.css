@@ -221,49 +221,6 @@ nav button:disabled { opacity: .58; }
   line-height: 1.45;
 }
 
-/* live shape windows: tiny honest readouts of the real geometry */
-.shape-window {
-  width: 46px;
-  height: 26px;
-  display: grid;
-  place-items: center;
-  border: 1px solid rgba(255,255,255,.07);
-  border-radius: 7px;
-  background: var(--groove);
-  box-shadow: inset 0 1px 2px rgba(0,0,0,.35);
-}
-.plate-shape i {
-  width: 32px;
-  height: 14px;
-  border: 1px solid rgba(255,255,255,.45);
-  border-radius: var(--r, 9px);
-  background: rgba(255,255,255,.05);
-  transition: border-radius 80ms linear;
-}
-.tooltip-shape i {
-  position: relative;
-  width: 28px;
-  height: 12px;
-  margin-top: -4px;
-  border: 1px solid rgba(255,255,255,.45);
-  border-radius: var(--r, 4px);
-  background: rgba(255,255,255,.05);
-  transition: border-radius 80ms linear;
-}
-.tooltip-shape i::after {
-  content: '';
-  position: absolute;
-  left: calc(50% - var(--arrow, 5px) / 2);
-  bottom: calc(-0.5px - var(--arrow, 5px) / 2);
-  width: var(--arrow, 5px);
-  height: var(--arrow, 5px);
-  transform: rotate(45deg);
-  border-right: 1px solid rgba(255,255,255,.45);
-  border-bottom: 1px solid rgba(255,255,255,.45);
-  background: #17191d;
-  transition: width 80ms linear, height 80ms linear;
-}
-
 .ghost-button {
   width: 28px;
   height: 28px;

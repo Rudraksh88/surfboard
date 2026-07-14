@@ -29,6 +29,9 @@ pub struct Config {
     /// Behavior because it describes pointer intent rather than rendering.
     #[serde(default)]
     pub window_previews: WindowPreviewSettings,
+    /// Visibility of optional native context-menu provider sections.
+    #[serde(default)]
+    pub menus: MenuSettings,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
@@ -163,6 +166,27 @@ pub struct WindowPreviewSettingsPatch {
     pub tile_gap: Option<f64>,
     #[serde(default)]
     pub panel_padding: Option<f64>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+pub struct MenuSettings {
+    #[serde(default = "default_true")]
+    pub media_controls: bool,
+    #[serde(default = "default_true")]
+    pub places_and_devices: bool,
+}
+
+#[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FilesMenuSettingsPatch {
+    #[serde(default)]
+    pub recent_enabled: Option<bool>,
+    #[serde(default)]
+    pub recent_limit: Option<u8>,
+    #[serde(default)]
+    pub media_controls: Option<bool>,
+    #[serde(default)]
+    pub places_and_devices: Option<bool>,
 }
 
 /// Sparse, typed Settings-UI patch. Missing groups and fields retain their
@@ -405,6 +429,30 @@ impl WindowPreviewSettings {
     }
 }
 
+impl MenuSettings {
+    pub fn apply_patch(&mut self, patch: &FilesMenuSettingsPatch) {
+        if let Some(value) = patch.media_controls {
+            self.media_controls = value;
+        }
+        if let Some(value) = patch.places_and_devices {
+            self.places_and_devices = value;
+        }
+    }
+}
+
+impl Config {
+    pub fn apply_files_menu_patch(&mut self, patch: &FilesMenuSettingsPatch) {
+        if let Some(value) = patch.recent_enabled {
+            self.recent_files.enabled = value;
+        }
+        if let Some(value) = patch.recent_limit {
+            self.recent_files.limit = value;
+        }
+        self.recent_files.normalize();
+        self.menus.apply_patch(patch);
+    }
+}
+
 impl Default for SurfaceSettings {
     fn default() -> Self {
         Self {
@@ -476,6 +524,15 @@ impl Default for WindowPreviewSettings {
     }
 }
 
+impl Default for MenuSettings {
+    fn default() -> Self {
+        Self {
+            media_controls: true,
+            places_and_devices: true,
+        }
+    }
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct RecentFilesConfig {
     #[serde(default = "default_true")]
@@ -522,6 +579,7 @@ impl Default for Config {
             layout: LayoutSettings::default(),
             behavior: BehaviorSettings::default(),
             window_previews: WindowPreviewSettings::default(),
+            menus: MenuSettings::default(),
         }
     }
 }
@@ -694,6 +752,7 @@ mod tests {
         assert_eq!(config.layout, LayoutSettings::default());
         assert_eq!(config.behavior, BehaviorSettings::default());
         assert_eq!(config.window_previews, WindowPreviewSettings::default());
+        assert_eq!(config.menus, MenuSettings::default());
     }
 
     #[test]
@@ -717,6 +776,22 @@ mod tests {
         });
         assert_eq!(previews.thumbnail_width, 333.0);
         assert_eq!(previews.tile_gap, 22.0);
+    }
+
+    #[test]
+    fn files_menu_patch_updates_only_named_provider_settings() {
+        let mut config = Config::default();
+        config.apply_files_menu_patch(&FilesMenuSettingsPatch {
+            recent_enabled: Some(false),
+            recent_limit: Some(200),
+            media_controls: Some(false),
+            ..Default::default()
+        });
+        assert!(!config.recent_files.enabled);
+        assert_eq!(config.recent_files.limit, RECENT_FILES_LIMIT_MAX);
+        assert!(!config.menus.media_controls);
+        assert!(config.menus.places_and_devices);
+        assert_eq!(config.layout, LayoutSettings::default());
     }
 
     #[test]

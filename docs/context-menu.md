@@ -345,10 +345,11 @@ joined `sameDisplayTile` so a late meta arrival can't strand a stale tile.
   `recent_files { enabled, limit, app_overrides }`. The global default is on,
   the item limit defaults to and is hard-clamped at 10 (`1..=10`), and the
   sparse per-app boolean map overrides the global value (missing = inherit).
-  The empty-dock menu exposes the global checkbox now. The future full settings
-  UI owns the 1–10 slider and per-app inherit/show/hide editor; values can be
-  edited in config.json meanwhile. Disabled apps are rejected in `main.rs`
-  before any provider request or KActivities read occurs.
+  The empty-dock menu exposes the global checkbox, while the Settings Files and
+  Menus page owns the 1–10 slider and per-app inherit/show/hide editor. Its
+  catalog covers pinned/running apps plus existing rules and accepts an explicit
+  desktop app id. Disabled apps are rejected in `main.rs` before any provider
+  request or KActivities read occurs.
 - **Lazy data flow:** `src/recents.rs` owns one worker thread. Right-clicking an
   enabled app sends only that app id, limit, and an opaque request id. The
   frontend waits at most 120ms before opening without recents; session-nonced

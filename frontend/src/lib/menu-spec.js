@@ -50,6 +50,7 @@ export function playerForTile(g, players) {
 // Can* bit; Play vs Pause reflects PlaybackStatus at menu-open time. A player
 // with CanControl=false declares all verbs meaningless -> no section.
 function mediaSection(g, ctx) {
+  if (ctx?.menuSettings?.media_controls === false) return [];
   const p = playerForTile(g, ctx?.players);
   if (!p || p.can_control === false) return [];
   const playing = p.status === 'Playing';
@@ -95,6 +96,7 @@ const PLACE_GROUPS = [
 ];
 
 function placesSection(g, ctx) {
+  if (ctx?.menuSettings?.places_and_devices === false) return [];
   const list = Array.isArray(ctx?.places) ? ctx.places : [];
   if (!g.is_file_manager || !g.app_id || list.length === 0) return [];
   const sub = [];
@@ -213,7 +215,7 @@ function bulkSection(g) {
 // where sections overlap: windows, media, launch, places, recents,
 // pin management, window controls, bulk actions.
 // `ctx` carries provider-fed data from App.svelte:
-// { desktops, players, places, recents }.
+// { desktops, players, places, recents, menuSettings }.
 export function appMenuItems(g, ctx = {}) {
   const sections = [
     windowsSection(g),

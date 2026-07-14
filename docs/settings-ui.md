@@ -1,8 +1,8 @@
 # Settings UI architecture plan
 
 Status: accepted design; normal-window lifecycle, compositor-blurred visual
-pass, interactive Appearance, reactive Layout, Behavior, and Window Previews
-are implemented.
+pass, interactive Appearance, reactive Layout, Behavior, Window Previews, and
+Files and Menus are implemented.
 
 ## Implementation progress
 
@@ -104,6 +104,21 @@ The Window Previews pass landed on 2026-07-14:
   properties, resizing an already-visible PipeWire thumbnail surface in place;
 - the preview geometry contract uses the same typed preview/commit/reset,
   canonical echo, atomic save, and close-time flush lifecycle as other pages.
+
+The Files and Menus pass landed on 2026-07-14:
+
+- the existing Recent Files global gate, bounded 1–10 result count, and sparse
+  per-application inherit/show/hide map now have a complete custom UI;
+- Settings receives a one-shot name/icon catalog for pinned and currently
+  running applications, avoiding repeated base64 icon payloads in revisioned
+  snapshots while still allowing arbitrary desktop app ids to be added;
+- optional MPRIS media controls and Places/Devices contributors now have
+  normalized persisted visibility settings consumed at native-menu composition
+  time; disabled providers disappear without changing core window actions;
+- the live stage mirrors the next menu's provider composition and the typed
+  preview/commit/reset lifecycle updates the dock immediately without restart;
+- application overrides commit atomically per row and continue to take
+  precedence over the global Recent Files switch.
 
 The current window is deliberately fixed at 900x650. Arbitrary resizing will
 be enabled after the direct mask is recalculated from live allocation changes.
@@ -302,7 +317,7 @@ derived from the reactive geometry contract.
 
 - Recent Files global gate and result limit;
 - per-application Recent Files overrides;
-- context-menu preferences.
+- MPRIS media and Places/Devices menu visibility.
 
 ### Advanced
 

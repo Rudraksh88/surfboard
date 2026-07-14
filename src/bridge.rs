@@ -195,6 +195,10 @@ pub enum Command {
     SetBehaviorSettings {
         settings: crate::config::BehaviorSettings,
     },
+    /// Replace optional context-menu provider visibility.
+    SetMenuSettings {
+        settings: crate::config::MenuSettings,
+    },
     /// Open a provider-supplied URI through the app's own desktop entry.
     /// `openplace` remains accepted as a compatibility alias for older builds.
     #[serde(alias = "openplace")]
@@ -313,6 +317,17 @@ pub enum SettingsCommand {
         enabled: bool,
     },
     ResetPreviewSettings,
+    FilesMenuPreview {
+        patch: crate::config::FilesMenuSettingsPatch,
+    },
+    FilesMenuCommit {
+        patch: crate::config::FilesMenuSettingsPatch,
+    },
+    RecentOverride {
+        app_id: String,
+        enabled: Option<bool>,
+    },
+    ResetFilesMenu,
 }
 
 #[derive(Clone, Copy, serde::Deserialize, Debug, PartialEq, Eq)]
@@ -500,6 +515,24 @@ mod tests {
         ));
         assert!(parse_settings(
             r#"{"type":"previewsettingscommit","patch":{"unknown_geometry":1}}"#
+        )
+        .is_none());
+        assert!(matches!(
+            parse_settings(
+                r#"{"type":"filesmenupreview","patch":{"recent_limit":6,"media_controls":false}}"#
+            ),
+            Some(SettingsCommand::FilesMenuPreview { patch })
+                if patch.recent_limit == Some(6) && patch.media_controls == Some(false)
+        ));
+        assert!(matches!(
+            parse_settings(
+                r#"{"type":"recentoverride","app_id":"org.example.Editor","enabled":null}"#
+            ),
+            Some(SettingsCommand::RecentOverride { app_id, enabled: None })
+                if app_id == "org.example.Editor"
+        ));
+        assert!(parse_settings(
+            r#"{"type":"filesmenucommit","patch":{"unknown_provider":true}}"#
         )
         .is_none());
     }

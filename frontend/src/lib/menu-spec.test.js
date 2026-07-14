@@ -139,6 +139,20 @@ test('internal Settings task offers window controls but cannot be launched or pi
   assert.ok(!list.includes('togglepin'));
 });
 
+test('optional provider sections honor live menu visibility settings', () => {
+  const mediaHidden = appMenuItems(group(), {
+    players: [player()],
+    menuSettings: { media_controls: false, places_and_devices: true },
+  });
+  assert.ok(!ids(mediaHidden).some((id) => id.startsWith('mpris:')));
+
+  const placesHidden = appMenuItems(fileManager(), {
+    ...placesCtx,
+    menuSettings: { media_controls: true, places_and_devices: false },
+  });
+  assert.equal(placesSub(placesHidden), undefined);
+});
+
 test('non-app pinned tile (future kinds): presentation without launch/bulk', () => {
   const items = appMenuItems(group({ app_id: undefined, windows: [] }));
   const list = ids(items);

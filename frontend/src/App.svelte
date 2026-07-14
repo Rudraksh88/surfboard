@@ -48,6 +48,7 @@
   // Lazy Recent Files settings. The list itself is requested only for the app
   // whose menu is opening; no global recents payload lives in frontend state.
   let recentFilesConfig = $state({ enabled: true, limit: 10, app_overrides: {} });
+  let menuSettings = $state({ media_controls: true, places_and_devices: true });
   // One geometry contract for the native Cairo paths and Better Blur's SDFs.
   // updateSurfaceSettings is the runtime API used by the eventual settings UI.
   let surfaceSettings = $state({
@@ -161,6 +162,19 @@
           ? config.app_overrides
           : {},
       };
+    },
+    setMenuSettings: (settings) => {
+      if (!settings || typeof settings !== 'object') return;
+      menuSettings = {
+        media_controls: settings.media_controls !== false,
+        places_and_devices: settings.places_and_devices !== false,
+      };
+    },
+    getMenuSettings: () => JSON.parse(JSON.stringify(menuSettings)),
+    updateMenuSettings: (patch = {}) => {
+      const next = { ...menuSettings, ...patch };
+      toRust({ type: 'setmenusettings', settings: next });
+      return next;
     },
     recentFilesResult: (requestId, appId, items) => {
       recentRequests.resolve(requestId, appId, items);
@@ -1328,7 +1342,7 @@
         // menu bottom sits just above the raised icon
         bottom: bottomFill + ENVELOPE_H + 8,
         name: currentGroup.name,
-        items: appMenuItems(currentGroup, { desktops, players, places, recents }), // composed in lib/menu-spec.js
+        items: appMenuItems(currentGroup, { desktops, players, places, recents, menuSettings }), // composed in lib/menu-spec.js
       },
     });
   }

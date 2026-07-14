@@ -15,11 +15,18 @@
   let queuedBehaviorPreview = null;
   let windowPreviewFrame = 0;
   let queuedWindowPreview = null;
+  let filesMenuFrame = 0;
+  let queuedFilesMenu = null;
+  let applicationCatalog = $state([]);
+  let appSearch = $state('');
+  let customAppId = $state('');
   const surface = $derived(snapshot?.config?.surfaces);
   const layout = $derived(snapshot?.config?.layout);
   const behavior = $derived(snapshot?.config?.behavior);
   const windowPreviews = $derived(snapshot?.config?.window_previews);
   const previewSingleWindow = $derived(snapshot?.config?.thumb_single_window ?? false);
+  const recentFiles = $derived(snapshot?.config?.recent_files);
+  const menus = $derived(snapshot?.config?.menus);
   const dockMode = $derived(snapshot?.config?.dock_mode ?? 'floating');
   const revision = $derived(snapshot?.revision ?? 0);
   const shellRadius = $derived(snapshot?.settings_surface?.radius ?? 20);
@@ -28,6 +35,7 @@
     layout: { label: 'Layout', title: 'Layout studio' },
     behavior: { label: 'Behavior', title: 'Motion studio' },
     previews: { label: 'Window previews', title: 'Preview studio' },
+    files: { label: 'Files and menus', title: 'Menu studio' },
   }[selectedSection] ?? { label: 'Settings', title: 'Dock preferences' });
   const layoutPreviewWidth = $derived(
     4 * (layout?.icon_size ?? 50) +
@@ -56,10 +64,27 @@
   const previewPopupScale = $derived(
     Math.min(1, 360 / previewPopupWidth, 170 / previewPopupHeight),
   );
+  const ruleApplications = $derived.by(() => {
+    const applications = new Map(
+      applicationCatalog.map((application) => [application.app_id, application]),
+    );
+    for (const appId of Object.keys(recentFiles?.app_overrides ?? {})) {
+      if (!applications.has(appId)) {
+        applications.set(appId, { app_id: appId, name: appId, icon: null });
+      }
+    }
+    const query = appSearch.trim().toLowerCase();
+    return [...applications.values()]
+      .filter((application) => !query || application.name.toLowerCase().includes(query) || application.app_id.toLowerCase().includes(query))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  });
 
   window.__settings = {
     applySnapshot: (next) => {
       snapshot = next && typeof next === 'object' ? next : null;
+    },
+    applyCatalog: (applications) => {
+      applicationCatalog = Array.isArray(applications) ? applications : [];
     },
   };
 
@@ -193,6 +218,49 @@
     send({ type: 'resetpreviewsettings' });
   }
 
+  function previewFilesMenuField(field, value) {
+    queuedFilesMenu = { ...(queuedFilesMenu || {}), [field]: value };
+    if (filesMenuFrame) return;
+    filesMenuFrame = requestAnimationFrame(() => {
+      filesMenuFrame = 0;
+      const patch = queuedFilesMenu;
+      queuedFilesMenu = null;
+      if (patch) send({ type: 'filesmenupreview', patch });
+    });
+  }
+
+  function commitFilesMenuField(field, value) {
+    if (filesMenuFrame) cancelAnimationFrame(filesMenuFrame);
+    filesMenuFrame = 0;
+    const patch = { ...(queuedFilesMenu || {}), [field]: value };
+    queuedFilesMenu = null;
+    send({ type: 'filesmenucommit', patch });
+  }
+
+  function recentOverride(appId) {
+    const overrides = recentFiles?.app_overrides ?? {};
+    return Object.prototype.hasOwnProperty.call(overrides, appId) ? overrides[appId] : null;
+  }
+
+  function setRecentOverride(appId, enabled) {
+    send({ type: 'recentoverride', app_id: appId, enabled });
+  }
+
+  function addCustomRule() {
+    const appId = customAppId.trim();
+    if (!appId) return;
+    setRecentOverride(appId, true);
+    customAppId = '';
+    appSearch = '';
+  }
+
+  function resetFilesMenu() {
+    if (filesMenuFrame) cancelAnimationFrame(filesMenuFrame);
+    filesMenuFrame = 0;
+    queuedFilesMenu = null;
+    send({ type: 'resetfilesmenu' });
+  }
+
   function close() {
     send({ type: 'close' });
   }
@@ -229,8 +297,8 @@
       {#each sections as section}
         <button
           class:active={section.id === selectedSection}
-          disabled={!['appearance', 'layout', 'behavior', 'previews'].includes(section.id)}
-          title={['appearance', 'layout', 'behavior', 'previews'].includes(section.id) ? '' : 'Coming in the next slices'}
+          disabled={!['appearance', 'layout', 'behavior', 'previews', 'files'].includes(section.id)}
+          title={['appearance', 'layout', 'behavior', 'previews', 'files'].includes(section.id) ? '' : 'Coming in the next slices'}
           onclick={() => (selectedSection = section.id)}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={section.icon}></path></svg>
@@ -566,6 +634,115 @@
             <span><strong>Popup timing</strong><small>Dwell and grace live under Behavior</small></span>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"></path></svg>
           </button>
+        </div>
+      </aside>
+    </div>
+    {:else if selectedSection === 'files'}
+    <div class="studio-layout files-studio">
+      <section class="surface-stage files-stage" aria-label="Live context menu preview">
+        <div class="stage-heading">
+          <div>
+            <span class="kicker files-kicker">LIVE MENU COMPOSITION</span>
+            <h2>Useful, never crowded.</h2>
+          </div>
+          <span class="renderer-pill files-pill"><i></i> NATIVE</span>
+        </div>
+
+        <div class="preview-field files-preview-field" aria-hidden="true">
+          <span class="aura aura-one"></span>
+          <span class="aura aura-two"></span>
+          <div class="native-menu-demo">
+            <div class="menu-demo-header"><span class="menu-app-icon">F</span><strong>Files</strong></div>
+            <i class="menu-separator"></i>
+            <div class="menu-demo-row"><span class="row-glyph windows-glyph"></span><span>Open windows</span><small>2</small></div>
+            {#if menus?.media_controls !== false}
+              <div class="menu-demo-row provider-row"><span class="row-glyph media-glyph"></span><span>Media controls</span><small>›</small></div>
+            {/if}
+            <div class="menu-demo-row"><span class="row-glyph launch-glyph"></span><span>New Window</span></div>
+            {#if menus?.places_and_devices !== false}
+              <div class="menu-demo-row provider-row"><span class="row-glyph places-glyph"></span><span>Places and devices</span><small>›</small></div>
+            {/if}
+            {#if recentFiles?.enabled !== false}
+              <div class="menu-demo-row provider-row recent-demo-row"><span class="row-glyph recent-glyph"></span><span>Recents</span><small>{recentFiles?.limit ?? 10}</small></div>
+            {/if}
+            <i class="menu-separator"></i>
+            <div class="menu-demo-row"><span class="row-glyph pin-glyph"></span><span>Pin to Dock</span></div>
+            <div class="menu-demo-row"><span class="row-glyph minimize-glyph"></span><span>Minimize</span></div>
+            <div class="menu-demo-row"><span class="row-glyph close-glyph"></span><span>Close</span></div>
+          </div>
+          <div class="provider-readout media-readout" class:off={menus?.media_controls === false}><i></i><span>Media</span></div>
+          <div class="provider-readout places-readout" class:off={menus?.places_and_devices === false}><i></i><span>Places</span></div>
+          <div class="provider-readout recents-readout" class:off={recentFiles?.enabled === false}><i></i><span>Recents</span></div>
+        </div>
+
+        <div class="contract-state">
+          <div class="contract-icon files-contract-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v3H4V5Zm0 5h16v3H4v-3Zm0 5h16v4H4v-4Z"></path></svg>
+          </div>
+          <div>
+            <strong>Lazy provider composition</strong>
+            <small>Disabled providers do no menu work; Recent Files remains app-scoped, private, and bounded.</small>
+          </div>
+          <span class="verified"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"></path></svg> Synced</span>
+        </div>
+      </section>
+
+      <aside class="surface-inspector files-inspector" aria-label="Files and menu controls">
+        <div class="inspector-heading">
+          <div><h3>Files and menus</h3><p>Applied to the next native menu</p></div>
+          <button class="reset-button" onclick={resetFilesMenu} title="Reset files and menu defaults">
+            <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.2 5.2A6 6 0 1 1 3 9m1.2-3.8V2.8m0 2.4h2.4"></path></svg>
+          </button>
+        </div>
+
+        <div class="controls-scroll files-controls">
+          <button
+            class:on={recentFiles?.enabled !== false}
+            class="preview-toggle files-toggle"
+            onclick={() => commitFilesMenuField('recent_enabled', recentFiles?.enabled === false)}
+            role="switch"
+            aria-checked={recentFiles?.enabled !== false}
+          >
+            <span class="switch-copy"><strong>Recent Files</strong><small>App-specific KActivities history</small></span>
+            <span class="switch-track" aria-hidden="true"><i></i></span>
+          </button>
+
+          <SurfaceControl label="Items per application" hint="Maximum entries in the Recents submenu" value={recentFiles?.limit ?? 10} min={1} max={10} step={1} onpreview={(v) => previewFilesMenuField('recent_limit', v)} oncommit={(v) => commitFilesMenuField('recent_limit', v)} />
+
+          <div class="files-provider-group">
+            <div class="choice-heading"><strong>Optional menu sections</strong><small>Provider-backed items shown when available</small></div>
+            <button class:on={menus?.media_controls !== false} onclick={() => commitFilesMenuField('media_controls', menus?.media_controls === false)} role="switch" aria-checked={menus?.media_controls !== false}>
+              <span class="provider-icon media-provider-icon">▶</span><span><strong>Media controls</strong><small>MPRIS playback actions</small></span><span class="mini-switch"><i></i></span>
+            </button>
+            <button class:on={menus?.places_and_devices !== false} onclick={() => commitFilesMenuField('places_and_devices', menus?.places_and_devices === false)} role="switch" aria-checked={menus?.places_and_devices !== false}>
+              <span class="provider-icon places-provider-icon">⌂</span><span><strong>Places and devices</strong><small>File-manager locations and mounts</small></span><span class="mini-switch"><i></i></span>
+            </button>
+          </div>
+
+          <div class="rules-heading">
+            <div><strong>Application rules</strong><small>Inherit, always show, or always hide Recents</small></div>
+            <span>{Object.keys(recentFiles?.app_overrides ?? {}).length}</span>
+          </div>
+          <div class="rule-search"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m11.5 11.5 3 3M7 12A5 5 0 1 1 7 2a5 5 0 0 1 0 10Z"></path></svg><input bind:value={appSearch} placeholder="Search pinned and running apps" aria-label="Search applications" /></div>
+          <div class="custom-rule-entry"><input bind:value={customAppId} onkeydown={(event) => event.key === 'Enter' && addCustomRule()} placeholder="Desktop app id" aria-label="Desktop application id" /><button onclick={addCustomRule}>Add</button></div>
+
+          <div class="application-rules">
+            {#each ruleApplications as application (application.app_id)}
+              <div class="application-rule">
+                <span class="rule-app-icon">
+                  {#if application.icon}<img src={application.icon} alt="" />{:else}{application.name.slice(0, 1).toUpperCase()}{/if}
+                </span>
+                <span class="rule-app-copy"><strong>{application.name}</strong><small>{application.app_id}</small></span>
+                <span class="rule-mode" role="group" aria-label={`Recent Files for ${application.name}`}>
+                  <button class:active={recentOverride(application.app_id) === null} onclick={() => setRecentOverride(application.app_id, null)} title="Inherit global setting">Auto</button>
+                  <button class:active={recentOverride(application.app_id) === true} onclick={() => setRecentOverride(application.app_id, true)} title="Always show Recent Files">On</button>
+                  <button class:active={recentOverride(application.app_id) === false} onclick={() => setRecentOverride(application.app_id, false)} title="Always hide Recent Files">Off</button>
+                </span>
+              </div>
+            {:else}
+              <div class="rules-empty">No matching applications</div>
+            {/each}
+          </div>
         </div>
       </aside>
     </div>

@@ -17,7 +17,7 @@ mod settings_shape;
 mod wayland_mask;
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use base64::prelude::*;
@@ -451,6 +451,7 @@ fn build_dock(app: &Application) {
                     );
                     send_dock_mode(&webview, &config.borrow().dock_mode);
                     push_recent_files_config(&webview, &config.borrow().recent_files);
+                    push_menu_settings(&webview, &config.borrow().menus);
                     push_thumbs_config(&webview, &config.borrow());
                     push_surface_settings(&webview, &config.borrow().surfaces);
                     push_layout_settings(&webview, &config.borrow().layout);
@@ -553,6 +554,12 @@ fn build_dock(app: &Application) {
                     );
                     persist_behavior_settings(&config);
                 }
+                bridge::Command::SetMenuSettings { settings } => {
+                    config.borrow_mut().menus = settings.clone();
+                    push_menu_settings(&webview, &config.borrow().menus);
+                    config::save(&config.borrow());
+                    settings_changed(&settings_session, &settings_revision, &config.borrow());
+                }
                 bridge::Command::SetRecentsLimit { limit } => {
                     {
                         let mut config = config.borrow_mut();
@@ -634,6 +641,9 @@ fn build_dock(app: &Application) {
                         &tooltip,
                         &surface_preview_tx,
                         &surface_sync_tx,
+                        &resolver,
+                        &pins,
+                        &last_ids,
                     );
                 }
                 bridge::Command::DockMode { mode } => {
@@ -1020,6 +1030,8 @@ fn build_dock(app: &Application) {
 
         let webview = webview.clone();
         let pins = pins.clone();
+        let resolver = resolver.clone();
+        let last_ids = last_ids.clone();
         let last_tasks = last_tasks.clone();
         let last_json = last_json.clone();
         let last_desktops_json = last_desktops_json.clone();
@@ -1108,6 +1120,9 @@ fn build_dock(app: &Application) {
             &tooltip,
             &surface_preview_tx,
             &surface_sync_tx,
+            &resolver,
+            &pins,
+            &last_ids,
         );
     }
 
@@ -1227,6 +1242,14 @@ fn push_recent_files_config(webview: &WebView, config: &config::RecentFilesConfi
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
 
+fn push_menu_settings(webview: &WebView, settings: &config::MenuSettings) {
+    let json = serde_json::to_string(settings).unwrap_or_else(|_| "{}".into());
+    let script = format!(
+        "window.__dock && window.__dock.setMenuSettings && window.__dock.setMenuSettings({json});"
+    );
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
 fn push_thumbs_config(webview: &WebView, config: &config::Config) {
     let payload = serde_json::json!({
         "single_window": config.thumb_single_window,
@@ -1326,6 +1349,9 @@ fn open_settings(
     tooltip: &SurfaceChild,
     surface_preview_tx: &async_channel::Sender<config::SurfaceSettings>,
     surface_sync_tx: &async_channel::Sender<config::SurfaceSettings>,
+    resolver: &Rc<RefCell<apps::Resolver>>,
+    pins: &Rc<RefCell<Vec<Pin>>>,
+    last_ids: &Rc<RefCell<Vec<String>>>,
 ) {
     if let Some(session) = slot.borrow().as_ref() {
         session.window.present();
@@ -1400,6 +1426,13 @@ fn open_settings(
     let layout_preview_dirty = Rc::new(Cell::new(false));
     let behavior_preview_dirty = Rc::new(Cell::new(false));
     let window_preview_dirty = Rc::new(Cell::new(false));
+    let files_menu_dirty = Rc::new(Cell::new(false));
+    let settings_applications = settings_application_catalog(
+        &mut resolver.borrow_mut(),
+        &pins.borrow(),
+        &last_ids.borrow(),
+        &config.borrow().recent_files,
+    );
 
     {
         let config = config.clone();
@@ -1416,6 +1449,8 @@ fn open_settings(
         let layout_preview_dirty = layout_preview_dirty.clone();
         let behavior_preview_dirty = behavior_preview_dirty.clone();
         let window_preview_dirty = window_preview_dirty.clone();
+        let files_menu_dirty = files_menu_dirty.clone();
+        let settings_applications = settings_applications.clone();
         content.connect_script_message_received(Some("settings"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(command) = bridge::parse_settings(&raw) else {
@@ -1424,6 +1459,7 @@ fn open_settings(
             match command {
                 bridge::SettingsCommand::Ready => {
                     push_settings_snapshot(&webview, revision.get(), &config.borrow());
+                    push_settings_catalog(&webview, &settings_applications);
                 }
                 bridge::SettingsCommand::Close => window.close(),
                 bridge::SettingsCommand::Minimize => window.minimize(),
@@ -1590,6 +1626,57 @@ fn open_settings(
                     persist_window_preview_settings(&config);
                     window_preview_dirty.set(false);
                 }
+                bridge::SettingsCommand::FilesMenuPreview { patch } => {
+                    apply_files_menu_settings(
+                        &patch,
+                        &config,
+                        &dock_webview,
+                        &slot,
+                        &revision,
+                    );
+                    files_menu_dirty.set(true);
+                }
+                bridge::SettingsCommand::FilesMenuCommit { patch } => {
+                    apply_files_menu_settings(
+                        &patch,
+                        &config,
+                        &dock_webview,
+                        &slot,
+                        &revision,
+                    );
+                    persist_files_menu_settings(&config);
+                    files_menu_dirty.set(false);
+                }
+                bridge::SettingsCommand::RecentOverride { app_id, enabled } => {
+                    let Some(app_id) = normalized_override_app_id(&app_id) else {
+                        return;
+                    };
+                    if let Some(enabled) = enabled {
+                        config
+                            .borrow_mut()
+                            .recent_files
+                            .app_overrides
+                            .insert(app_id, enabled);
+                    } else {
+                        config
+                            .borrow_mut()
+                            .recent_files
+                            .app_overrides
+                            .remove(&app_id);
+                    }
+                    push_recent_files_config(&dock_webview, &config.borrow().recent_files);
+                    persist_files_menu_settings(&config);
+                    settings_changed(&slot, &revision, &config.borrow());
+                }
+                bridge::SettingsCommand::ResetFilesMenu => {
+                    config.borrow_mut().recent_files = config::RecentFilesConfig::default();
+                    config.borrow_mut().menus = config::MenuSettings::default();
+                    push_recent_files_config(&dock_webview, &config.borrow().recent_files);
+                    push_menu_settings(&dock_webview, &config.borrow().menus);
+                    persist_files_menu_settings(&config);
+                    settings_changed(&slot, &revision, &config.borrow());
+                    files_menu_dirty.set(false);
+                }
             }
         });
     }
@@ -1602,6 +1689,7 @@ fn open_settings(
         let layout_preview_dirty = layout_preview_dirty.clone();
         let behavior_preview_dirty = behavior_preview_dirty.clone();
         let window_preview_dirty = window_preview_dirty.clone();
+        let files_menu_dirty = files_menu_dirty.clone();
         settings_window.connect_close_request(move |_| {
             // A pointer can leave the window before its final pointer-up. The
             // in-memory canonical preview is still authoritative; flush it so
@@ -1618,6 +1706,9 @@ fn open_settings(
             }
             if window_preview_dirty.replace(false) {
                 persist_window_preview_settings(&config);
+            }
+            if files_menu_dirty.replace(false) {
+                persist_files_menu_settings(&config);
             }
             // Let GTK finish dispatching close on the current window before
             // dropping the last host references to its view and page.
@@ -1671,6 +1762,45 @@ fn push_settings_snapshot(webview: &WebView, revision: u64, config: &config::Con
     let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
     let script = format!(
         "window.__settings && window.__settings.applySnapshot && window.__settings.applySnapshot({json});"
+    );
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+#[derive(Clone, serde::Serialize)]
+struct SettingsApplication {
+    app_id: String,
+    name: String,
+    icon: Option<String>,
+}
+
+fn settings_application_catalog(
+    resolver: &mut apps::Resolver,
+    pins: &[Pin],
+    last_ids: &[String],
+    recent_files: &config::RecentFilesConfig,
+) -> Vec<SettingsApplication> {
+    let mut app_ids = BTreeSet::new();
+    app_ids.extend(last_ids.iter().cloned());
+    app_ids.extend(pins.iter().filter_map(|pin| pin.app_id().map(str::to_string)));
+    app_ids.extend(recent_files.app_overrides.keys().cloned());
+    app_ids
+        .into_iter()
+        .filter(|app_id| {
+            app_id != wl::SETTINGS_APP_ID
+                && !app_id.trim().is_empty()
+                && recents::supports_app(app_id)
+        })
+        .map(|app_id| {
+            let (name, icon) = resolver.meta(&app_id);
+            SettingsApplication { app_id, name, icon }
+        })
+        .collect()
+}
+
+fn push_settings_catalog(webview: &WebView, applications: &[SettingsApplication]) {
+    let json = serde_json::to_string(applications).unwrap_or_else(|_| "[]".into());
+    let script = format!(
+        "window.__settings && window.__settings.applyCatalog && window.__settings.applyCatalog({json});"
     );
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
@@ -1763,6 +1893,31 @@ fn apply_window_preview_settings(
 
 fn persist_window_preview_settings(config: &Rc<RefCell<config::Config>>) {
     config::save(&config.borrow());
+}
+
+fn apply_files_menu_settings(
+    patch: &config::FilesMenuSettingsPatch,
+    config: &Rc<RefCell<config::Config>>,
+    dock_webview: &WebView,
+    settings_slot: &SettingsSlot,
+    revision: &Cell<u64>,
+) {
+    config.borrow_mut().apply_files_menu_patch(patch);
+    push_recent_files_config(dock_webview, &config.borrow().recent_files);
+    push_menu_settings(dock_webview, &config.borrow().menus);
+    settings_changed(settings_slot, revision, &config.borrow());
+}
+
+fn persist_files_menu_settings(config: &Rc<RefCell<config::Config>>) {
+    config::save(&config.borrow());
+}
+
+fn normalized_override_app_id(app_id: &str) -> Option<String> {
+    let app_id = app_id.trim();
+    (!app_id.is_empty()
+        && app_id.len() <= 255
+        && !app_id.chars().any(char::is_control))
+    .then(|| app_id.to_string())
 }
 
 /// Open a provider-supplied URI with the app's own desktop entry.

@@ -22,6 +22,9 @@ pub struct Config {
     /// regions, struts, anchors, and popup shelves are derived at runtime.
     #[serde(default)]
     pub layout: LayoutSettings,
+    /// Interaction and animation choices consumed live by the dock frontend.
+    #[serde(default)]
+    pub behavior: BehaviorSettings,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
@@ -106,6 +109,31 @@ pub struct LayoutSettingsPatch {
     pub floating_margin: Option<f64>,
     #[serde(default)]
     pub reserved_top_clearance: Option<f64>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+pub struct BehaviorSettings {
+    #[serde(default = "default_launch_animation")]
+    pub launch_animation: String,
+    #[serde(default = "default_hover_delay_ms")]
+    pub hover_delay_ms: u32,
+    #[serde(default = "default_thumbnail_dwell_ms")]
+    pub thumbnail_dwell_ms: u32,
+    #[serde(default = "default_thumbnail_grace_ms")]
+    pub thumbnail_grace_ms: u32,
+}
+
+#[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BehaviorSettingsPatch {
+    #[serde(default)]
+    pub launch_animation: Option<String>,
+    #[serde(default)]
+    pub hover_delay_ms: Option<u32>,
+    #[serde(default)]
+    pub thumbnail_dwell_ms: Option<u32>,
+    #[serde(default)]
+    pub thumbnail_grace_ms: Option<u32>,
 }
 
 /// Sparse, typed Settings-UI patch. Missing groups and fields retain their
@@ -281,6 +309,33 @@ impl LayoutSettings {
     }
 }
 
+impl BehaviorSettings {
+    pub fn normalize(&mut self) {
+        if self.launch_animation != "a" && self.launch_animation != "c" {
+            self.launch_animation = default_launch_animation();
+        }
+        self.hover_delay_ms = self.hover_delay_ms.min(500);
+        self.thumbnail_dwell_ms = self.thumbnail_dwell_ms.min(1_500);
+        self.thumbnail_grace_ms = self.thumbnail_grace_ms.min(1_000);
+    }
+
+    pub fn apply_patch(&mut self, patch: &BehaviorSettingsPatch) {
+        if let Some(value) = &patch.launch_animation {
+            self.launch_animation = value.clone();
+        }
+        if let Some(value) = patch.hover_delay_ms {
+            self.hover_delay_ms = value;
+        }
+        if let Some(value) = patch.thumbnail_dwell_ms {
+            self.thumbnail_dwell_ms = value;
+        }
+        if let Some(value) = patch.thumbnail_grace_ms {
+            self.thumbnail_grace_ms = value;
+        }
+        self.normalize();
+    }
+}
+
 impl Default for SurfaceSettings {
     fn default() -> Self {
         Self {
@@ -330,6 +385,17 @@ impl Default for LayoutSettings {
     }
 }
 
+impl Default for BehaviorSettings {
+    fn default() -> Self {
+        Self {
+            launch_animation: default_launch_animation(),
+            hover_delay_ms: default_hover_delay_ms(),
+            thumbnail_dwell_ms: default_thumbnail_dwell_ms(),
+            thumbnail_grace_ms: default_thumbnail_grace_ms(),
+        }
+    }
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct RecentFilesConfig {
     #[serde(default = "default_true")]
@@ -374,6 +440,7 @@ impl Default for Config {
             thumb_single_window: false,
             surfaces: SurfaceSettings::default(),
             layout: LayoutSettings::default(),
+            behavior: BehaviorSettings::default(),
         }
     }
 }
@@ -416,6 +483,19 @@ fn default_floating_margin() -> f64 {
 }
 fn default_reserved_top_clearance() -> f64 {
     0.0
+}
+
+fn default_launch_animation() -> String {
+    "a".to_string()
+}
+fn default_hover_delay_ms() -> u32 {
+    0
+}
+fn default_thumbnail_dwell_ms() -> u32 {
+    350
+}
+fn default_thumbnail_grace_ms() -> u32 {
+    250
 }
 
 fn default_plate_radius() -> f64 {
@@ -461,6 +541,13 @@ fn default_dock_mode() -> String {
     "floating".to_string()
 }
 
+pub fn normalized_dock_mode(mode: &str) -> String {
+    match mode {
+        "floating" | "docked" => mode.to_string(),
+        _ => default_dock_mode(),
+    }
+}
+
 fn path() -> std::path::PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
     let cfg = std::env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| format!("{home}/.config"));
@@ -477,6 +564,8 @@ pub fn load() -> Config {
     config.recent_files.normalize();
     config.surfaces.normalize();
     config.layout.normalize();
+    config.behavior.normalize();
+    config.dock_mode = normalized_dock_mode(&config.dock_mode);
     config
 }
 
@@ -508,6 +597,7 @@ mod tests {
         assert!(!config.thumb_single_window);
         assert_eq!(config.surfaces, SurfaceSettings::default());
         assert_eq!(config.layout, LayoutSettings::default());
+        assert_eq!(config.behavior, BehaviorSettings::default());
     }
 
     #[test]
@@ -599,5 +689,19 @@ mod tests {
         assert_eq!(settings.indicator_offset, 5.0);
         assert_eq!(settings.tile_gap, default_tile_gap());
         assert_eq!(settings.max_zoom, default_max_zoom());
+    }
+
+    #[test]
+    fn behavior_patch_is_sparse_and_rejects_invalid_animation_names() {
+        let mut settings = BehaviorSettings::default();
+        settings.apply_patch(&BehaviorSettingsPatch {
+            launch_animation: Some("unknown".into()),
+            hover_delay_ms: Some(900),
+            ..Default::default()
+        });
+        assert_eq!(settings.launch_animation, "a");
+        assert_eq!(settings.hover_delay_ms, 500);
+        assert_eq!(settings.thumbnail_dwell_ms, 350);
+        assert_eq!(normalized_dock_mode("unknown"), "floating");
     }
 }

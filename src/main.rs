@@ -10,12 +10,19 @@ mod recents;
 mod settings_surface;
 mod wl;
 
+#[allow(dead_code)]
+#[path = "bin/svelte_dock_plate/shape.rs"]
+mod settings_shape;
+#[path = "bin/svelte_dock_plate/wayland_mask.rs"]
+mod wayland_mask;
+
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use base64::prelude::*;
 use gdk::prelude::SurfaceExt;
+use glib::translate::ToGlibPtr;
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib, Application, ApplicationWindow};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
@@ -34,15 +41,21 @@ type ProxyMap = Rc<RefCell<HashMap<String, OrgKdePlasmaWindow>>>;
 struct SettingsSession {
     window: ApplicationWindow,
     webview: WebView,
-    backing: SurfaceChild,
+    _surface_effect: Option<SettingsSurfaceEffect>,
 }
 
 type SettingsSlot = Rc<RefCell<Option<SettingsSession>>>;
 
-impl Drop for SettingsSession {
-    fn drop(&mut self) {
-        retire_surface_helper(&self.backing);
-    }
+struct SettingsSurfaceEffect {
+    _surface: gdk::Surface,
+    _effect: wayland_mask::SurfaceEffect,
+}
+
+unsafe extern "C" {
+    fn gdk_wayland_toplevel_set_application_id(
+        toplevel: *mut gdk::ffi::GdkToplevel,
+        application_id: *const std::ffi::c_char,
+    );
 }
 
 fn main() -> glib::ExitCode {
@@ -441,6 +454,7 @@ fn build_dock(app: &Application) {
                     push_thumbs_config(&webview, config.borrow().thumb_single_window);
                     push_surface_settings(&webview, &config.borrow().surfaces);
                     push_layout_settings(&webview, &config.borrow().layout);
+                    push_behavior_settings(&webview, &config.borrow().behavior);
                     let desktops_json = last_desktops_json.borrow();
                     if !desktops_json.is_empty() {
                         push_desktops(&webview, &desktops_json);
@@ -529,6 +543,16 @@ fn build_dock(app: &Application) {
                     );
                     persist_layout_settings(&config);
                 }
+                bridge::Command::SetBehaviorSettings { settings } => {
+                    apply_behavior_settings(
+                        settings.clone(),
+                        &config,
+                        &webview,
+                        &settings_session,
+                        &settings_revision,
+                    );
+                    persist_behavior_settings(&config);
+                }
                 bridge::Command::SetRecentsLimit { limit } => {
                     {
                         let mut config = config.borrow_mut();
@@ -613,9 +637,11 @@ fn build_dock(app: &Application) {
                     );
                 }
                 bridge::Command::DockMode { mode } => {
+                    let mode = config::normalized_dock_mode(mode);
                     config.borrow_mut().dock_mode = mode.clone();
                     config::save(&config.borrow());
                     surface_send(&plate, &format!("mode {mode}"));
+                    send_dock_mode(&webview, &mode);
                     settings_changed(&settings_session, &settings_revision, &config.borrow());
                 }
                 bridge::Command::Launch { app_id } => {
@@ -1224,6 +1250,58 @@ fn push_layout_settings(webview: &WebView, settings: &config::LayoutSettings) {
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
 
+fn push_behavior_settings(webview: &WebView, settings: &config::BehaviorSettings) {
+    let json = serde_json::to_string(settings).unwrap_or_else(|_| "{}".into());
+    let script = format!(
+        "window.__dock && window.__dock.setBehaviorSettings && window.__dock.setBehaviorSettings({json});"
+    );
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+fn attach_settings_surface(window: &ApplicationWindow) -> Option<SettingsSurfaceEffect> {
+    let surface = window.surface()?;
+    let toplevel = surface.clone().dynamic_cast::<gdk::Toplevel>().ok()?;
+    // Per-toplevel application id keeps the dock's giant transparent window
+    // excluded from forced blur while reusing the existing Settings SDF rule.
+    unsafe {
+        gdk_wayland_toplevel_set_application_id(
+            toplevel.to_glib_none().0,
+            b"svelte-dock-settings-surface\0".as_ptr().cast(),
+        );
+    }
+
+    let shape = settings_shape::Shape {
+        radius: settings_surface::RADIUS,
+        k: settings_surface::CIRCLE_K,
+    }
+    .normalized();
+    let spans =
+        settings_shape::region_spans(settings_surface::WIDTH, settings_surface::HEIGHT, &shape);
+    let input = gtk4::cairo::Region::create();
+    for span in &spans {
+        let _ = input.union_rectangle(&gtk4::cairo::RectangleInt::new(
+            span.x,
+            span.y,
+            span.width,
+            span.height,
+        ));
+    }
+    surface.set_input_region(&input);
+    let effect = wayland_mask::SurfaceEffect::new(window)?;
+    effect.apply(&spans);
+    Some(SettingsSurfaceEffect {
+        _surface: surface,
+        _effect: effect,
+    })
+}
+
+fn settings_drag_handle(x: f64, y: f64) -> bool {
+    // Main title block/empty topbar, plus the empty strip beside the traffic
+    // lights. Interactive buttons live outside these rectangles.
+    (y >= 0.0 && y < 94.0 && x >= 228.0 && x < 790.0)
+        || (y >= 0.0 && y < 58.0 && x >= 82.0 && x < 228.0)
+}
+
 fn open_settings(
     app: &Application,
     dock_webview: &WebView,
@@ -1239,16 +1317,6 @@ fn open_settings(
         session.window.present();
         return;
     }
-
-    // The main `svelte-dock` class is intentionally excluded from forced blur.
-    // A tiny native helper supplies a separately classed, input-transparent
-    // glass surface. Wait for its first committed frame before mapping content,
-    // which makes same-layer stacking deterministic without a timer.
-    let backing = spawn_surface_helper("svelte-dock-settings-surface", true);
-    let backing_stdout = backing
-        .borrow_mut()
-        .as_mut()
-        .and_then(|child| child.stdout.take());
 
     let content = UserContentManager::new();
     content.register_script_message_handler("settings", None);
@@ -1269,19 +1337,54 @@ fn open_settings(
         .default_width(settings_surface::WIDTH)
         .default_height(settings_surface::HEIGHT)
         .decorated(false)
-        // The native blur backing is the same exact logical allocation. Keep
-        // this first shell fixed until both surfaces share a resize protocol.
+        // Keep this first shell fixed until the direct blur/input mask follows
+        // live allocation changes.
         .resizable(false)
         .build();
-    settings_window.init_layer_shell();
-    settings_window.set_layer(Layer::Overlay);
-    settings_window.set_keyboard_mode(KeyboardMode::OnDemand);
-    settings_window.set_exclusive_zone(0);
-    settings_window.set_namespace(Some("svelte-dock-settings-content"));
     settings_window.set_child(Some(&settings_webview));
+
+    // Settings must be a real xdg-toplevel: unlike a layer-shell Overlay it can
+    // move, minimize, participate in normal stacking, and get out of the user's
+    // way. Give this one toplevel the existing Better Blur override class, then
+    // request the rounded region directly on its own surface.
+    gtk4::prelude::WidgetExt::realize(&settings_window);
+    let settings_effect = attach_settings_surface(&settings_window);
+
+    // WebKit owns the visible titlebar, so a capture-phase gesture hands only
+    // its non-interactive header areas to the compositor's native move loop.
+    let drag = gtk4::GestureClick::new();
+    drag.set_button(1);
+    drag.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    {
+        let window = settings_window.clone();
+        drag.connect_pressed(move |gesture, _, x, y| {
+            if !settings_drag_handle(x, y) {
+                return;
+            }
+            let Some(device) = gesture.current_event_device() else {
+                return;
+            };
+            let Some(surface) = window.surface() else {
+                return;
+            };
+            let Ok(toplevel) = surface.dynamic_cast::<gdk::Toplevel>() else {
+                return;
+            };
+            toplevel.begin_move(
+                &device,
+                gesture.current_button() as i32,
+                x,
+                y,
+                gesture.current_event_time(),
+            );
+            gesture.set_state(gtk4::EventSequenceState::Claimed);
+        });
+    }
+    settings_webview.add_controller(drag);
 
     let surface_preview_dirty = Rc::new(Cell::new(false));
     let layout_preview_dirty = Rc::new(Cell::new(false));
+    let behavior_preview_dirty = Rc::new(Cell::new(false));
 
     {
         let config = config.clone();
@@ -1296,6 +1399,7 @@ fn open_settings(
         let surface_sync_tx = surface_sync_tx.clone();
         let surface_preview_dirty = surface_preview_dirty.clone();
         let layout_preview_dirty = layout_preview_dirty.clone();
+        let behavior_preview_dirty = behavior_preview_dirty.clone();
         content.connect_script_message_received(Some("settings"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(command) = bridge::parse_settings(&raw) else {
@@ -1306,6 +1410,7 @@ fn open_settings(
                     push_settings_snapshot(&webview, revision.get(), &config.borrow());
                 }
                 bridge::SettingsCommand::Close => window.close(),
+                bridge::SettingsCommand::Minimize => window.minimize(),
                 bridge::SettingsCommand::Inspector => {
                     if let Some(inspector) = webview.inspector() {
                         inspector.show();
@@ -1369,25 +1474,13 @@ fn open_settings(
                 bridge::SettingsCommand::LayoutPreview { patch } => {
                     let mut next = config.borrow().layout.clone();
                     next.apply_patch(&patch);
-                    apply_layout_settings(
-                        next,
-                        &config,
-                        &dock_webview,
-                        &slot,
-                        &revision,
-                    );
+                    apply_layout_settings(next, &config, &dock_webview, &slot, &revision);
                     layout_preview_dirty.set(true);
                 }
                 bridge::SettingsCommand::LayoutCommit { patch } => {
                     let mut next = config.borrow().layout.clone();
                     next.apply_patch(&patch);
-                    apply_layout_settings(
-                        next,
-                        &config,
-                        &dock_webview,
-                        &slot,
-                        &revision,
-                    );
+                    apply_layout_settings(next, &config, &dock_webview, &slot, &revision);
                     persist_layout_settings(&config);
                     layout_preview_dirty.set(false);
                 }
@@ -1402,6 +1495,42 @@ fn open_settings(
                     persist_layout_settings(&config);
                     layout_preview_dirty.set(false);
                 }
+                bridge::SettingsCommand::DockMode { mode } => {
+                    let mode = config::normalized_dock_mode(&mode);
+                    config.borrow_mut().dock_mode = mode.clone();
+                    send_dock_mode(&dock_webview, &mode);
+                    surface_send(&plate, &format!("mode {mode}"));
+                    config::save(&config.borrow());
+                    settings_changed(&slot, &revision, &config.borrow());
+                }
+                bridge::SettingsCommand::BehaviorPreview { patch } => {
+                    let mut next = config.borrow().behavior.clone();
+                    next.apply_patch(&patch);
+                    apply_behavior_settings(next, &config, &dock_webview, &slot, &revision);
+                    behavior_preview_dirty.set(true);
+                }
+                bridge::SettingsCommand::BehaviorCommit { patch } => {
+                    let mut next = config.borrow().behavior.clone();
+                    next.apply_patch(&patch);
+                    apply_behavior_settings(next, &config, &dock_webview, &slot, &revision);
+                    persist_behavior_settings(&config);
+                    behavior_preview_dirty.set(false);
+                }
+                bridge::SettingsCommand::ResetBehavior => {
+                    let mode = config::normalized_dock_mode("floating");
+                    config.borrow_mut().dock_mode = mode.clone();
+                    apply_behavior_settings(
+                        config::BehaviorSettings::default(),
+                        &config,
+                        &dock_webview,
+                        &slot,
+                        &revision,
+                    );
+                    send_dock_mode(&dock_webview, &mode);
+                    surface_send(&plate, &format!("mode {mode}"));
+                    persist_behavior_settings(&config);
+                    behavior_preview_dirty.set(false);
+                }
             }
         });
     }
@@ -1412,6 +1541,7 @@ fn open_settings(
         let surface_sync_tx = surface_sync_tx.clone();
         let surface_preview_dirty = surface_preview_dirty.clone();
         let layout_preview_dirty = layout_preview_dirty.clone();
+        let behavior_preview_dirty = behavior_preview_dirty.clone();
         settings_window.connect_close_request(move |_| {
             // A pointer can leave the window before its final pointer-up. The
             // in-memory canonical preview is still authoritative; flush it so
@@ -1422,6 +1552,9 @@ fn open_settings(
             }
             if layout_preview_dirty.replace(false) {
                 persist_layout_settings(&config);
+            }
+            if behavior_preview_dirty.replace(false) {
+                persist_behavior_settings(&config);
             }
             // Let GTK finish dispatching close on the current window before
             // dropping the last host references to its view and page.
@@ -1441,32 +1574,10 @@ fn open_settings(
     *slot.borrow_mut() = Some(SettingsSession {
         window: settings_window.clone(),
         webview: settings_webview,
-        backing,
+        _surface_effect: settings_effect,
     });
-    if let Some(stdout) = backing_stdout {
-        let (tx, rx) = async_channel::bounded::<()>(1);
-        std::thread::spawn(move || {
-            use std::io::BufRead;
-            for line in std::io::BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
-                if line.trim() == "SETTINGS_SURFACE_MAPPED" {
-                    let _ = tx.send_blocking(());
-                    break;
-                }
-            }
-        });
-        let window = settings_window.clone();
-        glib::spawn_future_local(async move {
-            if rx.recv().await.is_ok() {
-                window.present();
-            }
-        });
-    } else {
-        // Keep Settings usable in partial/developer builds where the helper was
-        // not installed beside the main executable.
-        settings_window.present();
-    }
-    eprintln!("[settings] opened related WebView with native blur backing");
+    settings_window.present();
+    eprintln!("[settings] opened related WebView as a movable xdg-toplevel");
     if let Some(delay) = std::env::var("SVELTE_DOCK_SETTINGS_AUTOCLOSE_MS")
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
@@ -1548,6 +1659,23 @@ fn apply_layout_settings(
 }
 
 fn persist_layout_settings(config: &Rc<RefCell<config::Config>>) {
+    config::save(&config.borrow());
+}
+
+fn apply_behavior_settings(
+    mut next: config::BehaviorSettings,
+    config: &Rc<RefCell<config::Config>>,
+    dock_webview: &WebView,
+    settings_slot: &SettingsSlot,
+    revision: &Cell<u64>,
+) {
+    next.normalize();
+    config.borrow_mut().behavior = next.clone();
+    push_behavior_settings(dock_webview, &next);
+    settings_changed(settings_slot, revision, &config.borrow());
+}
+
+fn persist_behavior_settings(config: &Rc<RefCell<config::Config>>) {
     config::save(&config.borrow());
 }
 
@@ -2168,30 +2296,6 @@ fn surface_send(child: &SurfaceChild, line: &str) {
     }
 }
 
-fn retire_surface_helper(child: &SurfaceChild) {
-    surface_send(child, "quit");
-    let Some(mut child) = child.borrow_mut().take() else {
-        return;
-    };
-    // Never wait for a helper process from GTK's main thread. Closing stdin is
-    // also an EOF fallback if the command could not be delivered.
-    std::thread::spawn(move || {
-        drop(child.stdin.take());
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        loop {
-            match child.try_wait() {
-                Ok(Some(_)) => return,
-                Ok(None) if std::time::Instant::now() < deadline => {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                _ => break,
-            }
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-    });
-}
-
 fn sync_surface_helpers(
     plate: &SurfaceChild,
     tooltip: &SurfaceChild,
@@ -2404,7 +2508,7 @@ fn run_checked(program: &str, args: &[&str]) -> Result<(), String> {
 
 #[cfg(test)]
 mod surface_settings_tests {
-    use super::update_dock_blur_overrides;
+    use super::{settings_drag_handle, update_dock_blur_overrides};
 
     #[test]
     fn plate_override_update_preserves_every_unrelated_field_and_rule() {
@@ -2431,6 +2535,15 @@ svelte-dock-plate\t32\t\t\t\tsquircle";
             "svelte-dock-settings-surface\t20\t91\t88\t77\t\n\
 svelte-dock-plate\t30\t\t\t\tsquircle"
         );
+    }
+
+    #[test]
+    fn settings_drag_regions_exclude_window_controls_and_content() {
+        assert!(settings_drag_handle(300.0, 40.0));
+        assert!(settings_drag_handle(120.0, 30.0));
+        assert!(!settings_drag_handle(40.0, 30.0));
+        assert!(!settings_drag_handle(850.0, 40.0));
+        assert!(!settings_drag_handle(300.0, 120.0));
     }
 }
 

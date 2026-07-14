@@ -191,6 +191,10 @@ pub enum Command {
     SetLayoutSettings {
         settings: crate::config::LayoutSettings,
     },
+    /// Replace the complete interaction/animation contract.
+    SetBehaviorSettings {
+        settings: crate::config::BehaviorSettings,
+    },
     /// Open a provider-supplied URI through the app's own desktop entry.
     /// `openplace` remains accepted as a compatibility alias for older builds.
     #[serde(alias = "openplace")]
@@ -271,6 +275,7 @@ pub fn parse(raw: &str) -> Option<Command> {
 pub enum SettingsCommand {
     Ready,
     Close,
+    Minimize,
     Inspector,
     SurfacePreview {
         patch: crate::config::SurfaceSettingsPatch,
@@ -288,6 +293,16 @@ pub enum SettingsCommand {
         patch: crate::config::LayoutSettingsPatch,
     },
     ResetLayout,
+    DockMode {
+        mode: String,
+    },
+    BehaviorPreview {
+        patch: crate::config::BehaviorSettingsPatch,
+    },
+    BehaviorCommit {
+        patch: crate::config::BehaviorSettingsPatch,
+    },
+    ResetBehavior,
 }
 
 #[derive(Clone, Copy, serde::Deserialize, Debug, PartialEq, Eq)]
@@ -443,6 +458,24 @@ mod tests {
             parse_settings(r#"{"type":"resetlayout"}"#),
             Some(SettingsCommand::ResetLayout)
         ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"minimize"}"#),
+            Some(SettingsCommand::Minimize)
+        ));
         assert!(parse_settings(r#"{"type":"layoutcommit","patch":{"not_a_metric":1}}"#).is_none());
+        assert!(matches!(
+            parse_settings(
+                r#"{"type":"behaviorpreview","patch":{"hover_delay_ms":120}}"#
+            ),
+            Some(SettingsCommand::BehaviorPreview { patch })
+                if patch.hover_delay_ms == Some(120)
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"dockmode","mode":"docked"}"#),
+            Some(SettingsCommand::DockMode { mode }) if mode == "docked"
+        ));
+        assert!(
+            parse_settings(r#"{"type":"behaviorcommit","patch":{"unknown_timing":1}}"#).is_none()
+        );
     }
 }

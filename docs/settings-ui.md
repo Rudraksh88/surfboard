@@ -1,7 +1,7 @@
 # Settings UI architecture plan
 
-Status: accepted design; shell/lifecycle, compositor-blurred visual pass,
-interactive Appearance, and reactive Layout slices are implemented.
+Status: accepted design; normal-window lifecycle, compositor-blurred visual
+pass, interactive Appearance, reactive Layout, and Behavior are implemented.
 
 ## Implementation progress
 
@@ -13,21 +13,21 @@ The first vertical slice landed on 2026-07-14:
   shell;
 - the page receives a revisioned canonical Config snapshot from Rust;
 - close destroys the Settings page, view, window buffers, and host session slot;
-- Settings uses a centered Overlay layer surface with on-demand keyboard focus.
+- Settings originally used a centered Overlay layer surface; the normal-window
+  correction below supersedes that first implementation.
 
 The second visual/surface pass landed on 2026-07-14:
 
-- a lazy `svelte-dock-settings-surface` GTK helper now sits exactly behind the
-  related WebView and has no input region;
-- its circular Cairo path, integer Wayland fallback region, `20px` CSS radius,
-  and Better Blur rounded SDF use one 900x650 geometry contract;
+- the Settings surface requests its rounded blur region directly and uses the
+  dedicated `svelte-dock-settings-surface` per-toplevel application id;
+- its input region, `20px` CSS radius, and Better Blur rounded SDF use one
+  900x650 geometry contract;
 - Better Blur owns the final derivative-antialiased fractional edge while the
-  helper owns the glass tint and native inner/outer outlines;
-- content mapping waits for the backing surface's first committed frame, so two
-  Overlay surfaces stack deterministically without a timing guess;
+  WebView owns the glass tint and inner outlines;
 - the clipped exterior CSS shadow/margin was removed, eliminating the faint
   rectangular allocation visible around the original shell;
-- closing Settings tears down both the related WebView and native backing helper;
+- closing Settings tears down the related WebView, native window, and blur
+  protocol objects;
 - the shell was redesigned around an integrated warm-glass sidebar, SVG
   navigation, a large live surface stage, and a compact surface inspector.
 
@@ -70,15 +70,32 @@ The reactive Layout pass landed on 2026-07-14:
   a proportional contract preview for spacing, zoom, margin, and work-area
   clearance.
 
-The current pair is deliberately fixed at 900x650. Arbitrary resizing will be
-enabled only after the host and helper share a typed resize protocol, because a
-WebView/backing size disagreement would violate the exact blur contract.
+The Behavior and normal-window pass landed on 2026-07-14:
 
-The Overlay role is intentional. A regular Wayland toplevel opened after the
-native menu helper returns has no activation token and can be placed behind the
-active application. The centered layer surface presents deterministically
-without focus-stealing workarounds; it remains non-exclusive and exists only
-while explicitly open.
+- Settings is now one frameless xdg-toplevel instead of two layer-shell Overlay
+  surfaces, so KWin gives it ordinary stacking, minimize, activation, and move
+  semantics;
+- the traffic-light minimize/close controls are real, and capture-phase GTK
+  handling turns non-interactive WebView header areas into a native compositor
+  drag handle using the original pointer serial;
+- the blur mask is attached directly to the related WebView's GDK surface, and
+  a per-toplevel Wayland application id retains the dedicated Better Blur SDF
+  rule without applying forced blur to the dock icon window;
+- the former Settings backing helper process and binary were removed;
+- floating/docked style, launch animation, hover-intent delay, thumbnail dwell,
+  and popup corridor grace now live in normalized Rust state and update the
+  dock frontend immediately;
+- Behavior uses typed preview/commit/reset, animation-frame coalescing,
+  canonical echoes, atomic auto-save, and close-time flushing.
+
+The current window is deliberately fixed at 900x650. Arbitrary resizing will
+be enabled after the direct mask is recalculated from live allocation changes.
+
+The original Overlay role was rejected after live use because it stayed above
+ordinary windows and could neither move nor minimize. A regular xdg-toplevel is
+the correct semantic role for a preferences window, even though Wayland may
+occasionally require the user to activate it through normal task switching if
+an activation token is unavailable.
 
 Initial profiling confirmed that dock plus Settings retained one WebKit web
 process and one network process. WebKit's related-view contract is therefore
@@ -110,13 +127,11 @@ design avoids a second independent browser stack and makes all incremental
 resources temporary. Closing Settings destroys the view and releases that
 state. No settings WebView or renderer is kept resident while the UI is closed.
 
-The settings glass uses a small native backing-surface helper behind the content
-window, following the existing plate/content split. The main `svelte-dock`
-class must remain excluded from forced blur because it also owns the transparent
-dock icon WebView. The `svelte-dock-settings-surface` class lets Better Blur
-apply a dedicated rounded override without broadening blur to the dock content
-surface. The helper contains Cairo/Wayland blur plumbing only, not another
-WebView.
+The settings glass is requested directly on the content toplevel. The main
+`svelte-dock` class remains excluded from forced blur because it also owns the
+transparent dock icon WebView; GDK's Wayland per-toplevel application-id API
+assigns only Settings to `svelte-dock-settings-surface`, retaining the dedicated
+Better Blur rounded override without another native window or process.
 
 ```text
 One svelte-dock Rust host process
@@ -132,8 +147,7 @@ One svelte-dock Rust host process
   |     +-- native plate and tooltip
   |     +-- thumbnail surfaces
   |     `-- Better Blur runtime + KConfig
-  |
-  `-- lightweight settings blur backing surface (no WebView; open only with Settings)
+  `-- direct Settings-surface blur/input mask (open only with Settings)
 ```
 
 This arrangement keeps state transport direct, reuses WebKit resources, and
@@ -152,8 +166,7 @@ The Settings window will provide:
 - custom Svelte buttons, toggles, sliders, numeric fields, navigation, cards,
   dialogs, and toasts;
 - proper keyboard focus, text input, scrolling, focus rings, and shortcuts;
-- custom close/minimize behavior and a draggable header if the selected Wayland
-  surface role permits it;
+- custom close/minimize behavior and native compositor dragging from the header;
 - reduced-motion support and responsive layout;
 - single-instance behavior: opening Settings again raises the existing window;
 - automatic teardown when either the window or dock exits.
@@ -200,7 +213,8 @@ The state protocol will use:
 
 The existing `window.__dock.updateSurfaceSettings()` API remains compatible and
 enters the same canonical mutation path as the Settings page. Layout has the
-matching `getLayoutSettings()` / `updateLayoutSettings()` development API.
+matching `getLayoutSettings()` / `updateLayoutSettings()` development API, and
+Behavior has `getBehaviorSettings()` / `updateBehaviorSettings()`.
 
 ## Preview, commit, and persistence
 
@@ -256,7 +270,8 @@ derived from the reactive geometry contract.
 
 - floating/docked style;
 - launch animation variant;
-- hover and timing behavior;
+- hover-intent delay;
+- thumbnail dwell and popup corridor grace;
 - later: fixed, dodge-windows, and auto-hide modes.
 
 ### Window previews
@@ -299,8 +314,8 @@ The Settings implementation must satisfy these rules:
   main thread;
 - expensive lists render lazily, and hidden settings pages stop animating;
 - animations prefer transform and opacity and respect reduced motion;
-- closing Settings destroys its DOM, WebView, native window buffers, and any
-  optional backing surface;
+- closing Settings destroys its DOM, WebView, native window buffers, and direct
+  Wayland effect objects;
 - resource sharing claims must be confirmed by profiling rather than assumed.
 
 Before calling the shell complete, capture idle and animated measurements for:
@@ -329,7 +344,7 @@ that behavior must be measured and the design revisited before adding more UI.
 8. Add Better Blur's direct in-memory preview interface.
 9. Ship the Surface Appearance section using the existing runtime contract.
 10. Make the full dock geometry contract reactive and ship Layout controls.
-11. Add Behavior, Window Previews, Files, and Advanced sections.
+11. Add Behavior, then Window Previews, Files, and Advanced sections.
 12. Add Better Blur's advanced KCM controls for manual/standalone tuning.
 
 Each slice must remain usable and testable on its own. New controls are not

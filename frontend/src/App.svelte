@@ -74,6 +74,12 @@
     floating_margin: 8,
     reserved_top_clearance: 0,
   });
+  let behaviorSettings = $state({
+    launch_animation: 'a',
+    hover_delay_ms: 0,
+    thumbnail_dwell_ms: 350,
+    thumbnail_grace_ms: 250,
+  });
   // A launch streams many window events (created -> activated -> titled ...),
   // and each host push is its own synchronous JS flush. Coalesce them into one
   // apply per frame so the reconcile/animation work never runs mid-frame against
@@ -180,6 +186,16 @@
       toRust({ type: 'setlayoutsettings', settings: next });
       return next;
     },
+    setBehaviorSettings: (settings) => {
+      if (!settings || typeof settings !== 'object') return;
+      behaviorSettings = settings;
+    },
+    getBehaviorSettings: () => JSON.parse(JSON.stringify(behaviorSettings)),
+    updateBehaviorSettings: (patch = {}) => {
+      const next = { ...behaviorSettings, ...patch };
+      toRust({ type: 'setbehaviorsettings', settings: next });
+      return next;
+    },
   };
 
   $effect(() => toRust({ type: 'ready' }));
@@ -278,11 +294,11 @@
   // no longer needs extra upward headroom to host a DOM menu.
   const MENU_HEADROOM = 0;
   const PLATE_TARGET_EPS = 3; // px: ignore 1px plate flutter without step-bucketing
-  const HOVER_INTENT_MS = 0; // ignore fast pass-through events
+  let HOVER_INTENT_MS = $derived(behaviorSettings.hover_delay_ms); // ignore fast pass-through events
   // Thumbnail hover popup (docs/thumbnail-popup.md): its own dwell — the name
   // tooltip is instant (HOVER_INTENT_MS 0), the popup is deliberate.
-  const THUMB_DWELL_MS = 350;
-  const THUMB_GRACE_MS = 250; // corridor grace between icon and popup surfaces
+  let THUMB_DWELL_MS = $derived(behaviorSettings.thumbnail_dwell_ms);
+  let THUMB_GRACE_MS = $derived(behaviorSettings.thumbnail_grace_ms); // corridor grace between icon and popup surfaces
   const WHEEL_STEP = 40; // wheel delta accumulated before cycling one window
   const WHEEL_COOLDOWN_MS = 150; // min time between cycles (rate-limits trackpads)
   const TOOLTIP_H = 32;
@@ -494,10 +510,9 @@
   let menuOpenGeneration = 0;
   let launchingKeys = $state({});
   let bounceLinger = $state({});
-  // launch-bounce style: 'a' double-hop (default) · 'c' squash & stretch. The
-  // config UI (later) will switch between them; flip live now with __bounce('c').
-  let bounceVariant = $state('a');
-  window.__bounce = (v) => (bounceVariant = v);
+  // launch-bounce style: 'a' double-hop (default) · 'c' squash & stretch.
+  let bounceVariant = $derived(behaviorSettings.launch_animation);
+  window.__bounce = (v) => window.__dock.updateBehaviorSettings({ launch_animation: v });
   let iconShadow = $state({
     enabled: true,
     keyColor: 'rgba(0, 0, 0, 0.46)',
@@ -1653,10 +1668,10 @@
         debug = !debug;
         return;
       case 'dev:bounce:a':
-        bounceVariant = 'a';
+        window.__dock.updateBehaviorSettings({ launch_animation: 'a' });
         return;
       case 'dev:bounce:c':
-        bounceVariant = 'c';
+        window.__dock.updateBehaviorSettings({ launch_animation: 'c' });
         return;
       case 'dock:mode:floating':
         setDockMode('floating');

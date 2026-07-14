@@ -1,6 +1,6 @@
-//! Canonical geometry for the paired Settings content/backing surfaces.
+//! Canonical geometry for the Settings content/blur surface.
 //!
-//! Keep native allocation, Cairo fallback geometry, Better Blur override, and
+//! Keep native allocation, direct Wayland regions, Better Blur override, and
 //! the Settings page's CSS clip sourced from these values.
 
 pub const WIDTH: i32 = 900;

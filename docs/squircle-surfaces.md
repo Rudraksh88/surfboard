@@ -185,7 +185,7 @@ include/exclude them and override radius, brightness, contrast, and saturation:
 - `svelte-dock` - transparent WebKit icon layer
 - `svelte-dock-plate` - GTK squircle plate
 - `svelte-dock-tooltip` - GTK tooltip surface
-- `svelte-dock-settings-surface` - input-transparent GTK rounded glass backing
+- `svelte-dock-settings-surface` - per-toplevel id for the Settings WebView glass
 - `svelte-dock-menu` - Qt context-menu helper
 - `svelte-dock-thumbnailer` - Qt/QML task-thumbnail popup
 
@@ -195,13 +195,13 @@ implementation in `src/bin/svelte-dock-tooltip.rs`, but exposes an independent
 KWin class. Future native surface types should follow this process boundary when
 they need distinct compositor policy.
 
-Settings follows the same split for a different reason: its related WebView
-shares the excluded `svelte-dock` class, so a tiny backing helper supplies the
-blurred glass without adding another browser renderer. The backing and content
-are both fixed at 900x650 with a 20px circular radius. Cairo and the client blur
-region provide the fallback shape; Better Blur's per-class rounded SDF owns the
-fractional final edge. The backing has an empty input region and exits with the
-Settings WebView.
+Settings does not use this process split. Its related WebView is one normal
+xdg-toplevel whose Wayland application id is changed per surface to
+`svelte-dock-settings-surface`; the dock icon toplevel therefore remains under
+the excluded `svelte-dock` class. The fixed 900x650 Settings window requests its
+20px circular blur and input regions directly, while Better Blur's per-class
+rounded SDF owns the fractional final edge. This preserves normal move,
+minimize, activation, and stacking behavior without a backing helper process.
 
 ## Lifecycle and linking
 

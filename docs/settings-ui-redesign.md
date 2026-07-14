@@ -109,6 +109,48 @@ src/main.rs; realistic `config` comes straight from
 Screenshot each section by clicking its `nav button`. Captured `postMessage`
 JSON verifies the outbound protocol (this is how bugs 1–2 were proven).
 
+## Liquid Glass feasibility (verified in WebKitGTK 6.0, 2026-07-14)
+
+Reference: https://aave.com/design/building-glass-for-the-web (Apple Liquid
+Glass on the web). Their technique: `feDisplacementMap` driven by an
+on-the-fly PNG map (red/green channels = x/y displacement, neutral gray
+outside the lens), applied with `filter: url()` **to the content itself** —
+not `backdrop-filter: url()`. Safari quirks they handle: fresh filter ID per
+map update (cache bug), undocumented source-graphic size ceilings, lens-sized
+specular regions.
+
+Tested locally against the dock's real engine
+(`/usr/lib/webkitgtk-6.0/MiniBrowser` under Xvfb, `GDK_BACKEND=x11`):
+
+- `feDisplacementMap` via `filter: url()` on DOM content: **renders**.
+- `backdrop-filter: blur() saturate()`: **works** — cheap component glass.
+- `backdrop-filter: url(#filter)`: **silently ignored** — the Chromium-only
+  path; never rely on it.
+
+Strategy adopted: layered CSS + backdrop blur for component glass now; real
+displacement refraction as a later scoped enhancement (e.g. slider-thumb lens
+over its own small track — safe under WebKit size ceilings, needs canvas-
+generated maps + fresh-ID churn). Test page:
+`glass-feasibility.html` pattern is described here so it can be recreated.
+
+## v2 design system (pass 2)
+
+- Fonts (all installed locally): **Helvetica Now Text** (UI, 13px),
+  **Helvetica Now Display** (titles), **Berkeley Mono** (value readouts,
+  mono labels). Inter is banned.
+- One accent: `--accent: #ff7a59` signal coral (brand-glyph warmth ≈ KORG
+  LED). LED dot = active nav + connect beacon. Value readouts are neutral
+  and light up coral while editing.
+- Tokens live on `.settings-shell` (`--ink-*`, `--accent-*`, `--card-*`,
+  `--font-*`) in `settings.css`.
+- Section layout: single centered scroll column (`.section-column`,
+  max 600px) of instrument cards (`.card`, backdrop-blurred). Card head =
+  title + tiny live "shape window" readout + ghost reset. No stages, no
+  kickers, no slogans, no per-section hues, no trust badges.
+- `GlassSlider.svelte` = v2 control (SurfaceControl's verified settle logic,
+  new skin: hairline-separated rows, groove track, coral fill, frosted knob).
+  SurfaceControl remains only for unmigrated sections and dies with them.
+
 ## Progress log
 
 - 2026-07-14: analysis complete, plan accepted, this doc created.
@@ -125,4 +167,15 @@ JSON verifies the outbound protocol (this is how bugs 1–2 were proven).
   blur/Enter while in-range typing still previews live (verified:
   typing "2" of "250" sends nothing; "250"+blur sends one preview + one
   commit; "50"+Enter commits the 180 clamp once), number field widened
-  48→62px to stop value clipping. Not yet started: pass 2 re-skin.
+  48→62px to stop value clipping.
+- 2026-07-14: **pass 2 pilot (shell + Appearance) implemented,
+  headless-verified** — v2 tokens/system above; shell re-skinned (plain
+  section titles, breadcrumb/status-chip/studio names deleted, LED nav);
+  Appearance = two cards (Dock plate / Tooltip, tabs eliminated — both
+  visible) with per-card reset targets; GlassSlider protocol verified
+  (typed edit → one grouped commit; Escape cancels without closing; drag →
+  rAF-coalesced previews + one commit; tooltip reset sends
+  `{target:"tooltip"}`). Old sections still render inside the new shell
+  untouched. **Awaiting user look-approval, then: roll v2 to Layout /
+  Behavior / Previews / Files / Advanced, migrate toggles + KORG pads,
+  delete old stage CSS + SurfaceControl.**

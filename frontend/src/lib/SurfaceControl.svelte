@@ -14,10 +14,15 @@
 
   let draft = $state(0);
   let editing = $state(false);
+  // Raw keyboard text while the number field is focused. Typing must never be
+  // clamped or committed mid-edit (an early "2" for "250" would commit the
+  // minimum); the value settles on Enter/blur.
+  let text = $state(null);
   let idleCommit = 0;
 
   const precision = $derived(Math.max(0, String(step).split('.')[1]?.length ?? 0));
   const fill = $derived(Math.max(0, Math.min(100, ((draft - min) / (max - min)) * 100)));
+  const displayValue = $derived(text ?? draft.toFixed(precision));
 
   $effect(() => {
     const canonical = Number(value);
@@ -32,6 +37,7 @@
     return Math.max(min, Math.min(max, numeric));
   }
 
+  // Slider path: live preview plus idle auto-commit.
   function schedule(value) {
     const next = bounded(value);
     if (next === null) return;
@@ -39,28 +45,62 @@
     draft = next;
     onpreview(next);
     clearTimeout(idleCommit);
-    idleCommit = setTimeout(commit, 220);
+    idleCommit = setTimeout(commitSlider, 220);
   }
 
-  function commit() {
+  function commitSlider() {
     clearTimeout(idleCommit);
     if (!editing) return;
     editing = false;
     oncommit(draft);
   }
 
-  function cancel() {
-    clearTimeout(idleCommit);
+  // Number path: previews only values already inside range, commits on settle.
+  function numberInput(event) {
+    editing = true;
+    const raw = event.currentTarget.value;
+    // Chrome reports "" for interim bad input like "2."; keep the previous
+    // text so the rerender doesn't wipe what the user is typing.
+    if (raw === '') return;
+    text = raw;
+    const numeric = Number(raw);
+    if (Number.isFinite(numeric) && numeric >= min && numeric <= max) {
+      draft = numeric;
+      onpreview(numeric);
+    }
+  }
+
+  function settleNumber() {
+    if (!editing && text === null) return;
+    const next = bounded(text ?? draft);
+    text = null;
+    editing = false;
+    if (next === null) {
+      draft = Number(value);
+      return;
+    }
+    draft = next;
+    onpreview(next);
+    oncommit(next);
+  }
+
+  function cancelNumber() {
+    text = null;
     editing = false;
     draft = Number(value);
+    onpreview(draft);
   }
 
   function numberKeydown(event) {
+    // The settings window closes on Escape at the window level; an in-field
+    // Escape only cancels this edit.
     if (event.key === 'Enter') {
-      commit();
+      event.stopPropagation();
+      settleNumber();
       event.currentTarget.blur();
     } else if (event.key === 'Escape') {
-      cancel();
+      event.stopPropagation();
+      cancelNumber();
       event.currentTarget.blur();
     }
   }
@@ -79,10 +119,10 @@
       {min}
       {max}
       {step}
-      value={draft.toFixed(precision)}
+      value={displayValue}
       onfocus={() => (editing = true)}
-      oninput={(event) => schedule(event.currentTarget.valueAsNumber)}
-      onblur={commit}
+      oninput={numberInput}
+      onblur={settleNumber}
       onkeydown={numberKeydown}
       aria-label={`${label} value`}
     />
@@ -98,7 +138,7 @@
     style={`--fill: ${fill}%`}
     onpointerdown={() => (editing = true)}
     oninput={(event) => schedule(event.currentTarget.valueAsNumber)}
-    onchange={commit}
+    onchange={commitSlider}
     aria-label={label}
   />
 </div>
@@ -124,7 +164,7 @@
   .control-value { grid-area: value; display: flex; align-items: center; gap: 3px; }
   .control-value span { color: rgba(255,255,255,.3); font-size: 7.5px; }
   .number-input {
-    width: 48px;
+    width: 62px;
     height: 25px;
     padding: 0 6px;
     border: 1px solid rgba(255,255,255,.075);

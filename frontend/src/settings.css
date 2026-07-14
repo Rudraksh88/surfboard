@@ -150,6 +150,8 @@ nav button:disabled { opacity: .58; }
 .close:hover { color: white; border-color: rgba(255,255,255,.16); background: rgba(255,255,255,.09); }
 .close:active { transform: scale(.94); }
 
+.connecting-state { height: calc(100% - 94px); display: grid; place-items: center; color: rgba(255,255,255,.34); font-size: 11px; }
+
 .studio-layout { height: calc(100% - 94px); display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(258px, .75fr); gap: 13px; }
 .surface-stage, .surface-inspector { min-height: 0; border: 1px solid var(--line); border-radius: 16px; background: rgba(255,255,255,.026); box-shadow: inset 0 1px rgba(255,255,255,.035), 0 14px 35px rgba(0,0,0,.08); }
 

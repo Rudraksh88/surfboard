@@ -1,6 +1,6 @@
 :root {
   color-scheme: dark;
-  font-family: "Helvetica Now Text", "Helvetica Now Display", "Noto Sans", ui-sans-serif, system-ui, sans-serif;
+  font-family: "SF Pro Text", "SF Pro", "SF Pro Display", "Helvetica Now Text", "Noto Sans", ui-sans-serif, system-ui, sans-serif;
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
   color: rgba(255, 255, 255, 0.92);
@@ -20,10 +20,10 @@ html, body, #settings {
 button { font: inherit; }
 
 .settings-shell {
-  /* v2 instrument tokens (docs/settings-ui-redesign.md) */
-  --font-ui: "Helvetica Now Text", "Helvetica Now Display", "Noto Sans", sans-serif;
-  --font-display: "Helvetica Now Display", "Helvetica Now Text", "Noto Sans", sans-serif;
-  --font-mono: "Berkeley Mono Variable", "Berkeley Mono", "IBM Plex Mono", ui-monospace, monospace;
+  /* v2 macOS tokens (docs/settings-ui-redesign.md) */
+  --font-ui: "SF Pro Text", "SF Pro", "Helvetica Now Text", "Noto Sans", sans-serif;
+  --font-display: "SF Pro Display", "SF Pro", "Helvetica Now Display", "Noto Sans", sans-serif;
+  --font-mono: "SF Mono", "Berkeley Mono Variable", ui-monospace, monospace;
   --ink-hi: rgba(255, 255, 255, 0.92);
   --ink: rgba(255, 255, 255, 0.6);
   --ink-lo: rgba(255, 255, 255, 0.36);
@@ -108,42 +108,35 @@ button.window-dot:active { transform: scale(.88); }
 .brand-name { font-family: var(--font-display); font-size: 15.5px; font-weight: 700; letter-spacing: -0.4px; }
 .brand-name span { color: var(--ink-lo); font-weight: 500; }
 
-nav { display: grid; gap: 3px; }
+/* macOS System Settings sidebar list */
+nav { display: grid; gap: 2px; }
 nav button {
   position: relative;
   width: 100%;
-  height: 42px;
+  height: 32px;
   display: grid;
-  grid-template-columns: 20px 1fr 6px;
+  grid-template-columns: 19px 1fr;
   align-items: center;
-  gap: 11px;
-  padding: 0 13px;
-  border: 1px solid transparent;
-  border-radius: 11px;
-  color: var(--ink-lo);
+  gap: 9px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  color: rgba(255, 255, 255, 0.82);
   background: transparent;
   text-align: left;
   font-size: 13px;
-  font-weight: 480;
-  letter-spacing: 0.01em;
-  transition: color 140ms ease, background 140ms ease;
+  font-weight: 400;
+  letter-spacing: 0.005em;
+  transition: background 120ms ease;
 }
-nav button svg { width: 17px; height: 17px; fill: currentColor; opacity: .8; }
-nav button > i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 8px var(--accent-glow);
-}
+nav button svg { width: 16px; height: 16px; fill: currentColor; opacity: .82; }
 nav button.active {
-  color: var(--ink-hi);
-  border-color: rgba(255, 255, 255, 0.07);
-  background: rgba(255, 255, 255, 0.055);
-  box-shadow: inset 0 1px rgba(255,255,255,.04);
+  color: white;
+  background: var(--accent);
 }
-nav button:not(:disabled) { cursor: pointer; }
-nav button:not(:disabled):not(.active):hover { color: var(--ink); background: rgba(255,255,255,.03); }
+nav button.active svg { opacity: 1; }
+nav button:not(:disabled) { cursor: default; }
+nav button:not(:disabled):not(.active):hover { background: rgba(255,255,255,.06); }
 nav button:disabled { opacity: .58; }
 
 .sidebar-footer { margin-top: auto; display: flex; align-items: center; gap: 11px; padding: 13px 8px 4px; }
@@ -164,7 +157,7 @@ nav button:disabled { opacity: .58; }
 }
 
 .topbar { height: 76px; display: flex; align-items: center; justify-content: space-between; }
-.title-block h1 { margin: 0; font-family: var(--font-display); font-size: 18px; line-height: 1; font-weight: 500; letter-spacing: -0.2px; }
+.title-block h1 { margin: 0; font-family: var(--font-display); font-size: 17px; line-height: 1; font-weight: 600; letter-spacing: -0.1px; }
 .top-actions { display: flex; align-items: center; gap: 9px; }
 .close { width: 30px; height: 30px; display: grid; place-items: center; padding: 0; border: 1px solid rgba(255,255,255,.08); border-radius: 50%; color: var(--ink-lo); background: rgba(255,255,255,.035); cursor: pointer; transition: 140ms ease; }
 .close svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
@@ -177,92 +170,97 @@ nav button:disabled { opacity: .58; }
   height: calc(100% - 76px);
   display: grid;
   align-content: start;
-  gap: 14px;
-  max-width: 600px;
+  gap: 22px;
+  max-width: 580px;
   margin-inline: auto;
   padding: 2px 14px 20px 2px;
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: thin;
   scrollbar-color: rgba(255,255,255,.13) transparent;
-  animation: column-in 260ms cubic-bezier(.2,.7,.2,1);
+  animation: column-in 220ms ease-out;
 }
 .section-column::-webkit-scrollbar { width: 4px; }
 .section-column::-webkit-scrollbar-thumb { border-radius: 4px; background: rgba(255,255,255,.13); }
 @keyframes column-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: none; }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
-.card {
-  border: 1px solid var(--card-line);
-  border-radius: 16px;
-  background: var(--card-bg);
-  backdrop-filter: blur(14px) saturate(1.15);
-  -webkit-backdrop-filter: blur(14px) saturate(1.15);
-  box-shadow: inset 0 1px rgba(255,255,255,.05), 0 10px 28px rgba(0,0,0,.14);
-  padding: 15px 18px 8px;
-}
-.card-head {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+/* macOS System Settings grouped list */
+.group-block { display: grid; gap: 7px; }
+.group-head {
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  padding-bottom: 11px;
-  border-bottom: 1px solid rgba(255,255,255,.06);
+  padding: 0 3px;
+  min-height: 26px;
 }
-.card-title { min-width: 0; display: grid; gap: 3px; }
-.card-title h2 {
+.group-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.group-title h2 {
   margin: 0;
-  font-family: var(--font-display);
-  font-size: 13.5px;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  color: var(--ink-hi);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.005em;
+  color: var(--ink);
 }
-.card-title p { margin: 0; font-size: 11px; color: var(--ink-lo); }
-.card-body { display: grid; }
+.group {
+  border: 1px solid rgba(255, 255, 255, 0.055);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.045);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  overflow: hidden;
+}
+.group-footnote {
+  margin: 0;
+  padding: 0 3px;
+  color: var(--ink-lo);
+  font-size: 11px;
+  line-height: 1.45;
+}
 
 /* live shape windows: tiny honest readouts of the real geometry */
 .shape-window {
-  width: 58px;
-  height: 34px;
+  width: 46px;
+  height: 26px;
   display: grid;
   place-items: center;
   border: 1px solid rgba(255,255,255,.07);
-  border-radius: 9px;
+  border-radius: 7px;
   background: var(--groove);
-  box-shadow: inset 0 1px 3px rgba(0,0,0,.4), inset 0 -0.5px 0 rgba(255,255,255,.06);
+  box-shadow: inset 0 1px 2px rgba(0,0,0,.35);
 }
 .plate-shape i {
-  width: 40px;
-  height: 18px;
-  border: 1px solid rgba(255,255,255,.5);
-  border-radius: var(--r, 11px);
-  background: rgba(255,255,255,.06);
+  width: 32px;
+  height: 14px;
+  border: 1px solid rgba(255,255,255,.45);
+  border-radius: var(--r, 9px);
+  background: rgba(255,255,255,.05);
   transition: border-radius 80ms linear;
 }
 .tooltip-shape i {
   position: relative;
-  width: 34px;
-  height: 15px;
-  margin-top: -5px;
-  border: 1px solid rgba(255,255,255,.5);
-  border-radius: var(--r, 5px);
-  background: rgba(255,255,255,.06);
+  width: 28px;
+  height: 12px;
+  margin-top: -4px;
+  border: 1px solid rgba(255,255,255,.45);
+  border-radius: var(--r, 4px);
+  background: rgba(255,255,255,.05);
   transition: border-radius 80ms linear;
 }
 .tooltip-shape i::after {
   content: '';
   position: absolute;
-  left: calc(50% - var(--arrow, 6px) / 2);
-  bottom: calc(-0.5px - var(--arrow, 6px) / 2);
-  width: var(--arrow, 6px);
-  height: var(--arrow, 6px);
+  left: calc(50% - var(--arrow, 5px) / 2);
+  bottom: calc(-0.5px - var(--arrow, 5px) / 2);
+  width: var(--arrow, 5px);
+  height: var(--arrow, 5px);
   transform: rotate(45deg);
-  border-right: 1px solid rgba(255,255,255,.5);
-  border-bottom: 1px solid rgba(255,255,255,.5);
-  background: #191b20;
+  border-right: 1px solid rgba(255,255,255,.45);
+  border-bottom: 1px solid rgba(255,255,255,.45);
+  background: #17191d;
   transition: width 80ms linear, height 80ms linear;
 }
 

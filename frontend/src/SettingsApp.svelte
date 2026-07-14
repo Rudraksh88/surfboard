@@ -157,7 +157,6 @@
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={section.icon}></path></svg>
           <span>{section.label}</span>
-          {#if section.id === selectedSection}<i aria-hidden="true"></i>{/if}
         </button>
       {/each}
     </nav>

@@ -59,6 +59,10 @@ pub const STATE_RESIZABLE: u32 = 0x10000;
 pub const STATE_VD_CHANGEABLE: u32 = 0x20000;
 
 /// app_ids that are part of the shell/dock plumbing, never shown as tasks.
+/// Settings is intentionally an ordinary xdg-toplevel: unlike the rendering
+/// helpers it must remain discoverable after the user minimizes it.
+pub const SETTINGS_APP_ID: &str = "svelte-dock-settings-surface";
+
 const IGNORED_APP_IDS: &[&str] = &[
     "org.kde.plasmashell",
     "org.dock.svelte",
@@ -72,6 +76,9 @@ const IGNORED_APP_IDS: &[&str] = &[
 ];
 
 fn is_ignored_app_id(app_id: &str) -> bool {
+    if app_id == SETTINGS_APP_ID {
+        return false;
+    }
     IGNORED_APP_IDS.contains(&app_id)
         || app_id.starts_with("org.dock.svelte")
         || app_id.contains("svelte-dock")
@@ -663,5 +670,20 @@ impl Dispatch<ZwlrLayerShellV1, ()> for AppData {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_toplevel_is_visible_but_render_helpers_are_not() {
+        assert!(!is_ignored_app_id(SETTINGS_APP_ID));
+        assert!(is_ignored_app_id("svelte-dock-plate"));
+        assert!(is_ignored_app_id("svelte-dock-tooltip"));
+        assert!(is_ignored_app_id("org.dock.svelte.thumbnail"));
+        assert!(is_ignored_app_id("org.kde.plasmashell"));
+        assert!(!is_ignored_app_id("org.example.Application"));
     }
 }

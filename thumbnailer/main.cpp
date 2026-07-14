@@ -11,7 +11,8 @@
 //   {"event":"pick","id":"activate:<uuid>","token":t}
 //   {"event":"pick","id":"close:<uuid>","token":t}    (popup stays open)
 //
-// Spec: { token, offsetX, bottom, icon, windows: [{uuid,title,minimized,icon?}] }
+// Spec: { token, offsetX, bottom, icon, thumbnailWidth, thumbnailHeight,
+//         tileGap, panelPadding, windows: [{uuid,title,minimized,icon?}] }
 //   offsetX = tile REST-center x relative to screen center (the popup must not
 //   chase icon magnification); bottom = px from screen bottom to popup bottom.
 //
@@ -131,6 +132,10 @@ struct Spec
     QString screen;
     double offsetX = 0;
     double bottom = 0;
+    double thumbnailWidth = 280;
+    double thumbnailHeight = 160;
+    double tileGap = 16;
+    double panelPadding = 12;
     QList<WindowRow> windows;
 };
 
@@ -142,6 +147,14 @@ static Spec parseSpec(const QString &text)
     s.screen = o.value(QStringLiteral("screen")).toString();
     s.offsetX = o.value(QStringLiteral("offsetX")).toDouble();
     s.bottom = o.value(QStringLiteral("bottom")).toDouble();
+    s.thumbnailWidth = std::clamp(
+        o.value(QStringLiteral("thumbnailWidth")).toDouble(280.0), 180.0, 420.0);
+    s.thumbnailHeight = std::clamp(
+        o.value(QStringLiteral("thumbnailHeight")).toDouble(160.0), 100.0, 280.0);
+    s.tileGap =
+        std::clamp(o.value(QStringLiteral("tileGap")).toDouble(16.0), 0.0, 40.0);
+    s.panelPadding =
+        std::clamp(o.value(QStringLiteral("panelPadding")).toDouble(12.0), 4.0, 32.0);
     const QString groupIcon = o.value(QStringLiteral("icon")).toString();
     for (const QJsonValue &v : o.value(QStringLiteral("windows")).toArray()) {
         const QJsonObject w = v.toObject();
@@ -305,6 +318,13 @@ int main(int argc, char **argv)
     view.rootContext()->setContextProperty(QStringLiteral("windowModel"), &model);
     view.rootContext()->setContextProperty(QStringLiteral("host"), &host);
     view.rootContext()->setContextProperty(QStringLiteral("maxRowWidth"), sr.width() / 2);
+    view.rootContext()->setContextProperty(QStringLiteral("thumbnailWidth"),
+                                           spec.thumbnailWidth);
+    view.rootContext()->setContextProperty(QStringLiteral("thumbnailHeight"),
+                                           spec.thumbnailHeight);
+    view.rootContext()->setContextProperty(QStringLiteral("thumbnailGap"), spec.tileGap);
+    view.rootContext()->setContextProperty(QStringLiteral("thumbnailPadding"),
+                                           spec.panelPadding);
     view.setSource(QUrl(QStringLiteral("qrc:/popup.qml")));
     if (view.status() != QQuickView::Ready) {
         emitEvent({{QStringLiteral("event"), QStringLiteral("unavailable")},
@@ -433,6 +453,17 @@ int main(int argc, char **argv)
             host.token = next.token;
         spec.offsetX = next.offsetX;
         spec.bottom = next.bottom;
+        spec.thumbnailWidth = next.thumbnailWidth;
+        spec.thumbnailHeight = next.thumbnailHeight;
+        spec.tileGap = next.tileGap;
+        spec.panelPadding = next.panelPadding;
+        view.rootContext()->setContextProperty(QStringLiteral("thumbnailWidth"),
+                                               spec.thumbnailWidth);
+        view.rootContext()->setContextProperty(QStringLiteral("thumbnailHeight"),
+                                               spec.thumbnailHeight);
+        view.rootContext()->setContextProperty(QStringLiteral("thumbnailGap"), spec.tileGap);
+        view.rootContext()->setContextProperty(QStringLiteral("thumbnailPadding"),
+                                               spec.panelPadding);
         applyWindows(next.windows);
         if (ls)
             placeMargins(ls, true);

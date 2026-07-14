@@ -451,7 +451,7 @@ fn build_dock(app: &Application) {
                     );
                     send_dock_mode(&webview, &config.borrow().dock_mode);
                     push_recent_files_config(&webview, &config.borrow().recent_files);
-                    push_thumbs_config(&webview, config.borrow().thumb_single_window);
+                    push_thumbs_config(&webview, &config.borrow());
                     push_surface_settings(&webview, &config.borrow().surfaces);
                     push_layout_settings(&webview, &config.borrow().layout);
                     push_behavior_settings(&webview, &config.borrow().behavior);
@@ -517,7 +517,7 @@ fn build_dock(app: &Application) {
                 bridge::Command::SetThumbsSingle { enabled } => {
                     config.borrow_mut().thumb_single_window = *enabled;
                     config::save(&config.borrow());
-                    push_thumbs_config(&webview, config.borrow().thumb_single_window);
+                    push_thumbs_config(&webview, &config.borrow());
                     settings_changed(&settings_session, &settings_revision, &config.borrow());
                 }
                 bridge::Command::SetSurfaceSettings { settings } => {
@@ -1227,9 +1227,17 @@ fn push_recent_files_config(webview: &WebView, config: &config::RecentFilesConfi
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
 
-fn push_thumbs_config(webview: &WebView, single_window: bool) {
+fn push_thumbs_config(webview: &WebView, config: &config::Config) {
+    let payload = serde_json::json!({
+        "single_window": config.thumb_single_window,
+        "thumbnail_width": config.window_previews.thumbnail_width,
+        "thumbnail_height": config.window_previews.thumbnail_height,
+        "tile_gap": config.window_previews.tile_gap,
+        "panel_padding": config.window_previews.panel_padding,
+    });
+    let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
     let script = format!(
-        "window.__dock && window.__dock.setThumbsConfig && window.__dock.setThumbsConfig({{single_window:{single_window}}});"
+        "window.__dock && window.__dock.setThumbsConfig && window.__dock.setThumbsConfig({json});"
     );
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
@@ -1258,17 +1266,23 @@ fn push_behavior_settings(webview: &WebView, settings: &config::BehaviorSettings
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
 
-fn attach_settings_surface(window: &ApplicationWindow) -> Option<SettingsSurfaceEffect> {
+fn set_settings_application_id(window: &ApplicationWindow) -> Option<()> {
     let surface = window.surface()?;
     let toplevel = surface.clone().dynamic_cast::<gdk::Toplevel>().ok()?;
-    // Per-toplevel application id keeps the dock's giant transparent window
-    // excluded from forced blur while reusing the existing Settings SDF rule.
     unsafe {
         gdk_wayland_toplevel_set_application_id(
             toplevel.to_glib_none().0,
             b"svelte-dock-settings-surface\0".as_ptr().cast(),
         );
     }
+    Some(())
+}
+
+fn attach_settings_surface(window: &ApplicationWindow) -> Option<SettingsSurfaceEffect> {
+    let surface = window.surface()?;
+    // Per-toplevel application id keeps the dock's giant transparent window
+    // excluded from forced blur while reusing the existing Settings SDF rule.
+    set_settings_application_id(window)?;
 
     let shape = settings_shape::Shape {
         radius: settings_surface::RADIUS,
@@ -1385,6 +1399,7 @@ fn open_settings(
     let surface_preview_dirty = Rc::new(Cell::new(false));
     let layout_preview_dirty = Rc::new(Cell::new(false));
     let behavior_preview_dirty = Rc::new(Cell::new(false));
+    let window_preview_dirty = Rc::new(Cell::new(false));
 
     {
         let config = config.clone();
@@ -1400,6 +1415,7 @@ fn open_settings(
         let surface_preview_dirty = surface_preview_dirty.clone();
         let layout_preview_dirty = layout_preview_dirty.clone();
         let behavior_preview_dirty = behavior_preview_dirty.clone();
+        let window_preview_dirty = window_preview_dirty.clone();
         content.connect_script_message_received(Some("settings"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(command) = bridge::parse_settings(&raw) else {
@@ -1531,6 +1547,49 @@ fn open_settings(
                     persist_behavior_settings(&config);
                     behavior_preview_dirty.set(false);
                 }
+                bridge::SettingsCommand::PreviewSettingsPreview { patch } => {
+                    let mut next = config.borrow().window_previews.clone();
+                    next.apply_patch(&patch);
+                    apply_window_preview_settings(
+                        next,
+                        &config,
+                        &dock_webview,
+                        &slot,
+                        &revision,
+                    );
+                    window_preview_dirty.set(true);
+                }
+                bridge::SettingsCommand::PreviewSettingsCommit { patch } => {
+                    let mut next = config.borrow().window_previews.clone();
+                    next.apply_patch(&patch);
+                    apply_window_preview_settings(
+                        next,
+                        &config,
+                        &dock_webview,
+                        &slot,
+                        &revision,
+                    );
+                    persist_window_preview_settings(&config);
+                    window_preview_dirty.set(false);
+                }
+                bridge::SettingsCommand::SetPreviewSingle { enabled } => {
+                    config.borrow_mut().thumb_single_window = enabled;
+                    push_thumbs_config(&dock_webview, &config.borrow());
+                    config::save(&config.borrow());
+                    settings_changed(&slot, &revision, &config.borrow());
+                }
+                bridge::SettingsCommand::ResetPreviewSettings => {
+                    config.borrow_mut().thumb_single_window = false;
+                    apply_window_preview_settings(
+                        config::WindowPreviewSettings::default(),
+                        &config,
+                        &dock_webview,
+                        &slot,
+                        &revision,
+                    );
+                    persist_window_preview_settings(&config);
+                    window_preview_dirty.set(false);
+                }
             }
         });
     }
@@ -1542,6 +1601,7 @@ fn open_settings(
         let surface_preview_dirty = surface_preview_dirty.clone();
         let layout_preview_dirty = layout_preview_dirty.clone();
         let behavior_preview_dirty = behavior_preview_dirty.clone();
+        let window_preview_dirty = window_preview_dirty.clone();
         settings_window.connect_close_request(move |_| {
             // A pointer can leave the window before its final pointer-up. The
             // in-memory canonical preview is still authoritative; flush it so
@@ -1555,6 +1615,9 @@ fn open_settings(
             }
             if behavior_preview_dirty.replace(false) {
                 persist_behavior_settings(&config);
+            }
+            if window_preview_dirty.replace(false) {
+                persist_window_preview_settings(&config);
             }
             // Let GTK finish dispatching close on the current window before
             // dropping the last host references to its view and page.
@@ -1577,6 +1640,11 @@ fn open_settings(
         _surface_effect: settings_effect,
     });
     settings_window.present();
+    // GtkWindow's first `present()` reapplies the GtkApplication id while it
+    // maps the toplevel. Restore the intentional per-window id after that map;
+    // KWin then emits the matching app-id change to task management and Better
+    // Blur without affecting the dock's layer-shell surface.
+    let _ = set_settings_application_id(&settings_window);
     eprintln!("[settings] opened related WebView as a movable xdg-toplevel");
     if let Some(delay) = std::env::var("SVELTE_DOCK_SETTINGS_AUTOCLOSE_MS")
         .ok()
@@ -1676,6 +1744,24 @@ fn apply_behavior_settings(
 }
 
 fn persist_behavior_settings(config: &Rc<RefCell<config::Config>>) {
+    config::save(&config.borrow());
+}
+
+fn apply_window_preview_settings(
+    mut next: config::WindowPreviewSettings,
+    config: &Rc<RefCell<config::Config>>,
+    dock_webview: &WebView,
+    settings_slot: &SettingsSlot,
+    revision: &Cell<u64>,
+) -> config::WindowPreviewSettings {
+    next.normalize();
+    config.borrow_mut().window_previews = next.clone();
+    push_thumbs_config(dock_webview, &config.borrow());
+    settings_changed(settings_slot, revision, &config.borrow());
+    next
+}
+
+fn persist_window_preview_settings(config: &Rc<RefCell<config::Config>>) {
     config::save(&config.borrow());
 }
 

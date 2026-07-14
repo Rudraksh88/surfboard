@@ -2,9 +2,11 @@
 //   windowModel  - WindowModel (uuid/title/appIcon/minimized/active/serial/node/failed)
 //   host         - Host bridge: activate(uuid), closeWindow(uuid), hovered(bool)
 //   maxRowWidth  - px cap for the tile row (tiles shrink uniformly beyond it)
-// Thumbnails render into uniform 16:10 tiles (PipeWireSourceItem letterboxes
-// via its own aspect handling), so the popup never reflows when first frames
-// or stream sizes arrive; the app icon placeholder crossfades out per tile.
+//   thumbnailWidth/thumbnailHeight/thumbnailGap/thumbnailPadding - live geometry
+// Thumbnails render into uniform configured tiles (PipeWireSourceItem
+// letterboxes via its own aspect handling), so the popup never reflows when
+// first frames or stream sizes arrive; the app icon placeholder crossfades out
+// per tile.
 //
 // Size animation note (settled by eye, 2026-07-11): animating the window
 // itself resizes the layer surface per frame — compositor-paced, not a full
@@ -20,10 +22,10 @@ import QtQuick.Effects
 Rectangle {
     id: panel
 
-    readonly property real baseTileW: 280
-    readonly property real baseTileH: 160
-    readonly property real tileGap: 16
-    readonly property real pad: 12
+    readonly property real baseTileW: thumbnailWidth
+    readonly property real baseTileH: thumbnailHeight
+    readonly property real tileGap: thumbnailGap
+    readonly property real pad: thumbnailPadding
     readonly property real titleH: 20
     readonly property real titlePad: 14 // left/right inset on the title text
     readonly property int n: repeater.count

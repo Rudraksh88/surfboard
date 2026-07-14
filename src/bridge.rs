@@ -303,6 +303,16 @@ pub enum SettingsCommand {
         patch: crate::config::BehaviorSettingsPatch,
     },
     ResetBehavior,
+    PreviewSettingsPreview {
+        patch: crate::config::WindowPreviewSettingsPatch,
+    },
+    PreviewSettingsCommit {
+        patch: crate::config::WindowPreviewSettingsPatch,
+    },
+    SetPreviewSingle {
+        enabled: bool,
+    },
+    ResetPreviewSettings,
 }
 
 #[derive(Clone, Copy, serde::Deserialize, Debug, PartialEq, Eq)]
@@ -477,5 +487,20 @@ mod tests {
         assert!(
             parse_settings(r#"{"type":"behaviorcommit","patch":{"unknown_timing":1}}"#).is_none()
         );
+        assert!(matches!(
+            parse_settings(
+                r#"{"type":"previewsettingspreview","patch":{"thumbnail_width":320,"tile_gap":18}}"#
+            ),
+            Some(SettingsCommand::PreviewSettingsPreview { patch })
+                if patch.thumbnail_width == Some(320.0) && patch.tile_gap == Some(18.0)
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"setpreviewsingle","enabled":true}"#),
+            Some(SettingsCommand::SetPreviewSingle { enabled: true })
+        ));
+        assert!(parse_settings(
+            r#"{"type":"previewsettingscommit","patch":{"unknown_geometry":1}}"#
+        )
+        .is_none());
     }
 }

@@ -25,6 +25,10 @@ pub struct Config {
     /// Interaction and animation choices consumed live by the dock frontend.
     #[serde(default)]
     pub behavior: BehaviorSettings,
+    /// Geometry of the live per-window thumbnail popup. Timing remains in
+    /// Behavior because it describes pointer intent rather than rendering.
+    #[serde(default)]
+    pub window_previews: WindowPreviewSettings,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
@@ -134,6 +138,31 @@ pub struct BehaviorSettingsPatch {
     pub thumbnail_dwell_ms: Option<u32>,
     #[serde(default)]
     pub thumbnail_grace_ms: Option<u32>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+pub struct WindowPreviewSettings {
+    #[serde(default = "default_thumbnail_width")]
+    pub thumbnail_width: f64,
+    #[serde(default = "default_thumbnail_height")]
+    pub thumbnail_height: f64,
+    #[serde(default = "default_thumbnail_gap")]
+    pub tile_gap: f64,
+    #[serde(default = "default_thumbnail_padding")]
+    pub panel_padding: f64,
+}
+
+#[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WindowPreviewSettingsPatch {
+    #[serde(default)]
+    pub thumbnail_width: Option<f64>,
+    #[serde(default)]
+    pub thumbnail_height: Option<f64>,
+    #[serde(default)]
+    pub tile_gap: Option<f64>,
+    #[serde(default)]
+    pub panel_padding: Option<f64>,
 }
 
 /// Sparse, typed Settings-UI patch. Missing groups and fields retain their
@@ -336,6 +365,46 @@ impl BehaviorSettings {
     }
 }
 
+impl WindowPreviewSettings {
+    pub fn normalize(&mut self) {
+        self.thumbnail_width = pixel_metric(
+            self.thumbnail_width,
+            default_thumbnail_width(),
+            180.0,
+            420.0,
+        );
+        self.thumbnail_height = pixel_metric(
+            self.thumbnail_height,
+            default_thumbnail_height(),
+            100.0,
+            280.0,
+        );
+        self.tile_gap = pixel_metric(self.tile_gap, default_thumbnail_gap(), 0.0, 40.0);
+        self.panel_padding = pixel_metric(
+            self.panel_padding,
+            default_thumbnail_padding(),
+            4.0,
+            32.0,
+        );
+    }
+
+    pub fn apply_patch(&mut self, patch: &WindowPreviewSettingsPatch) {
+        if let Some(value) = patch.thumbnail_width {
+            self.thumbnail_width = value;
+        }
+        if let Some(value) = patch.thumbnail_height {
+            self.thumbnail_height = value;
+        }
+        if let Some(value) = patch.tile_gap {
+            self.tile_gap = value;
+        }
+        if let Some(value) = patch.panel_padding {
+            self.panel_padding = value;
+        }
+        self.normalize();
+    }
+}
+
 impl Default for SurfaceSettings {
     fn default() -> Self {
         Self {
@@ -396,6 +465,17 @@ impl Default for BehaviorSettings {
     }
 }
 
+impl Default for WindowPreviewSettings {
+    fn default() -> Self {
+        Self {
+            thumbnail_width: default_thumbnail_width(),
+            thumbnail_height: default_thumbnail_height(),
+            tile_gap: default_thumbnail_gap(),
+            panel_padding: default_thumbnail_padding(),
+        }
+    }
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct RecentFilesConfig {
     #[serde(default = "default_true")]
@@ -441,6 +521,7 @@ impl Default for Config {
             surfaces: SurfaceSettings::default(),
             layout: LayoutSettings::default(),
             behavior: BehaviorSettings::default(),
+            window_previews: WindowPreviewSettings::default(),
         }
     }
 }
@@ -496,6 +577,19 @@ fn default_thumbnail_dwell_ms() -> u32 {
 }
 fn default_thumbnail_grace_ms() -> u32 {
     250
+}
+
+fn default_thumbnail_width() -> f64 {
+    280.0
+}
+fn default_thumbnail_height() -> f64 {
+    160.0
+}
+fn default_thumbnail_gap() -> f64 {
+    16.0
+}
+fn default_thumbnail_padding() -> f64 {
+    12.0
 }
 
 fn default_plate_radius() -> f64 {
@@ -565,6 +659,7 @@ pub fn load() -> Config {
     config.surfaces.normalize();
     config.layout.normalize();
     config.behavior.normalize();
+    config.window_previews.normalize();
     config.dock_mode = normalized_dock_mode(&config.dock_mode);
     config
 }
@@ -598,6 +693,30 @@ mod tests {
         assert_eq!(config.surfaces, SurfaceSettings::default());
         assert_eq!(config.layout, LayoutSettings::default());
         assert_eq!(config.behavior, BehaviorSettings::default());
+        assert_eq!(config.window_previews, WindowPreviewSettings::default());
+    }
+
+    #[test]
+    fn window_preview_settings_are_normalized_and_patched() {
+        let mut previews = WindowPreviewSettings {
+            thumbnail_width: f64::NAN,
+            thumbnail_height: 999.0,
+            tile_gap: -4.0,
+            panel_padding: 17.6,
+        };
+        previews.normalize();
+        assert_eq!(previews.thumbnail_width, 280.0);
+        assert_eq!(previews.thumbnail_height, 280.0);
+        assert_eq!(previews.tile_gap, 0.0);
+        assert_eq!(previews.panel_padding, 18.0);
+
+        previews.apply_patch(&WindowPreviewSettingsPatch {
+            thumbnail_width: Some(333.4),
+            tile_gap: Some(21.6),
+            ..Default::default()
+        });
+        assert_eq!(previews.thumbnail_width, 333.0);
+        assert_eq!(previews.tile_gap, 22.0);
     }
 
     #[test]

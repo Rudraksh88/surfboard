@@ -1,7 +1,8 @@
 # Settings UI architecture plan
 
 Status: accepted design; normal-window lifecycle, compositor-blurred visual
-pass, interactive Appearance, reactive Layout, and Behavior are implemented.
+pass, interactive Appearance, reactive Layout, Behavior, and Window Previews
+are implemented.
 
 ## Implementation progress
 
@@ -88,14 +89,30 @@ The Behavior and normal-window pass landed on 2026-07-14:
 - Behavior uses typed preview/commit/reset, animation-frame coalescing,
   canonical echoes, atomic auto-save, and close-time flushing.
 
+The Window Previews pass landed on 2026-07-14:
+
+- Settings reapplies its dedicated per-toplevel application id after GTK's
+  first map (which otherwise restores the parent application id), and that id
+  is explicitly admitted through the dock's internal-surface filter; its normal
+  xdg-toplevel therefore has a themed running-app tile and can be restored from
+  the dock after minimizing while render-only helpers remain hidden;
+- the Settings task cannot be pinned or launched as a second process, while its
+  normal minimize, restore, move, and close controls remain available;
+- single-window popup eligibility and normalized thumbnail width, height, tile
+  gap, and panel padding are now available in the custom Preview studio;
+- geometry changes travel through the dock's open-popup spec into QML context
+  properties, resizing an already-visible PipeWire thumbnail surface in place;
+- the preview geometry contract uses the same typed preview/commit/reset,
+  canonical echo, atomic save, and close-time flush lifecycle as other pages.
+
 The current window is deliberately fixed at 900x650. Arbitrary resizing will
 be enabled after the direct mask is recalculated from live allocation changes.
 
 The original Overlay role was rejected after live use because it stayed above
 ordinary windows and could neither move nor minimize. A regular xdg-toplevel is
-the correct semantic role for a preferences window, even though Wayland may
-occasionally require the user to activate it through normal task switching if
-an activation token is unavailable.
+the correct semantic role for a preferences window. Its dedicated app id is a
+visible exception to the dock's helper-surface filter, so the dock itself is a
+stable minimize/restore target without exposing render-only surfaces.
 
 Initial profiling confirmed that dock plus Settings retained one WebKit web
 process and one network process. WebKit's related-view contract is therefore
@@ -278,7 +295,7 @@ derived from the reactive geometry contract.
 
 - single-window preview toggle;
 - thumbnail dimensions and spacing;
-- popup timing;
+- popup timing (owned by Behavior and linked from this page);
 - future thumbnail surface appearance and SDF integration.
 
 ### Files and menus

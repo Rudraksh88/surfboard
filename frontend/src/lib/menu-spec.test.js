@@ -125,6 +125,20 @@ test('unpinned running app: pin section offers Pin to Dock, no presentation item
   assert.ok(!ids(items).includes('pin:rename'));
 });
 
+test('internal Settings task offers window controls but cannot be launched or pinned', () => {
+  const items = appMenuItems(group({
+    app_id: 'svelte-dock-settings-surface',
+    name: 'svelte-dock Settings',
+    pinned: false,
+    id: undefined,
+    windows: [win('settings')],
+  }));
+  const list = ids(items);
+  assert.ok(list.includes('minimize') && list.includes('close'));
+  assert.ok(!list.includes('newwindow'));
+  assert.ok(!list.includes('togglepin'));
+});
+
 test('non-app pinned tile (future kinds): presentation without launch/bulk', () => {
   const items = appMenuItems(group({ app_id: undefined, windows: [] }));
   const list = ids(items);

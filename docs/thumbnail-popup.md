@@ -106,6 +106,12 @@ toggle ("Window previews for single windows", dock menu →
 `thumb_single_window` in config.json) extends the dwell trigger to them.
 Their click semantics stay minimize/restore regardless of the toggle.
 
+Popup tile geometry is also persisted under `window_previews` in `config.json`:
+`thumbnail_width`, `thumbnail_height`, `tile_gap`, and `panel_padding`. The
+Settings Preview studio sends normalized changes through the dock frontend in
+the replacement spec, and the running QML helper rebinds its context values so
+an open popup resizes without a dock or helper restart.
+
 Tooltip interplay: while the popup is open the native tooltip is suppressed
 (`tooltipVisible = false` path); each thumbnail carries its window title, so
 the name information moves into the popup. On dismiss the tooltip may return

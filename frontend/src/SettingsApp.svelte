@@ -13,19 +13,22 @@
   let queuedLayoutPreview = null;
   let behaviorPreviewFrame = 0;
   let queuedBehaviorPreview = null;
+  let windowPreviewFrame = 0;
+  let queuedWindowPreview = null;
   const surface = $derived(snapshot?.config?.surfaces);
   const layout = $derived(snapshot?.config?.layout);
   const behavior = $derived(snapshot?.config?.behavior);
+  const windowPreviews = $derived(snapshot?.config?.window_previews);
+  const previewSingleWindow = $derived(snapshot?.config?.thumb_single_window ?? false);
   const dockMode = $derived(snapshot?.config?.dock_mode ?? 'floating');
   const revision = $derived(snapshot?.revision ?? 0);
   const shellRadius = $derived(snapshot?.settings_surface?.radius ?? 20);
-  const sectionMeta = $derived(
-    selectedSection === 'appearance'
-      ? { label: 'Appearance', title: 'Surface studio' }
-      : selectedSection === 'layout'
-        ? { label: 'Layout', title: 'Layout studio' }
-        : { label: 'Behavior', title: 'Motion studio' },
-  );
+  const sectionMeta = $derived({
+    appearance: { label: 'Appearance', title: 'Surface studio' },
+    layout: { label: 'Layout', title: 'Layout studio' },
+    behavior: { label: 'Behavior', title: 'Motion studio' },
+    previews: { label: 'Window previews', title: 'Preview studio' },
+  }[selectedSection] ?? { label: 'Settings', title: 'Dock preferences' });
   const layoutPreviewWidth = $derived(
     4 * (layout?.icon_size ?? 50) +
       14 +
@@ -39,6 +42,19 @@
   );
   const layoutPreviewScale = $derived(
     Math.min(1, 300 / layoutPreviewWidth, 112 / layoutPreviewHeight),
+  );
+  const previewPopupWidth = $derived(
+    2 * (windowPreviews?.thumbnail_width ?? 280) +
+      (windowPreviews?.tile_gap ?? 16) +
+      2 * (windowPreviews?.panel_padding ?? 12),
+  );
+  const previewPopupHeight = $derived(
+    (windowPreviews?.thumbnail_height ?? 160) +
+      28 +
+      2 * (windowPreviews?.panel_padding ?? 12),
+  );
+  const previewPopupScale = $derived(
+    Math.min(1, 360 / previewPopupWidth, 170 / previewPopupHeight),
   );
 
   window.__settings = {
@@ -147,6 +163,36 @@
     send({ type: 'resetbehavior' });
   }
 
+  function previewWindowField(field, value) {
+    queuedWindowPreview = { ...(queuedWindowPreview || {}), [field]: value };
+    if (windowPreviewFrame) return;
+    windowPreviewFrame = requestAnimationFrame(() => {
+      windowPreviewFrame = 0;
+      const patch = queuedWindowPreview;
+      queuedWindowPreview = null;
+      if (patch) send({ type: 'previewsettingspreview', patch });
+    });
+  }
+
+  function commitWindowField(field, value) {
+    if (windowPreviewFrame) cancelAnimationFrame(windowPreviewFrame);
+    windowPreviewFrame = 0;
+    const patch = { ...(queuedWindowPreview || {}), [field]: value };
+    queuedWindowPreview = null;
+    send({ type: 'previewsettingscommit', patch });
+  }
+
+  function setPreviewSingle(enabled) {
+    if (enabled !== previewSingleWindow) send({ type: 'setpreviewsingle', enabled });
+  }
+
+  function resetWindowPreviews() {
+    if (windowPreviewFrame) cancelAnimationFrame(windowPreviewFrame);
+    windowPreviewFrame = 0;
+    queuedWindowPreview = null;
+    send({ type: 'resetpreviewsettings' });
+  }
+
   function close() {
     send({ type: 'close' });
   }
@@ -183,8 +229,8 @@
       {#each sections as section}
         <button
           class:active={section.id === selectedSection}
-          disabled={!['appearance', 'layout', 'behavior'].includes(section.id)}
-          title={['appearance', 'layout', 'behavior'].includes(section.id) ? '' : 'Coming in the next slices'}
+          disabled={!['appearance', 'layout', 'behavior', 'previews'].includes(section.id)}
+          title={['appearance', 'layout', 'behavior', 'previews'].includes(section.id) ? '' : 'Coming in the next slices'}
           onclick={() => (selectedSection = section.id)}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={section.icon}></path></svg>
@@ -373,7 +419,7 @@
         </div>
       </aside>
     </div>
-    {:else}
+    {:else if selectedSection === 'behavior'}
     <div class="studio-layout behavior-studio">
       <section class="surface-stage behavior-stage" aria-label="Live dock behavior preview">
         <div class="stage-heading">
@@ -445,6 +491,81 @@
           <SurfaceControl label="Hover intent" hint="Delay before magnification begins" value={behavior?.hover_delay_ms ?? 0} min={0} max={500} step={10} unit="ms" onpreview={(v) => previewBehaviorField('hover_delay_ms', v)} oncommit={(v) => commitBehaviorField('hover_delay_ms', v)} />
           <SurfaceControl label="Preview dwell" hint="Wait before thumbnails open" value={behavior?.thumbnail_dwell_ms ?? 350} min={0} max={1500} step={25} unit="ms" onpreview={(v) => previewBehaviorField('thumbnail_dwell_ms', v)} oncommit={(v) => commitBehaviorField('thumbnail_dwell_ms', v)} />
           <SurfaceControl label="Popup grace" hint="Time allowed to reach the preview" value={behavior?.thumbnail_grace_ms ?? 250} min={0} max={1000} step={25} unit="ms" onpreview={(v) => previewBehaviorField('thumbnail_grace_ms', v)} oncommit={(v) => commitBehaviorField('thumbnail_grace_ms', v)} />
+        </div>
+      </aside>
+    </div>
+    {:else if selectedSection === 'previews'}
+    <div class="studio-layout preview-studio">
+      <section class="surface-stage preview-stage" aria-label="Live window preview geometry">
+        <div class="stage-heading">
+          <div>
+            <span class="kicker preview-kicker">LIVE POPUP GEOMETRY</span>
+            <h2>Windows, at a glance.</h2>
+          </div>
+          <span class="renderer-pill preview-pill"><i></i> PIPEWIRE</span>
+        </div>
+
+        <div class="preview-field window-preview-field" aria-hidden="true">
+          <span class="aura aura-one"></span>
+          <span class="aura aura-two"></span>
+          <div class="preview-anchor"><span></span><i></i><span></span></div>
+          <div
+            class="thumbnail-popup-demo"
+            style={`--popup-width: ${previewPopupWidth}px; --popup-height: ${previewPopupHeight}px; --thumb-width: ${windowPreviews?.thumbnail_width ?? 280}px; --thumb-height: ${windowPreviews?.thumbnail_height ?? 160}px; --thumb-gap: ${windowPreviews?.tile_gap ?? 16}px; --popup-pad: ${windowPreviews?.panel_padding ?? 12}px; --popup-scale: ${previewPopupScale}`}
+          >
+            <div class="preview-card blue-card"><span class="preview-scene"><i></i><i></i><i></i></span><strong>Workspace</strong></div>
+            <div class="preview-card coral-card"><span class="preview-scene"><i></i><i></i><i></i></span><strong>Reference</strong></div>
+          </div>
+          <span class="preview-measure popup-width-measure">{Math.round(previewPopupWidth)} px popup</span>
+          <span class="preview-measure popup-height-measure">{Math.round(previewPopupHeight)} px</span>
+        </div>
+
+        <div class="contract-state">
+          <div class="contract-icon preview-contract-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H4V5Zm2 2v8h12V7H6Zm2 12h8v2H8v-2Z"></path></svg>
+          </div>
+          <div>
+            <strong>Live renderer geometry</strong>
+            <small>Open thumbnail surfaces resize in place; new popups inherit the same canonical values.</small>
+          </div>
+          <span class="verified"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"></path></svg> Synced</span>
+        </div>
+      </section>
+
+      <aside class="surface-inspector preview-inspector" aria-label="Window preview controls">
+        <div class="inspector-heading">
+          <div><h3>Preview controls</h3><p>Preview instantly · save automatically</p></div>
+          <button class="reset-button" onclick={resetWindowPreviews} title="Reset window preview defaults">
+            <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.2 5.2A6 6 0 1 1 3 9m1.2-3.8V2.8m0 2.4h2.4"></path></svg>
+          </button>
+        </div>
+
+        <div class="controls-scroll preview-controls">
+          <button
+            class:on={previewSingleWindow}
+            class="preview-toggle"
+            onclick={() => setPreviewSingle(!previewSingleWindow)}
+            role="switch"
+            aria-checked={previewSingleWindow}
+          >
+            <span class="switch-copy"><strong>Single-window previews</strong><small>Show a popup even when an app has one window</small></span>
+            <span class="switch-track" aria-hidden="true"><i></i></span>
+          </button>
+
+          <div class="control-summary preview-summary">
+            <span class="surface-symbol preview-symbol"><i></i></span>
+            <div><strong>Popup geometry</strong><small>PipeWire tiles · live surface allocation</small></div>
+            <span>LIVE</span>
+          </div>
+          <SurfaceControl label="Thumbnail width" hint="Width of each captured window" value={windowPreviews?.thumbnail_width ?? 280} min={180} max={420} step={1} unit="px" onpreview={(v) => previewWindowField('thumbnail_width', v)} oncommit={(v) => commitWindowField('thumbnail_width', v)} />
+          <SurfaceControl label="Thumbnail height" hint="Height of each captured window" value={windowPreviews?.thumbnail_height ?? 160} min={100} max={280} step={1} unit="px" onpreview={(v) => previewWindowField('thumbnail_height', v)} oncommit={(v) => commitWindowField('thumbnail_height', v)} />
+          <SurfaceControl label="Tile gap" hint="Space between window previews" value={windowPreviews?.tile_gap ?? 16} min={0} max={40} step={1} unit="px" onpreview={(v) => previewWindowField('tile_gap', v)} oncommit={(v) => commitWindowField('tile_gap', v)} />
+          <SurfaceControl label="Panel padding" hint="Clearance around the popup content" value={windowPreviews?.panel_padding ?? 12} min={4} max={32} step={1} unit="px" onpreview={(v) => previewWindowField('panel_padding', v)} oncommit={(v) => commitWindowField('panel_padding', v)} />
+
+          <button class="timing-link" onclick={() => (selectedSection = 'behavior')}>
+            <span><strong>Popup timing</strong><small>Dwell and grace live under Behavior</small></span>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"></path></svg>
+          </button>
         </div>
       </aside>
     </div>

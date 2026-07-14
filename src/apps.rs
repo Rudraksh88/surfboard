@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use base64::prelude::*;
 use freedesktop_desktop_entry::{get_languages_from_env, DesktopEntry};
 
-use crate::wl::Task;
+use crate::wl::{Task, SETTINGS_APP_ID};
 
 const ICON_SIZE: u16 = 48;
 const MAX_ICON_BYTES: u64 = 8 * 1024 * 1024;
@@ -157,6 +157,16 @@ impl Resolver {
             return v.clone();
         }
 
+        if app_id == SETTINGS_APP_ID {
+            let v = (
+                "svelte-dock Settings".to_string(),
+                resolve_icon("preferences-system", &self.theme)
+                    .or_else(|| resolve_icon("preferences-desktop", &self.theme)),
+            );
+            self.cache.insert(app_id.to_string(), v.clone());
+            return v;
+        }
+
         let entry = find_desktop(app_id, &self.locales);
         let name = entry
             .as_ref()
@@ -288,6 +298,13 @@ mod tests {
         assert!(validate_data_url("data:image/png;base64,AA==").is_ok());
         assert!(validate_data_url("data:text/html,<script></script>").is_err());
         assert!(validate_data_url("data:image/png;base64").is_err());
+    }
+
+    #[test]
+    fn internal_settings_toplevel_has_a_human_name() {
+        let mut resolver = Resolver::new();
+        let (name, _) = resolver.lookup(SETTINGS_APP_ID);
+        assert_eq!(name, "svelte-dock Settings");
     }
 
     #[test]

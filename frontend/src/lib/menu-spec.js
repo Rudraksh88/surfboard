@@ -14,6 +14,7 @@
 // `{ type: 'header', label, icon }` are structural.
 
 const normalizedMenuLabel = (label) => (label || '').trim().toLowerCase();
+const SETTINGS_APP_ID = 'svelte-dock-settings-surface';
 
 // Multi-window groups: one activate entry per window, active one dotted.
 function windowsSection(g) {
@@ -66,7 +67,7 @@ function mediaSection(g, ctx) {
 // Launch verbs: New Window + .desktop Actions. An action whose label IS
 // "New Window" replaces the built-in (launches what the app declares).
 function launchSection(g) {
-  if (!g.app_id) return [];
+  if (!g.app_id || g.app_id === SETTINGS_APP_ID) return [];
   const items = [];
   const desktopActions = g.desktop_actions ?? [];
   const hasDesktopNewWindow = desktopActions.some(
@@ -132,7 +133,7 @@ function recentsSection(g, ctx) {
 // not to transient running apps.
 function pinSection(g) {
   const items = [];
-  if (g.app_id) {
+  if (g.app_id && g.app_id !== SETTINGS_APP_ID) {
     items.push({ id: 'togglepin', label: g.pinned ? 'Unpin from Dock' : 'Pin to Dock' });
   }
   if (g.pinned && g.id) {

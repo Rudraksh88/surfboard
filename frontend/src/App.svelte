@@ -27,6 +27,7 @@
   };
   const recentRequests = createRecentRequestGate(toRust);
   const nextMenuToken = createMenuTokenSource();
+  const SETTINGS_APP_ID = 'svelte-dock-settings-surface';
 
   // live state, fed by the Rust host
   let tasks = $state([]); // one entry per window, including host-assigned matched_pin_id
@@ -79,6 +80,12 @@
     hover_delay_ms: 0,
     thumbnail_dwell_ms: 350,
     thumbnail_grace_ms: 250,
+  });
+  let windowPreviewSettings = $state({
+    thumbnail_width: 280,
+    thumbnail_height: 160,
+    tile_gap: 16,
+    panel_padding: 12,
   });
   // A launch streams many window events (created -> activated -> titled ...),
   // and each host push is its own synchronous JS flush. Coalesce them into one
@@ -162,6 +169,12 @@
     thumbEvent: (e) => onThumbEvent(e),
     setThumbsConfig: (c) => {
       thumbSingleWindow = Boolean(c?.single_window);
+      windowPreviewSettings = {
+        thumbnail_width: Number(c?.thumbnail_width) || 280,
+        thumbnail_height: Number(c?.thumbnail_height) || 160,
+        tile_gap: Number.isFinite(Number(c?.tile_gap)) ? Number(c.tile_gap) : 16,
+        panel_padding: Number(c?.panel_padding) || 12,
+      };
     },
     setSurfaceSettings: (settings) => {
       if (!settings || typeof settings !== 'object') return;
@@ -1260,7 +1273,9 @@
   function auxclick(g, e) {
     if (e.button !== 1) return;
     e.preventDefault();
-    if (g.app_id) toRust({ type: 'launch', app_id: g.app_id });
+    if (g.app_id && g.app_id !== SETTINGS_APP_ID) {
+      toRust({ type: 'launch', app_id: g.app_id });
+    }
   }
 
   // --- right-click context menu (native Qt/Kvantum via the svelte-dock-menu
@@ -1405,6 +1420,10 @@
       offsetX: restRow(displayTiles).centers[idx] ?? 0,
       bottom: bottomFill + ENVELOPE_H + 8, // same shelf as the tooltip / menu
       icon: g.icon || '',
+      thumbnailWidth: windowPreviewSettings.thumbnail_width,
+      thumbnailHeight: windowPreviewSettings.thumbnail_height,
+      tileGap: windowPreviewSettings.tile_gap,
+      panelPadding: windowPreviewSettings.panel_padding,
       windows: buildThumbnailWindows(g),
     };
   }
@@ -1501,6 +1520,7 @@
   $effect(() => {
     displayTiles;
     bottomFill;
+    windowPreviewSettings;
     refreshThumbSpec();
   });
 

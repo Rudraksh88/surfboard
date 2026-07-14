@@ -12,7 +12,6 @@
 
   let snapshot = $state(null);
   let selectedSection = $state('appearance');
-  let selectedSurface = $state('plate');
   let applicationCatalog = $state([]);
   let runtimeStatus = $state(null);
   let viewportWidth = $state(window.innerWidth);
@@ -27,14 +26,14 @@
     width: viewportWidth,
     height: viewportHeight,
   });
-  const sectionMeta = $derived({
-    appearance: { label: 'Appearance', title: 'Surface studio' },
-    layout: { label: 'Layout', title: 'Layout studio' },
-    behavior: { label: 'Behavior', title: 'Motion studio' },
-    previews: { label: 'Window previews', title: 'Preview studio' },
-    files: { label: 'Files and menus', title: 'Menu studio' },
-    advanced: { label: 'Advanced', title: 'System studio' },
-  }[selectedSection] ?? { label: 'Settings', title: 'Dock preferences' });
+  const sectionTitle = $derived({
+    appearance: 'Appearance',
+    layout: 'Layout',
+    behavior: 'Behavior',
+    previews: 'Window previews',
+    files: 'Files and menus',
+    advanced: 'Advanced',
+  }[selectedSection] ?? 'Settings');
 
   const surfaceChannel = createPatchChannel(send, {
     previewType: 'surfacepreview',
@@ -175,11 +174,9 @@
   <section class="content">
     <header class="topbar">
       <div class="title-block">
-        <p>Dock preferences <span>/</span> {sectionMeta.label}</p>
-        <h1>{sectionMeta.title}</h1>
+        <h1>{sectionTitle}</h1>
       </div>
       <div class="top-actions">
-        <span class="status-chip"><i></i> Live preview</span>
         <button class="close" onclick={close} aria-label="Close Settings" title="Close (Esc)">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.5 5.5 9 9m0-9-9 9"></path></svg>
         </button>
@@ -189,12 +186,7 @@
     {#if !config}
       <div class="connecting-state">Waiting for the dock host…</div>
     {:else if selectedSection === 'appearance'}
-      <AppearanceSection
-        surface={config.surfaces}
-        {selectedSurface}
-        onselectsurface={(surface) => (selectedSurface = surface)}
-        channel={surfaceChannel}
-      />
+      <AppearanceSection surface={config.surfaces} channel={surfaceChannel} />
     {:else if selectedSection === 'layout'}
       <LayoutSection layout={config.layout} surface={config.surfaces} channel={layoutChannel} />
     {:else if selectedSection === 'behavior'}

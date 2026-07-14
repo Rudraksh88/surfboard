@@ -254,8 +254,7 @@ fn build_dock(app: &Application) {
     // KConfig and D-Bus process launches must never stall GTK while a settings
     // slider is moving. One worker drains queued snapshots before every write,
     // preserving order while naturally coalescing bursts to the newest shape.
-    let (surface_sync_tx, surface_sync_rx) =
-        async_channel::unbounded::<config::SurfaceSettings>();
+    let (surface_sync_tx, surface_sync_rx) = async_channel::unbounded::<config::SurfaceSettings>();
     std::thread::spawn(move || {
         while let Ok(mut settings) = surface_sync_rx.recv_blocking() {
             while let Ok(newer) = surface_sync_rx.try_recv() {
@@ -266,7 +265,13 @@ fn build_dock(app: &Application) {
             }
         }
     });
+    // Frame-grade in-memory SDF preview. This is a persistent D-Bus connection
+    // to the loaded effect, not a KConfig write or helper process per update.
+    let (surface_preview_tx, surface_preview_rx) =
+        async_channel::unbounded::<config::SurfaceSettings>();
+    std::thread::spawn(move || run_better_blur_preview_worker(surface_preview_rx));
     let _ = surface_sync_tx.try_send(config.borrow().surfaces.clone());
+    let _ = surface_preview_tx.try_send(config.borrow().surfaces.clone());
 
     // --- icon window: transparent webview on the Top layer, same as the plate, so
     // the whole dock is covered by fullscreen apps like a stock Plasma panel
@@ -385,6 +390,7 @@ fn build_dock(app: &Application) {
         let pins = pins.clone();
         let win = window.clone();
         let plate = plate.clone();
+        let tooltip = tooltip.clone();
         let menu_child = menu_child.clone();
         let menu_gen = menu_gen.clone();
         let thumb_session = thumb_session.clone();
@@ -398,6 +404,7 @@ fn build_dock(app: &Application) {
         let settings_revision = settings_revision.clone();
         let settings_session = settings_session.clone();
         let surface_sync_tx = surface_sync_tx.clone();
+        let surface_preview_tx = surface_preview_tx.clone();
         let mpris_conn = mpris_conn.clone();
         let last_players_json = last_players_json.clone();
         let last_places_json = last_places_json.clone();
@@ -498,14 +505,17 @@ fn build_dock(app: &Application) {
                     settings_changed(&settings_session, &settings_revision, &config.borrow());
                 }
                 bridge::Command::SetSurfaceSettings { settings } => {
-                    let mut next = settings.clone();
-                    next.normalize();
-                    config.borrow_mut().surfaces = next.clone();
-                    config::save(&config.borrow());
-                    sync_surface_helpers(&plate, &tooltip, &next);
-                    let _ = surface_sync_tx.try_send(next.clone());
-                    push_surface_settings(&webview, &next);
-                    settings_changed(&settings_session, &settings_revision, &config.borrow());
+                    let next = apply_surface_settings(
+                        settings.clone(),
+                        &config,
+                        &webview,
+                        &plate,
+                        &tooltip,
+                        &surface_preview_tx,
+                        &settings_session,
+                        &settings_revision,
+                    );
+                    persist_surface_settings(&config, &surface_sync_tx, &next);
                 }
                 bridge::Command::SetRecentsLimit { limit } => {
                     {
@@ -583,6 +593,10 @@ fn build_dock(app: &Application) {
                         &config,
                         &settings_revision,
                         &settings_session,
+                        &plate,
+                        &tooltip,
+                        &surface_preview_tx,
+                        &surface_sync_tx,
                     );
                 }
                 bridge::Command::DockMode { mode } => {
@@ -1051,6 +1065,10 @@ fn build_dock(app: &Application) {
             &config,
             &settings_revision,
             &settings_session,
+            &plate,
+            &tooltip,
+            &surface_preview_tx,
+            &surface_sync_tx,
         );
     }
 
@@ -1191,6 +1209,10 @@ fn open_settings(
     config: &Rc<RefCell<config::Config>>,
     revision: &Rc<Cell<u64>>,
     slot: &SettingsSlot,
+    plate: &SurfaceChild,
+    tooltip: &SurfaceChild,
+    surface_preview_tx: &async_channel::Sender<config::SurfaceSettings>,
+    surface_sync_tx: &async_channel::Sender<config::SurfaceSettings>,
 ) {
     if let Some(session) = slot.borrow().as_ref() {
         session.window.present();
@@ -1237,11 +1259,20 @@ fn open_settings(
     settings_window.set_namespace(Some("svelte-dock-settings-content"));
     settings_window.set_child(Some(&settings_webview));
 
+    let surface_preview_dirty = Rc::new(Cell::new(false));
+
     {
         let config = config.clone();
         let revision = revision.clone();
         let webview = settings_webview.clone();
+        let dock_webview = dock_webview.clone();
         let window = settings_window.clone();
+        let plate = plate.clone();
+        let tooltip = tooltip.clone();
+        let slot = slot.clone();
+        let surface_preview_tx = surface_preview_tx.clone();
+        let surface_sync_tx = surface_sync_tx.clone();
+        let surface_preview_dirty = surface_preview_dirty.clone();
         content.connect_script_message_received(Some("settings"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(command) = bridge::parse_settings(&raw) else {
@@ -1257,13 +1288,78 @@ fn open_settings(
                         inspector.show();
                     }
                 }
+                bridge::SettingsCommand::SurfacePreview { patch } => {
+                    let mut next = config.borrow().surfaces.clone();
+                    next.apply_patch(&patch);
+                    apply_surface_settings(
+                        next,
+                        &config,
+                        &dock_webview,
+                        &plate,
+                        &tooltip,
+                        &surface_preview_tx,
+                        &slot,
+                        &revision,
+                    );
+                    surface_preview_dirty.set(true);
+                }
+                bridge::SettingsCommand::SurfaceCommit { patch } => {
+                    let mut next = config.borrow().surfaces.clone();
+                    next.apply_patch(&patch);
+                    let next = apply_surface_settings(
+                        next,
+                        &config,
+                        &dock_webview,
+                        &plate,
+                        &tooltip,
+                        &surface_preview_tx,
+                        &slot,
+                        &revision,
+                    );
+                    persist_surface_settings(&config, &surface_sync_tx, &next);
+                    surface_preview_dirty.set(false);
+                }
+                bridge::SettingsCommand::ResetSurface { target } => {
+                    let mut next = config.borrow().surfaces.clone();
+                    match target {
+                        bridge::SurfaceTarget::Plate => {
+                            next.plate = config::PlateShapeSettings::default()
+                        }
+                        bridge::SurfaceTarget::Tooltip => {
+                            next.tooltip = config::TooltipShapeSettings::default()
+                        }
+                        bridge::SurfaceTarget::All => next = config::SurfaceSettings::default(),
+                    }
+                    let next = apply_surface_settings(
+                        next,
+                        &config,
+                        &dock_webview,
+                        &plate,
+                        &tooltip,
+                        &surface_preview_tx,
+                        &slot,
+                        &revision,
+                    );
+                    persist_surface_settings(&config, &surface_sync_tx, &next);
+                    surface_preview_dirty.set(false);
+                }
             }
         });
     }
 
     {
         let slot = slot.clone();
+        let config = config.clone();
+        let surface_sync_tx = surface_sync_tx.clone();
+        let surface_preview_dirty = surface_preview_dirty.clone();
         settings_window.connect_close_request(move |_| {
+            // A pointer can leave the window before its final pointer-up. The
+            // in-memory canonical preview is still authoritative; flush it so
+            // closing Settings never silently rolls a visible change back.
+            if surface_preview_dirty.replace(false) {
+                let next = config.borrow().surfaces.clone();
+                persist_surface_settings(&config, &surface_sync_tx, &next);
+            }
             // Let GTK finish dispatching close on the current window before
             // dropping the last host references to its view and page.
             let slot = slot.clone();
@@ -1343,6 +1439,35 @@ fn settings_changed(slot: &SettingsSlot, revision: &Cell<u64>, config: &config::
     if let Some(session) = slot.borrow().as_ref() {
         push_settings_snapshot(&session.webview, next, config);
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_surface_settings(
+    mut next: config::SurfaceSettings,
+    config: &Rc<RefCell<config::Config>>,
+    dock_webview: &WebView,
+    plate: &SurfaceChild,
+    tooltip: &SurfaceChild,
+    surface_preview_tx: &async_channel::Sender<config::SurfaceSettings>,
+    settings_slot: &SettingsSlot,
+    revision: &Cell<u64>,
+) -> config::SurfaceSettings {
+    next.normalize();
+    config.borrow_mut().surfaces = next.clone();
+    sync_surface_helpers(plate, tooltip, &next);
+    let _ = surface_preview_tx.try_send(next.clone());
+    push_surface_settings(dock_webview, &next);
+    settings_changed(settings_slot, revision, &config.borrow());
+    next
+}
+
+fn persist_surface_settings(
+    config: &Rc<RefCell<config::Config>>,
+    surface_sync_tx: &async_channel::Sender<config::SurfaceSettings>,
+    settings: &config::SurfaceSettings,
+) {
+    config::save(&config.borrow());
+    let _ = surface_sync_tx.try_send(settings.clone());
 }
 
 /// Open a provider-supplied URI with the app's own desktop entry.
@@ -2075,6 +2200,64 @@ fn sync_better_blur_settings(settings: &config::SurfaceSettings) -> Result<(), S
             "better_blur_dx",
         ],
     )
+}
+
+fn run_better_blur_preview_worker(receiver: async_channel::Receiver<config::SurfaceSettings>) {
+    use zbus::blocking::{Connection, Proxy};
+
+    const SERVICE: &str = "org.kde.KWin";
+    const PATH: &str = "/org/kde/KWin/Effects/BetterBlurDX";
+    const INTERFACE: &str = "org.kde.KWin.Effects.BetterBlurDX";
+
+    let mut connection: Option<Connection> = None;
+    let mut reported_unavailable = false;
+    while let Ok(mut settings) = receiver.recv_blocking() {
+        while let Ok(newer) = receiver.try_recv() {
+            settings = newer;
+        }
+        if connection.is_none() {
+            connection = Connection::session().ok();
+        }
+        let Some(bus) = connection.as_ref() else {
+            if !reported_unavailable {
+                eprintln!("[surfaces] Better Blur preview unavailable: no session bus");
+                reported_unavailable = true;
+            }
+            continue;
+        };
+        let result = Proxy::new(bus, SERVICE, PATH, INTERFACE).and_then(|proxy| {
+            let tooltip = &settings.tooltip;
+            proxy.call::<_, _, bool>(
+                "previewDockSurfaces",
+                &(
+                    settings.plate.blur_radius,
+                    settings.plate.squircle_exponent(),
+                    tooltip.radius,
+                    tooltip.arrow_height,
+                    tooltip.arrow_half,
+                    tooltip.shoulder,
+                    tooltip.tip_radius,
+                    tooltip.inset,
+                    tooltip.feather,
+                ),
+            )
+        });
+        match result {
+            Ok(true) => reported_unavailable = false,
+            Ok(false) => {
+                if !reported_unavailable {
+                    eprintln!("[surfaces] Better Blur rejected preview geometry");
+                    reported_unavailable = true;
+                }
+            }
+            Err(error) => {
+                if !reported_unavailable {
+                    eprintln!("[surfaces] Better Blur preview unavailable: {error}");
+                    reported_unavailable = true;
+                }
+            }
+        }
+    }
 }
 
 fn update_dock_blur_overrides(current: &str, radius: f64) -> String {

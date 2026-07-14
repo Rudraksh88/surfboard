@@ -266,6 +266,23 @@ pub enum SettingsCommand {
     Ready,
     Close,
     Inspector,
+    SurfacePreview {
+        patch: crate::config::SurfaceSettingsPatch,
+    },
+    SurfaceCommit {
+        patch: crate::config::SurfaceSettingsPatch,
+    },
+    ResetSurface {
+        target: SurfaceTarget,
+    },
+}
+
+#[derive(Clone, Copy, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SurfaceTarget {
+    Plate,
+    Tooltip,
+    All,
 }
 
 pub fn parse_settings(raw: &str) -> Option<SettingsCommand> {
@@ -385,5 +402,22 @@ mod tests {
             parse_settings(r#"{"type":"close"}"#),
             Some(SettingsCommand::Close)
         ));
+        assert!(matches!(
+            parse_settings(
+                r#"{"type":"surfacepreview","patch":{"plate":{"radius":31.5}}}"#
+            ),
+            Some(SettingsCommand::SurfacePreview { patch })
+                if patch.plate.as_ref().and_then(|plate| plate.radius) == Some(31.5)
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"resetsurface","target":"tooltip"}"#),
+            Some(SettingsCommand::ResetSurface {
+                target: SurfaceTarget::Tooltip
+            })
+        ));
+        assert!(
+            parse_settings(r#"{"type":"surfacepreview","patch":{"plate":{"unknown":1}}}"#)
+                .is_none()
+        );
     }
 }

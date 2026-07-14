@@ -1,7 +1,7 @@
 # Settings UI architecture plan
 
-Status: accepted design; shell/lifecycle and compositor-blurred visual pass
-implemented, interactive controls pending.
+Status: accepted design; shell/lifecycle, compositor-blurred visual pass, and
+the first interactive Appearance slice are implemented.
 
 ## Implementation progress
 
@@ -30,6 +30,26 @@ The second visual/surface pass landed on 2026-07-14:
 - closing Settings tears down both the related WebView and native backing helper;
 - the shell was redesigned around an integrated warm-glass sidebar, SVG
   navigation, a large live surface stage, and a compact surface inspector.
+
+The first interactive Appearance pass landed on 2026-07-14:
+
+- custom range/numeric controls now edit every plate and tooltip SDF parameter;
+- animation-frame-coalesced sparse preview patches flow through the canonical
+  Rust store to the dock frontend, Cairo helpers, and Better Blur;
+- normalized canonical snapshots immediately echo clamps and dependent values
+  back to the controls, preventing renderer/UI drift;
+- pointer release, keyboard commit, or a short idle interval atomically saves
+  `config.json` and synchronizes Better Blur's durable KConfig values;
+- closing Settings flushes an unfinished preview, and each surface group has a
+  one-click reset to canonical defaults;
+- Better Blur exposes an in-memory D-Bus preview method at
+  `/org/kde/KWin/Effects/BetterBlurDX`, so continuous input repaints the final
+  SDF mask without writing KConfig or reconfiguring the effect per frame.
+
+Installing the Better Blur build that first introduces this object requires one
+normal KWin process restart because KWin retains an already-loaded effect shared
+library even after toggling the effect. Once that version is loaded, settings
+previews and commits themselves require no dock or compositor restart.
 
 The current pair is deliberately fixed at 900x650. Arbitrary resizing will be
 enabled only after the host and helper share a typed resize protocol, because a
@@ -159,9 +179,8 @@ The state protocol will use:
 - canonical echoes so clamped values cannot leave UI and renderer out of sync;
 - capability data for optional integrations such as Better Blur.
 
-The existing `window.__dock.updateSurfaceSettings()` API is the first prototype
-of this path. It should remain compatible while its implementation moves behind
-the central settings store.
+The existing `window.__dock.updateSurfaceSettings()` API remains compatible and
+now enters the same canonical mutation path as the Settings page.
 
 ## Preview, commit, and persistence
 
@@ -176,14 +195,12 @@ There will be no Apply button. Settings preview immediately and auto-save.
 - Closing the window flushes any pending commit.
 - Each control and section supports reset; recent changes support an undo toast.
 
-The current Better Blur KConfig/reconfigure worker is non-blocking but is not a
-frame-grade preview transport. Before exposing continuous SDF sliders, Better
-Blur should gain a lightweight in-memory preview interface, preferably a Qt
-D-Bus object registered by the effect. The dock will use its existing persistent
-Rust D-Bus infrastructure to send runtime parameter snapshots without launching
-processes or reparsing KConfig for every slider frame. The final idle/release
-value is still persisted to Better Blur KConfig, preserving automatic startup
-synchronization.
+Better Blur's KConfig/reconfigure worker remains the durable commit path, while
+continuous SDF input uses its lightweight in-memory Qt D-Bus interface. The
+dock keeps a session-bus connection on a background worker and coalesces queued
+snapshots, avoiding helper processes, main-thread waits, KConfig writes, and
+effect reconfiguration per frame. The final idle/release value is still
+persisted to Better Blur KConfig, preserving automatic startup synchronization.
 
 If Better Blur is unavailable, native/client rendering continues to update and
 the UI reports compositor preview as unavailable instead of failing the setting.

@@ -59,10 +59,89 @@ pub struct TooltipShapeSettings {
     pub feather: f64,
 }
 
+/// Sparse, typed Settings-UI patch. Missing groups and fields retain their
+/// canonical value; the complete result is always normalized by the host.
+#[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SurfaceSettingsPatch {
+    #[serde(default)]
+    pub plate: Option<PlateShapePatch>,
+    #[serde(default)]
+    pub tooltip: Option<TooltipShapePatch>,
+}
+
+#[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlateShapePatch {
+    #[serde(default)]
+    pub radius: Option<f64>,
+    #[serde(default)]
+    pub blur_radius: Option<f64>,
+    #[serde(default)]
+    pub k: Option<f64>,
+}
+
+#[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TooltipShapePatch {
+    #[serde(default)]
+    pub radius: Option<f64>,
+    #[serde(default)]
+    pub arrow_height: Option<f64>,
+    #[serde(default)]
+    pub arrow_half: Option<f64>,
+    #[serde(default)]
+    pub shoulder: Option<f64>,
+    #[serde(default)]
+    pub tip_radius: Option<f64>,
+    #[serde(default)]
+    pub inset: Option<f64>,
+    #[serde(default)]
+    pub feather: Option<f64>,
+}
+
 impl SurfaceSettings {
     pub fn normalize(&mut self) {
         self.plate.normalize();
         self.tooltip.normalize();
+    }
+
+    pub fn apply_patch(&mut self, patch: &SurfaceSettingsPatch) {
+        if let Some(plate) = &patch.plate {
+            if let Some(value) = plate.radius {
+                self.plate.radius = value;
+            }
+            if let Some(value) = plate.blur_radius {
+                self.plate.blur_radius = value;
+            }
+            if let Some(value) = plate.k {
+                self.plate.k = value;
+            }
+        }
+        if let Some(tooltip) = &patch.tooltip {
+            if let Some(value) = tooltip.radius {
+                self.tooltip.radius = value;
+            }
+            if let Some(value) = tooltip.arrow_height {
+                self.tooltip.arrow_height = value;
+            }
+            if let Some(value) = tooltip.arrow_half {
+                self.tooltip.arrow_half = value;
+            }
+            if let Some(value) = tooltip.shoulder {
+                self.tooltip.shoulder = value;
+            }
+            if let Some(value) = tooltip.tip_radius {
+                self.tooltip.tip_radius = value;
+            }
+            if let Some(value) = tooltip.inset {
+                self.tooltip.inset = value;
+            }
+            if let Some(value) = tooltip.feather {
+                self.tooltip.feather = value;
+            }
+        }
+        self.normalize();
     }
 }
 
@@ -251,7 +330,12 @@ pub fn save(config: &Config) {
         let _ = std::fs::create_dir_all(dir);
     }
     if let Ok(json) = serde_json::to_string_pretty(config) {
-        let _ = std::fs::write(path, json);
+        // Same-directory rename is atomic: a crash cannot leave a partially
+        // written JSON file behind while a slider commit is being flushed.
+        let temporary = path.with_extension("json.tmp");
+        if std::fs::write(&temporary, json).is_ok() {
+            let _ = std::fs::rename(temporary, path);
+        }
     }
 }
 
@@ -321,5 +405,26 @@ mod tests {
         assert_eq!(settings.tooltip.tip_radius, 0.6);
         assert_eq!(settings.tooltip.inset, 0.0);
         assert_eq!(settings.tooltip.feather, 0.25);
+    }
+
+    #[test]
+    fn sparse_surface_patch_retains_other_fields_and_normalizes_dependencies() {
+        let mut settings = SurfaceSettings::default();
+        settings.apply_patch(&SurfaceSettingsPatch {
+            plate: Some(PlateShapePatch {
+                radius: Some(40.0),
+                ..Default::default()
+            }),
+            tooltip: Some(TooltipShapePatch {
+                arrow_half: Some(2.0),
+                shoulder: Some(9.0),
+                ..Default::default()
+            }),
+        });
+        assert_eq!(settings.plate.radius, 40.0);
+        assert_eq!(settings.plate.blur_radius, default_plate_blur_radius());
+        assert_eq!(settings.tooltip.arrow_half, 2.0);
+        assert_eq!(settings.tooltip.shoulder, 1.6);
+        assert_eq!(settings.tooltip.radius, default_tooltip_radius());
     }
 }

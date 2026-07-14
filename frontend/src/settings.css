@@ -142,14 +142,14 @@ nav button.active {
 .aura { position: absolute; border-radius: 50%; filter: blur(1px); opacity: .72; }
 .aura-one { width: 185px; height: 185px; left: 8%; top: 29%; background: radial-gradient(circle, rgba(50,131,255,.17), transparent 68%); }
 .aura-two { width: 200px; height: 200px; right: 1%; top: 3%; background: radial-gradient(circle, rgba(255,73,121,.12), transparent 69%); }
-.dock-demo { position: absolute; left: 50%; bottom: 46px; width: 286px; height: 82px; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; gap: 15px; border: 1px solid rgba(255,255,255,.15); border-radius: 28px; background: linear-gradient(145deg, rgba(255,255,255,.1), rgba(255,255,255,.035)); box-shadow: inset 0 1px rgba(255,255,255,.09), 0 18px 45px rgba(0,0,0,.28); }
+.dock-demo { position: absolute; left: 50%; bottom: 46px; width: 286px; height: 82px; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; gap: 15px; border: 1px solid rgba(255,255,255,.15); border-radius: var(--plate-radius, 28px); background: linear-gradient(145deg, rgba(255,255,255,.1), rgba(255,255,255,.035)); box-shadow: inset 0 1px rgba(255,255,255,.09), 0 18px 45px rgba(0,0,0,.28); transition: border-radius 80ms linear; }
 .demo-app { width: 36px; height: 36px; border-radius: 11px; box-shadow: inset 0 1px rgba(255,255,255,.25), 0 7px 16px rgba(0,0,0,.25); }
 .demo-app.blue { background: linear-gradient(145deg, #52c8ff, #3977e8); }
 .demo-app.violet { background: linear-gradient(145deg, #a67aff, #6556dd); }
 .demo-app.coral { background: linear-gradient(145deg, #ff8e72, #e74672); }
 .demo-app.smoke { background: linear-gradient(145deg, #8c98a8, #424b59); }
 .demo-divider { width: 1px; height: 35px; background: rgba(255,255,255,.12); }
-.tooltip-demo { position: absolute; left: 50%; top: 31px; width: 128px; height: 48px; transform: translateX(-50%); display: grid; place-items: center; border: 1px solid rgba(255,255,255,.16); border-radius: 11px; color: rgba(255,255,255,.79); background: rgba(255,255,255,.08); box-shadow: inset 0 1px rgba(255,255,255,.08), 0 15px 35px rgba(0,0,0,.24); font-size: 10px; font-weight: 620; }
+.tooltip-demo { position: absolute; left: 50%; top: 31px; width: 128px; height: 48px; transform: translateX(-50%); display: grid; place-items: center; border: 1px solid rgba(255,255,255,.16); border-radius: var(--tooltip-radius, 5px); color: rgba(255,255,255,.79); background: rgba(255,255,255,.08); box-shadow: inset 0 1px rgba(255,255,255,.08), 0 15px 35px rgba(0,0,0,.24); font-size: 10px; font-weight: 620; transition: border-radius 80ms linear; }
 .tooltip-demo i { position: absolute; left: calc(50% - 7px); bottom: -7px; width: 14px; height: 14px; transform: rotate(45deg); border-right: 1px solid rgba(255,255,255,.16); border-bottom: 1px solid rgba(255,255,255,.16); background: #25262d; }
 
 .contract-state { min-height: 61px; display: grid; grid-template-columns: 36px 1fr auto; align-items: center; gap: 11px; padding: 11px 12px; border: 1px solid rgba(255,255,255,.065); border-radius: 12px; background: rgba(255,255,255,.025); }
@@ -161,46 +161,40 @@ nav button.active {
 .verified { display: flex; align-items: center; gap: 4px; color: #72dba4; font-size: 8.5px; font-weight: 650; }
 .verified svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; }
 
-.surface-inspector { display: flex; flex-direction: column; gap: 10px; padding: 17px; }
+.surface-inspector { display: flex; flex-direction: column; gap: 10px; padding: 17px 13px 13px 17px; overflow: hidden; }
 .inspector-heading { min-height: 36px; display: flex; align-items: center; justify-content: space-between; padding: 0 2px 2px; }
 .inspector-heading h3 { margin: 0 0 3px; font-size: 12px; font-weight: 650; }
 .inspector-heading p { margin: 0; color: rgba(255,255,255,.36); font-size: 8.8px; }
-.inspector-heading button { width: 27px; height: 25px; padding: 0; border: 0; border-radius: 7px; color: rgba(255,255,255,.35); background: rgba(255,255,255,.035); font-size: 10px; letter-spacing: 1px; }
+.reset-button { width: 28px; height: 27px; display: grid; place-items: center; padding: 0; border: 1px solid rgba(255,255,255,.065); border-radius: 8px; color: rgba(255,255,255,.36); background: rgba(255,255,255,.03); cursor: pointer; transition: 140ms ease; }
+.reset-button:hover { color: rgba(255,255,255,.78); border-color: rgba(255,255,255,.13); background: rgba(255,255,255,.07); }
+.reset-button:active { transform: scale(.94); }
+.reset-button svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 
-.surface-card { position: relative; min-height: 150px; display: flex; flex-direction: column; padding: 14px; overflow: hidden; border: 1px solid rgba(255,255,255,.075); border-radius: 13px; background: linear-gradient(145deg, rgba(255,255,255,.052), rgba(255,255,255,.018)); box-shadow: inset 0 1px rgba(255,255,255,.035); }
-.card-top { display: grid; grid-template-columns: 38px 1fr auto; align-items: center; gap: 10px; }
-.card-top > div { display: grid; gap: 2px; }
-.card-top h4 { margin: 0; font-size: 11px; font-weight: 640; }
-.card-top p { margin: 0; color: rgba(255,255,255,.36); font-size: 8.5px; }
+.surface-tabs { min-height: 35px; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border: 1px solid rgba(255,255,255,.065); border-radius: 10px; background: rgba(0,0,0,.12); }
+.surface-tabs button { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 0 7px; border: 0; border-radius: 7px; color: rgba(255,255,255,.35); background: transparent; font-size: 8.5px; font-weight: 620; cursor: pointer; }
+.surface-tabs button.active { color: rgba(255,255,255,.76); background: rgba(255,255,255,.07); box-shadow: inset 0 1px rgba(255,255,255,.04), 0 4px 11px rgba(0,0,0,.12); }
+.tab-shape { width: 15px; height: 8px; border: 1px solid currentColor; border-radius: 4px; opacity: .7; }
+.tooltip-tab { position: relative; border-radius: 3px; }
+.tooltip-tab::after { content: ''; position: absolute; left: 5px; bottom: -3px; width: 4px; height: 4px; transform: rotate(45deg); border-right: 1px solid currentColor; border-bottom: 1px solid currentColor; background: #222126; }
+
+.controls-scroll { min-height: 0; display: grid; align-content: start; gap: 8px; padding: 1px 4px 3px 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.13) transparent; }
+.controls-scroll::-webkit-scrollbar { width: 4px; }
+.controls-scroll::-webkit-scrollbar-thumb { border-radius: 4px; background: rgba(255,255,255,.13); }
+.control-summary { min-height: 51px; display: grid; grid-template-columns: 37px 1fr auto; align-items: center; gap: 9px; padding: 5px 6px 8px 3px; }
+.control-summary > div { min-width: 0; display: grid; gap: 3px; }
+.control-summary strong { font-size: 10.5px; font-weight: 650; }
+.control-summary small { overflow: hidden; color: rgba(255,255,255,.33); font-size: 7.8px; white-space: nowrap; text-overflow: ellipsis; }
+.control-summary > span:last-child { color: rgba(104,218,163,.65); font-size: 7px; font-weight: 730; letter-spacing: .08em; }
 .surface-symbol { width: 37px; height: 34px; display: grid; place-items: center; border: 1px solid rgba(106,148,255,.16); border-radius: 11px; background: rgba(68,103,190,.09); }
 .surface-symbol i { width: 23px; height: 12px; border: 1px solid rgba(148,181,255,.58); border-radius: 6px; background: rgba(113,145,226,.12); }
 .tooltip-symbol { border-color: rgba(255,100,141,.14); background: rgba(178,62,100,.07); }
 .tooltip-symbol i { position: relative; height: 14px; border-color: rgba(255,143,170,.55); border-radius: 4px; background: rgba(223,95,129,.1); }
 .tooltip-symbol i::after { content: ''; position: absolute; left: 8px; bottom: -4px; width: 6px; height: 6px; transform: rotate(45deg); border-right: 1px solid rgba(255,143,170,.55); border-bottom: 1px solid rgba(255,143,170,.55); background: #252027; }
-.active-mark { padding: 4px 6px; border-radius: 6px; color: rgba(112,218,163,.72); background: rgba(84,190,138,.07); font-size: 7px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; }
-.metric-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: auto; padding-top: 15px; }
-.metric-grid > div { min-width: 0; display: grid; gap: 4px; }
-.metric-grid small { overflow: hidden; color: rgba(255,255,255,.33); font-size: 7.5px; white-space: nowrap; text-overflow: ellipsis; }
-.metric-grid strong { color: rgba(255,255,255,.78); font-size: 12px; font-weight: 590; font-variant-numeric: tabular-nums; }
-.metric-grid strong i { margin-left: 2px; color: rgba(255,255,255,.3); font-size: 7px; font-style: normal; font-weight: 500; }
-.tooltip-metrics > div:nth-child(2) strong { font-size: 11px; }
-.accent-line { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; opacity: .8; }
-.plate-line { background: linear-gradient(90deg, #3abaff, #6d5cff, transparent 84%); }
-.tooltip-line { background: linear-gradient(90deg, #9a5cff, #ff4d9b, #ff8b46); }
-
-.coming-next { min-height: 52px; margin-top: auto; display: grid; grid-template-columns: 31px 1fr; align-items: center; gap: 9px; padding: 8px 10px; border: 1px dashed rgba(255,255,255,.075); border-radius: 11px; }
-.coming-next > span { width: 29px; height: 29px; display: grid; place-items: center; border-radius: 9px; background: rgba(255,255,255,.035); }
-.coming-next > span i, .coming-next > span i::after { width: 10px; height: 1px; background: rgba(255,255,255,.36); }
-.coming-next > span i::after { content: ''; display: block; transform: rotate(90deg); }
-.coming-next > div { display: grid; gap: 2px; }
-.coming-next strong { color: rgba(255,255,255,.59); font-size: 9px; font-weight: 610; }
-.coming-next small { color: rgba(255,255,255,.29); font-size: 7.8px; }
-
 @media (max-width: 780px) {
   .settings-shell { grid-template-columns: 190px minmax(0, 1fr); }
   .studio-layout { grid-template-columns: 1fr; overflow: auto; }
   .surface-inspector { display: grid; grid-template-columns: 1fr 1fr; }
-  .inspector-heading, .coming-next { grid-column: 1 / -1; }
+  .inspector-heading, .surface-tabs, .controls-scroll { grid-column: 1 / -1; }
 }
 
 @media (prefers-reduced-motion: reduce) {

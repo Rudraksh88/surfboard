@@ -1,8 +1,8 @@
 # Settings UI architecture plan
 
 Status: accepted design; normal-window lifecycle, compositor-blurred visual
-pass, interactive Appearance, reactive Layout, Behavior, Window Previews, and
-Files and Menus are implemented.
+pass, interactive Appearance, reactive Layout, Behavior, Window Previews,
+Files and Menus, and Advanced diagnostics are implemented.
 
 ## Implementation progress
 
@@ -119,6 +119,23 @@ The Files and Menus pass landed on 2026-07-14:
   preview/commit/reset lifecycle updates the dock immediately without restart;
 - application overrides commit atomically per row and continue to take
   precedence over the global Recent Files switch.
+
+The Advanced pass landed on 2026-07-14:
+
+- the native host now reports the live Better Blur D-Bus preview path and the
+  durable KConfig/reconfigure path independently, using actual worker results
+  rather than inferring compositor health from the settings connection;
+- Wayland availability, the Settings surface's direct fractional mask,
+  thumbnail renderer installation, and related-WebView architecture are
+  exposed as concrete runtime capabilities;
+- the normalized plate, pointed-tooltip, and Settings surface contracts include
+  exact cubic/SDF values and derived plate blur compensation for fidelity
+  checks;
+- an explicit re-synchronize action revalidates both live and durable Better
+  Blur paths without restarting the dock or KWin;
+- safe operational tools reload only the dock page, open the dock Web Inspector
+  (including its `__magProfile()` helper), and copy a timestamped diagnostic snapshot of runtime and
+  canonical configuration state.
 
 The current window is deliberately fixed at 900x650. Arbitrary resizing will
 be enabled after the direct mask is recalculated from live allocation changes.

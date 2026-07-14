@@ -328,6 +328,8 @@ pub enum SettingsCommand {
         enabled: Option<bool>,
     },
     ResetFilesMenu,
+    ResyncBetterBlur,
+    ReloadDock,
 }
 
 #[derive(Clone, Copy, serde::Deserialize, Debug, PartialEq, Eq)]
@@ -535,5 +537,13 @@ mod tests {
             r#"{"type":"filesmenucommit","patch":{"unknown_provider":true}}"#
         )
         .is_none());
+        assert!(matches!(
+            parse_settings(r#"{"type":"resyncbetterblur"}"#),
+            Some(SettingsCommand::ResyncBetterBlur)
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"reloaddock"}"#),
+            Some(SettingsCommand::ReloadDock)
+        ));
     }
 }

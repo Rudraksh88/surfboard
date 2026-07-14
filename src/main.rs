@@ -42,6 +42,7 @@ struct SettingsSession {
     window: ApplicationWindow,
     webview: WebView,
     _surface_effect: Option<SettingsSurfaceEffect>,
+    runtime: Rc<RefCell<AdvancedRuntimeStatus>>,
 }
 
 type SettingsSlot = Rc<RefCell<Option<SettingsSession>>>;
@@ -49,6 +50,104 @@ type SettingsSlot = Rc<RefCell<Option<SettingsSession>>>;
 struct SettingsSurfaceEffect {
     _surface: gdk::Surface,
     _effect: wayland_mask::SurfaceEffect,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct RuntimeChannelStatus {
+    state: String,
+    detail: String,
+    updated_at_ms: u64,
+}
+
+impl RuntimeChannelStatus {
+    fn checking(detail: &str) -> Self {
+        Self {
+            state: "checking".into(),
+            detail: detail.into(),
+            updated_at_ms: 0,
+        }
+    }
+
+    fn update(&mut self, result: Result<String, String>) -> bool {
+        let (state, detail) = match result {
+            Ok(detail) => ("ready", detail),
+            Err(detail) => ("error", detail),
+        };
+        if self.state == state && self.detail == detail {
+            return false;
+        }
+        self.state = state.into();
+        self.detail = detail;
+        self.updated_at_ms = unix_time_ms();
+        true
+    }
+}
+
+#[derive(Clone, serde::Serialize)]
+struct AdvancedRuntimeStatus {
+    live_preview: RuntimeChannelStatus,
+    durable_sync: RuntimeChannelStatus,
+    wayland_connection: bool,
+    settings_surface_mask: bool,
+    thumbnail_renderer: bool,
+    related_webview: bool,
+}
+
+impl AdvancedRuntimeStatus {
+    fn new(wayland_connection: bool) -> Self {
+        Self {
+            live_preview: RuntimeChannelStatus::checking(
+                "Waiting for Better Blur to accept the live SDF contract.",
+            ),
+            durable_sync: RuntimeChannelStatus::checking(
+                "Waiting for the first durable compositor synchronization.",
+            ),
+            wayland_connection,
+            settings_surface_mask: false,
+            thumbnail_renderer: sibling_binary_available("svelte-dock-thumbnailer"),
+            related_webview: true,
+        }
+    }
+
+    fn begin_resync(&mut self) {
+        self.live_preview = RuntimeChannelStatus::checking(
+            "Revalidating the loaded effect's in-memory SDF contract.",
+        );
+        self.durable_sync = RuntimeChannelStatus::checking(
+            "Rewriting KConfig and asking KWin to reconfigure Better Blur.",
+        );
+    }
+
+    fn apply(&mut self, event: SurfaceStatusEvent) -> bool {
+        match event.channel {
+            SurfaceStatusChannel::LivePreview => self.live_preview.update(event.result),
+            SurfaceStatusChannel::DurableSync => self.durable_sync.update(event.result),
+        }
+    }
+}
+
+enum SurfaceStatusChannel {
+    LivePreview,
+    DurableSync,
+}
+
+struct SurfaceStatusEvent {
+    channel: SurfaceStatusChannel,
+    result: Result<String, String>,
+}
+
+fn unix_time_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(u64::MAX as u128) as u64)
+        .unwrap_or(0)
+}
+
+fn sibling_binary_available(name: &str) -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(|parent| parent.join(name)))
+        .is_some_and(|path| path.is_file())
 }
 
 unsafe extern "C" {
@@ -268,22 +367,40 @@ fn build_dock(app: &Application) {
     // KConfig and D-Bus process launches must never stall GTK while a settings
     // slider is moving. One worker drains queued snapshots before every write,
     // preserving order while naturally coalescing bursts to the newest shape.
+    let (surface_status_tx, surface_status_rx) =
+        async_channel::unbounded::<SurfaceStatusEvent>();
     let (surface_sync_tx, surface_sync_rx) = async_channel::unbounded::<config::SurfaceSettings>();
-    std::thread::spawn(move || {
-        while let Ok(mut settings) = surface_sync_rx.recv_blocking() {
-            while let Ok(newer) = surface_sync_rx.try_recv() {
-                settings = newer;
+    {
+        let surface_status_tx = surface_status_tx.clone();
+        std::thread::spawn(move || {
+            while let Ok(mut settings) = surface_sync_rx.recv_blocking() {
+                while let Ok(newer) = surface_sync_rx.try_recv() {
+                    settings = newer;
+                }
+                let result = sync_better_blur_settings(&settings).map(|_| {
+                    "KConfig matches the canonical surfaces and KWin accepted the effect reconfigure."
+                        .into()
+                });
+                if let Err(error) = &result {
+                    eprintln!("[surfaces] Better Blur sync failed: {error}");
+                }
+                let _ = surface_status_tx.send_blocking(SurfaceStatusEvent {
+                    channel: SurfaceStatusChannel::DurableSync,
+                    result,
+                });
             }
-            if let Err(error) = sync_better_blur_settings(&settings) {
-                eprintln!("[surfaces] Better Blur sync failed: {error}");
-            }
-        }
-    });
+        });
+    }
     // Frame-grade in-memory SDF preview. This is a persistent D-Bus connection
     // to the loaded effect, not a KConfig write or helper process per update.
     let (surface_preview_tx, surface_preview_rx) =
         async_channel::unbounded::<config::SurfaceSettings>();
-    std::thread::spawn(move || run_better_blur_preview_worker(surface_preview_rx));
+    {
+        let surface_status_tx = surface_status_tx.clone();
+        std::thread::spawn(move || {
+            run_better_blur_preview_worker(surface_preview_rx, surface_status_tx)
+        });
+    }
     let _ = surface_sync_tx.try_send(config.borrow().surfaces.clone());
     let _ = surface_preview_tx.try_send(config.borrow().surfaces.clone());
 
@@ -330,6 +447,7 @@ fn build_dock(app: &Application) {
     // one Wayland connection, shared: dispatched on the wl thread, requests
     // (activate/close) sent from this thread. None if not on Wayland.
     let conn = Connection::connect_to_env().ok();
+    let advanced_status = Rc::new(RefCell::new(AdvancedRuntimeStatus::new(conn.is_some())));
     let proxies: ProxyMap = Rc::new(RefCell::new(HashMap::new()));
     let last_json: Rc<RefCell<String>> = Rc::new(RefCell::new("[]".into()));
     let last_desktops_json: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
@@ -388,6 +506,20 @@ fn build_dock(app: &Application) {
     // The settings page is a lazy related WebView. Keeping only this slot means
     // close drops the page/DOM/window buffers instead of parking them resident.
     let settings_session: SettingsSlot = Rc::new(RefCell::new(None));
+    {
+        let advanced_status = advanced_status.clone();
+        let settings_session = settings_session.clone();
+        glib::spawn_future_local(async move {
+            while let Ok(event) = surface_status_rx.recv().await {
+                if !advanced_status.borrow_mut().apply(event) {
+                    continue;
+                }
+                if let Some(session) = settings_session.borrow().as_ref() {
+                    push_advanced_status(&session.webview, &advanced_status.borrow());
+                }
+            }
+        });
+    }
 
     // Svelte -> Rust
     {
@@ -417,6 +549,7 @@ fn build_dock(app: &Application) {
         let config = config.clone();
         let settings_revision = settings_revision.clone();
         let settings_session = settings_session.clone();
+        let advanced_status = advanced_status.clone();
         let surface_sync_tx = surface_sync_tx.clone();
         let surface_preview_tx = surface_preview_tx.clone();
         let mpris_conn = mpris_conn.clone();
@@ -644,6 +777,7 @@ fn build_dock(app: &Application) {
                         &resolver,
                         &pins,
                         &last_ids,
+                        &advanced_status,
                     );
                 }
                 bridge::Command::DockMode { mode } => {
@@ -1123,6 +1257,7 @@ fn build_dock(app: &Application) {
             &resolver,
             &pins,
             &last_ids,
+            &advanced_status,
         );
     }
 
@@ -1352,6 +1487,7 @@ fn open_settings(
     resolver: &Rc<RefCell<apps::Resolver>>,
     pins: &Rc<RefCell<Vec<Pin>>>,
     last_ids: &Rc<RefCell<Vec<String>>>,
+    advanced_status: &Rc<RefCell<AdvancedRuntimeStatus>>,
 ) {
     if let Some(session) = slot.borrow().as_ref() {
         session.window.present();
@@ -1389,6 +1525,7 @@ fn open_settings(
     // request the rounded region directly on its own surface.
     gtk4::prelude::WidgetExt::realize(&settings_window);
     let settings_effect = attach_settings_surface(&settings_window);
+    advanced_status.borrow_mut().settings_surface_mask = settings_effect.is_some();
 
     // WebKit owns the visible titlebar, so a capture-phase gesture hands only
     // its non-interactive header areas to the compositor's native move loop.
@@ -1451,6 +1588,7 @@ fn open_settings(
         let window_preview_dirty = window_preview_dirty.clone();
         let files_menu_dirty = files_menu_dirty.clone();
         let settings_applications = settings_applications.clone();
+        let advanced_status = advanced_status.clone();
         content.connect_script_message_received(Some("settings"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(command) = bridge::parse_settings(&raw) else {
@@ -1458,13 +1596,21 @@ fn open_settings(
             };
             match command {
                 bridge::SettingsCommand::Ready => {
-                    push_settings_snapshot(&webview, revision.get(), &config.borrow());
+                    push_settings_snapshot(
+                        &webview,
+                        revision.get(),
+                        &config.borrow(),
+                        &advanced_status.borrow(),
+                    );
                     push_settings_catalog(&webview, &settings_applications);
                 }
                 bridge::SettingsCommand::Close => window.close(),
                 bridge::SettingsCommand::Minimize => window.minimize(),
                 bridge::SettingsCommand::Inspector => {
-                    if let Some(inspector) = webview.inspector() {
+                    // Match the dock context menu's developer action. Profiling
+                    // helpers such as __magProfile() live in the dock page, not
+                    // this related Settings page.
+                    if let Some(inspector) = dock_webview.inspector() {
                         inspector.show();
                     }
                 }
@@ -1677,6 +1823,22 @@ fn open_settings(
                     settings_changed(&slot, &revision, &config.borrow());
                     files_menu_dirty.set(false);
                 }
+                bridge::SettingsCommand::ResyncBetterBlur => {
+                    advanced_status.borrow_mut().begin_resync();
+                    push_advanced_status(&webview, &advanced_status.borrow());
+                    let surfaces = config.borrow().surfaces.clone();
+                    let _ = surface_preview_tx.try_send(surfaces.clone());
+                    let _ = surface_sync_tx.try_send(surfaces);
+                }
+                bridge::SettingsCommand::ReloadDock => {
+                    dock_webview.evaluate_javascript(
+                        "location.reload()",
+                        None,
+                        None,
+                        None::<&gio::Cancellable>,
+                        |_| {},
+                    );
+                }
             }
         });
     }
@@ -1690,6 +1852,7 @@ fn open_settings(
         let behavior_preview_dirty = behavior_preview_dirty.clone();
         let window_preview_dirty = window_preview_dirty.clone();
         let files_menu_dirty = files_menu_dirty.clone();
+        let advanced_status = advanced_status.clone();
         settings_window.connect_close_request(move |_| {
             // A pointer can leave the window before its final pointer-up. The
             // in-memory canonical preview is still authoritative; flush it so
@@ -1710,6 +1873,7 @@ fn open_settings(
             if files_menu_dirty.replace(false) {
                 persist_files_menu_settings(&config);
             }
+            advanced_status.borrow_mut().settings_surface_mask = false;
             // Let GTK finish dispatching close on the current window before
             // dropping the last host references to its view and page.
             let slot = slot.clone();
@@ -1729,6 +1893,7 @@ fn open_settings(
         window: settings_window.clone(),
         webview: settings_webview,
         _surface_effect: settings_effect,
+        runtime: advanced_status.clone(),
     });
     settings_window.present();
     // GtkWindow's first `present()` reapplies the GtkApplication id while it
@@ -1748,20 +1913,60 @@ fn open_settings(
     }
 }
 
-fn push_settings_snapshot(webview: &WebView, revision: u64, config: &config::Config) {
+fn push_settings_snapshot(
+    webview: &WebView,
+    revision: u64,
+    config: &config::Config,
+    runtime: &AdvancedRuntimeStatus,
+) {
+    let plate = &config.surfaces.plate;
+    let tooltip = &config.surfaces.tooltip;
     let payload = serde_json::json!({
         "revision": revision,
         "config": config,
+        "runtime": runtime,
         "settings_surface": {
             "width": settings_surface::WIDTH,
             "height": settings_surface::HEIGHT,
             "radius": settings_surface::RADIUS,
             "cubic_k": settings_surface::CIRCLE_K,
         },
+        "surface_contract": {
+            "plate": {
+                "client_radius": plate.radius,
+                "blur_radius": plate.blur_radius,
+                "blur_compensation": plate.blur_radius - plate.radius,
+                "cubic_k": plate.k,
+                "squircle_exponent": plate.squircle_exponent(),
+            },
+            "tooltip": {
+                "body_radius": tooltip.radius,
+                "arrow_height": tooltip.arrow_height,
+                "arrow_half": tooltip.arrow_half,
+                "shoulder": tooltip.shoulder,
+                "tip_radius": tooltip.tip_radius,
+                "inset": tooltip.inset,
+                "feather": tooltip.feather,
+            },
+            "settings": {
+                "width": settings_surface::WIDTH,
+                "height": settings_surface::HEIGHT,
+                "radius": settings_surface::RADIUS,
+                "cubic_k": settings_surface::CIRCLE_K,
+            },
+        },
     });
     let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
     let script = format!(
         "window.__settings && window.__settings.applySnapshot && window.__settings.applySnapshot({json});"
+    );
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+fn push_advanced_status(webview: &WebView, runtime: &AdvancedRuntimeStatus) {
+    let json = serde_json::to_string(runtime).unwrap_or_else(|_| "{}".into());
+    let script = format!(
+        "window.__settings && window.__settings.applyRuntimeStatus && window.__settings.applyRuntimeStatus({json});"
     );
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
@@ -1809,7 +2014,7 @@ fn settings_changed(slot: &SettingsSlot, revision: &Cell<u64>, config: &config::
     let next = revision.get().wrapping_add(1).max(1);
     revision.set(next);
     if let Some(session) = slot.borrow().as_ref() {
-        push_settings_snapshot(&session.webview, next, config);
+        push_settings_snapshot(&session.webview, next, config, &session.runtime.borrow());
     }
 }
 
@@ -2635,7 +2840,10 @@ fn sync_better_blur_settings(settings: &config::SurfaceSettings) -> Result<(), S
     )
 }
 
-fn run_better_blur_preview_worker(receiver: async_channel::Receiver<config::SurfaceSettings>) {
+fn run_better_blur_preview_worker(
+    receiver: async_channel::Receiver<config::SurfaceSettings>,
+    status_tx: async_channel::Sender<SurfaceStatusEvent>,
+) {
     use zbus::blocking::{Connection, Proxy};
 
     const SERVICE: &str = "org.kde.KWin";
@@ -2652,10 +2860,15 @@ fn run_better_blur_preview_worker(receiver: async_channel::Receiver<config::Surf
             connection = Connection::session().ok();
         }
         let Some(bus) = connection.as_ref() else {
+            let detail = "No session bus is available for Better Blur's live preview interface.";
             if !reported_unavailable {
-                eprintln!("[surfaces] Better Blur preview unavailable: no session bus");
+                eprintln!("[surfaces] Better Blur preview unavailable: {detail}");
                 reported_unavailable = true;
             }
+            let _ = status_tx.send_blocking(SurfaceStatusEvent {
+                channel: SurfaceStatusChannel::LivePreview,
+                result: Err(detail.into()),
+            });
             continue;
         };
         let result = Proxy::new(bus, SERVICE, PATH, INTERFACE).and_then(|proxy| {
@@ -2676,18 +2889,37 @@ fn run_better_blur_preview_worker(receiver: async_channel::Receiver<config::Surf
             )
         });
         match result {
-            Ok(true) => reported_unavailable = false,
+            Ok(true) => {
+                reported_unavailable = false;
+                let _ = status_tx.send_blocking(SurfaceStatusEvent {
+                    channel: SurfaceStatusChannel::LivePreview,
+                    result: Ok(
+                        "The loaded Better Blur effect accepted the live dock SDF contract."
+                            .into(),
+                    ),
+                });
+            }
             Ok(false) => {
+                let detail = "The loaded Better Blur effect rejected the live dock SDF contract.";
                 if !reported_unavailable {
                     eprintln!("[surfaces] Better Blur rejected preview geometry");
                     reported_unavailable = true;
                 }
+                let _ = status_tx.send_blocking(SurfaceStatusEvent {
+                    channel: SurfaceStatusChannel::LivePreview,
+                    result: Err(detail.into()),
+                });
             }
             Err(error) => {
+                let detail = format!("Better Blur live preview is unavailable: {error}");
                 if !reported_unavailable {
                     eprintln!("[surfaces] Better Blur preview unavailable: {error}");
                     reported_unavailable = true;
                 }
+                let _ = status_tx.send_blocking(SurfaceStatusEvent {
+                    channel: SurfaceStatusChannel::LivePreview,
+                    result: Err(detail),
+                });
             }
         }
     }

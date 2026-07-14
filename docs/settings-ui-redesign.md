@@ -1,0 +1,128 @@
+# Settings UI redesign plan
+
+Status: accepted 2026-07-14. Supplements docs/settings-ui.md (architecture doc,
+still authoritative for host/protocol design). This doc owns the frontend
+refactor + visual redesign of the shipped Settings UI.
+
+## Verdict (analysis 2026-07-14)
+
+Host side is solid and stays untouched: typed serde `SettingsCommand` protocol
+with unknown-field rejection, revisioned canonical snapshots + echo,
+rAF-coalesced previews, atomic saves, close-time flush, D-Bus preview vs
+durable KConfig split. The problem is the frontend UI layer only:
+`SettingsApp.svelte` (960-line monolith), `settings.css` (612 lines), and
+`SurfaceControl.svelte`.
+
+## Confirmed bugs (verified headless with captured host messages)
+
+1. **Escape in a number input closes the whole Settings window.**
+   `SurfaceControl.numberKeydown` handles Escape (cancel edit) but does not
+   `stopPropagation()`; the event bubbles to the `svelte:window` handler which
+   sends `{type:"close"}`. Captured live.
+2. **Number field fights typing.** Typing `2` (starting "250") into Thumbnail
+   width (min 180): `oninput` clamps to 180, previews 180, then the 220 ms idle
+   timer **commits 180 to the host mid-typing**; the snapshot echo snaps the
+   field back to the canonical value. Fix: keyboard path keeps local text while
+   focused, clamps + previews + commits on blur/Enter only. Slider path keeps
+   live preview + idle commit.
+3. **Value clipping.** `.number-input` is 48 px wide; with the spin button,
+   "28.0" renders as "28.(". Widen / restyle the value field.
+4. **Defaults duplicated ~40x** in markup (`?? 28`, `?? 50`, ...) — drift risk
+   vs Rust normalization; pre-snapshot UI renders fake values. Fix: gate the
+   whole section render on `snapshot !== null` (show the existing "Connecting"
+   state), then drop per-field fallbacks.
+5. **Five copy-pasted preview/commit/reset families**
+   (surface/layout/behavior/window/filesMenu, ~140 lines) — replace with one
+   patch-channel factory.
+6. Layout preview math hand-rolls geometry instead of reusing
+   `lib/dock-geometry.js`.
+7. Minor: `copyState` timeout never cleared; `window.__settings` closure goes
+   stale on HMR remount.
+
+## Why it reads AI-generated (delete list)
+
+- Slogan headlines per section ("Glass, shaped precisely." / "Motion with
+  intent." / "Useful, never crowded." ...).
+- ALLCAPS kickers x6 ("LIVE COMPOSITOR PREVIEW", ...).
+- Rainbow per-section accents (blue → teal → purple → teal → orange → cyan).
+- Six simultaneous trust badges: "Live preview" chip + "LIVE" tags + "Synced"
+  banners + renderer pills (SDF/CONTRACT/REALTIME/PIPEWIRE/NATIVE) + sync
+  beacon + "Verified".
+- Fake preview stage eats ~60% of the window (empty dark space, fake dock,
+  auras, Advanced's pipeline diorama). The real dock stays visible below
+  Settings *as* the live preview by design — the stage duplicates it, worse.
+- Architecture lectures at users ("One canonical surface contract", "Lazy
+  provider composition").
+- "Studio" naming; 6.3–10 px fonts throughout.
+
+## Redesign direction
+
+Inspirations: Around app (structure) + KORG nanoPAD2 (control language).
+References: ~/Documents/inspiration.webp, ~/Documents/around-app-ui.jpeg.
+
+1. Kill the stage/inspector split. One scrollable content column of flat cards
+   (Around's grid). The real dock is the preview; keep a tiny inline shape
+   demo only where geometry needs visual reference (tooltip shape).
+2. One accent color (warm coral from the brand glyph ≈ Around's gradient ≈
+   KORG's red LED). Everything else neutral graphite. Accent = active state +
+   one live-dot only.
+3. Readable type scale: 13 px controls, 11 px hints, 15 px section title.
+   Section title = plain name ("Appearance"); no slogan, no kicker.
+4. Choice groups as KORG pads: dock style / launch animation → row of
+   identical rounded pads, active pad = lit LED dot.
+5. Status chrome → sidebar beacon only (already exists). Advanced keeps real
+   diagnostics as a plain list + value table, drops the diorama.
+6. Sidebar keeps its warm tint (already matches Around).
+
+## Refactor order
+
+**Pass 1 — plumbing, zero visual change** (do first, no approval needed):
+- `patchChannel` factory replacing the 5 preview/commit/reset families;
+- split the 6 sections out of `SettingsApp.svelte` into components;
+- gate render on snapshot, drop scattered defaults;
+- fix bugs 1–3 (Escape propagation, typing commit, value clipping);
+- verify: build + headless screenshots of all 6 sections ≈ pixel parity.
+
+**Pass 2 — re-skin**:
+- new tokens (one accent, type scale), card layout, pad controls;
+- pilot on Appearance only → screenshot → user approves → roll to the other
+  five sections;
+- delete stage markup + ~300 lines of stage CSS.
+
+Decision (2026-07-14): no throwaway HTML mockup. Iterate on the live UI via
+the headless loop; Appearance is the pilot for look approval.
+
+## Headless iteration harness
+
+vite dev server (`pnpm dev` in `frontend/`, strictPort 5173) + global
+puppeteer (`ln -sfn /usr/lib/node_modules node_modules` in the script dir —
+ESM ignores NODE_PATH) + `/usr/bin/google-chrome-stable`.
+
+Stub before load:
+```js
+window.webkit = { messageHandlers: { settings: { postMessage: (m) => record(m) } } };
+```
+After load: `window.__settings.applySnapshot({revision, config, runtime,
+settings_surface, surface_contract})` (shape per `push_settings_snapshot` in
+src/main.rs; realistic `config` comes straight from
+`~/.config/svelte-dock/config.json`) and `window.__settings.applyCatalog([...])`.
+Screenshot each section by clicking its `nav button`. Captured `postMessage`
+JSON verifies the outbound protocol (this is how bugs 1–2 were proven).
+
+## Progress log
+
+- 2026-07-14: analysis complete, plan accepted, this doc created.
+- 2026-07-14: **pass 1 (plumbing) complete, headless-verified.**
+  `lib/settings-channel.js` (+ node:test suite) replaces the five duplicated
+  preview/commit/reset families; the six sections moved out of
+  `SettingsApp.svelte` (960 → ~230 lines) into `lib/settings/*Section.svelte`
+  using the same global classes (pixel parity confirmed by screenshot diff:
+  0–0.4%, all from the two intended fixes below); render gated on the
+  snapshot ("Waiting for the dock host…"), scattered `?? default` fallbacks
+  dropped; Layout demo derives from `dock-geometry.js`. SurfaceControl:
+  Escape/Enter stop propagation (Escape no longer closes the window,
+  verified), keyboard edits keep raw text and only clamp+commit on
+  blur/Enter while in-range typing still previews live (verified:
+  typing "2" of "250" sends nothing; "250"+blur sends one preview + one
+  commit; "50"+Enter commits the 180 clamp once), number field widened
+  48→62px to stop value clipping. Not yet started: pass 2 re-skin.

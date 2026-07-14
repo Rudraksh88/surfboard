@@ -133,23 +133,39 @@ over its own small track — safe under WebKit size ceilings, needs canvas-
 generated maps + fresh-ID churn). Test page:
 `glass-feasibility.html` pattern is described here so it can be recreated.
 
-## v2 design system (pass 2)
+## v2 design system (pass 2) — macOS System Settings language
 
-- Fonts (all installed locally): **Helvetica Now Text** (UI, 13px),
-  **Helvetica Now Display** (titles), **Berkeley Mono** (value readouts,
-  mono labels). Inter is banned.
-- One accent: `--accent: #ff7a59` signal coral (brand-glyph warmth ≈ KORG
-  LED). LED dot = active nav + connect beacon. Value readouts are neutral
-  and light up coral while editing.
-- Tokens live on `.settings-shell` (`--ink-*`, `--accent-*`, `--card-*`,
-  `--font-*`) in `settings.css`.
-- Section layout: single centered scroll column (`.section-column`,
-  max 600px) of instrument cards (`.card`, backdrop-blurred). Card head =
-  title + tiny live "shape window" readout + ghost reset. No stages, no
-  kickers, no slogans, no per-section hues, no trust badges.
-- `GlassSlider.svelte` = v2 control (SurfaceControl's verified settle logic,
-  new skin: hairline-separated rows, groove track, coral fill, frosted knob).
-  SurfaceControl remains only for unmigrated sections and dies with them.
+User direction after the first "instrument" pilot: components must be
+**familiar macOS controls**, not invented ones (KORG Player and Around are
+macOS apps; the whole reference set is macOS design language). Reference
+kit: Apple's macOS 27 Figma UI kit
+(https://www.figma.com/community/file/1651309434229735362) — figma MCP
+plugin is installed for exact-metric calibration once authenticated and the
+kit is duplicated into the user's account.
+
+- Fonts (all installed locally): **SF Pro Text** (UI, 13px), **SF Pro
+  Display** (window/section titles), **SF Mono** (mono readouts where
+  needed). Inter/Helvetica-Now demoted to fallbacks.
+- One accent: `--accent: #ff7a59` signal coral used the way macOS uses its
+  accent color: sidebar selection pill (white label on coral), slider fill,
+  switch-on fill, focus rings. Everything else neutral.
+- Tokens on `.settings-shell` (`--ink-*`, `--accent-*`, `--font-*`).
+- Section layout: centered scroll column (`.section-column`, max 580px) of
+  **grouped inset lists** exactly like System Settings: `.group-block` =
+  small semibold header above (`.group-head`, holds the live shape-window
+  readout + ghost reset) + `.group` rounded list card (12px radius,
+  white/4.5% fill, hairline border, rows separated by inset hairlines) +
+  `.group-footnote` caption below.
+- `SliderRow.svelte` = macOS settings row: label + secondary text left,
+  168px slider + value text field right; 4px track with accent fill,
+  19px plain white knob (0.5px border + drop shadow), macOS inset text
+  field with accent focus ring. Same verified settle/preview logic.
+- Sidebar nav = macOS list rows: 32px, radius 7, active = accent fill +
+  white text. No LED dots, no gradients.
+- Still to build during rollout: `ToggleRow` (NSSwitch-style), segmented /
+  radio choice rows for Behavior's dock-style + launch-animation groups,
+  macOS-styled search field and per-app override rows for Files, plain
+  diagnostics list for Advanced.
 
 ## Progress log
 
@@ -176,6 +192,14 @@ generated maps + fresh-ID churn). Test page:
   (typed edit → one grouped commit; Escape cancels without closing; drag →
   rAF-coalesced previews + one commit; tooltip reset sends
   `{target:"tooltip"}`). Old sections still render inside the new shell
-  untouched. **Awaiting user look-approval, then: roll v2 to Layout /
-  Behavior / Previews / Files / Advanced, migrate toggles + KORG pads,
-  delete old stage CSS + SurfaceControl.**
+  untouched.
+- 2026-07-15: user feedback on the instrument pilot: better, but custom
+  components still read "AI"; switch to **familiar macOS controls**
+  (System Settings patterns, macOS 27 Figma kit as reference). Pilot
+  rebuilt: GlassSlider → `SliderRow` (macOS row: label left, slider +
+  text field right, white knob, accent fill), cards → grouped inset
+  lists with headers above and footnotes below, sidebar → accent-pill
+  selection, SF Pro/SF Mono type. Protocol re-verified (same four
+  checks pass). **Awaiting look-approval of the macOS pilot, then
+  rollout to the other five sections + delete old stage CSS +
+  SurfaceControl.**

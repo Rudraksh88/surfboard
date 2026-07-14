@@ -18,6 +18,10 @@ pub struct Config {
     /// Geometry shared by the native Cairo surfaces and Better Blur's SDF pass.
     #[serde(default)]
     pub surfaces: SurfaceSettings,
+    /// Semantic dock layout inputs. Window sizes, plate dimensions, input
+    /// regions, struts, anchors, and popup shelves are derived at runtime.
+    #[serde(default)]
+    pub layout: LayoutSettings,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
@@ -57,6 +61,51 @@ pub struct TooltipShapeSettings {
     pub inset: f64,
     #[serde(default = "default_tooltip_feather")]
     pub feather: f64,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+pub struct LayoutSettings {
+    #[serde(default = "default_icon_size")]
+    pub icon_size: f64,
+    #[serde(default = "default_max_zoom")]
+    pub max_zoom: f64,
+    #[serde(default = "default_tile_gap")]
+    pub tile_gap: f64,
+    #[serde(default = "default_side_padding")]
+    pub side_padding: f64,
+    #[serde(default = "default_top_padding")]
+    pub top_padding: f64,
+    #[serde(default = "default_bottom_padding")]
+    pub bottom_padding: f64,
+    #[serde(default = "default_indicator_offset")]
+    pub indicator_offset: f64,
+    #[serde(default = "default_floating_margin")]
+    pub floating_margin: f64,
+    #[serde(default = "default_reserved_top_clearance")]
+    pub reserved_top_clearance: f64,
+}
+
+#[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutSettingsPatch {
+    #[serde(default)]
+    pub icon_size: Option<f64>,
+    #[serde(default)]
+    pub max_zoom: Option<f64>,
+    #[serde(default)]
+    pub tile_gap: Option<f64>,
+    #[serde(default)]
+    pub side_padding: Option<f64>,
+    #[serde(default)]
+    pub top_padding: Option<f64>,
+    #[serde(default)]
+    pub bottom_padding: Option<f64>,
+    #[serde(default)]
+    pub indicator_offset: Option<f64>,
+    #[serde(default)]
+    pub floating_margin: Option<f64>,
+    #[serde(default)]
+    pub reserved_top_clearance: Option<f64>,
 }
 
 /// Sparse, typed Settings-UI patch. Missing groups and fields retain their
@@ -175,6 +224,63 @@ impl TooltipShapeSettings {
     }
 }
 
+impl LayoutSettings {
+    pub fn normalize(&mut self) {
+        self.icon_size = pixel_metric(self.icon_size, default_icon_size(), 24.0, 96.0);
+        self.max_zoom = finite_or(self.max_zoom, default_max_zoom()).clamp(1.0, 2.5);
+        self.tile_gap = pixel_metric(self.tile_gap, default_tile_gap(), 0.0, 48.0);
+        self.side_padding = pixel_metric(self.side_padding, default_side_padding(), 0.0, 64.0);
+        self.top_padding = pixel_metric(self.top_padding, default_top_padding(), 0.0, 64.0);
+        self.bottom_padding =
+            pixel_metric(self.bottom_padding, default_bottom_padding(), 4.0, 64.0);
+        self.indicator_offset = pixel_metric(
+            self.indicator_offset,
+            default_indicator_offset(),
+            0.0,
+            (self.bottom_padding - 4.0).max(0.0),
+        );
+        self.floating_margin =
+            pixel_metric(self.floating_margin, default_floating_margin(), 0.0, 48.0);
+        self.reserved_top_clearance = pixel_metric(
+            self.reserved_top_clearance,
+            default_reserved_top_clearance(),
+            0.0,
+            48.0,
+        );
+    }
+
+    pub fn apply_patch(&mut self, patch: &LayoutSettingsPatch) {
+        if let Some(value) = patch.icon_size {
+            self.icon_size = value;
+        }
+        if let Some(value) = patch.max_zoom {
+            self.max_zoom = value;
+        }
+        if let Some(value) = patch.tile_gap {
+            self.tile_gap = value;
+        }
+        if let Some(value) = patch.side_padding {
+            self.side_padding = value;
+        }
+        if let Some(value) = patch.top_padding {
+            self.top_padding = value;
+        }
+        if let Some(value) = patch.bottom_padding {
+            self.bottom_padding = value;
+        }
+        if let Some(value) = patch.indicator_offset {
+            self.indicator_offset = value;
+        }
+        if let Some(value) = patch.floating_margin {
+            self.floating_margin = value;
+        }
+        if let Some(value) = patch.reserved_top_clearance {
+            self.reserved_top_clearance = value;
+        }
+        self.normalize();
+    }
+}
+
 impl Default for SurfaceSettings {
     fn default() -> Self {
         Self {
@@ -204,6 +310,22 @@ impl Default for TooltipShapeSettings {
             tip_radius: default_tooltip_tip_radius(),
             inset: default_tooltip_inset(),
             feather: default_tooltip_feather(),
+        }
+    }
+}
+
+impl Default for LayoutSettings {
+    fn default() -> Self {
+        Self {
+            icon_size: default_icon_size(),
+            max_zoom: default_max_zoom(),
+            tile_gap: default_tile_gap(),
+            side_padding: default_side_padding(),
+            top_padding: default_top_padding(),
+            bottom_padding: default_bottom_padding(),
+            indicator_offset: default_indicator_offset(),
+            floating_margin: default_floating_margin(),
+            reserved_top_clearance: default_reserved_top_clearance(),
         }
     }
 }
@@ -251,6 +373,7 @@ impl Default for Config {
             recent_files: RecentFilesConfig::default(),
             thumb_single_window: false,
             surfaces: SurfaceSettings::default(),
+            layout: LayoutSettings::default(),
         }
     }
 }
@@ -261,6 +384,38 @@ fn finite_or(value: f64, fallback: f64) -> f64 {
     } else {
         fallback
     }
+}
+
+fn pixel_metric(value: f64, fallback: f64, minimum: f64, maximum: f64) -> f64 {
+    finite_or(value, fallback).round().clamp(minimum, maximum)
+}
+
+fn default_icon_size() -> f64 {
+    50.0
+}
+fn default_max_zoom() -> f64 {
+    1.8
+}
+fn default_tile_gap() -> f64 {
+    20.0
+}
+fn default_side_padding() -> f64 {
+    16.0
+}
+fn default_top_padding() -> f64 {
+    16.0
+}
+fn default_bottom_padding() -> f64 {
+    16.0
+}
+fn default_indicator_offset() -> f64 {
+    6.0
+}
+fn default_floating_margin() -> f64 {
+    8.0
+}
+fn default_reserved_top_clearance() -> f64 {
+    0.0
 }
 
 fn default_plate_radius() -> f64 {
@@ -321,6 +476,7 @@ pub fn load() -> Config {
         .unwrap_or_default();
     config.recent_files.normalize();
     config.surfaces.normalize();
+    config.layout.normalize();
     config
 }
 
@@ -351,6 +507,7 @@ mod tests {
         assert!(config.recent_files.app_overrides.is_empty());
         assert!(!config.thumb_single_window);
         assert_eq!(config.surfaces, SurfaceSettings::default());
+        assert_eq!(config.layout, LayoutSettings::default());
     }
 
     #[test]
@@ -426,5 +583,21 @@ mod tests {
         assert_eq!(settings.tooltip.arrow_half, 2.0);
         assert_eq!(settings.tooltip.shoulder, 1.6);
         assert_eq!(settings.tooltip.radius, default_tooltip_radius());
+    }
+
+    #[test]
+    fn sparse_layout_patch_rounds_pixels_and_normalizes_indicator_dependency() {
+        let mut settings = LayoutSettings::default();
+        settings.apply_patch(&LayoutSettingsPatch {
+            icon_size: Some(61.6),
+            bottom_padding: Some(9.0),
+            indicator_offset: Some(20.0),
+            ..Default::default()
+        });
+        assert_eq!(settings.icon_size, 62.0);
+        assert_eq!(settings.bottom_padding, 9.0);
+        assert_eq!(settings.indicator_offset, 5.0);
+        assert_eq!(settings.tile_gap, default_tile_gap());
+        assert_eq!(settings.max_zoom, default_max_zoom());
     }
 }

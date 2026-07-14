@@ -33,9 +33,11 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 
 /// Height (px) of the invisible anchor surface used as the panel reference for
 /// minimize-geometry. Anchored to the true screen bottom (margin 0), so the
-/// frontend derives each icon's y within it as ANCHOR_H - MARGIN_BOTTOM - PADY -
-/// BASE. MUST stay in sync with ANCHOR_H in App.svelte.
-const ANCHOR_H: i32 = 128;
+/// frontend derives each icon's y within it as ANCHOR_H - MARGIN_BOTTOM -
+/// PAD_BOTTOM - BASE. MUST stay in sync with ANCHOR_H in App.svelte.
+// Covers the complete normalized layout envelope (96px icon + 64px lower
+// padding + 48px floating margin = 208px) without allowing a negative target.
+const ANCHOR_H: i32 = 256;
 
 // state bitfield (org_kde_plasma_window_management.state). The full field is
 // carried on Task (menu toggles + capability gating); named consts for the

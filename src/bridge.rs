@@ -186,6 +186,11 @@ pub enum Command {
     SetSurfaceSettings {
         settings: crate::config::SurfaceSettings,
     },
+    /// Replace the complete semantic layout contract. Derived window and
+    /// surface geometry remains frontend-owned and is echoed through Layout.
+    SetLayoutSettings {
+        settings: crate::config::LayoutSettings,
+    },
     /// Open a provider-supplied URI through the app's own desktop entry.
     /// `openplace` remains accepted as a compatibility alias for older builds.
     #[serde(alias = "openplace")]
@@ -199,6 +204,7 @@ pub enum Command {
         w: f64,
         h: f64,
         zone: f64,
+        margin: f64,
     },
     /// Current frosted-plate size. Sent while hovering with frontend-side
     /// quantization/hysteresis so the real blurred window breathes without
@@ -275,6 +281,13 @@ pub enum SettingsCommand {
     ResetSurface {
         target: SurfaceTarget,
     },
+    LayoutPreview {
+        patch: crate::config::LayoutSettingsPatch,
+    },
+    LayoutCommit {
+        patch: crate::config::LayoutSettingsPatch,
+    },
+    ResetLayout,
 }
 
 #[derive(Clone, Copy, serde::Deserialize, Debug, PartialEq, Eq)]
@@ -419,5 +432,17 @@ mod tests {
             parse_settings(r#"{"type":"surfacepreview","patch":{"plate":{"unknown":1}}}"#)
                 .is_none()
         );
+        assert!(matches!(
+            parse_settings(
+                r#"{"type":"layoutpreview","patch":{"icon_size":62,"max_zoom":2.1}}"#
+            ),
+            Some(SettingsCommand::LayoutPreview { patch })
+                if patch.icon_size == Some(62.0) && patch.max_zoom == Some(2.1)
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"resetlayout"}"#),
+            Some(SettingsCommand::ResetLayout)
+        ));
+        assert!(parse_settings(r#"{"type":"layoutcommit","patch":{"not_a_metric":1}}"#).is_none());
     }
 }

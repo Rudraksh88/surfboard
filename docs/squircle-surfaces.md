@@ -45,7 +45,7 @@ Current default output:
 - clearance below the indicator: `6px`
 - bottom plate padding: `16px` (`6 + 4 + 6`)
 - total plate height: `82px` (`16 + 50 + 16`)
-- side padding: `16px`; tile gap: `18px`; separator width: `14px`
+- side padding: `16px`; tile gap: `20px`; separator width: `14px`
 
 Changing icon size leaves spacing and padding unchanged. Plate height is always
 derived as `icon size + top padding + bottom padding`, while row width is derived
@@ -57,9 +57,11 @@ an output of bottom padding, indicator size, and bottom offset. Horizontal tile
 widths and centers continue through `restRow()`, so icon-count, separator, and icon-size changes
 retain a centered row without separately tuned plate dimensions.
 
-The frontend is authoritative for live plate dimensions and sends the derived
-height to the native helper. The helper stays unmapped at a `1x1` sentinel size
-until the first authoritative size arrives; it has no logical default height.
+Rust owns the normalized semantic inputs while the frontend is authoritative
+for their live derived geometry and sends the resulting height, margin, and
+exclusive zone to the native helper as one layout update. The helper stays
+unmapped at a `1x1` sentinel size until the first authoritative size arrives;
+it has no logical default height or independent runtime margin.
 
 ## Plate rendering
 
@@ -142,14 +144,14 @@ The dock path expresses corner character through its cubic handle factor:
   `0.55228475`
 - current squircle: `K = 0.8`
 
-These are now runtime values even though the visual Settings surface has not
-landed yet. The dock is the source of truth: `Config.surfaces` is normalized and
+These are runtime values exposed by the Appearance page. The dock is the source
+of truth: `Config.surfaces` is normalized and
 persisted, sent live to both GTK helpers, translated into Better Blur uniforms,
 and followed by an effect reconfigure over D-Bus. Synchronization rewrites only
 the `svelte-dock-plate` row and preserves unrelated Better Blur per-window
 rules. It runs on a coalescing worker so slider traffic cannot block GTK.
 
-The planned Settings UI has two independent controls:
+The Settings UI has two independent controls:
 
 - **Rounded radius** controls the corner extent.
 - **Squircle-ness** controls the dock's cubic `K` value and the corresponding
@@ -168,8 +170,8 @@ exponent = -ln(2) / ln(q)
 
 The complete contract can be inspected with
 `window.__dock.getSurfaceSettings()` and updated with
-`window.__dock.updateSurfaceSettings({ plate: {...}, tooltip: {...} })` until a
-dedicated Settings UI calls the same API. Existing shape changes require no
+`window.__dock.updateSurfaceSettings({ plate: {...}, tooltip: {...} })`.
+Existing shape changes require no
 rebuild, reinstall, logout, or KWin restart. New surface topology still needs a
 shader implementation. The conversion matches the cubic and superellipse at
 their diagonal midpoint; it is intentionally an approximation rather than proof
@@ -251,11 +253,11 @@ Their window lifecycles and toolkits differ, so migrate them independently;
 sharing a shape does not justify sharing surface-management code across GTK and
 Qt.
 
-The Settings UI should expose semantic geometry inputs rather than calculated
-surface dimensions. `frontend/src/lib/dock-geometry.js` is the intended reactive
-boundary: icon size, padding, indicator bottom offset, and related controls feed it, while
-plate height, regions, offsets, and anchors remain derived. See the Settings UI
-roadmap entry for the required runtime synchronization work.
+The Settings UI exposes semantic geometry inputs rather than calculated surface
+dimensions. `frontend/src/lib/dock-geometry.js` is the reactive boundary: icon
+size, maximum zoom, padding, indicator offset, floating margin, and work-area
+clearance feed it, while plate height, regions, offsets, popup shelves, and
+anchors remain derived.
 
 ## Verification
 

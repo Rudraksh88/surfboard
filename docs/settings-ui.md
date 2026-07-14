@@ -1,7 +1,7 @@
 # Settings UI architecture plan
 
-Status: accepted design; shell/lifecycle, compositor-blurred visual pass, and
-the first interactive Appearance slice are implemented.
+Status: accepted design; shell/lifecycle, compositor-blurred visual pass,
+interactive Appearance, and reactive Layout slices are implemented.
 
 ## Implementation progress
 
@@ -50,6 +50,25 @@ Installing the Better Blur build that first introduces this object requires one
 normal KWin process restart because KWin retains an already-loaded effect shared
 library even after toggling the effect. Once that version is loaded, settings
 previews and commits themselves require no dock or compositor restart.
+
+The reactive Layout pass landed on 2026-07-14:
+
+- nine semantic inputs now live in normalized, persisted Rust state: resting
+  icon size, maximum zoom, tile gap, side/top/bottom padding, indicator offset,
+  floating margin, and reserved top clearance;
+- the dock frontend derives plate dimensions, hover envelope, input region,
+  exclusive zone, tooltip/menu/thumbnail shelves, drag homes, row centers, and
+  minimize targets from that single snapshot;
+- the native plate's former independent `8px` margin was replaced by runtime
+  layout IPC carried with the derived window/strut update;
+- the invisible minimize anchor was enlarged to cover every normalized layout
+  combination while preserving identical absolute screen targets;
+- Layout uses the same typed preview/commit/reset protocol, animation-frame
+  coalescing, canonical echoes, atomic auto-save, and close-time flush as
+  Appearance;
+- the Settings shell now enables Appearance and Layout navigation and includes
+  a proportional contract preview for spacing, zoom, margin, and work-area
+  clearance.
 
 The current pair is deliberately fixed at 900x650. Arbitrary resizing will be
 enabled only after the host and helper share a typed resize protocol, because a
@@ -180,7 +199,8 @@ The state protocol will use:
 - capability data for optional integrations such as Better Blur.
 
 The existing `window.__dock.updateSurfaceSettings()` API remains compatible and
-now enters the same canonical mutation path as the Settings page.
+enters the same canonical mutation path as the Settings page. Layout has the
+matching `getLayoutSettings()` / `updateLayoutSettings()` development API.
 
 ## Preview, commit, and persistence
 

@@ -21,7 +21,7 @@ mod wayland_mask;
 
 const APP_ID: &str = "org.dock.svelte.plate";
 const EDGE_BLEED: i32 = 0;
-const WINDOW_MARGIN_BOTTOM: i32 = 8;
+const DEFAULT_WINDOW_MARGIN_BOTTOM: i32 = 8;
 const UNMAPPED_SIZE: i32 = 1;
 const STARTUP_PLATE_Y_OFFSET: i32 = 24;
 
@@ -30,6 +30,7 @@ enum Msg {
     Zone(i32),
     /// Dock float mode (ZPR-9): true = docked (flush, bottom pushed off-screen).
     Mode(bool),
+    Margin(i32),
     Shape(shape::Shape),
     Quit,
 }
@@ -72,11 +73,11 @@ fn shape_radius_px(shape: &shape::Shape) -> i32 {
     shape.radius.round().max(0.0) as i32
 }
 
-fn resting_margin(docked: bool, shape: &shape::Shape) -> i32 {
+fn resting_margin(docked: bool, shape: &shape::Shape, floating_margin: i32) -> i32 {
     if docked {
         -shape_radius_px(shape)
     } else {
-        WINDOW_MARGIN_BOTTOM
+        floating_margin
     }
 }
 
@@ -84,8 +85,8 @@ fn applied_height(height: i32, docked: bool, shape: &shape::Shape) -> i32 {
     height + if docked { shape_radius_px(shape) } else { 0 }
 }
 
-fn applied_zone(zone: i32, docked: bool, shape: &shape::Shape) -> i32 {
-    zone + WINDOW_MARGIN_BOTTOM - resting_margin(docked, shape)
+fn applied_zone(zone: i32, docked: bool, shape: &shape::Shape, floating_margin: i32) -> i32 {
+    zone + floating_margin - resting_margin(docked, shape, floating_margin)
 }
 
 fn main() -> glib::ExitCode {
@@ -125,7 +126,10 @@ fn build(app: &Application) {
     // handshake (see main.rs).
     window.set_layer(Layer::Top);
     window.set_anchor(Edge::Bottom, true);
-    window.set_margin(Edge::Bottom, WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET);
+    window.set_margin(
+        Edge::Bottom,
+        DEFAULT_WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET,
+    );
     window.set_exclusive_zone(60);
     window.set_namespace(Some("svelte-dock-plate"));
 
@@ -164,9 +168,9 @@ fn build(app: &Application) {
         current: (1.0, UNMAPPED_SIZE as f64),
         target: (1.0, UNMAPPED_SIZE as f64),
         applied: (1, UNMAPPED_SIZE),
-        bottom_current: (WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET) as f64,
-        bottom_target: (WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET) as f64,
-        bottom_applied: WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET,
+        bottom_current: (DEFAULT_WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET) as f64,
+        bottom_target: (DEFAULT_WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET) as f64,
+        bottom_applied: DEFAULT_WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET,
         startup_slide_started: false,
     }));
     {
@@ -243,6 +247,11 @@ fn build(app: &Application) {
                 Some("mode") => {
                     let _ = tx.send_blocking(Msg::Mode(it.next() == Some("docked")));
                 }
+                Some("margin") => {
+                    if let Some(margin) = it.next().and_then(|s| s.parse().ok()) {
+                        let _ = tx.send_blocking(Msg::Margin(margin));
+                    }
+                }
                 Some("shape") => {
                     let radius = it.next().and_then(|s| s.parse().ok());
                     let k = it.next().and_then(|s| s.parse().ok());
@@ -266,6 +275,7 @@ fn build(app: &Application) {
         // screen edge (flush bottom, rounded top). `last_h` is the frontend's logical
         // plate height, so a mode flip can recompute the applied height.
         let mut docked = false;
+        let mut floating_margin = DEFAULT_WINDOW_MARGIN_BOTTOM;
         let mut last_h = UNMAPPED_SIZE;
         // KWin's reserved strut (and where it pushes the zero-zone tooltip surface above
         // the plate) is `exclusive_zone + bottom_margin`. Docked mode's negative margin
@@ -283,14 +293,17 @@ fn build(app: &Application) {
                     );
                     if !plate_presented {
                         let start_margin =
-                            resting_margin(docked, &plate_shape.borrow()) - STARTUP_PLATE_Y_OFFSET;
+                            resting_margin(docked, &plate_shape.borrow(), floating_margin)
+                                - STARTUP_PLATE_Y_OFFSET;
                         {
                             let mut s = size.borrow_mut();
                             s.current = (next.0 as f64, next.1 as f64);
                             s.target = s.current;
                             s.applied = next;
                             s.bottom_current = start_margin as f64;
-                            s.bottom_target = resting_margin(docked, &plate_shape.borrow()) as f64;
+                            s.bottom_target =
+                                resting_margin(docked, &plate_shape.borrow(), floating_margin)
+                                    as f64;
                             s.bottom_applied = start_margin;
                             s.startup_slide_started = true;
                         }
@@ -332,7 +345,12 @@ fn build(app: &Application) {
                     // keep current_zone as the RAW frontend value (the tooltip's
                     // placement subtracts it); apply the margin-compensated zone.
                     current_zone = z;
-                    window.set_exclusive_zone(applied_zone(z, docked, &plate_shape.borrow()));
+                    window.set_exclusive_zone(applied_zone(
+                        z,
+                        docked,
+                        &plate_shape.borrow(),
+                        floating_margin,
+                    ));
                 }
                 Msg::Mode(d) => {
                     docked = d;
@@ -341,6 +359,7 @@ fn build(app: &Application) {
                         current_zone,
                         docked,
                         &plate_shape.borrow(),
+                        floating_margin,
                     ));
                     if plate_presented {
                         // Snap (don't ease) so the plate stays aligned with the icon
@@ -350,8 +369,27 @@ fn build(app: &Application) {
                         let mut s = size.borrow_mut();
                         s.target.1 = applied_height(last_h, docked, &plate_shape.borrow()) as f64;
                         s.current.1 = s.target.1;
-                        s.bottom_target = resting_margin(docked, &plate_shape.borrow()) as f64;
+                        s.bottom_target =
+                            resting_margin(docked, &plate_shape.borrow(), floating_margin) as f64;
                         s.bottom_current = s.bottom_target;
+                    }
+                }
+                Msg::Margin(margin) => {
+                    floating_margin = margin.clamp(0, 48);
+                    window.set_exclusive_zone(applied_zone(
+                        current_zone,
+                        docked,
+                        &plate_shape.borrow(),
+                        floating_margin,
+                    ));
+                    if plate_presented {
+                        let next_margin =
+                            resting_margin(docked, &plate_shape.borrow(), floating_margin) as f64;
+                        let mut s = size.borrow_mut();
+                        // The icon row moves on the same canonical update. Snap the
+                        // native glass with it so the two surfaces never drift.
+                        s.bottom_target = next_margin;
+                        s.bottom_current = next_margin;
                     }
                 }
                 Msg::Shape(next_shape) => {
@@ -360,11 +398,13 @@ fn build(app: &Application) {
                         current_zone,
                         docked,
                         &plate_shape.borrow(),
+                        floating_margin,
                     ));
                     if plate_presented {
                         let next_height =
                             applied_height(last_h, docked, &plate_shape.borrow()) as f64;
-                        let next_margin = resting_margin(docked, &plate_shape.borrow()) as f64;
+                        let next_margin =
+                            resting_margin(docked, &plate_shape.borrow(), floating_margin) as f64;
                         let mut s = size.borrow_mut();
                         s.target.1 = next_height;
                         s.current.1 = next_height;
@@ -387,4 +427,18 @@ fn build(app: &Application) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    #[test]
+    fn floating_margin_and_docked_compensation_share_one_runtime_value() {
+        let shape = shape::Shape::default();
+        assert_eq!(resting_margin(false, &shape, 18), 18);
+        assert_eq!(applied_zone(100, false, &shape, 18), 100);
+        assert_eq!(resting_margin(true, &shape, 18), -28);
+        assert_eq!(applied_zone(100, true, &shape, 18), 146);
+    }
 }

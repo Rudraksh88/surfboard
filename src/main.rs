@@ -251,6 +251,7 @@ fn build_dock(app: &Application) {
     let settings_revision = Rc::new(Cell::new(1u64));
     surface_send(&plate, &format!("mode {}", config.borrow().dock_mode));
     sync_surface_helpers(&plate, &tooltip, &config.borrow().surfaces);
+    sync_layout_helper(&plate, &config.borrow().layout);
     // KConfig and D-Bus process launches must never stall GTK while a settings
     // slider is moving. One worker drains queued snapshots before every write,
     // preserving order while naturally coalescing bursts to the newest shape.
@@ -439,6 +440,7 @@ fn build_dock(app: &Application) {
                     push_recent_files_config(&webview, &config.borrow().recent_files);
                     push_thumbs_config(&webview, config.borrow().thumb_single_window);
                     push_surface_settings(&webview, &config.borrow().surfaces);
+                    push_layout_settings(&webview, &config.borrow().layout);
                     let desktops_json = last_desktops_json.borrow();
                     if !desktops_json.is_empty() {
                         push_desktops(&webview, &desktops_json);
@@ -517,6 +519,16 @@ fn build_dock(app: &Application) {
                     );
                     persist_surface_settings(&config, &surface_sync_tx, &next);
                 }
+                bridge::Command::SetLayoutSettings { settings } => {
+                    apply_layout_settings(
+                        settings.clone(),
+                        &config,
+                        &webview,
+                        &settings_session,
+                        &settings_revision,
+                    );
+                    persist_layout_settings(&config);
+                }
                 bridge::Command::SetRecentsLimit { limit } => {
                     {
                         let mut config = config.borrow_mut();
@@ -527,11 +539,12 @@ fn build_dock(app: &Application) {
                     push_recent_files_config(&webview, &config.borrow().recent_files);
                     settings_changed(&settings_session, &settings_revision, &config.borrow());
                 }
-                bridge::Command::Layout { w, h, zone } => {
+                bridge::Command::Layout { w, h, zone, margin } => {
                     // fixed icon window (max zoom); the plate reserves the space
                     let (iw, ih) = ((*w as i32).max(1), (*h as i32).max(1));
                     win.set_size_request(iw, ih);
                     icon_size.set((iw, ih));
+                    surface_send(&plate, &format!("margin {}", margin.round() as i32));
                     let zone = *zone as i32;
                     surface_send(&plate, &format!("zone {zone}"));
                     surface_send(&tooltip, &format!("zone {zone}"));
@@ -1203,6 +1216,14 @@ fn push_surface_settings(webview: &WebView, settings: &config::SurfaceSettings) 
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
 
+fn push_layout_settings(webview: &WebView, settings: &config::LayoutSettings) {
+    let json = serde_json::to_string(settings).unwrap_or_else(|_| "{}".into());
+    let script = format!(
+        "window.__dock && window.__dock.setLayoutSettings && window.__dock.setLayoutSettings({json});"
+    );
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
 fn open_settings(
     app: &Application,
     dock_webview: &WebView,
@@ -1260,6 +1281,7 @@ fn open_settings(
     settings_window.set_child(Some(&settings_webview));
 
     let surface_preview_dirty = Rc::new(Cell::new(false));
+    let layout_preview_dirty = Rc::new(Cell::new(false));
 
     {
         let config = config.clone();
@@ -1273,6 +1295,7 @@ fn open_settings(
         let surface_preview_tx = surface_preview_tx.clone();
         let surface_sync_tx = surface_sync_tx.clone();
         let surface_preview_dirty = surface_preview_dirty.clone();
+        let layout_preview_dirty = layout_preview_dirty.clone();
         content.connect_script_message_received(Some("settings"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(command) = bridge::parse_settings(&raw) else {
@@ -1343,6 +1366,42 @@ fn open_settings(
                     persist_surface_settings(&config, &surface_sync_tx, &next);
                     surface_preview_dirty.set(false);
                 }
+                bridge::SettingsCommand::LayoutPreview { patch } => {
+                    let mut next = config.borrow().layout.clone();
+                    next.apply_patch(&patch);
+                    apply_layout_settings(
+                        next,
+                        &config,
+                        &dock_webview,
+                        &slot,
+                        &revision,
+                    );
+                    layout_preview_dirty.set(true);
+                }
+                bridge::SettingsCommand::LayoutCommit { patch } => {
+                    let mut next = config.borrow().layout.clone();
+                    next.apply_patch(&patch);
+                    apply_layout_settings(
+                        next,
+                        &config,
+                        &dock_webview,
+                        &slot,
+                        &revision,
+                    );
+                    persist_layout_settings(&config);
+                    layout_preview_dirty.set(false);
+                }
+                bridge::SettingsCommand::ResetLayout => {
+                    apply_layout_settings(
+                        config::LayoutSettings::default(),
+                        &config,
+                        &dock_webview,
+                        &slot,
+                        &revision,
+                    );
+                    persist_layout_settings(&config);
+                    layout_preview_dirty.set(false);
+                }
             }
         });
     }
@@ -1352,6 +1411,7 @@ fn open_settings(
         let config = config.clone();
         let surface_sync_tx = surface_sync_tx.clone();
         let surface_preview_dirty = surface_preview_dirty.clone();
+        let layout_preview_dirty = layout_preview_dirty.clone();
         settings_window.connect_close_request(move |_| {
             // A pointer can leave the window before its final pointer-up. The
             // in-memory canonical preview is still authoritative; flush it so
@@ -1359,6 +1419,9 @@ fn open_settings(
             if surface_preview_dirty.replace(false) {
                 let next = config.borrow().surfaces.clone();
                 persist_surface_settings(&config, &surface_sync_tx, &next);
+            }
+            if layout_preview_dirty.replace(false) {
+                persist_layout_settings(&config);
             }
             // Let GTK finish dispatching close on the current window before
             // dropping the last host references to its view and page.
@@ -1468,6 +1531,24 @@ fn persist_surface_settings(
 ) {
     config::save(&config.borrow());
     let _ = surface_sync_tx.try_send(settings.clone());
+}
+
+fn apply_layout_settings(
+    mut next: config::LayoutSettings,
+    config: &Rc<RefCell<config::Config>>,
+    dock_webview: &WebView,
+    settings_slot: &SettingsSlot,
+    revision: &Cell<u64>,
+) -> config::LayoutSettings {
+    next.normalize();
+    config.borrow_mut().layout = next.clone();
+    push_layout_settings(dock_webview, &next);
+    settings_changed(settings_slot, revision, &config.borrow());
+    next
+}
+
+fn persist_layout_settings(config: &Rc<RefCell<config::Config>>) {
+    config::save(&config.borrow());
 }
 
 /// Open a provider-supplied URI with the app's own desktop entry.
@@ -2133,6 +2214,13 @@ fn sync_surface_helpers(
             t.inset,
             t.feather
         ),
+    );
+}
+
+fn sync_layout_helper(plate: &SurfaceChild, settings: &config::LayoutSettings) {
+    surface_send(
+        plate,
+        &format!("margin {}", settings.floating_margin.round() as i32),
     );
 }
 

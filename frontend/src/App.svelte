@@ -61,6 +61,19 @@
       feather: 1,
     },
   });
+  // Canonical semantic layout inputs. Every allocation/anchor below is derived
+  // from this host-normalized snapshot; no native surface keeps its own copy.
+  let layoutSettings = $state({
+    icon_size: 50,
+    max_zoom: 1.8,
+    tile_gap: 20,
+    side_padding: 16,
+    top_padding: 16,
+    bottom_padding: 16,
+    indicator_offset: 6,
+    floating_margin: 8,
+    reserved_top_clearance: 0,
+  });
   // A launch streams many window events (created -> activated -> titled ...),
   // and each host push is its own synchronous JS flush. Coalesce them into one
   // apply per frame so the reconcile/animation work never runs mid-frame against
@@ -157,6 +170,16 @@
       toRust({ type: 'setsurfacesettings', settings: next });
       return next;
     },
+    setLayoutSettings: (settings) => {
+      if (!settings || typeof settings !== 'object') return;
+      layoutSettings = settings;
+    },
+    getLayoutSettings: () => JSON.parse(JSON.stringify(layoutSettings)),
+    updateLayoutSettings: (patch = {}) => {
+      const next = { ...layoutSettings, ...patch };
+      toRust({ type: 'setlayoutsettings', settings: next });
+      return next;
+    },
   };
 
   $effect(() => toRust({ type: 'ready' }));
@@ -184,24 +207,28 @@
 
   // --- parabolic magnification (macOS-style, GPU only) ---
   // These are semantic inputs; every surface dimension and anchor is derived.
-  // The Settings UI will replace this literal with persisted reactive values.
-  const GEOMETRY = dockGeometry({
-    iconSize: 50,
-    tileGap: 20,
-    padX: 16,
-    padY: 16,
-    indicatorBottomOffset: 6,
-  });
-  const BASE = GEOMETRY.base;
-  const SEP_W = GEOMETRY.separatorWidth;
-  const GAP = GEOMETRY.tileGap;
-  const PADX = GEOMETRY.padX;
-  const PAD_BOTTOM = GEOMETRY.padBottom;
-  const MARGIN_BOTTOM = GEOMETRY.marginBottom; // FLOATING-mode dock float above the screen edge.
-  const BUMP = 0.8; // max extra scale directly under the cursor
-  const RADIUS = GEOMETRY.falloffRadius; // px falloff radius
-  const PLATE_H = GEOMETRY.plateHeight; // plate height stays at rest
-  const ENVELOPE_H = PLATE_H + Math.ceil(BUMP * BASE); // interactive height incl. zoom rise
+  let GEOMETRY = $derived(dockGeometry({
+    iconSize: layoutSettings.icon_size,
+    maxZoom: layoutSettings.max_zoom,
+    tileGap: layoutSettings.tile_gap,
+    padX: layoutSettings.side_padding,
+    padTop: layoutSettings.top_padding,
+    padBottom: layoutSettings.bottom_padding,
+    indicatorBottomOffset: layoutSettings.indicator_offset,
+    marginBottom: layoutSettings.floating_margin,
+    reservedTopClearance: layoutSettings.reserved_top_clearance,
+  }));
+  let BASE = $derived(GEOMETRY.base);
+  let SEP_W = $derived(GEOMETRY.separatorWidth);
+  let GAP = $derived(GEOMETRY.tileGap);
+  let PADX = $derived(GEOMETRY.padX);
+  let PAD_BOTTOM = $derived(GEOMETRY.padBottom);
+  let MARGIN_BOTTOM = $derived(GEOMETRY.marginBottom); // FLOATING-mode dock float above the screen edge.
+  let RESERVED_TOP_CLEARANCE = $derived(GEOMETRY.reservedTopClearance);
+  let BUMP = $derived(GEOMETRY.zoomBump); // max extra scale directly under the cursor
+  let RADIUS = $derived(GEOMETRY.falloffRadius); // px falloff radius
+  let PLATE_H = $derived(GEOMETRY.plateHeight); // plate height stays at rest
+  let ENVELOPE_H = $derived(PLATE_H + Math.ceil(BUMP * BASE)); // interactive height incl. zoom rise
 
   // ZPR-26: the row is no longer uniform-pitch. Each tile has its own RESTING base
   // width (icons = BASE, separators = SEP_W), so all geometry — magnify, reorder,
@@ -236,11 +263,14 @@
   // size). Magnification then GPU-scales the icon DOWN from this (factor always <= 1, so
   // it stays crisp) instead of resizing width/height each frame — which re-rasterizes the
   // SVG and, expensively, re-blurs the drop-shadow every frame. See `.ico` in the styles.
-  const FACE_MAX = BASE * (1 + BUMP); // 50 * 1.9 = 95
+  let FACE_MAX = $derived(BASE * (1 + BUMP));
   // Height of the invisible anchor surface KWin animates minimize/restore toward.
   // It's anchored to the true screen bottom, so an icon's y within it is
   // ANCHOR_H - bottomFill - PAD_BOTTOM - BASE. MUST match ANCHOR_H in wl.rs.
-  const ANCHOR_H = 128;
+  // Tall enough for every normalized combination: max icon 96 + bottom
+  // padding 64 + floating margin 48 = 208. The absolute screen target remains
+  // unchanged because y is derived from this bottom-anchored surface height.
+  const ANCHOR_H = 256;
   const INPUT_STEP = 4; // px: quantize the input-region rect to avoid churn
   const EDITOR_INPUT_W = 420;
   const EDITOR_INPUT_H = 88;
@@ -256,13 +286,13 @@
   const WHEEL_STEP = 40; // wheel delta accumulated before cycling one window
   const WHEEL_COOLDOWN_MS = 150; // min time between cycles (rate-limits trackpads)
   const TOOLTIP_H = 32;
-  const TOOLTIP_GAP = GEOMETRY.tooltipGap;
+  let TOOLTIP_GAP = $derived(GEOMETRY.tooltipGap);
   const TOOLTIP_MAX_W = 340;
   const TOOLTIP_PAD_X = 15;
   const TOOLTIP_PAD_Y = 6;
   const TOOLTIP_WIDTH_FUDGE = 4;
   const TOOLTIP_CX_NUDGE = -2; // px: tooltip horizontal centering correction (ZPR-27, calibrated by eye)
-  const TOOLTIP_BOTTOM = PAD_BOTTOM + BASE * (1 + BUMP) + TOOLTIP_GAP;
+  let TOOLTIP_BOTTOM = $derived(PAD_BOTTOM + BASE * (1 + BUMP) + TOOLTIP_GAP);
   const LAUNCH_TIMEOUT_MS = 15000;
   const ENTER_MS = 460;
   const EXIT_MS = 300;
@@ -1142,10 +1172,11 @@
     const maxH = Math.ceil(Math.max(hoverHeadroomH, dragSafeH)) + bottomFill;
     winW = maxW;
     winH = maxH;
-    const layoutKey = `${maxW}:${maxH}`;
+    const zone = Math.ceil(restingH) + bottomFill + RESERVED_TOP_CLEARANCE;
+    const layoutKey = `${maxW}:${maxH}:${zone}:${MARGIN_BOTTOM}`;
     if (layoutKey === lastLayoutKey) return;
     lastLayoutKey = layoutKey;
-    toRust({ type: 'layout', w: maxW, h: maxH, zone: Math.ceil(restingH) + bottomFill });
+    toRust({ type: 'layout', w: maxW, h: maxH, zone, margin: MARGIN_BOTTOM });
     lastInputKey = ''; // window sized; re-centre the input rect for the new width
     if (hoverActive && dragKey == null && !dropActive && !dropSettling) {
       scheduleRecompute();

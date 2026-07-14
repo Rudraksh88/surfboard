@@ -5,12 +5,30 @@
     window.webkit?.messageHandlers?.settings?.postMessage(JSON.stringify(message));
 
   let snapshot = $state(null);
+  let selectedSection = $state('appearance');
   let selectedSurface = $state('plate');
-  let previewFrame = 0;
-  let queuedPreview = null;
+  let surfacePreviewFrame = 0;
+  let queuedSurfacePreview = null;
+  let layoutPreviewFrame = 0;
+  let queuedLayoutPreview = null;
   const surface = $derived(snapshot?.config?.surfaces);
+  const layout = $derived(snapshot?.config?.layout);
   const revision = $derived(snapshot?.revision ?? 0);
   const shellRadius = $derived(snapshot?.settings_surface?.radius ?? 20);
+  const layoutPreviewWidth = $derived(
+    4 * (layout?.icon_size ?? 50) +
+      14 +
+      4 * (layout?.tile_gap ?? 20) +
+      2 * (layout?.side_padding ?? 16),
+  );
+  const layoutPreviewHeight = $derived(
+    (layout?.icon_size ?? 50) +
+      (layout?.top_padding ?? 16) +
+      (layout?.bottom_padding ?? 16),
+  );
+  const layoutPreviewScale = $derived(
+    Math.min(1, 300 / layoutPreviewWidth, 112 / layoutPreviewHeight),
+  );
 
   window.__settings = {
     applySnapshot: (next) => {
@@ -37,29 +55,55 @@
   }
 
   function previewField(group, field, value) {
-    queuedPreview = mergePatch(queuedPreview, group, field, value);
-    if (previewFrame) return;
-    previewFrame = requestAnimationFrame(() => {
-      previewFrame = 0;
-      const patch = queuedPreview;
-      queuedPreview = null;
+    queuedSurfacePreview = mergePatch(queuedSurfacePreview, group, field, value);
+    if (surfacePreviewFrame) return;
+    surfacePreviewFrame = requestAnimationFrame(() => {
+      surfacePreviewFrame = 0;
+      const patch = queuedSurfacePreview;
+      queuedSurfacePreview = null;
       if (patch) send({ type: 'surfacepreview', patch });
     });
   }
 
   function commitField(group, field, value) {
-    if (previewFrame) cancelAnimationFrame(previewFrame);
-    previewFrame = 0;
-    const patch = mergePatch(queuedPreview, group, field, value);
-    queuedPreview = null;
+    if (surfacePreviewFrame) cancelAnimationFrame(surfacePreviewFrame);
+    surfacePreviewFrame = 0;
+    const patch = mergePatch(queuedSurfacePreview, group, field, value);
+    queuedSurfacePreview = null;
     send({ type: 'surfacecommit', patch });
   }
 
   function resetSurface() {
-    if (previewFrame) cancelAnimationFrame(previewFrame);
-    previewFrame = 0;
-    queuedPreview = null;
+    if (surfacePreviewFrame) cancelAnimationFrame(surfacePreviewFrame);
+    surfacePreviewFrame = 0;
+    queuedSurfacePreview = null;
     send({ type: 'resetsurface', target: selectedSurface });
+  }
+
+  function previewLayoutField(field, value) {
+    queuedLayoutPreview = { ...(queuedLayoutPreview || {}), [field]: value };
+    if (layoutPreviewFrame) return;
+    layoutPreviewFrame = requestAnimationFrame(() => {
+      layoutPreviewFrame = 0;
+      const patch = queuedLayoutPreview;
+      queuedLayoutPreview = null;
+      if (patch) send({ type: 'layoutpreview', patch });
+    });
+  }
+
+  function commitLayoutField(field, value) {
+    if (layoutPreviewFrame) cancelAnimationFrame(layoutPreviewFrame);
+    layoutPreviewFrame = 0;
+    const patch = { ...(queuedLayoutPreview || {}), [field]: value };
+    queuedLayoutPreview = null;
+    send({ type: 'layoutcommit', patch });
+  }
+
+  function resetLayout() {
+    if (layoutPreviewFrame) cancelAnimationFrame(layoutPreviewFrame);
+    layoutPreviewFrame = 0;
+    queuedLayoutPreview = null;
+    send({ type: 'resetlayout' });
   }
 
   function close() {
@@ -91,15 +135,16 @@
     </div>
 
     <nav aria-label="Settings sections">
-      {#each sections as section, index}
+      {#each sections as section}
         <button
-          class:active={index === 0}
-          disabled={index !== 0}
-          title={index === 0 ? '' : 'Coming in the next slices'}
+          class:active={section.id === selectedSection}
+          disabled={section.id !== 'appearance' && section.id !== 'layout'}
+          title={section.id === 'appearance' || section.id === 'layout' ? '' : 'Coming in the next slices'}
+          onclick={() => (selectedSection = section.id)}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={section.icon}></path></svg>
           <span>{section.label}</span>
-          {#if index === 0}<i aria-hidden="true"></i>{/if}
+          {#if section.id === selectedSection}<i aria-hidden="true"></i>{/if}
         </button>
       {/each}
     </nav>
@@ -116,8 +161,8 @@
   <section class="content">
     <header class="topbar">
       <div class="title-block">
-        <p>Dock preferences <span>/</span> Appearance</p>
-        <h1>Surface studio</h1>
+        <p>Dock preferences <span>/</span> {selectedSection === 'appearance' ? 'Appearance' : 'Layout'}</p>
+        <h1>{selectedSection === 'appearance' ? 'Surface studio' : 'Layout studio'}</h1>
       </div>
       <div class="top-actions">
         <span class="status-chip"><i></i> Live preview</span>
@@ -127,6 +172,7 @@
       </div>
     </header>
 
+    {#if selectedSection === 'appearance'}
     <div class="studio-layout">
       <section class="surface-stage" aria-label="Live surface preview">
         <div class="stage-heading">
@@ -210,5 +256,78 @@
         </div>
       </aside>
     </div>
+    {:else}
+    <div class="studio-layout layout-studio">
+      <section class="surface-stage layout-stage" aria-label="Live dock layout preview">
+        <div class="stage-heading">
+          <div>
+            <span class="kicker">LIVE GEOMETRY PREVIEW</span>
+            <h2>Every edge stays connected.</h2>
+          </div>
+          <span class="renderer-pill layout-pill"><i></i> CONTRACT</span>
+        </div>
+
+        <div class="preview-field layout-preview-field" aria-hidden="true">
+          <span class="aura aura-one"></span>
+          <span class="aura aura-two"></span>
+          <div
+            class="workarea-guide"
+            style={`--clearance: ${Math.max(0, (layout?.reserved_top_clearance ?? 0) * layoutPreviewScale)}px; --dock-top: ${24 + (layout?.floating_margin ?? 8) + layoutPreviewHeight * layoutPreviewScale}px`}
+          >
+            <span>reserved work area</span>
+          </div>
+          <div
+            class="layout-dock-demo"
+            style={`--layout-width: ${layoutPreviewWidth}px; --layout-height: ${layoutPreviewHeight}px; --layout-scale: ${layoutPreviewScale}; --layout-icon: ${layout?.icon_size ?? 50}px; --layout-gap: ${layout?.tile_gap ?? 20}px; --layout-pad-x: ${layout?.side_padding ?? 16}px; --layout-pad-top: ${layout?.top_padding ?? 16}px; --layout-pad-bottom: ${layout?.bottom_padding ?? 16}px; --layout-float: ${layout?.floating_margin ?? 8}px; --layout-indicator: ${layout?.indicator_offset ?? 6}px; --layout-zoom: ${layout?.max_zoom ?? 1.8}; --plate-radius: ${surface?.plate?.radius ?? 28}px`}
+          >
+            <span class="demo-app blue"><i></i></span>
+            <span class="demo-app violet zoom-sample"></span>
+            <span class="demo-app coral"></span>
+            <span class="demo-divider"></span>
+            <span class="demo-app smoke"></span>
+          </div>
+          <span class="layout-measure width-measure">{Math.round(layoutPreviewWidth)} px resting width</span>
+          <span class="layout-measure height-measure">{Math.round(layoutPreviewHeight)} px plate</span>
+        </div>
+
+        <div class="contract-state">
+          <div class="contract-icon layout-contract-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4V5Zm2 2v10h12V7H6Zm-4 4h2v2H2v-2Zm18 0h2v2h-2v-2Z"></path></svg>
+          </div>
+          <div>
+            <strong>One reactive layout contract</strong>
+            <small>Plate, hit region, strut, tooltips, thumbnails, and minimize targets derive together.</small>
+          </div>
+          <span class="verified"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"></path></svg> Synced</span>
+        </div>
+      </section>
+
+      <aside class="surface-inspector layout-inspector" aria-label="Dock layout controls">
+        <div class="inspector-heading">
+          <div><h3>Layout controls</h3><p>Preview instantly · save automatically</p></div>
+          <button class="reset-button" onclick={resetLayout} title="Reset layout defaults">
+            <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.2 5.2A6 6 0 1 1 3 9m1.2-3.8V2.8m0 2.4h2.4"></path></svg>
+          </button>
+        </div>
+
+        <div class="controls-scroll layout-controls">
+          <div class="control-summary layout-summary">
+            <span class="surface-symbol layout-symbol"><i></i></span>
+            <div><strong>Dock geometry</strong><small>Semantic inputs · derived consumers</small></div>
+            <span>LIVE</span>
+          </div>
+          <SurfaceControl label="Resting icon size" hint="Base tile and minimize target" value={layout?.icon_size ?? 50} min={24} max={96} step={1} unit="px" onpreview={(v) => previewLayoutField('icon_size', v)} oncommit={(v) => commitLayoutField('icon_size', v)} />
+          <SurfaceControl label="Maximum zoom" hint="Peak hover magnification" value={layout?.max_zoom ?? 1.8} min={1} max={2.5} step={0.05} unit="×" onpreview={(v) => previewLayoutField('max_zoom', v)} oncommit={(v) => commitLayoutField('max_zoom', v)} />
+          <SurfaceControl label="Tile gap" hint="Space between resting slots" value={layout?.tile_gap ?? 20} min={0} max={48} step={1} unit="px" onpreview={(v) => previewLayoutField('tile_gap', v)} oncommit={(v) => commitLayoutField('tile_gap', v)} />
+          <SurfaceControl label="Side padding" hint="Plate clearance beside the row" value={layout?.side_padding ?? 16} min={0} max={64} step={1} unit="px" onpreview={(v) => previewLayoutField('side_padding', v)} oncommit={(v) => commitLayoutField('side_padding', v)} />
+          <SurfaceControl label="Top padding" hint="Clearance above resting icons" value={layout?.top_padding ?? 16} min={0} max={64} step={1} unit="px" onpreview={(v) => previewLayoutField('top_padding', v)} oncommit={(v) => commitLayoutField('top_padding', v)} />
+          <SurfaceControl label="Bottom padding" hint="Indicator and lower clearance" value={layout?.bottom_padding ?? 16} min={4} max={64} step={1} unit="px" onpreview={(v) => previewLayoutField('bottom_padding', v)} oncommit={(v) => commitLayoutField('bottom_padding', v)} />
+          <SurfaceControl label="Indicator offset" hint="Distance from the plate edge" value={layout?.indicator_offset ?? 6} min={0} max={Math.max(0, (layout?.bottom_padding ?? 16) - 4)} step={1} unit="px" onpreview={(v) => previewLayoutField('indicator_offset', v)} oncommit={(v) => commitLayoutField('indicator_offset', v)} />
+          <SurfaceControl label="Floating margin" hint="Gap between plate and screen edge" value={layout?.floating_margin ?? 8} min={0} max={48} step={1} unit="px" onpreview={(v) => previewLayoutField('floating_margin', v)} oncommit={(v) => commitLayoutField('floating_margin', v)} />
+          <SurfaceControl label="Top clearance" hint="Extra work-area reservation" value={layout?.reserved_top_clearance ?? 0} min={0} max={48} step={1} unit="px" onpreview={(v) => previewLayoutField('reserved_top_clearance', v)} oncommit={(v) => commitLayoutField('reserved_top_clearance', v)} />
+        </div>
+      </aside>
+    </div>
+    {/if}
   </section>
 </main>

@@ -6,12 +6,15 @@ import { DESIGN_BASE, dockGeometry } from './dock-geometry.js';
 test('default geometry preserves the tuned dock proportions', () => {
   assert.deepEqual(dockGeometry(), {
     base: 50,
+    maxZoom: 1.8,
+    zoomBump: 0.8,
     separatorWidth: 14,
-    tileGap: 18,
+    tileGap: 20,
     padX: 16,
     padTop: 16,
     padBottom: 16,
     marginBottom: 8,
+    reservedTopClearance: 0,
     falloffRadius: 120,
     tooltipGap: 6,
     indicatorSize: 4,
@@ -23,16 +26,16 @@ test('default geometry preserves the tuned dock proportions', () => {
 });
 
 test('icon size changes only icon-dependent dimensions', () => {
-  const geometry = dockGeometry({ iconSize: 100 });
+  const geometry = dockGeometry({ iconSize: 72 });
   assert.equal(geometry.separatorWidth, 14);
-  assert.equal(geometry.tileGap, 18);
+  assert.equal(geometry.tileGap, 20);
   assert.equal(geometry.padTop, 16);
   assert.equal(geometry.padBottom, 16);
   assert.equal(geometry.indicatorSize, 4);
   assert.equal(geometry.indicatorBottomOffset, 6);
   assert.equal(geometry.indicatorGap, 6);
   assert.equal(geometry.indicatorBottom, -10);
-  assert.equal(geometry.plateHeight, 132);
+  assert.equal(geometry.plateHeight, 104);
 });
 
 test('explicit padding determines height while the indicator stays bottom anchored', () => {
@@ -43,11 +46,11 @@ test('explicit padding determines height while the indicator stays bottom anchor
 });
 
 test('explicit padding remains absolute and uniform across icon sizes', () => {
-  const small = dockGeometry({ iconSize: 20, padX: 15, padY: 15 });
+  const small = dockGeometry({ iconSize: 24, padX: 15, padY: 15 });
   assert.equal(small.padX, 15);
   assert.equal(small.padTop, 15);
   assert.equal(small.padBottom, 15);
-  assert.equal(small.plateHeight, 50);
+  assert.equal(small.plateHeight, 54);
 
   const large = dockGeometry({ iconSize: 70, padX: 15, padY: 15 });
   assert.equal(large.padX, 15);
@@ -64,7 +67,25 @@ test('indicator offset moves only the bottom-anchored indicator', () => {
   assert.equal(high.indicatorBottom, -6);
 });
 
+test('host-equivalent bounds keep dependent geometry physically valid', () => {
+  const geometry = dockGeometry({
+    iconSize: 200,
+    maxZoom: 5,
+    padBottom: 7,
+    indicatorBottomOffset: 20,
+    marginBottom: 80,
+    reservedTopClearance: 80,
+  });
+  assert.equal(geometry.base, 96);
+  assert.equal(geometry.maxZoom, 2.5);
+  assert.equal(geometry.zoomBump, 1.5);
+  assert.equal(geometry.indicatorBottomOffset, 3);
+  assert.equal(geometry.indicatorGap, 0);
+  assert.equal(geometry.marginBottom, 48);
+  assert.equal(geometry.reservedTopClearance, 48);
+});
+
 test('invalid future settings fall back to finite geometry', () => {
   assert.deepEqual(dockGeometry({ iconSize: 'invalid', padTop: Number.NaN }), dockGeometry());
-  assert.equal(dockGeometry({ iconSize: -10, indicatorBottomOffset: -4 }).base, DESIGN_BASE);
+  assert.equal(dockGeometry({ iconSize: -10, indicatorBottomOffset: -4 }).base, 24);
 });

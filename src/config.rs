@@ -32,6 +32,9 @@ pub struct Config {
     /// Visibility of optional native context-menu provider sections.
     #[serde(default)]
     pub menus: MenuSettings,
+    /// Last normal (non-maximized) Settings toplevel allocation.
+    #[serde(default)]
+    pub settings_window: SettingsWindowSettings,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
@@ -174,6 +177,33 @@ pub struct MenuSettings {
     pub media_controls: bool,
     #[serde(default = "default_true")]
     pub places_and_devices: bool,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+pub struct SettingsWindowSettings {
+    #[serde(default = "default_settings_width")]
+    pub width: i32,
+    #[serde(default = "default_settings_height")]
+    pub height: i32,
+}
+
+impl SettingsWindowSettings {
+    pub fn normalize(&mut self) {
+        self.width = self.width.clamp(
+            crate::settings_surface::MIN_WIDTH,
+            crate::settings_surface::MAX_WIDTH,
+        );
+        self.height = self.height.clamp(
+            crate::settings_surface::MIN_HEIGHT,
+            crate::settings_surface::MAX_HEIGHT,
+        );
+    }
+
+    pub fn set(&mut self, width: i32, height: i32) {
+        self.width = width;
+        self.height = height;
+        self.normalize();
+    }
 }
 
 #[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
@@ -533,6 +563,15 @@ impl Default for MenuSettings {
     }
 }
 
+impl Default for SettingsWindowSettings {
+    fn default() -> Self {
+        Self {
+            width: default_settings_width(),
+            height: default_settings_height(),
+        }
+    }
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct RecentFilesConfig {
     #[serde(default = "default_true")]
@@ -580,6 +619,7 @@ impl Default for Config {
             behavior: BehaviorSettings::default(),
             window_previews: WindowPreviewSettings::default(),
             menus: MenuSettings::default(),
+            settings_window: SettingsWindowSettings::default(),
         }
     }
 }
@@ -650,6 +690,14 @@ fn default_thumbnail_padding() -> f64 {
     12.0
 }
 
+fn default_settings_width() -> i32 {
+    crate::settings_surface::DEFAULT_WIDTH
+}
+
+fn default_settings_height() -> i32 {
+    crate::settings_surface::DEFAULT_HEIGHT
+}
+
 fn default_plate_radius() -> f64 {
     28.0
 }
@@ -718,6 +766,7 @@ pub fn load() -> Config {
     config.layout.normalize();
     config.behavior.normalize();
     config.window_previews.normalize();
+    config.settings_window.normalize();
     config.dock_mode = normalized_dock_mode(&config.dock_mode);
     config
 }
@@ -753,6 +802,22 @@ mod tests {
         assert_eq!(config.behavior, BehaviorSettings::default());
         assert_eq!(config.window_previews, WindowPreviewSettings::default());
         assert_eq!(config.menus, MenuSettings::default());
+        assert_eq!(config.settings_window, SettingsWindowSettings::default());
+    }
+
+    #[test]
+    fn settings_window_restores_only_supported_normal_geometry() {
+        let mut geometry = SettingsWindowSettings {
+            width: 100,
+            height: 9_999,
+        };
+        geometry.normalize();
+        assert_eq!(geometry.width, crate::settings_surface::MIN_WIDTH);
+        assert_eq!(geometry.height, crate::settings_surface::MAX_HEIGHT);
+
+        geometry.set(1_120, 780);
+        assert_eq!(geometry.width, 1_120);
+        assert_eq!(geometry.height, 780);
     }
 
     #[test]

@@ -13,6 +13,7 @@ mod wl;
 #[allow(dead_code)]
 #[path = "bin/svelte_dock_plate/shape.rs"]
 mod settings_shape;
+#[allow(dead_code)]
 #[path = "bin/svelte_dock_plate/wayland_mask.rs"]
 mod wayland_mask;
 
@@ -41,15 +42,53 @@ type ProxyMap = Rc<RefCell<HashMap<String, OrgKdePlasmaWindow>>>;
 struct SettingsSession {
     window: ApplicationWindow,
     webview: WebView,
-    _surface_effect: Option<SettingsSurfaceEffect>,
+    _surface_mask: Option<Rc<SettingsSurfaceMask>>,
     runtime: Rc<RefCell<AdvancedRuntimeStatus>>,
 }
 
 type SettingsSlot = Rc<RefCell<Option<SettingsSession>>>;
 
-struct SettingsSurfaceEffect {
-    _surface: gdk::Surface,
-    _effect: wayland_mask::SurfaceEffect,
+struct SettingsSurfaceMask {
+    surface: gdk::Surface,
+    effect: wayland_mask::SurfaceEffect,
+    last_size: Cell<(i32, i32)>,
+}
+
+impl SettingsSurfaceMask {
+    fn is_available(&self) -> bool {
+        self.effect.is_available()
+    }
+
+    fn apply_current_geometry(&self) {
+        self.apply_geometry(self.surface.width(), self.surface.height());
+    }
+
+    fn apply_geometry(&self, width: i32, height: i32) {
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        if self.last_size.replace((width, height)) == (width, height) {
+            return;
+        }
+        let shape = settings_shape::Shape {
+            radius: settings_surface::RADIUS,
+            k: settings_surface::CIRCLE_K,
+        }
+        .normalized();
+        let spans = settings_shape::region_spans(width, height, &shape);
+        let input = gtk4::cairo::Region::create();
+        for span in &spans {
+            let _ = input.union_rectangle(&gtk4::cairo::RectangleInt::new(
+                span.x,
+                span.y,
+                span.width,
+                span.height,
+            ));
+        }
+        self.surface.set_input_region(&input);
+        self.effect.apply(&spans);
+        self.surface.queue_render();
+    }
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -1436,42 +1475,154 @@ fn set_settings_application_id(window: &ApplicationWindow) -> Option<()> {
     Some(())
 }
 
-fn attach_settings_surface(window: &ApplicationWindow) -> Option<SettingsSurfaceEffect> {
+fn attach_settings_surface(window: &ApplicationWindow) -> Option<Rc<SettingsSurfaceMask>> {
     let surface = window.surface()?;
     // Per-toplevel application id keeps the dock's giant transparent window
     // excluded from forced blur while reusing the existing Settings SDF rule.
     set_settings_application_id(window)?;
 
-    let shape = settings_shape::Shape {
-        radius: settings_surface::RADIUS,
-        k: settings_surface::CIRCLE_K,
-    }
-    .normalized();
-    let spans =
-        settings_shape::region_spans(settings_surface::WIDTH, settings_surface::HEIGHT, &shape);
-    let input = gtk4::cairo::Region::create();
-    for span in &spans {
-        let _ = input.union_rectangle(&gtk4::cairo::RectangleInt::new(
-            span.x,
-            span.y,
-            span.width,
-            span.height,
-        ));
-    }
-    surface.set_input_region(&input);
+    // Keep the known-good explicit region path as the compatibility baseline.
+    // The region is replaced on allocation changes; the dedicated Better Blur
+    // SDF still owns the fractional final edge.
     let effect = wayland_mask::SurfaceEffect::new(window)?;
-    effect.apply(&spans);
-    Some(SettingsSurfaceEffect {
-        _surface: surface,
-        _effect: effect,
-    })
+    let state = Rc::new(SettingsSurfaceMask {
+        surface: surface.clone(),
+        effect,
+        last_size: Cell::new((0, 0)),
+    });
+    state.apply_current_geometry();
+    surface.queue_render();
+
+    // Width and height notify while GTK is processing the compositor configure,
+    // before WebKit submits the resized buffer. Apply synchronously so the blur
+    // and input regions become pending state for that same surface commit.
+    {
+        let state = Rc::downgrade(&state);
+        surface.connect_width_notify(move |_| {
+            if let Some(state) = state.upgrade() {
+                state.apply_current_geometry();
+            }
+        });
+    }
+    {
+        let state = Rc::downgrade(&state);
+        surface.connect_height_notify(move |_| {
+            if let Some(state) = state.upgrade() {
+                state.apply_current_geometry();
+            }
+        });
+    }
+    Some(state)
 }
 
-fn settings_drag_handle(x: f64, y: f64) -> bool {
+fn settings_initial_size(
+    window: &ApplicationWindow,
+    requested: &config::SettingsWindowSettings,
+) -> config::SettingsWindowSettings {
+    let mut size = requested.clone();
+    size.normalize();
+    let Some(surface) = window.surface() else {
+        return size;
+    };
+    let display = surface.display();
+    let monitor = display.monitor_at_surface(&surface).or_else(|| {
+        display
+            .monitors()
+            .item(0)
+            .and_then(|item| item.downcast::<gdk::Monitor>().ok())
+    });
+    if let Some(monitor) = monitor {
+        let geometry = monitor.geometry();
+        // GDK does not expose KWin's reserved work area on Wayland. Leave a
+        // conservative placement margin; KWin performs the final constraint.
+        let max_width = (geometry.width() - 48).max(settings_surface::MIN_WIDTH);
+        let max_height = (geometry.height() - 80).max(settings_surface::MIN_HEIGHT);
+        size.width = size.width.min(max_width);
+        size.height = size.height.min(max_height);
+    }
+    size
+}
+
+fn capture_settings_window_size(
+    surface: &gdk::Surface,
+    config: &Rc<RefCell<config::Config>>,
+) -> bool {
+    if let Ok(toplevel) = surface.clone().dynamic_cast::<gdk::Toplevel>() {
+        let state = toplevel.state();
+        if state.intersects(gdk::ToplevelState::MAXIMIZED | gdk::ToplevelState::FULLSCREEN) {
+            return false;
+        }
+    }
+    let width = surface.width();
+    let height = surface.height();
+    if width < settings_surface::MIN_WIDTH || height < settings_surface::MIN_HEIGHT {
+        return false;
+    }
+    let mut config = config.borrow_mut();
+    let previous = config.settings_window.clone();
+    config.settings_window.set(width, height);
+    config.settings_window != previous
+}
+
+fn queue_settings_window_save(
+    surface: &gdk::Surface,
+    config: &Rc<RefCell<config::Config>>,
+    pending: &Rc<RefCell<Option<glib::SourceId>>>,
+) {
+    if !capture_settings_window_size(surface, config) {
+        return;
+    }
+    if let Some(source) = pending.borrow_mut().take() {
+        source.remove();
+    }
+    let config = config.clone();
+    let pending_for_timeout = pending.clone();
+    let source = glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+        pending_for_timeout.borrow_mut().take();
+        config::save(&config.borrow());
+    });
+    *pending.borrow_mut() = Some(source);
+}
+
+fn settings_resize_edge(x: f64, y: f64, width: i32, height: i32) -> Option<gdk::SurfaceEdge> {
+    const EDGE: f64 = 7.0;
+    const CORNER: f64 = 13.0;
+    let corner_west = x >= 0.0 && x < CORNER;
+    let corner_east = x <= width as f64 && x > width as f64 - CORNER;
+    let corner_north = y >= 0.0 && y < CORNER;
+    let corner_south = y <= height as f64 && y > height as f64 - CORNER;
+    match (corner_north, corner_south, corner_west, corner_east) {
+        (true, _, true, _) => return Some(gdk::SurfaceEdge::NorthWest),
+        (true, _, _, true) => return Some(gdk::SurfaceEdge::NorthEast),
+        (_, true, true, _) => return Some(gdk::SurfaceEdge::SouthWest),
+        (_, true, _, true) => return Some(gdk::SurfaceEdge::SouthEast),
+        _ => {}
+    }
+    let west = x >= 0.0 && x < EDGE;
+    let east = x <= width as f64 && x > width as f64 - EDGE;
+    let north = y >= 0.0 && y < EDGE;
+    let south = y <= height as f64 && y > height as f64 - EDGE;
+    match (north, south, west, east) {
+        (true, _, _, _) => Some(gdk::SurfaceEdge::North),
+        (_, true, _, _) => Some(gdk::SurfaceEdge::South),
+        (_, _, true, _) => Some(gdk::SurfaceEdge::West),
+        (_, _, _, true) => Some(gdk::SurfaceEdge::East),
+        _ => None,
+    }
+}
+
+fn settings_drag_handle(x: f64, y: f64, width: i32) -> bool {
     // Main title block/empty topbar, plus the empty strip beside the traffic
     // lights. Interactive buttons live outside these rectangles.
-    (y >= 0.0 && y < 94.0 && x >= 228.0 && x < 790.0)
-        || (y >= 0.0 && y < 58.0 && x >= 82.0 && x < 228.0)
+    let sidebar = if width <= 740 {
+        72.0
+    } else if width <= 780 {
+        190.0
+    } else {
+        228.0
+    };
+    (y >= 0.0 && y < 94.0 && x >= sidebar && x < width as f64 - 108.0)
+        || (y >= 0.0 && y < 58.0 && x >= 82.0 && x < sidebar)
 }
 
 fn open_settings(
@@ -1507,16 +1658,19 @@ fn open_settings(
         unlock_high_refresh(&settings);
     }
 
+    let requested_size = config.borrow().settings_window.clone();
     let settings_window = ApplicationWindow::builder()
         .application(app)
         .title("svelte-dock Settings")
-        .default_width(settings_surface::WIDTH)
-        .default_height(settings_surface::HEIGHT)
+        .default_width(requested_size.width)
+        .default_height(requested_size.height)
         .decorated(false)
-        // Keep this first shell fixed until the direct blur/input mask follows
-        // live allocation changes.
-        .resizable(false)
+        .resizable(true)
         .build();
+    settings_webview.set_size_request(
+        settings_surface::MIN_WIDTH,
+        settings_surface::MIN_HEIGHT,
+    );
     settings_window.set_child(Some(&settings_webview));
 
     // Settings must be a real xdg-toplevel: unlike a layer-shell Overlay it can
@@ -1524,8 +1678,35 @@ fn open_settings(
     // way. Give this one toplevel the existing Better Blur override class, then
     // request the rounded region directly on its own surface.
     gtk4::prelude::WidgetExt::realize(&settings_window);
-    let settings_effect = attach_settings_surface(&settings_window);
-    advanced_status.borrow_mut().settings_surface_mask = settings_effect.is_some();
+    let initial_size = settings_initial_size(&settings_window, &requested_size);
+    settings_window.set_default_size(initial_size.width, initial_size.height);
+    config.borrow_mut().settings_window = initial_size;
+    let settings_mask = attach_settings_surface(&settings_window);
+    advanced_status.borrow_mut().settings_surface_mask = settings_mask
+        .as_ref()
+        .is_some_and(|mask| mask.is_available());
+
+    // Keep only the last normal allocation. Width/height notifications can be
+    // much faster than disk writes during a resize, so mutate memory immediately
+    // and atomically persist after a short quiet period.
+    let size_save_source: Rc<RefCell<Option<glib::SourceId>>> =
+        Rc::new(RefCell::new(None));
+    if let Some(surface) = settings_window.surface() {
+        {
+            let config = config.clone();
+            let size_save_source = size_save_source.clone();
+            surface.connect_width_notify(move |surface| {
+                queue_settings_window_save(surface, &config, &size_save_source);
+            });
+        }
+        {
+            let config = config.clone();
+            let size_save_source = size_save_source.clone();
+            surface.connect_height_notify(move |surface| {
+                queue_settings_window_save(surface, &config, &size_save_source);
+            });
+        }
+    }
 
     // WebKit owns the visible titlebar, so a capture-phase gesture hands only
     // its non-interactive header areas to the compositor's native move loop.
@@ -1535,18 +1716,32 @@ fn open_settings(
     {
         let window = settings_window.clone();
         drag.connect_pressed(move |gesture, _, x, y| {
-            if !settings_drag_handle(x, y) {
-                return;
-            }
             let Some(device) = gesture.current_event_device() else {
                 return;
             };
             let Some(surface) = window.surface() else {
                 return;
             };
+            let width = surface.width();
+            let height = surface.height();
             let Ok(toplevel) = surface.dynamic_cast::<gdk::Toplevel>() else {
                 return;
             };
+            if let Some(edge) = settings_resize_edge(x, y, width, height) {
+                toplevel.begin_resize(
+                    edge,
+                    Some(&device),
+                    gesture.current_button() as i32,
+                    x,
+                    y,
+                    gesture.current_event_time(),
+                );
+                gesture.set_state(gtk4::EventSequenceState::Claimed);
+                return;
+            }
+            if !settings_drag_handle(x, y, width) {
+                return;
+            }
             toplevel.begin_move(
                 &device,
                 gesture.current_button() as i32,
@@ -1853,6 +2048,8 @@ fn open_settings(
         let window_preview_dirty = window_preview_dirty.clone();
         let files_menu_dirty = files_menu_dirty.clone();
         let advanced_status = advanced_status.clone();
+        let window = settings_window.clone();
+        let size_save_source = size_save_source.clone();
         settings_window.connect_close_request(move |_| {
             // A pointer can leave the window before its final pointer-up. The
             // in-memory canonical preview is still authoritative; flush it so
@@ -1873,6 +2070,13 @@ fn open_settings(
             if files_menu_dirty.replace(false) {
                 persist_files_menu_settings(&config);
             }
+            if let Some(source) = size_save_source.borrow_mut().take() {
+                source.remove();
+            }
+            if let Some(surface) = window.surface() {
+                capture_settings_window_size(&surface, &config);
+            }
+            config::save(&config.borrow());
             advanced_status.borrow_mut().settings_surface_mask = false;
             // Let GTK finish dispatching close on the current window before
             // dropping the last host references to its view and page.
@@ -1892,7 +2096,7 @@ fn open_settings(
     *slot.borrow_mut() = Some(SettingsSession {
         window: settings_window.clone(),
         webview: settings_webview,
-        _surface_effect: settings_effect,
+        _surface_mask: settings_mask,
         runtime: advanced_status.clone(),
     });
     settings_window.present();
@@ -1926,8 +2130,10 @@ fn push_settings_snapshot(
         "config": config,
         "runtime": runtime,
         "settings_surface": {
-            "width": settings_surface::WIDTH,
-            "height": settings_surface::HEIGHT,
+            "width": config.settings_window.width,
+            "height": config.settings_window.height,
+            "min_width": settings_surface::MIN_WIDTH,
+            "min_height": settings_surface::MIN_HEIGHT,
             "radius": settings_surface::RADIUS,
             "cubic_k": settings_surface::CIRCLE_K,
         },
@@ -1949,8 +2155,8 @@ fn push_settings_snapshot(
                 "feather": tooltip.feather,
             },
             "settings": {
-                "width": settings_surface::WIDTH,
-                "height": settings_surface::HEIGHT,
+                "width": config.settings_window.width,
+                "height": config.settings_window.height,
                 "radius": settings_surface::RADIUS,
                 "cubic_k": settings_surface::CIRCLE_K,
             },
@@ -2981,7 +3187,8 @@ fn run_checked(program: &str, args: &[&str]) -> Result<(), String> {
 
 #[cfg(test)]
 mod surface_settings_tests {
-    use super::{settings_drag_handle, update_dock_blur_overrides};
+    use super::{settings_drag_handle, settings_resize_edge, update_dock_blur_overrides};
+    use gtk4::gdk;
 
     #[test]
     fn plate_override_update_preserves_every_unrelated_field_and_rule() {
@@ -3012,11 +3219,29 @@ svelte-dock-plate\t30\t\t\t\tsquircle"
 
     #[test]
     fn settings_drag_regions_exclude_window_controls_and_content() {
-        assert!(settings_drag_handle(300.0, 40.0));
-        assert!(settings_drag_handle(120.0, 30.0));
-        assert!(!settings_drag_handle(40.0, 30.0));
-        assert!(!settings_drag_handle(850.0, 40.0));
-        assert!(!settings_drag_handle(300.0, 120.0));
+        assert!(settings_drag_handle(300.0, 40.0, 900));
+        assert!(settings_drag_handle(120.0, 30.0, 900));
+        assert!(!settings_drag_handle(40.0, 30.0, 900));
+        assert!(!settings_drag_handle(850.0, 40.0, 900));
+        assert!(!settings_drag_handle(300.0, 120.0, 900));
+        assert!(settings_drag_handle(250.0, 40.0, 720));
+    }
+
+    #[test]
+    fn settings_resize_edges_cover_corners_and_sides() {
+        assert_eq!(
+            settings_resize_edge(2.0, 2.0, 900, 650),
+            Some(gdk::SurfaceEdge::NorthWest)
+        );
+        assert_eq!(
+            settings_resize_edge(898.0, 648.0, 900, 650),
+            Some(gdk::SurfaceEdge::SouthEast)
+        );
+        assert_eq!(
+            settings_resize_edge(450.0, 649.0, 900, 650),
+            Some(gdk::SurfaceEdge::South)
+        );
+        assert_eq!(settings_resize_edge(450.0, 320.0, 900, 650), None);
     }
 }
 

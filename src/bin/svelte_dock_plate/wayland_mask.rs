@@ -54,6 +54,12 @@ impl SurfaceEffect {
             wayland.apply(spans);
         }
     }
+
+    #[allow(dead_code)]
+    pub fn is_available(&self) -> bool {
+        self.wayland.is_some()
+    }
+
 }
 
 struct WaylandMask {
@@ -154,6 +160,7 @@ impl WaylandMask {
         region.destroy();
         let _ = self.connection.flush();
     }
+
 }
 
 impl Drop for WaylandMask {

@@ -19,10 +19,10 @@ The first vertical slice landed on 2026-07-14:
 
 The second visual/surface pass landed on 2026-07-14:
 
-- the Settings surface requests its rounded blur region directly and uses the
-  dedicated `svelte-dock-settings-surface` per-toplevel application id;
+- the Settings surface uses the dedicated `svelte-dock-settings-surface`
+  per-toplevel application id for Better Blur's forced rounded SDF;
 - its input region, `20px` CSS radius, and Better Blur rounded SDF use one
-  900x650 geometry contract;
+  allocation-derived geometry contract;
 - Better Blur owns the final derivative-antialiased fractional edge while the
   WebView owns the glass tint and inner outlines;
 - the clipped exterior CSS shadow/margin was removed, eliminating the faint
@@ -79,9 +79,9 @@ The Behavior and normal-window pass landed on 2026-07-14:
 - the traffic-light minimize/close controls are real, and capture-phase GTK
   handling turns non-interactive WebView header areas into a native compositor
   drag handle using the original pointer serial;
-- the blur mask is attached directly to the related WebView's GDK surface, and
-  a per-toplevel Wayland application id retains the dedicated Better Blur SDF
-  rule without applying forced blur to the dock icon window;
+- the rounded input mask is attached directly to the related WebView's GDK
+  surface, and a per-toplevel Wayland application id retains the dedicated
+  Better Blur force/SDF rule without applying blur to the dock icon window;
 - the former Settings backing helper process and binary were removed;
 - floating/docked style, launch animation, hover-intent delay, thumbnail dwell,
   and popup corridor grace now live in normalized Rust state and update the
@@ -137,8 +137,28 @@ The Advanced pass landed on 2026-07-14:
   (including its `__magProfile()` helper), and copy a timestamped diagnostic snapshot of runtime and
   canonical configuration state.
 
-The current window is deliberately fixed at 900x650. Arbitrary resizing will
-be enabled after the direct mask is recalculated from live allocation changes.
+The adaptive shell pass landed on 2026-07-14:
+
+- Settings is a normally resizable xdg-toplevel with a 720x520 minimum rather
+  than a fixed 900x650 allocation;
+- GDK surface width/height notifications arrive inside GTK's configure cycle;
+  the canonical finite blur/input spans are replaced synchronously there so
+  both become pending state before WebKit submits the matching resized buffer;
+- Better Blur's SDF remains authoritative for the fractional visual edge, while
+  the client region supplies activation and protocol-compatible coarse bounds;
+- edge and corner presses enter the compositor's native resize loop using the
+  original pointer serial, while CSS-only handle layers provide the expected
+  resize cursors without implementing window movement in JavaScript;
+- normal window dimensions are stored in canonical config after a 300ms quiet
+  period, while maximized/fullscreen allocations are ignored and restored sizes
+  are constrained to the active monitor;
+- the Svelte shell switches from the full sidebar and split studio to compact
+  icon navigation and vertically scrollable studios at narrow widths;
+- Advanced diagnostics reads the live WebView allocation, so its Settings
+  surface geometry remains accurate throughout a resize.
+
+The default window remains 900x650, but size is now live, persisted, and bounded
+by a 720x520 minimum plus the active monitor's available geometry.
 
 The original Overlay role was rejected after live use because it stayed above
 ordinary windows and could neither move nor minimize. A regular xdg-toplevel is
@@ -196,7 +216,7 @@ One svelte-dock Rust host process
   |     +-- native plate and tooltip
   |     +-- thumbnail surfaces
   |     `-- Better Blur runtime + KConfig
-  `-- direct Settings-surface blur/input mask (open only with Settings)
+  `-- direct Settings input mask + Better Blur class/SDF (open only with Settings)
 ```
 
 This arrangement keeps state transport direct, reuses WebKit resources, and
@@ -363,8 +383,8 @@ The Settings implementation must satisfy these rules:
   main thread;
 - expensive lists render lazily, and hidden settings pages stop animating;
 - animations prefer transform and opacity and respect reduced motion;
-- closing Settings destroys its DOM, WebView, native window buffers, and direct
-  Wayland effect objects;
+- closing Settings destroys its DOM, WebView, native window buffers, and native
+  input-mask state;
 - resource sharing claims must be confirmed by profiling rather than assumed.
 
 Before calling the shell complete, capture idle and animated measurements for:

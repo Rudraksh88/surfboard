@@ -22,6 +22,8 @@
   let customAppId = $state('');
   let runtimeStatus = $state(null);
   let copyState = $state('idle');
+  let viewportWidth = $state(window.innerWidth);
+  let viewportHeight = $state(window.innerHeight);
   const surface = $derived(snapshot?.config?.surfaces);
   const layout = $derived(snapshot?.config?.layout);
   const behavior = $derived(snapshot?.config?.behavior);
@@ -33,6 +35,11 @@
   const revision = $derived(snapshot?.revision ?? 0);
   const shellRadius = $derived(snapshot?.settings_surface?.radius ?? 20);
   const surfaceContract = $derived(snapshot?.surface_contract);
+  const settingsContract = $derived({
+    ...(surfaceContract?.settings ?? {}),
+    width: viewportWidth,
+    height: viewportHeight,
+  });
   const compositorReady = $derived(
     runtimeStatus?.live_preview?.state === 'ready' &&
       runtimeStatus?.durable_sync?.state === 'ready',
@@ -300,7 +307,10 @@
       generated_at: new Date().toISOString(),
       revision,
       runtime: runtimeStatus,
-      surface_contract: surfaceContract,
+      surface_contract: {
+        ...surfaceContract,
+        settings: settingsContract,
+      },
       dock_mode: dockMode,
       layout,
       behavior,
@@ -340,18 +350,29 @@
     send({ type: 'minimize' });
   }
 
+  function viewportChanged() {
+    viewportWidth = window.innerWidth;
+    viewportHeight = window.innerHeight;
+  }
+
   function keydown(event) {
     if (event.key === 'Escape') close();
   }
 </script>
 
-<svelte:window onkeydown={keydown} />
+<svelte:window onkeydown={keydown} onresize={viewportChanged} />
 
 <main
   class="settings-shell"
   style={`--settings-surface-radius: ${shellRadius}px`}
   aria-label="svelte-dock Settings"
 >
+  <div class="resize-handles" aria-hidden="true">
+    <span class="resize-n"></span><span class="resize-e"></span>
+    <span class="resize-s"></span><span class="resize-w"></span>
+    <span class="resize-nw"></span><span class="resize-ne"></span>
+    <span class="resize-se"></span><span class="resize-sw"></span>
+  </div>
   <aside class="sidebar">
     <div class="window-chrome" aria-label="Window controls">
       <button class="window-dot close-dot" onclick={close} aria-label="Close Settings"></button>
@@ -368,6 +389,7 @@
       {#each sections as section}
         <button
           class:active={section.id === selectedSection}
+          title={section.label}
           onclick={() => (selectedSection = section.id)}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={section.icon}></path></svg>
@@ -888,7 +910,7 @@
             <div class="choice-heading"><strong>Runtime capabilities</strong><small>Detected by the native host</small></div>
             <div class="capability-grid">
               <div class:on={runtimeStatus?.wayland_connection}><i></i><span><strong>Wayland</strong><small>fractional regions</small></span></div>
-              <div class:on={runtimeStatus?.settings_surface_mask}><i></i><span><strong>Settings mask</strong><small>direct surface SDF</small></span></div>
+              <div class:on={runtimeStatus?.settings_surface_mask}><i></i><span><strong>Settings mask</strong><small>input + compositor SDF</small></span></div>
               <div class:on={runtimeStatus?.thumbnail_renderer}><i></i><span><strong>Thumbnailer</strong><small>renderer installed</small></span></div>
               <div class:on={runtimeStatus?.related_webview}><i></i><span><strong>Related view</strong><small>shared WebKit context</small></span></div>
             </div>
@@ -918,8 +940,8 @@
             <div class="contract-value-group settings-contract-values">
               <span class="contract-value-title">Settings surface</span>
               <dl>
-                <div><dt>Geometry</dt><dd>{surfaceContract?.settings?.width ?? 900} × {surfaceContract?.settings?.height ?? 650}</dd></div>
-                <div><dt>Radius / K</dt><dd>{formatValue(surfaceContract?.settings?.radius)} / {formatValue(surfaceContract?.settings?.cubic_k, 4)}</dd></div>
+                <div><dt>Geometry</dt><dd>{settingsContract.width} × {settingsContract.height}</dd></div>
+                <div><dt>Radius / K</dt><dd>{formatValue(settingsContract.radius)} / {formatValue(settingsContract.cubic_k, 4)}</dd></div>
               </dl>
             </div>
           </div>

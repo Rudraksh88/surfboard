@@ -95,8 +95,6 @@ button:focus { outline: none; }
   border: 0.5px solid rgba(0, 0, 0, 0.5);
   /* box-shadow: inset 0 0 0 0.px rgba(0, 0, 0, 0.5); */
 }
-button.window-dot { cursor: default; transition: filter 120ms ease, transform 120ms ease; }
-button.window-dot:active { transform: scale(.95); filter: brightness(.88); }
 .window-dot svg {
   /* width: 10px;
   height: 10px; */
@@ -272,25 +270,12 @@ nav button:disabled { opacity: .58; }
   color: var(--ink-lo);
   background: transparent;
   cursor: default;
-  transition: 140ms ease;
+  /* same fade as the pop-up button (tailwind duration-200 ease-out) */
+  transition: all 200ms cubic-bezier(0, 0, 0.2, 1);
 }
 .ghost-button:hover { color: var(--ink); border-color: rgba(255,255,255,.1); background: rgba(255,255,255,.05); }
 .ghost-button:active { transform: scale(.94); }
 .ghost-button svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
-
-@media (max-width: 740px) {
-  .settings-shell { grid-template-columns: 72px minmax(0, 1fr); }
-  .sidebar { padding: 23px 10px 16px; }
-  .window-chrome { gap: 7px; margin-inline: 0; }
-  .brand { justify-content: center; margin-inline: 0; }
-  .brand-name { display: none; }
-  nav button { grid-template-columns: 1fr; justify-items: center; padding: 0; }
-  nav button svg { width: 19px; height: 19px; }
-  nav button > span { display: none; }
-  .sidebar-footer { justify-content: center; padding-inline: 0; }
-  .status-label { display: none; }
-  .content { padding-inline: 16px; }
-}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }

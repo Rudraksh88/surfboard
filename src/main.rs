@@ -1801,6 +1801,27 @@ fn open_settings(
                 }
                 bridge::SettingsCommand::Close => window.close(),
                 bridge::SettingsCommand::Minimize => window.minimize(),
+                bridge::SettingsCommand::Zoom => {
+                    // Grow to the monitor's height with the same placement
+                    // margin settings_initial_size leaves; width stays. GDK
+                    // cannot see KWin's reserved work area on Wayland, so
+                    // KWin applies the final constraint.
+                    if let Some(surface) = window.surface() {
+                        let display = surface.display();
+                        let monitor = display.monitor_at_surface(&surface).or_else(|| {
+                            display
+                                .monitors()
+                                .item(0)
+                                .and_then(|item| item.downcast::<gdk::Monitor>().ok())
+                        });
+                        if let Some(monitor) = monitor {
+                            let width = window.width().max(settings_surface::MIN_WIDTH);
+                            let height = (monitor.geometry().height() - 80)
+                                .max(settings_surface::MIN_HEIGHT);
+                            window.set_default_size(width, height);
+                        }
+                    }
+                }
                 bridge::SettingsCommand::Inspector => {
                     // Match the dock context menu's developer action. Profiling
                     // helpers such as __magProfile() live in the dock page, not

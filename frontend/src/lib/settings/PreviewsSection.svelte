@@ -58,6 +58,8 @@
     background: transparent;
     text-align: left;
     cursor: default;
+    /* same fade as the pop-up button (tailwind duration-200 ease-out) */
+    transition: all 200ms cubic-bezier(0, 0, 0.2, 1);
   }
   :global(.group > *) + .link-row { border-top: 1px solid var(--hairline); }
   .link-row:hover { background: rgba(255, 255, 255, 0.035); }

@@ -1,9 +1,9 @@
 <script>
   import Palette from '@lucide/svelte/icons/palette';
   import PanelsTopLeft from '@lucide/svelte/icons/panels-top-left';
-  import Sparkles from '@lucide/svelte/icons/sparkles';
-  import GalleryVerticalEnd from '@lucide/svelte/icons/gallery-vertical-end';
-  import FolderOpen from '@lucide/svelte/icons/folder-open';
+  import Rocket from '@lucide/svelte/icons/rocket';
+  import GalleryHorizontalEnd from '@lucide/svelte/icons/gallery-horizontal-end';
+  import Menu from '@lucide/svelte/icons/menu';
   import Wrench from '@lucide/svelte/icons/wrench';
   import { createPatchChannel } from './lib/settings-channel.js';
   import { attachScrollFx } from './lib/settings/scroll-fx.js';
@@ -106,9 +106,9 @@
   const sections = [
     { id: 'appearance', label: 'Appearance', icon: Palette },
     { id: 'layout', label: 'Layout', icon: PanelsTopLeft },
-    { id: 'behavior', label: 'Behavior', icon: Sparkles },
-    { id: 'previews', label: 'Window previews', icon: GalleryVerticalEnd },
-    { id: 'files', label: 'Files and menus', icon: FolderOpen },
+    { id: 'behavior', label: 'Behavior', icon: Rocket },
+    { id: 'previews', label: 'Window previews', icon: GalleryHorizontalEnd },
+    { id: 'files', label: 'Files and menus', icon: Menu },
     { id: 'advanced', label: 'Advanced', icon: Wrench },
   ];
 
@@ -132,6 +132,10 @@
 
   function minimize() {
     send({ type: 'minimize' });
+  }
+
+  function zoom() {
+    send({ type: 'zoom' });
   }
 
   function viewportChanged() {
@@ -165,7 +169,7 @@
       <button class="window-dot flex items-center justify-center p-px minimize-dot" onclick={minimize} aria-label="Minimize Settings">
         <svg class="size-full stroke-black/50 stroke-2" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.3 5h5.4"></path></svg>
       </button>
-      <button class="window-dot flex items-center justify-center p-px neutral-dot text-black/50" aria-hidden="true" tabindex="-1">
+      <button class="window-dot flex items-center justify-center p-px neutral-dot text-black/50" onclick={zoom} aria-label="Zoom Settings to full height">
         <svg width="143" height="143" viewBox="0 0 143 143" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M108.242 32.8833C108.797 32.8817 109.247 33.3317 109.245 33.8862L109.092 87.5891C109.09 88.4786 108.014 88.9223 107.385 88.2933L53.8351 34.7432C53.2061 34.1142 53.6498 33.0387 54.5394 33.0361L108.242 32.8833Z" fill="currentColor"/><path d="M33.8862 109.245C33.3317 109.247 32.8818 108.797 32.8833 108.242L33.0361 54.5394C33.0387 53.6499 34.1142 53.2061 34.7432 53.8351L88.2933 107.385C88.9223 108.014 88.4786 109.09 87.5891 109.092L33.8862 109.245Z" fill="currentColor"/></svg>
       </button>
     </div>

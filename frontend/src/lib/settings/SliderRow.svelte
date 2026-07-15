@@ -210,7 +210,7 @@
     border-radius: 2px;
     background:
       linear-gradient(90deg, var(--accent) var(--fill), transparent var(--fill)),
-      linear-gradient(rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.16));
+      linear-gradient(rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.1));
   }
   .row-range::-webkit-slider-thumb {
     width: 19px;
@@ -292,6 +292,8 @@
     color: rgba(255, 255, 255, 0.4);
     background: rgba(255, 255, 255, 0.055);
     cursor: default;
+    /* same fade as the pop-up button (tailwind duration-200 ease-out) */
+    transition: all 200ms cubic-bezier(0, 0, 0.2, 1);
   }
   .stepper button:hover { background: rgba(255, 255, 255, 0.11); color: var(--ink-hi); }
   .stepper button:active { background: rgba(255, 255, 255, 0.16); }

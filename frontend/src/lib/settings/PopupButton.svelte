@@ -83,7 +83,7 @@
 
 <button
   bind:this={button}
-  class="popup-button"
+  class="popup-button transition-all duration-200 ease-out"
   class:compact
   class:open
   aria-haspopup="listbox"

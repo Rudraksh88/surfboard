@@ -73,6 +73,23 @@
 <div class="section-column">
   <div class="group-block">
     <header class="group-head">
+      <div class="group-title"><h2>Maintenance</h2></div>
+    </header>
+    <section class="group" aria-label="Maintenance actions">
+      <div class="action-row">
+        <button class="push-button" onclick={onresync}>Re-synchronize</button>
+        <button class="push-button" onclick={onreload}>Reload dock UI</button>
+        <button class="push-button" onclick={oninspector}>Web Inspector</button>
+        <button class="push-button" onclick={copyDiagnostics}>
+          {copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : 'Copy diagnostics'}
+        </button>
+      </div>
+    </section>
+    <p class="group-footnote">Reload keeps the native host running; diagnostics copy runtime plus canonical state as JSON.</p>
+  </div>
+
+  <div class="group-block">
+    <header class="group-head">
       <div class="group-title"><h2>Compositor synchronization</h2></div>
       <button class="ghost-button" onclick={onresync} title="Re-synchronize Better Blur" aria-label="Re-synchronize Better Blur">
         <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.2 5.2A6 6 0 1 1 3 9m1.2-3.8V2.8m0 2.4h2.4"></path></svg>
@@ -123,22 +140,6 @@
     <p class="group-footnote">Normalized values every renderer consumes — Cairo, the dock frontend, and Better Blur's SDF.</p>
   </div>
 
-  <div class="group-block">
-    <header class="group-head">
-      <div class="group-title"><h2>Maintenance</h2></div>
-    </header>
-    <section class="group" aria-label="Maintenance actions">
-      <div class="action-row">
-        <button class="push-button" onclick={onresync}>Re-synchronize</button>
-        <button class="push-button" onclick={onreload}>Reload dock UI</button>
-        <button class="push-button" onclick={oninspector}>Web Inspector</button>
-        <button class="push-button" onclick={copyDiagnostics}>
-          {copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : 'Copy diagnostics'}
-        </button>
-      </div>
-    </section>
-    <p class="group-footnote">Reload keeps the native host running; diagnostics copy runtime plus canonical state as JSON.</p>
-  </div>
 </div>
 
 <style>
@@ -163,6 +164,8 @@
     font-size: 12px;
     font-weight: 510;
     cursor: default;
+    /* same fade as the pop-up button (tailwind duration-200 ease-out) */
+    transition: all 200ms cubic-bezier(0, 0, 0.2, 1);
   }
   .push-button:hover { background: rgba(255, 255, 255, 0.13); }
   .push-button:active { background: rgba(255, 255, 255, 0.17); }

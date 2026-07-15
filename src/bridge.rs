@@ -280,6 +280,9 @@ pub enum SettingsCommand {
     Ready,
     Close,
     Minimize,
+    /// macOS-style zoom (green traffic light): grow the window to the
+    /// monitor's full working height, keeping the current width.
+    Zoom,
     Inspector,
     SurfacePreview {
         patch: crate::config::SurfaceSettingsPatch,
@@ -488,6 +491,10 @@ mod tests {
         assert!(matches!(
             parse_settings(r#"{"type":"minimize"}"#),
             Some(SettingsCommand::Minimize)
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"zoom"}"#),
+            Some(SettingsCommand::Zoom)
         ));
         assert!(parse_settings(r#"{"type":"layoutcommit","patch":{"not_a_metric":1}}"#).is_none());
         assert!(matches!(

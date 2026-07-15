@@ -73,6 +73,22 @@ button:focus { outline: none; }
   border-radius: inherit;
 }
 
+/* macOS-style double window outline: dark outer ring, light inner hairline.
+   Overlays the opaque grid children (sidebar/content), so it rides above
+   them but stays under the resize handles (z-index 1000) and never eats
+   pointer events. */
+.settings-shell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 900;
+  pointer-events: none;
+  border-radius: inherit;
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.55),
+    inset 0 0 0 2px rgba(255, 255, 255, 0.14);
+}
+
 .sidebar {
   min-width: 0;
   display: flex;

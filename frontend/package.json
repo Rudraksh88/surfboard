@@ -16,6 +16,7 @@
     "vite": "^6.0.0"
   },
   "dependencies": {
-    "motion": "^12.42.2"
+    "motion": "^12.42.2",
+    "phosphor-svelte": "^3.1.0"
   }
 }

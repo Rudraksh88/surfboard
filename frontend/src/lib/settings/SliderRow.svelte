@@ -21,12 +21,20 @@
   let idleCommit = 0;
 
   const precision = $derived(Math.max(0, String(step).split('.')[1]?.length ?? 0));
-  const fill = $derived(Math.max(0, Math.min(100, ((draft - min) / (max - min)) * 100)));
+  // a coupled range can collapse (e.g. Indicator offset's max tracks
+  // Bottom padding): guard the fill against a zero span and disable the
+  // controls instead of painting a NaN track with an immovable thumb
+  const disabled = $derived(!(max - min > 0));
+  const fill = $derived(disabled ? 0 : Math.max(0, Math.min(100, ((draft - min) / (max - min)) * 100)));
   const displayValue = $derived(text ?? draft.toFixed(precision));
 
   $effect(() => {
     const canonical = Number(value);
-    if (!editing && Number.isFinite(canonical)) draft = canonical;
+    // clamp into the current range: min/max can move while the canonical
+    // value stands still, leaving the thumb clamped but the field stale
+    if (!editing && Number.isFinite(canonical)) {
+      draft = Math.max(min, Math.min(disabled ? min : max, canonical));
+    }
   });
 
   $effect(() => () => clearTimeout(idleCommit));
@@ -117,6 +125,7 @@
     {min}
     {max}
     {step}
+    {disabled}
     value={draft}
     style={`--fill: ${fill}%`}
     onpointerdown={() => (editing = true)}
@@ -132,6 +141,7 @@
         {min}
         {max}
         {step}
+        {disabled}
         value={displayValue}
         onfocus={() => (editing = true)}
         oninput={numberInput}
@@ -140,11 +150,11 @@
         aria-label={`${label} value`}
       />
       <div class="stepper">
-        <button tabindex="-1" onclick={() => stepBy(1)} aria-label={`Increase ${label}`}>
+        <button tabindex="-1" {disabled} onclick={() => stepBy(1)} aria-label={`Increase ${label}`}>
           <svg viewBox="0 0 10 10"><path d="m2.2 6.2 2.8-2.8 2.8 2.8"></path></svg>
         </button>
         <i></i>
-        <button tabindex="-1" onclick={() => stepBy(-1)} aria-label={`Decrease ${label}`}>
+        <button tabindex="-1" {disabled} onclick={() => stepBy(-1)} aria-label={`Decrease ${label}`}>
           <svg viewBox="0 0 10 10"><path d="m2.2 3.8 2.8 2.8 2.8-2.8"></path></svg>
         </button>
       </div>
@@ -216,6 +226,8 @@
       0 2px 5px rgba(0, 0, 0, 0.25);
   }
   .row-range:active::-webkit-slider-thumb { background: #d6d6da; }
+  .row-range:disabled { opacity: 0.4; }
+  .stepper-field:has(input:disabled) { opacity: 0.55; }
   .row-range:focus-visible::-webkit-slider-thumb {
     box-shadow:
       0 0 0 3.5px var(--accent-soft),

@@ -146,7 +146,7 @@
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     gap: 8px;
-    padding: 10px 14px;
+    padding: 10px;
   }
   .push-button {
     height: 24px;

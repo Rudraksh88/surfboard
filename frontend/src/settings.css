@@ -154,6 +154,7 @@ nav button:disabled { opacity: .58; }
 .sync-beacon.connected span { border-color: var(--accent); }
 
 .content {
+  position: relative;
   min-width: 0;
   padding: 0 28px 24px;
   overflow: hidden;
@@ -183,12 +184,11 @@ nav button:disabled { opacity: .58; }
   padding: 2px 14px 20px 2px;
   overflow-y: auto;
   overflow-x: hidden;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255,255,255,.13) transparent;
+  /* the custom OverlayScrollbar owns fade/expand; hide the native bar */
+  scrollbar-width: none;
   animation: column-in 220ms ease-out;
 }
-.section-column::-webkit-scrollbar { width: 4px; }
-.section-column::-webkit-scrollbar-thumb { border-radius: 4px; background: rgba(255,255,255,.13); }
+.section-column::-webkit-scrollbar { display: none; }
 @keyframes column-in {
   from { opacity: 0; }
   to { opacity: 1; }

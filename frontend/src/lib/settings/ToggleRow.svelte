@@ -66,18 +66,29 @@
   .switch i {
     position: absolute;
     left: 2px;
-    top: 2px;
+    top: 50%;
     width: 32px;
     height: 20px;
     border-radius: 100px;
     background: #fff;
-    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.14), 0 0.5px 1.5px rgba(0, 0, 0, 0.18);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08), 0 0.5px 1px rgba(0, 0, 0, 0.1);
+    /* translateY keeps the capsule optically centered at fractional scales */
+    transform: translateY(-50%);
     transition: transform 180ms cubic-bezier(0.25, 0.8, 0.3, 1);
   }
   .toggle-row.on .switch { background: var(--accent); }
-  .toggle-row.on .switch i { transform: translateX(18px); }
-  .toggle-row:active .switch i { transform: scaleX(1.08); transform-origin: left center; }
-  .toggle-row.on:active .switch i { transform: translateX(16px) scaleX(1.08); transform-origin: right center; }
+  .toggle-row.on .switch i { transform: translateY(-50%) translateX(18px); }
+  /* pressed capsule stretches toward the direction it will travel:
+     off grows right (origin left), on grows left (origin right, same
+     18px travel so it never drifts) */
+  .toggle-row:active .switch i {
+    transform: translateY(-50%) scaleX(1.1);
+    transform-origin: left center;
+  }
+  .toggle-row.on:active .switch i {
+    transform: translateY(-50%) translateX(18px) scaleX(1.1);
+    transform-origin: right center;
+  }
   .toggle-row:focus { outline: 0; }
   .toggle-row:focus-visible .switch { box-shadow: 0 0 0 3.5px var(--accent-soft); }
 </style>

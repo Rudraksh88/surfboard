@@ -1,5 +1,6 @@
 <script>
   import { createPatchChannel } from './lib/settings-channel.js';
+  import OverlayScrollbar from './lib/settings/OverlayScrollbar.svelte';
   import AppearanceSection from './lib/settings/AppearanceSection.svelte';
   import LayoutSection from './lib/settings/LayoutSection.svelte';
   import BehaviorSection from './lib/settings/BehaviorSection.svelte';
@@ -13,6 +14,8 @@
   let snapshot = $state(null);
   let selectedSection = $state('appearance');
   let applicationCatalog = $state([]);
+  let contentElement = $state(null);
+  let sectionScroller = $state(null);
   let runtimeStatus = $state(null);
   let viewportWidth = $state(window.innerWidth);
   let viewportHeight = $state(window.innerHeight);
@@ -80,6 +83,13 @@
     return () => {
       if (window.__settings === hostApi) delete window.__settings;
     };
+  });
+
+  // re-find the scroll column whenever the section (or connection) changes
+  $effect(() => {
+    void selectedSection;
+    void snapshot;
+    sectionScroller = contentElement?.querySelector('.section-column') ?? null;
   });
 
   const sections = [
@@ -170,7 +180,7 @@
     </div>
   </aside>
 
-  <section class="content">
+  <section class="content" bind:this={contentElement}>
     <header class="topbar">
       <div class="title-block">
         <h1>{sectionTitle}</h1>
@@ -221,5 +231,6 @@
         oninspector={() => send({ type: 'inspector' })}
       />
     {/if}
+    <OverlayScrollbar scroller={sectionScroller} />
   </section>
 </main>

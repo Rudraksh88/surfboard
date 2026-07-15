@@ -5,8 +5,12 @@
   // foreign next to the dock's Qt/macOS language.
   let { value, options = [], label = '', compact = false, onchange = () => {} } = $props();
 
+  const ITEM_HEIGHT = 24;
+  const MENU_PAD = 5;
+
   let open = $state(false);
   let button = $state(null);
+  let menu = $state(null);
   let menuStyle = $state('');
 
   const current = $derived(options.find((option) => option.value === value)?.label ?? '');
@@ -17,8 +21,15 @@
       return;
     }
     const rect = button.getBoundingClientRect();
-    // fixed positioning escapes the group's overflow clip
-    menuStyle = `top: ${rect.bottom + 4}px; right: ${window.innerWidth - rect.right}px; min-width: ${rect.width + 24}px`;
+    // macOS pop-up: the menu opens with the selected item sitting over the
+    // button. Fixed positioning also escapes the group's overflow clip.
+    const index = Math.max(0, options.findIndex((option) => option.value === value));
+    const menuHeight = options.length * ITEM_HEIGHT + 2 * MENU_PAD + 2;
+    const selectedTop = rect.top + (rect.height - ITEM_HEIGHT) / 2 - MENU_PAD - index * ITEM_HEIGHT;
+    const top = Math.max(8, Math.min(selectedTop, window.innerHeight - menuHeight - 8));
+    // shift left so item text (checkmark gutter) lines up with button text
+    const left = Math.max(8, rect.left - 11);
+    menuStyle = `top: ${top}px; left: ${left}px; min-width: ${rect.width + 22}px`;
     open = true;
   }
 
@@ -28,7 +39,11 @@
   }
 
   function windowPointerDown(event) {
-    if (open && !event.composedPath().includes(button)) open = false;
+    if (!open) return;
+    const path = event.composedPath();
+    // the menu is a sibling of the button; closing on its own pointerdown
+    // would unmount it before the item's click can fire
+    if (!path.includes(button) && !path.includes(menu)) open = false;
   }
 
   function keydown(event) {
@@ -39,12 +54,16 @@
       button.focus();
     }
   }
+
+  function scrollAway(event) {
+    if (open && !event.composedPath().includes(menu)) open = false;
+  }
 </script>
 
 <svelte:window
   onpointerdowncapture={windowPointerDown}
   onkeydowncapture={keydown}
-  onscrollcapture={() => (open = false)}
+  onscrollcapture={scrollAway}
   onresize={() => (open = false)}
 />
 
@@ -65,7 +84,7 @@
 </button>
 
 {#if open}
-  <div class="popup-menu" style={menuStyle} role="listbox" aria-label={label}>
+  <div bind:this={menu} class="popup-menu" style={menuStyle} role="listbox" aria-label={label}>
     {#each options as option (option.value)}
       <button
         class="menu-item"
@@ -138,7 +157,7 @@
     stroke-linejoin: round;
   }
 
-  /* kit menu: translucent panel, 12px side inset, 24px items */
+  /* kit menu: translucent panel, checkmark gutter, 24px items */
   .popup-menu {
     position: fixed;
     z-index: 100;
@@ -156,8 +175,8 @@
     animation: menu-in 120ms ease-out;
   }
   @keyframes menu-in {
-    from { opacity: 0; transform: translateY(-3px); }
-    to { opacity: 1; transform: none; }
+    from { opacity: 0; }
+    to { opacity: 1; }
   }
   .menu-item {
     height: 24px;

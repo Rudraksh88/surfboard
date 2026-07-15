@@ -255,3 +255,35 @@ kit is duplicated into the user's account.
   When headless-testing against live config remember the dock is
   running: config.json reflects the user's latest real selections, so
   "select the current value" is a correct no-op, not a bug.
+- 2026-07-15 nit round (scroll fades + toggle + accent):
+  - **Progressive-blur edge strips scrapped — WebKitGTK dead end on a
+    translucent surface.** The strips rendered as hard dark rectangles
+    in the real dock host: wherever the page itself is translucent
+    (`.content` is rgba ~0.3 over the compositor), WebKitGTK composites
+    the backdrop-filter snapshot against black, so the "blur" is a
+    darkened opaque rect. (Over an *opaque* page background the same
+    strips render fine in MiniBrowser — which is why headless Chrome
+    and the feasibility test never caught it.) Replaced with a gradient
+    `mask-image` on `.section-column` itself: `--fade-top/bottom =
+    calc(44px * var(--fade-*-o))` stops, still fed continuously by
+    scroll-fx.js, content dissolves at the edges instead of blurring.
+  - **A masked ancestor masks even fixed-position descendants** (mask
+    forces a stacking context; overflow doesn't clip fixed children but
+    mask does). The in-page popup menus therefore portal to
+    `main.settings-shell` via a small `use:portal` action — shell, not
+    body, so they keep inheriting the `--ink/--accent` tokens. Menu
+    anchoring is viewport-based (getBoundingClientRect) so it is
+    unaffected by the reparent.
+  - **Toggle "drift" was optics, not geometry.** MiniBrowser pixel
+    measurement showed knob/track gaps identical in ON/OFF even at
+    half-pixel offsets; the asymmetric shadow darkened the coral track
+    11% below the knob vs 4% above. User resolved it their way: new
+    accent `#0088FF`, knob 30x18 at 3px inset (1px breathing room all
+    round), soft halo shadow, inset ring on the off track;
+    `--accent-soft`/`--accent-line`/beacon glow updated to the blue.
+  - All controls re-verified headless through the portaled menu path
+    with real `page.mouse.click` (21 checks: geometry, mask vars,
+    portal parent + token inheritance, anchor, choose/click-away/
+    Escape dismissal, protocol messages, no orphan nodes). Toggle
+    "state didn't flip" in the stub is expected — checked derives from
+    the snapshot and there is no host echo headless.

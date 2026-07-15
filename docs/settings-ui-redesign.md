@@ -287,3 +287,28 @@ kit is duplicated into the user's account.
     Escape dismissal, protocol messages, no orphan nodes). Toggle
     "state didn't flip" in the stub is expected — checked derives from
     the snapshot and there is no host echo headless.
+- 2026-07-15 nit round 2:
+  - **Indicator offset slider froze/misbehaved** while Bottom padding
+    changed. Two failure modes, reproduced with an echoing stub host
+    (layout patches merged back into the snapshot like the real dock):
+    (a) Bottom = 4 → Indicator max = `bottom_padding - 4` = 0 → range
+    span 0 → `--fill: NaN%` and an immovable thumb ("froze");
+    (b) shrinking Bottom below the committed offset left the thumb
+    browser-clamped but the text field stale (showed the out-of-range
+    canonical). Fix in SliderRow, generic: zero-span ranges disable the
+    slider/field/steppers (fill 0), and the canonical→draft effect
+    clamps into the *current* min/max so display follows a moving
+    range. The Bottom↔Indicator coupling and the isolated-top/bottom +
+    unified-sides padding model are intentionally unchanged.
+  - Section title now left-aligns with group headings: `.title-block`
+    mirrors the column geometry (580px centered, 2px column + 3px
+    group-head inset = 5px left pad).
+  - "Popup timing" row corners could peek past the group's rounded
+    clip in WebKitGTK: `.group` gets `isolation: isolate` plus explicit
+    11px corner radii on first/last rows.
+  - Sidebar icons → Phosphor (`phosphor-svelte`, fill weight, 16px):
+    PaintBrush / Layout / Sliders / AppWindow / FolderOpen / Wrench.
+  - Sidebar footer de-slopped: beacon box + "Live revision n" mono
+    line replaced by a quiet macOS status line (7px dot, green
+    #35c759 when connected, 11px caption; dot-only in the narrow
+    breakpoint). Revision still visible in Advanced diagnostics.

@@ -312,3 +312,12 @@ kit is duplicated into the user's account.
     line replaced by a quiet macOS status line (7px dot, green
     #35c759 when connected, 11px caption; dot-only in the narrow
     breakpoint). Revision still visible in Advanced diagnostics.
+- 2026-07-15 nit round 3: sidebar icons re-swapped Phosphor → Lucide
+  (`@lucide/svelte`, stroke style, 16px/2px): palette,
+  panels-top-left, sparkles, gallery-vertical-end, folder-open,
+  wrench; phosphor-svelte removed. Lucide is stroke-based — the nav
+  `fill: currentColor` rule had to go or the glyphs render as filled
+  blobs. User polished window chrome (15px lights, hover glyphs incl.
+  green fullscreen-style dot, tailwind utilities in markup) and
+  flattened sidebar/content backgrounds (tint gradients commented
+  out, `bg-black/20`).

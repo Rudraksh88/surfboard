@@ -66,27 +66,27 @@
   .switch i {
     position: absolute;
     left: 2px;
-    top: 50%;
+    top: 2px;
     width: 32px;
     height: 20px;
     border-radius: 100px;
     background: #fff;
-    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08), 0 0.5px 1px rgba(0, 0, 0, 0.1);
-    /* translateY keeps the capsule optically centered at fractional scales */
-    transform: translateY(-50%);
+    /* near-symmetric shadow: a downward offset reads as the knob sitting
+       low against the bright accent track */
+    box-shadow: 0 0.5px 2px rgba(0, 0, 0, 0.22);
     transition: transform 180ms cubic-bezier(0.25, 0.8, 0.3, 1);
   }
   .toggle-row.on .switch { background: var(--accent); }
-  .toggle-row.on .switch i { transform: translateY(-50%) translateX(18px); }
+  .toggle-row.on .switch i { transform: translateX(18px); }
   /* pressed capsule stretches toward the direction it will travel:
      off grows right (origin left), on grows left (origin right, same
      18px travel so it never drifts) */
   .toggle-row:active .switch i {
-    transform: translateY(-50%) scaleX(1.1);
+    transform: scaleX(1.1);
     transform-origin: left center;
   }
   .toggle-row.on:active .switch i {
-    transform: translateY(-50%) translateX(18px) scaleX(1.1);
+    transform: translateX(18px) scaleX(1.1);
     transform-origin: right center;
   }
   .toggle-row:focus { outline: 0; }

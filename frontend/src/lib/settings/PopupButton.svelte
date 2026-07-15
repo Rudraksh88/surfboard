@@ -12,8 +12,12 @@
   let button = $state(null);
   let menu = $state(null);
   let menuStyle = $state('');
+  // macOS keeps the current item highlighted the moment the menu opens;
+  // pointer hover then moves the highlight. null = nothing hovered yet.
+  let hovered = $state(null);
 
   const current = $derived(options.find((option) => option.value === value)?.label ?? '');
+  const highlighted = $derived(hovered ?? value);
 
   function toggle() {
     if (open) {
@@ -30,6 +34,7 @@
     // shift left so item text (checkmark gutter) lines up with button text
     const left = Math.max(8, rect.left - 11);
     menuStyle = `top: ${top}px; left: ${left}px; min-width: ${rect.width + 22}px`;
+    hovered = null;
     open = true;
   }
 
@@ -88,8 +93,11 @@
     {#each options as option (option.value)}
       <button
         class="menu-item"
+        class:highlighted={option.value === highlighted}
         role="option"
         aria-selected={option.value === value}
+        onpointerenter={() => (hovered = option.value)}
+        onpointerleave={() => (hovered = null)}
         onclick={() => choose(option)}
       >
         <span class="check" aria-hidden="true">
@@ -194,7 +202,7 @@
     white-space: nowrap;
     cursor: default;
   }
-  .menu-item:hover, .menu-item:focus-visible { color: white; background: var(--accent); outline: 0; }
+  .menu-item.highlighted, .menu-item:focus-visible { color: white; background: var(--accent); outline: 0; }
   .check { width: 14px; height: 14px; flex: 0 0 14px; display: grid; place-items: center; }
   .check svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 </style>

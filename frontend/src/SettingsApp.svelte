@@ -1,5 +1,6 @@
 <script>
   import { createPatchChannel } from './lib/settings-channel.js';
+  import { attachScrollFx } from './lib/settings/scroll-fx.js';
   import OverlayScrollbar from './lib/settings/OverlayScrollbar.svelte';
   import AppearanceSection from './lib/settings/AppearanceSection.svelte';
   import LayoutSection from './lib/settings/LayoutSection.svelte';
@@ -92,6 +93,11 @@
     sectionScroller = contentElement?.querySelector('.section-column') ?? null;
   });
 
+  $effect(() => {
+    if (!sectionScroller || !contentElement) return;
+    return attachScrollFx(sectionScroller, contentElement);
+  });
+
   const sections = [
     { id: 'appearance', label: 'Appearance', icon: 'M12 3a9 9 0 1 0 0 18V3Zm0 2.2v13.6a6.8 6.8 0 0 1 0-13.6Z' },
     { id: 'layout', label: 'Layout', icon: 'M4 4h6v7H4V4Zm10 0h6v4h-6V4Zm0 8h6v8h-6v-8ZM4 15h6v5H4v-5Z' },
@@ -148,8 +154,12 @@
   </div>
   <aside class="sidebar">
     <div class="window-chrome" aria-label="Window controls">
-      <button class="window-dot close-dot" onclick={close} aria-label="Close Settings"></button>
-      <button class="window-dot minimize-dot" onclick={minimize} aria-label="Minimize Settings"></button>
+      <button class="window-dot close-dot" onclick={close} aria-label="Close Settings">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="m2.6 2.6 4.8 4.8m0-4.8-4.8 4.8"></path></svg>
+      </button>
+      <button class="window-dot minimize-dot" onclick={minimize} aria-label="Minimize Settings">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2.3 5h5.4"></path></svg>
+      </button>
       <span class="window-dot neutral-dot" aria-hidden="true"></span>
     </div>
 
@@ -184,11 +194,6 @@
     <header class="topbar">
       <div class="title-block">
         <h1>{sectionTitle}</h1>
-      </div>
-      <div class="top-actions">
-        <button class="close" onclick={close} aria-label="Close Settings" title="Close (Esc)">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.5 5.5 9 9m0-9-9 9"></path></svg>
-        </button>
       </div>
     </header>
 
@@ -231,6 +236,8 @@
         oninspector={() => send({ type: 'inspector' })}
       />
     {/if}
+    <div class="scroll-fade top" aria-hidden="true"></div>
+    <div class="scroll-fade bottom" aria-hidden="true"></div>
     <OverlayScrollbar scroller={sectionScroller} />
   </section>
 </main>

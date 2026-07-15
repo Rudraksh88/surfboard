@@ -87,19 +87,33 @@ button:focus { outline: none; }
   box-shadow: inset -1px 0 rgba(0, 0, 0, 0.2);
 }
 
-/* window controls per the kit: 14px, 9px gap, 0.5px dark border */
+/* window controls per the kit: 14px, 9px gap, 0.5px dark border; hovering
+   the group fades the macOS glyphs in across all lights */
 .window-chrome { display: flex; align-items: center; gap: 9px; height: 14px; margin: 0 6px 24px; }
 .window-dot {
   width: 14px;
   height: 14px;
   flex: 0 0 14px;
+  display: grid;
+  place-items: center;
   padding: 0;
   border: 0.5px solid rgba(0, 0, 0, 0.45);
   border-radius: 50%;
 }
 button.window-dot { cursor: default; transition: filter 120ms ease, transform 120ms ease; }
-button.window-dot:hover { filter: brightness(1.16); }
-button.window-dot:active { transform: scale(.9); }
+button.window-dot:active { transform: scale(.9); filter: brightness(.88); }
+.window-dot svg {
+  width: 8px;
+  height: 8px;
+  fill: none;
+  stroke: rgba(0, 0, 0, 0.55);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+.window-chrome:hover .window-dot svg { opacity: 1; }
 .close-dot { background: #ff5c60; }
 .minimize-dot { background: #fac800; }
 .neutral-dot { background: rgba(255,255,255,.24); }
@@ -140,7 +154,7 @@ nav button.active { color: white; background: var(--accent); }
 nav button.active svg { opacity: 1; }
 nav button:not(:disabled) { cursor: default; }
 nav button:not(:disabled):not(.active):hover { background: rgba(255,255,255,.06); }
-nav button:focus-visible { box-shadow: 0 0 0 3px var(--accent-soft); }
+nav button:focus-visible { z-index: 1; box-shadow: 0 0 0 3px var(--accent-soft); }
 nav button:disabled { opacity: .58; }
 
 .sidebar-footer { margin-top: auto; display: flex; align-items: center; gap: 11px; padding: 13px 8px 4px; }
@@ -161,17 +175,36 @@ nav button:disabled { opacity: .58; }
   background: linear-gradient(145deg, rgba(14, 15, 18, 0.27), rgba(8, 9, 11, 0.34));
 }
 
-.topbar { height: 76px; display: flex; align-items: center; justify-content: space-between; }
-.title-block { cursor: grab; user-select: none; }
+.topbar { height: 76px; display: flex; align-items: center; }
+.title-block { flex: 1; cursor: grab; user-select: none; }
 .title-block:active { cursor: grabbing; }
 .title-block h1 { margin: 0; font-family: var(--font-display); font-size: 17px; line-height: 1; font-weight: 600; letter-spacing: -0.1px; }
-.top-actions { display: flex; align-items: center; gap: 9px; }
-.close { width: 30px; height: 30px; display: grid; place-items: center; padding: 0; border: 1px solid rgba(255,255,255,.08); border-radius: 50%; color: var(--ink-lo); background: rgba(255,255,255,.035); cursor: default; transition: 140ms ease; }
-.close svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
-.close:hover { color: white; border-color: rgba(255,255,255,.16); background: rgba(255,255,255,.09); }
-.close:active { transform: scale(.94); }
 
 .connecting-state { height: calc(100% - 76px); display: grid; place-items: center; color: var(--ink-lo); font: 400 11px/1 var(--font-mono); }
+
+/* progressive-blur edge strips; opacity vars come from scroll-fx.js */
+.scroll-fade {
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  height: 44px;
+  z-index: 40;
+  pointer-events: none;
+  backdrop-filter: blur(9px);
+  -webkit-backdrop-filter: blur(9px);
+}
+.scroll-fade.top {
+  top: 76px;
+  opacity: var(--fade-top-o, 0);
+  mask-image: linear-gradient(to bottom, black 18%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, black 18%, transparent);
+}
+.scroll-fade.bottom {
+  bottom: 20px;
+  opacity: var(--fade-bottom-o, 0);
+  mask-image: linear-gradient(to top, black 18%, transparent);
+  -webkit-mask-image: linear-gradient(to top, black 18%, transparent);
+}
 
 /* macOS System Settings grouped lists */
 .section-column {

@@ -63,6 +63,15 @@
   function scrollAway(event) {
     if (open && !event.composedPath().includes(menu)) open = false;
   }
+
+  // reparent the menu to the shell root: inside the section column it
+  // would be clipped by the scroller's edge-fade mask (a masked ancestor
+  // masks even fixed-position descendants). The shell, not body, so the
+  // menu keeps inheriting the --ink/--accent tokens.
+  function portal(node) {
+    (document.querySelector('main.settings-shell') ?? document.body).appendChild(node);
+    return { destroy: () => node.remove() };
+  }
 </script>
 
 <svelte:window
@@ -89,7 +98,7 @@
 </button>
 
 {#if open}
-  <div bind:this={menu} class="popup-menu" style={menuStyle} role="listbox" aria-label={label}>
+  <div bind:this={menu} use:portal class="popup-menu" style={menuStyle} role="listbox" aria-label={label}>
     {#each options as option (option.value)}
       <button
         class="menu-item"

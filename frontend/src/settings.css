@@ -32,9 +32,9 @@ button:focus { outline: none; }
   --ink: rgba(255, 255, 255, 0.55);
   --ink-lo: rgba(255, 255, 255, 0.28);
   --hairline: rgba(255, 255, 255, 0.065);
-  --accent: #ff7a59;
-  --accent-soft: rgba(255, 122, 89, 0.22);
-  --accent-line: rgba(255, 122, 89, 0.45);
+  --accent: #0088FF;
+  --accent-soft: rgba(0, 136, 255, 0.22);
+  --accent-line: rgba(0, 136, 255, 0.45);
   --control-bg: rgba(255, 255, 255, 0.09);
   --control-radius: 6px;
   --field-bg: rgba(0, 0, 0, 0.22);
@@ -164,7 +164,7 @@ nav button:disabled { opacity: .58; }
 .sync-beacon { position: relative; width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid rgba(255,255,255,.08); border-radius: 9px; background: rgba(255,255,255,.035); }
 .sync-beacon i { width: 6px; height: 6px; border-radius: 50%; background: #b78b62; }
 .sync-beacon span { position: absolute; width: 12px; height: 12px; border: 1px solid #b78b62; border-radius: 50%; opacity: .34; }
-.sync-beacon.connected i { background: var(--accent); box-shadow: 0 0 8px rgba(255, 104, 68, 0.5); }
+.sync-beacon.connected i { background: var(--accent); box-shadow: 0 0 8px rgba(0, 136, 255, 0.5); }
 .sync-beacon.connected span { border-color: var(--accent); }
 
 .content {
@@ -182,32 +182,31 @@ nav button:disabled { opacity: .58; }
 
 .connecting-state { height: calc(100% - 76px); display: grid; place-items: center; color: var(--ink-lo); font: 400 11px/1 var(--font-mono); }
 
-/* progressive-blur edge strips; opacity vars come from scroll-fx.js */
-.scroll-fade {
-  position: absolute;
-  left: 20px;
-  right: 20px;
-  height: 44px;
-  z-index: 40;
-  pointer-events: none;
-  backdrop-filter: blur(9px);
-  -webkit-backdrop-filter: blur(9px);
-}
-.scroll-fade.top {
-  top: 76px;
-  opacity: var(--fade-top-o, 0);
-  mask-image: linear-gradient(to bottom, black 18%, transparent);
-  -webkit-mask-image: linear-gradient(to bottom, black 18%, transparent);
-}
-.scroll-fade.bottom {
-  bottom: 20px;
-  opacity: var(--fade-bottom-o, 0);
-  mask-image: linear-gradient(to top, black 18%, transparent);
-  -webkit-mask-image: linear-gradient(to top, black 18%, transparent);
-}
-
 /* macOS System Settings grouped lists */
 .section-column {
+  /* scroll edge fades: content dissolves via a mask on the scroller
+     itself, driven by --fade-*-o from scroll-fx.js (inherited from
+     .content). backdrop-filter strips are a dead end on the translucent
+     settings surface — WebKitGTK composites the backdrop snapshot
+     against black wherever the page is transparent, rendering a hard
+     dark rectangle instead of a blur. Popup menus escape this mask by
+     portaling to .settings-shell (see PopupButton). */
+  --fade-top: calc(44px * var(--fade-top-o, 0));
+  --fade-bottom: calc(44px * var(--fade-bottom-o, 0));
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    black var(--fade-top),
+    black calc(100% - var(--fade-bottom)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    black var(--fade-top),
+    black calc(100% - var(--fade-bottom)),
+    transparent 100%
+  );
   height: calc(100% - 76px);
   display: grid;
   align-content: start;

@@ -172,6 +172,7 @@
       {#each sections as section}
         <button
           class:active={section.id === selectedSection}
+          class="mb-0.5"
           title={section.label}
           onclick={() => (selectedSection = section.id)}
         >
@@ -236,8 +237,6 @@
         oninspector={() => send({ type: 'inspector' })}
       />
     {/if}
-    <div class="scroll-fade top" aria-hidden="true"></div>
-    <div class="scroll-fade bottom" aria-hidden="true"></div>
     <OverlayScrollbar scroller={sectionScroller} />
   </section>
 </main>

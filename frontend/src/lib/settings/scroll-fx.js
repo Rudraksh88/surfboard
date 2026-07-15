@@ -1,6 +1,7 @@
 // Scroll dressing for the settings section column:
-// - progressive-blur edge strips: continuous 0..1 opacity vars on the host,
-//   fed by scroll position, drive backdrop-blur strips with gradient masks;
+// - edge fades: continuous 0..1 vars on the host, fed by scroll position,
+//   drive the gradient mask on .section-column (see settings.css for why
+//   backdrop-filter strips don't work on the translucent surface);
 // - lerped wheel scrolling (awwwards-style inertia), skipped under
 //   prefers-reduced-motion, native scrollbar drag and keyboard untouched.
 const FADE_RANGE = 44;

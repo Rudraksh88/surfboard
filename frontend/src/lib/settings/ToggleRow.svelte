@@ -62,19 +62,22 @@
     border-radius: 100px;
     background: rgba(255, 255, 255, 0.1);
     transition: background 160ms ease;
+    will-change: transform;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
   }
   .switch i {
     position: absolute;
-    left: 2px;
-    top: 2px;
-    width: 32px;
-    height: 20px;
+    left: 3px;
+    top: 3px;
+    width: 30px;
+    height: 18px;
     border-radius: 100px;
     background: #fff;
-    /* near-symmetric shadow: a downward offset reads as the knob sitting
+    /* soft wide halo: a tight offset shadow reads as the knob sitting
        low against the bright accent track */
-    box-shadow: 0 0.5px 2px rgba(0, 0, 0, 0.22);
+    box-shadow: 0 1px 10px 2px rgba(0, 0, 0, 0.15);
     transition: transform 180ms cubic-bezier(0.25, 0.8, 0.3, 1);
+    will-change: transform;
   }
   .toggle-row.on .switch { background: var(--accent); }
   .toggle-row.on .switch i { transform: translateX(18px); }
@@ -83,11 +86,14 @@
      18px travel so it never drifts) */
   .toggle-row:active .switch i {
     transform: scaleX(1.1);
+    will-change: transform;
     transform-origin: left center;
   }
   .toggle-row.on:active .switch i {
     transform: translateX(18px) scaleX(1.1);
+    will-change: transform;
     transform-origin: right center;
+    box-shadow: 0 1px 10px 2px rgba(0, 0, 0, 0.3);
   }
   .toggle-row:focus { outline: 0; }
   .toggle-row:focus-visible .switch { box-shadow: 0 0 0 3.5px var(--accent-soft); }

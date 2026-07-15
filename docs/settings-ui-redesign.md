@@ -242,3 +242,16 @@ kit is duplicated into the user's account.
   uniform action-grid padding; custom `OverlayScrollbar.svelte` (fade,
   smooth hover expand, drag) replaces the native WebKitGTK overlay bar,
   which cannot be styled or animation-tuned from CSS.
+- 2026-07-15 (eff2d9c) final polish round: menu highlight is
+  state-driven from open (was :hover — faded in under the resting
+  cursor); toggle "bottom drift" was the knob's downward shadow against
+  the bright accent track — near-symmetric now, integer top + X-only
+  transforms; `scroll-fx.js` adds progressive-blur edge strips
+  (backdrop-blur + gradient-mask strips in `.content`, opacity vars fed
+  continuously from scrollTop — no threshold pops) and lerped wheel
+  scrolling (0.16 lerp, clamped target, reduced-motion opt-out);
+  traffic lights show macOS glyphs on group hover; redundant top-right
+  close removed; focused nav row gets z-index above the selection pill.
+  When headless-testing against live config remember the dock is
+  running: config.json reflects the user's latest real selections, so
+  "select the current value" is a correct no-op, not a bug.

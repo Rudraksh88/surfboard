@@ -46,7 +46,7 @@ button:focus { outline: none; }
   overflow: hidden;
   border-radius: var(--settings-surface-radius, 20px);
   background: rgba(9, 10, 13, 0.46);
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,.1), inset 0 1px rgba(255,255,255,.07);
+  /* box-shadow: inset 0 0 0 1px rgba(255,255,255,.1), inset 0 1px rgba(255,255,255,.07); */
   isolation: isolate;
 }
 
@@ -71,9 +71,6 @@ button:focus { outline: none; }
   z-index: -1;
   pointer-events: none;
   border-radius: inherit;
-  background:
-    radial-gradient(circle at 14% 9%, rgba(255, 90, 93, 0.12), transparent 30%),
-    radial-gradient(circle at 81% -12%, rgba(55, 156, 255, 0.08), transparent 31%);
 }
 
 .sidebar {
@@ -82,41 +79,40 @@ button:focus { outline: none; }
   flex-direction: column;
   padding: 23px 14px 18px;
   border-right: 1px solid rgba(255, 255, 255, 0.07);
-  background:
+  /* background:
     linear-gradient(155deg, rgba(82, 24, 29, 0.31), rgba(34, 18, 24, 0.22) 42%, rgba(10, 11, 14, 0.16));
-  box-shadow: inset -1px 0 rgba(0, 0, 0, 0.2);
+  box-shadow: inset -1px 0 rgba(0, 0, 0, 0.2); */
 }
 
 /* window controls per the kit: 14px, 9px gap, 0.5px dark border; hovering
    the group fades the macOS glyphs in across all lights */
-.window-chrome { display: flex; align-items: center; gap: 9px; height: 14px; margin: 0 6px 24px; }
+.window-chrome { display: flex; align-items: center; gap: 9px; height: 15px; margin: 0 6px 24px 10px; }
 .window-dot {
-  width: 14px;
-  height: 14px;
-  flex: 0 0 14px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0.5px solid rgba(0, 0, 0, 0.45);
+  width: 15px;
+  height: 15px;
+  /* padding: 0; */
   border-radius: 50%;
+  border: 0.5px solid rgba(0, 0, 0, 0.5);
+  /* box-shadow: inset 0 0 0 0.px rgba(0, 0, 0, 0.5); */
 }
 button.window-dot { cursor: default; transition: filter 120ms ease, transform 120ms ease; }
-button.window-dot:active { transform: scale(.9); filter: brightness(.88); }
+button.window-dot:active { transform: scale(.95); filter: brightness(.88); }
 .window-dot svg {
-  width: 8px;
-  height: 8px;
-  fill: none;
+  /* width: 10px;
+  height: 10px; */
+  /* fill: none;
   stroke: rgba(0, 0, 0, 0.55);
-  stroke-width: 1.4;
+  stroke-width: 2;
   stroke-linecap: round;
-  stroke-linejoin: round;
+  stroke-linejoin: round; */
   opacity: 0;
   transition: opacity 140ms ease;
+  will-change: opacity;
 }
 .window-chrome:hover .window-dot svg { opacity: 1; }
-.close-dot { background: #ff5c60; }
-.minimize-dot { background: #fac800; }
-.neutral-dot { background: rgba(255,255,255,.24); }
+.close-dot { background: #ed695e; }
+.minimize-dot { background: #f5bf4f; }
+.neutral-dot { background: #30D158; }
 
 .brand { display: flex; align-items: center; gap: 10px; min-height: 36px; margin: 0 8px 24px; }
 .brand-glyph { width: 40px; height: 25px; display: flex; align-items: center; }
@@ -149,7 +145,9 @@ nav button {
   letter-spacing: 0.005em;
   transition: background 120ms ease;
 }
-nav button svg { width: 16px; height: 16px; fill: currentColor; opacity: .82; }
+/* Lucide icons are stroke-based and carry their own fill="none" —
+   don't force a fill here */
+nav button svg { width: 16px; height: 16px; opacity: .82; }
 nav button.active { color: white; background: var(--accent); }
 nav button.active svg { opacity: 1; }
 nav button:not(:disabled) { cursor: default; }
@@ -158,7 +156,7 @@ nav button:focus-visible { z-index: 1; box-shadow: 0 0 0 3px var(--accent-soft);
 nav button:disabled { opacity: .58; }
 
 /* quiet macOS-style status line: dot + caption, nothing else */
-.sidebar-footer { margin-top: auto; display: flex; align-items: center; gap: 7px; padding: 13px 10px 6px; }
+.sidebar-footer { margin-top: auto; display: flex; align-items: center; gap: 7px; padding: 13px 12px 5px; }
 .status-dot { width: 7px; height: 7px; border-radius: 50%; background: rgba(255, 255, 255, 0.22); transition: background 200ms ease; }
 .sidebar-footer.connected .status-dot { background: #35c759; }
 .status-label { font-size: 11px; font-weight: 500; color: var(--ink); }
@@ -168,7 +166,7 @@ nav button:disabled { opacity: .58; }
   min-width: 0;
   padding: 0 28px 24px;
   overflow: hidden;
-  background: linear-gradient(145deg, rgba(14, 15, 18, 0.27), rgba(8, 9, 11, 0.34));
+  /* background: linear-gradient(145deg, rgba(14, 15, 18, 0.27), rgba(8, 9, 11, 0.34)); */
 }
 
 .topbar { height: 76px; display: flex; align-items: center; }

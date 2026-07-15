@@ -1,10 +1,10 @@
 <script>
-  import PaintBrush from 'phosphor-svelte/lib/PaintBrush';
-  import Layout from 'phosphor-svelte/lib/Layout';
-  import Sliders from 'phosphor-svelte/lib/Sliders';
-  import AppWindow from 'phosphor-svelte/lib/AppWindow';
-  import FolderOpen from 'phosphor-svelte/lib/FolderOpen';
-  import Wrench from 'phosphor-svelte/lib/Wrench';
+  import Palette from '@lucide/svelte/icons/palette';
+  import PanelsTopLeft from '@lucide/svelte/icons/panels-top-left';
+  import Sparkles from '@lucide/svelte/icons/sparkles';
+  import GalleryVerticalEnd from '@lucide/svelte/icons/gallery-vertical-end';
+  import FolderOpen from '@lucide/svelte/icons/folder-open';
+  import Wrench from '@lucide/svelte/icons/wrench';
   import { createPatchChannel } from './lib/settings-channel.js';
   import { attachScrollFx } from './lib/settings/scroll-fx.js';
   import OverlayScrollbar from './lib/settings/OverlayScrollbar.svelte';
@@ -104,10 +104,10 @@
   });
 
   const sections = [
-    { id: 'appearance', label: 'Appearance', icon: PaintBrush },
-    { id: 'layout', label: 'Layout', icon: Layout },
-    { id: 'behavior', label: 'Behavior', icon: Sliders },
-    { id: 'previews', label: 'Window previews', icon: AppWindow },
+    { id: 'appearance', label: 'Appearance', icon: Palette },
+    { id: 'layout', label: 'Layout', icon: PanelsTopLeft },
+    { id: 'behavior', label: 'Behavior', icon: Sparkles },
+    { id: 'previews', label: 'Window previews', icon: GalleryVerticalEnd },
     { id: 'files', label: 'Files and menus', icon: FolderOpen },
     { id: 'advanced', label: 'Advanced', icon: Wrench },
   ];
@@ -157,15 +157,17 @@
     <span class="resize-nw"></span><span class="resize-ne"></span>
     <span class="resize-se"></span><span class="resize-sw"></span>
   </div>
-  <aside class="sidebar">
+  <aside class="sidebar bg-black/20">
     <div class="window-chrome" aria-label="Window controls">
-      <button class="window-dot close-dot" onclick={close} aria-label="Close Settings">
-        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="m2.6 2.6 4.8 4.8m0-4.8-4.8 4.8"></path></svg>
+      <button class="window-dot flex items-center justify-center p-px close-dot text-black/50" onclick={close} aria-label="Close Settings">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" class="size-6 stroke-4"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" /></svg>
       </button>
-      <button class="window-dot minimize-dot" onclick={minimize} aria-label="Minimize Settings">
-        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2.3 5h5.4"></path></svg>
+      <button class="window-dot flex items-center justify-center p-px minimize-dot" onclick={minimize} aria-label="Minimize Settings">
+        <svg class="size-full stroke-black/50 stroke-2" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.3 5h5.4"></path></svg>
       </button>
-      <span class="window-dot neutral-dot" aria-hidden="true"></span>
+      <button class="window-dot flex items-center justify-center p-px neutral-dot text-black/50" aria-hidden="true" tabindex="-1">
+        <svg width="143" height="143" viewBox="0 0 143 143" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M108.242 32.8833C108.797 32.8817 109.247 33.3317 109.245 33.8862L109.092 87.5891C109.09 88.4786 108.014 88.9223 107.385 88.2933L53.8351 34.7432C53.2061 34.1142 53.6498 33.0387 54.5394 33.0361L108.242 32.8833Z" fill="currentColor"/><path d="M33.8862 109.245C33.3317 109.247 32.8818 108.797 32.8833 108.242L33.0361 54.5394C33.0387 53.6499 34.1142 53.2061 34.7432 53.8351L88.2933 107.385C88.9223 108.014 88.4786 109.09 87.5891 109.092L33.8862 109.245Z" fill="currentColor"/></svg>
+      </button>
     </div>
 
     <div class="brand">
@@ -181,7 +183,7 @@
           title={section.label}
           onclick={() => (selectedSection = section.id)}
         >
-          <section.icon size={16} weight="fill" aria-hidden="true" />
+          <section.icon size={16} strokeWidth={2} aria-hidden="true" />
           <span>{section.label}</span>
         </button>
       {/each}
@@ -193,7 +195,7 @@
     </div>
   </aside>
 
-  <section class="content" bind:this={contentElement}>
+  <section class="content bg-black/50" bind:this={contentElement}>
     <header class="topbar">
       <div class="title-block">
         <h1>{sectionTitle}</h1>

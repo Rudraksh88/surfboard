@@ -32,9 +32,9 @@ button:focus { outline: none; }
   --ink: rgba(255, 255, 255, 0.55);
   --ink-lo: rgba(255, 255, 255, 0.28);
   --hairline: rgba(255, 255, 255, 0.065);
-  --accent: #0088FF;
-  --accent-soft: rgba(0, 136, 255, 0.22);
-  --accent-line: rgba(0, 136, 255, 0.45);
+  --accent: #0b6bdc;
+  --accent-soft: rgba(11, 107, 220, 0.22);
+  --accent-line: rgba(11, 107, 220, 0.45);
   --control-bg: rgba(255, 255, 255, 0.09);
   --control-radius: 6px;
   --field-bg: rgba(0, 0, 0, 0.22);

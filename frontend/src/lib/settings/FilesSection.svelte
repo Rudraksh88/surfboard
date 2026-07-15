@@ -100,7 +100,7 @@
         <div class="text-field id-field">
           <input bind:value={customAppId} onkeydown={(event) => event.key === 'Enter' && addCustomRule()} placeholder="Add desktop app id" aria-label="Desktop application id" />
         </div>
-        <button class="push-button" onclick={addCustomRule}>Add</button>
+        <button class="push-button transition-all duration-200 ease-out" onclick={addCustomRule}>Add</button>
       </div>
 
       {#each ruleApplications as application (application.app_id)}

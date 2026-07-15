@@ -187,12 +187,10 @@
     {:else if selectedSection === 'appearance'}
       <AppearanceSection surface={config.surfaces} channel={surfaceChannel} />
     {:else if selectedSection === 'layout'}
-      <LayoutSection layout={config.layout} surface={config.surfaces} channel={layoutChannel} />
+      <LayoutSection layout={config.layout} channel={layoutChannel} />
     {:else if selectedSection === 'behavior'}
       <BehaviorSection
         behavior={config.behavior}
-        layout={config.layout}
-        surface={config.surfaces}
         {dockMode}
         ondockmode={setDockMode}
         channel={behaviorChannel}

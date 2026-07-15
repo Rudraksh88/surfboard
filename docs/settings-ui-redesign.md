@@ -200,6 +200,25 @@ kit is duplicated into the user's account.
   text field right, white knob, accent fill), cards → grouped inset
   lists with headers above and footnotes below, sidebar → accent-pill
   selection, SF Pro/SF Mono type. Protocol re-verified (same four
-  checks pass). **Awaiting look-approval of the macOS pilot, then
-  rollout to the other five sections + delete old stage CSS +
-  SurfaceControl.**
+  checks pass).
+- 2026-07-15: pilot approved ("slider so on point"); nits fixed (wider
+  aligned value fields, shape readouts removed).
+- 2026-07-15: **v2 rollout complete — all six sections on macOS
+  System Settings language.** Kit-calibrated from the user's duplicate
+  (file uWNQ6y0pBN9DIuXhdIGGdy): rows 42px/py2/gap16, SF Pro Medium 510
+  13/16 + 11/14 secondary, hairline quinary separators, controls h24 r6,
+  popup pl12 + stacked chevrons, "Stepper/Inside Field" with 20px chevron
+  column, checkbox 16px r5.5 accent, traffic lights 14px gap9
+  (#ff5c60/#fac800/#35c759, 0.5px dark border). Component set:
+  `SliderRow` (slider + stepper field), `ToggleRow` (38x22 NSSwitch),
+  `PopupButton`/`PopupRow` (invisible native select over macOS popup),
+  `DetailRow` (status lights + mono details). Behavior choice groups are
+  popups; Files per-app rules use compact popups (Automatic/Always
+  on/Always off); Advanced is grouped diagnostics + push-button
+  maintenance row. Old stage CSS (~450 lines) and `SurfaceControl.svelte`
+  deleted. Protocol verified end-to-end on every control type: popup →
+  commit/dockmode, stepper → preview+idle commit, toggles →
+  setpreviewsingle/filesmenucommit, per-app popup → recentoverride,
+  Escape-in-field sends no close. NSSwitch metrics are standard AppKit
+  (38x22/18 knob) — kit had no switch node located; calibrate later if
+  one is found.

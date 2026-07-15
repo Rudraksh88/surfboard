@@ -1,5 +1,7 @@
 <script>
-  import SurfaceControl from '../SurfaceControl.svelte';
+  import SliderRow from './SliderRow.svelte';
+  import ToggleRow from './ToggleRow.svelte';
+  import PopupButton from './PopupButton.svelte';
 
   let { recentFiles, menus, applicationCatalog, onrecentoverride, channel } = $props();
 
@@ -26,6 +28,15 @@
     return Object.prototype.hasOwnProperty.call(overrides, appId) ? overrides[appId] : null;
   }
 
+  function overrideValue(appId) {
+    const current = recentOverride(appId);
+    return current === null ? 'auto' : current ? 'on' : 'off';
+  }
+
+  function setOverride(appId, mode) {
+    onrecentoverride(appId, mode === 'auto' ? null : mode === 'on');
+  }
+
   function addCustomRule() {
     const appId = customAppId.trim();
     if (!appId) return;
@@ -35,111 +46,192 @@
   }
 </script>
 
-<div class="studio-layout files-studio">
-  <section class="surface-stage files-stage" aria-label="Live context menu preview">
-    <div class="stage-heading">
-      <div>
-        <span class="kicker files-kicker">LIVE MENU COMPOSITION</span>
-        <h2>Useful, never crowded.</h2>
-      </div>
-      <span class="renderer-pill files-pill"><i></i> NATIVE</span>
-    </div>
-
-    <div class="preview-field files-preview-field" aria-hidden="true">
-      <span class="aura aura-one"></span>
-      <span class="aura aura-two"></span>
-      <div class="native-menu-demo">
-        <div class="menu-demo-header"><span class="menu-app-icon">F</span><strong>Files</strong></div>
-        <i class="menu-separator"></i>
-        <div class="menu-demo-row"><span class="row-glyph windows-glyph"></span><span>Open windows</span><small>2</small></div>
-        {#if menus.media_controls !== false}
-          <div class="menu-demo-row provider-row"><span class="row-glyph media-glyph"></span><span>Media controls</span><small>›</small></div>
-        {/if}
-        <div class="menu-demo-row"><span class="row-glyph launch-glyph"></span><span>New Window</span></div>
-        {#if menus.places_and_devices !== false}
-          <div class="menu-demo-row provider-row"><span class="row-glyph places-glyph"></span><span>Places and devices</span><small>›</small></div>
-        {/if}
-        {#if recentFiles.enabled !== false}
-          <div class="menu-demo-row provider-row recent-demo-row"><span class="row-glyph recent-glyph"></span><span>Recents</span><small>{recentFiles.limit}</small></div>
-        {/if}
-        <i class="menu-separator"></i>
-        <div class="menu-demo-row"><span class="row-glyph pin-glyph"></span><span>Pin to Dock</span></div>
-        <div class="menu-demo-row"><span class="row-glyph minimize-glyph"></span><span>Minimize</span></div>
-        <div class="menu-demo-row"><span class="row-glyph close-glyph"></span><span>Close</span></div>
-      </div>
-      <div class="provider-readout media-readout" class:off={menus.media_controls === false}><i></i><span>Media</span></div>
-      <div class="provider-readout places-readout" class:off={menus.places_and_devices === false}><i></i><span>Places</span></div>
-      <div class="provider-readout recents-readout" class:off={recentFiles.enabled === false}><i></i><span>Recents</span></div>
-    </div>
-
-    <div class="contract-state">
-      <div class="contract-icon files-contract-icon">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v3H4V5Zm0 5h16v3H4v-3Zm0 5h16v4H4v-4Z"></path></svg>
-      </div>
-      <div>
-        <strong>Lazy provider composition</strong>
-        <small>Disabled providers do no menu work; Recent Files remains app-scoped, private, and bounded.</small>
-      </div>
-      <span class="verified"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"></path></svg> Synced</span>
-    </div>
-  </section>
-
-  <aside class="surface-inspector files-inspector" aria-label="Files and menu controls">
-    <div class="inspector-heading">
-      <div><h3>Files and menus</h3><p>Applied to the next native menu</p></div>
-      <button class="reset-button" onclick={() => channel.reset()} title="Reset files and menu defaults">
+<div class="section-column">
+  <div class="group-block">
+    <header class="group-head">
+      <div class="group-title"><h2>Recent files</h2></div>
+      <button class="ghost-button" onclick={() => channel.reset()} title="Reset files and menu defaults" aria-label="Reset files and menu defaults">
         <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.2 5.2A6 6 0 1 1 3 9m1.2-3.8V2.8m0 2.4h2.4"></path></svg>
       </button>
-    </div>
+    </header>
+    <section class="group" aria-label="Recent files">
+      <ToggleRow
+        label="Show Recent Files"
+        hint="App-specific document history in dock menus"
+        checked={recentFiles.enabled !== false}
+        onchange={() => channel.commit('recent_enabled', recentFiles.enabled === false)}
+      />
+      <SliderRow label="Items per application" hint="Maximum entries in the Recents submenu" value={recentFiles.limit} min={1} max={10} step={1} onpreview={(v) => channel.preview('recent_limit', v)} oncommit={(v) => channel.commit('recent_limit', v)} />
+    </section>
+    <p class="group-footnote">History stays app-scoped and private; disabled apps contribute no menu work.</p>
+  </div>
 
-    <div class="controls-scroll files-controls">
-      <button
-        class:on={recentFiles.enabled !== false}
-        class="preview-toggle files-toggle"
-        onclick={() => channel.commit('recent_enabled', recentFiles.enabled === false)}
-        role="switch"
-        aria-checked={recentFiles.enabled !== false}
-      >
-        <span class="switch-copy"><strong>Recent Files</strong><small>App-specific KActivities history</small></span>
-        <span class="switch-track" aria-hidden="true"><i></i></span>
-      </button>
+  <div class="group-block">
+    <header class="group-head">
+      <div class="group-title"><h2>Menu sections</h2></div>
+    </header>
+    <section class="group" aria-label="Optional menu sections">
+      <ToggleRow
+        label="Media controls"
+        hint="MPRIS playback actions when an app is playing"
+        checked={menus.media_controls !== false}
+        onchange={() => channel.commit('media_controls', menus.media_controls === false)}
+      />
+      <ToggleRow
+        label="Places and devices"
+        hint="File-manager locations and mounted drives"
+        checked={menus.places_and_devices !== false}
+        onchange={() => channel.commit('places_and_devices', menus.places_and_devices === false)}
+      />
+    </section>
+  </div>
 
-      <SurfaceControl label="Items per application" hint="Maximum entries in the Recents submenu" value={recentFiles.limit} min={1} max={10} step={1} onpreview={(v) => channel.preview('recent_limit', v)} oncommit={(v) => channel.commit('recent_limit', v)} />
-
-      <div class="files-provider-group">
-        <div class="choice-heading"><strong>Optional menu sections</strong><small>Provider-backed items shown when available</small></div>
-        <button class:on={menus.media_controls !== false} onclick={() => channel.commit('media_controls', menus.media_controls === false)} role="switch" aria-checked={menus.media_controls !== false}>
-          <span class="provider-icon media-provider-icon">▶</span><span><strong>Media controls</strong><small>MPRIS playback actions</small></span><span class="mini-switch"><i></i></span>
-        </button>
-        <button class:on={menus.places_and_devices !== false} onclick={() => channel.commit('places_and_devices', menus.places_and_devices === false)} role="switch" aria-checked={menus.places_and_devices !== false}>
-          <span class="provider-icon places-provider-icon">⌂</span><span><strong>Places and devices</strong><small>File-manager locations and mounts</small></span><span class="mini-switch"><i></i></span>
-        </button>
+  <div class="group-block">
+    <header class="group-head">
+      <div class="group-title"><h2>Per-app Recent Files</h2></div>
+      <span class="rules-count">{Object.keys(recentFiles.app_overrides ?? {}).length} rules</span>
+    </header>
+    <section class="group" aria-label="Per-application rules">
+      <div class="field-row">
+        <div class="text-field search-field">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m11.5 11.5 3 3M7 12A5 5 0 1 1 7 2a5 5 0 0 1 0 10Z"></path></svg>
+          <input bind:value={appSearch} placeholder="Search apps" aria-label="Search applications" />
+        </div>
+        <div class="text-field id-field">
+          <input bind:value={customAppId} onkeydown={(event) => event.key === 'Enter' && addCustomRule()} placeholder="Add desktop app id" aria-label="Desktop application id" />
+        </div>
+        <button class="push-button" onclick={addCustomRule}>Add</button>
       </div>
 
-      <div class="rules-heading">
-        <div><strong>Application rules</strong><small>Inherit, always show, or always hide Recents</small></div>
-        <span>{Object.keys(recentFiles.app_overrides ?? {}).length}</span>
-      </div>
-      <div class="rule-search"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m11.5 11.5 3 3M7 12A5 5 0 1 1 7 2a5 5 0 0 1 0 10Z"></path></svg><input bind:value={appSearch} placeholder="Search pinned and running apps" aria-label="Search applications" /></div>
-      <div class="custom-rule-entry"><input bind:value={customAppId} onkeydown={(event) => event.key === 'Enter' && addCustomRule()} placeholder="Desktop app id" aria-label="Desktop application id" /><button onclick={addCustomRule}>Add</button></div>
-
-      <div class="application-rules">
-        {#each ruleApplications as application (application.app_id)}
-          <div class="application-rule">
-            <span class="rule-app-icon">
-              {#if application.icon}<img src={application.icon} alt="" />{:else}{application.name.slice(0, 1).toUpperCase()}{/if}
-            </span>
-            <span class="rule-app-copy"><strong>{application.name}</strong><small>{application.app_id}</small></span>
-            <span class="rule-mode" role="group" aria-label={`Recent Files for ${application.name}`}>
-              <button class:active={recentOverride(application.app_id) === null} onclick={() => onrecentoverride(application.app_id, null)} title="Inherit global setting">Auto</button>
-              <button class:active={recentOverride(application.app_id) === true} onclick={() => onrecentoverride(application.app_id, true)} title="Always show Recent Files">On</button>
-              <button class:active={recentOverride(application.app_id) === false} onclick={() => onrecentoverride(application.app_id, false)} title="Always hide Recent Files">Off</button>
-            </span>
-          </div>
-        {:else}
-          <div class="rules-empty">No matching applications</div>
-        {/each}
-      </div>
-    </div>
-  </aside>
+      {#each ruleApplications as application (application.app_id)}
+        <div class="app-rule">
+          <span class="app-icon">
+            {#if application.icon}<img src={application.icon} alt="" />{:else}{application.name.slice(0, 1).toUpperCase()}{/if}
+          </span>
+          <span class="row-copy">
+            <strong>{application.name}</strong>
+            <small>{application.app_id}</small>
+          </span>
+          <PopupButton
+            compact
+            label={`Recent Files for ${application.name}`}
+            value={overrideValue(application.app_id)}
+            options={[
+              { value: 'auto', label: 'Automatic' },
+              { value: 'on', label: 'Always on' },
+              { value: 'off', label: 'Always off' },
+            ]}
+            onchange={(mode) => setOverride(application.app_id, mode)}
+          />
+        </div>
+      {:else}
+        <div class="rules-empty">No matching applications</div>
+      {/each}
+    </section>
+    <p class="group-footnote">Per-app rules override the global Recent Files switch.</p>
+  </div>
 </div>
+
+<style>
+  .rules-count { color: var(--ink-lo); font-size: 11px; font-weight: 510; }
+
+  .field-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 14px;
+  }
+  .text-field {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: var(--control-radius);
+    background: var(--field-bg);
+    box-shadow: inset 0 1px 1.5px rgba(0, 0, 0, 0.18);
+    transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+  .text-field:focus-within {
+    border-color: var(--accent-line);
+    box-shadow: 0 0 0 3px var(--accent-soft), inset 0 1px 1.5px rgba(0, 0, 0, 0.18);
+  }
+  .text-field svg { flex: 0 0 12px; width: 12px; height: 12px; fill: none; stroke: var(--ink-lo); stroke-width: 1.4; stroke-linecap: round; }
+  .text-field input {
+    min-width: 0;
+    flex: 1;
+    border: 0;
+    outline: 0;
+    padding: 0;
+    color: var(--ink-hi);
+    background: transparent;
+    font-family: var(--font-ui);
+    font-size: 12px;
+  }
+  .text-field input::placeholder { color: var(--ink-lo); }
+  .push-button {
+    height: 24px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: var(--control-radius);
+    color: var(--ink-hi);
+    background: var(--control-bg);
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.08), 0 0.5px 1.5px rgba(0, 0, 0, 0.18);
+    font-size: 12px;
+    font-weight: 510;
+    cursor: default;
+  }
+  .push-button:hover { background: rgba(255, 255, 255, 0.13); }
+  .push-button:active { background: rgba(255, 255, 255, 0.17); }
+
+  .app-rule {
+    min-height: 42px;
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 14px;
+  }
+  :global(.group > *) + .app-rule { border-top: 1px solid var(--hairline); }
+  .app-icon {
+    width: 24px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    border-radius: 6px;
+    color: var(--ink);
+    background: rgba(255, 255, 255, 0.08);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .app-icon img { width: 20px; height: 20px; object-fit: contain; }
+  .row-copy { min-width: 0; display: grid; gap: 1px; }
+  .app-rule strong {
+    color: var(--ink-hi);
+    font-size: 13px;
+    line-height: 16px;
+    font-weight: 510;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .app-rule small {
+    overflow: hidden;
+    color: var(--ink-lo);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .rules-empty {
+    min-height: 42px;
+    display: grid;
+    place-items: center;
+    color: var(--ink-lo);
+    font-size: 12px;
+  }
+  :global(.group > *) + .rules-empty { border-top: 1px solid var(--hairline); }
+</style>

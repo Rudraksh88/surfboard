@@ -312,6 +312,24 @@ kit is duplicated into the user's account.
     line replaced by a quiet macOS status line (7px dot, green
     #35c759 when connected, 11px caption; dot-only in the narrow
     breakpoint). Revision still visible in Advanced diagnostics.
+- 2026-07-15 nit round 4:
+  - **Protocol extended (first host change since rollout):**
+    `SettingsCommand::Zoom` (`{"type":"zoom"}`) — the green traffic
+    light is now a real macOS-style zoom button: host grows the window
+    to monitor height minus the same 80px placement margin
+    `settings_initial_size` uses, width unchanged, via
+    `set_default_size` (KWin applies the final work-area constraint).
+    Parse test added beside the minimize one.
+  - Hover fades unified on the pop-up button's timing (tailwind
+    duration-200 ease-out = `all 200ms cubic-bezier(0,0,.2,1)`):
+    push-buttons (maintenance), ghost reset, stepper chevrons,
+    link-row. Menu items stay instant on purpose (macOS menus snap;
+    the state-driven highlight round established that).
+  - Maintenance group moved to the top of Advanced.
+  - Collapsible sidebar (max-width 740px icon-only mode) removed —
+    the host enforces MIN_WIDTH anyway, the collapse never triggered.
+  - **Package manager: pnpm → bun** (`bun install` / `bun run dev`;
+    pnpm-lock.yaml deleted, bun.lock committed).
 - 2026-07-15 nit round 3: sidebar icons re-swapped Phosphor → Lucide
   (`@lucide/svelte`, stroke style, 16px/2px): palette,
   panels-top-left, sparkles, gallery-vertical-end, folder-open,

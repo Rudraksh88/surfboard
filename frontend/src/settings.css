@@ -18,6 +18,9 @@ html, body, #settings {
 }
 
 button { font: inherit; }
+/* WebKitGTK paints a native focus ring on every focused button; each
+   control supplies its own :focus-visible treatment instead */
+button:focus { outline: none; }
 
 .settings-shell {
   /* macOS tokens calibrated against the macOS 27 UI kit
@@ -137,6 +140,7 @@ nav button.active { color: white; background: var(--accent); }
 nav button.active svg { opacity: 1; }
 nav button:not(:disabled) { cursor: default; }
 nav button:not(:disabled):not(.active):hover { background: rgba(255,255,255,.06); }
+nav button:focus-visible { box-shadow: 0 0 0 3px var(--accent-soft); }
 nav button:disabled { opacity: .58; }
 
 .sidebar-footer { margin-top: auto; display: flex; align-items: center; gap: 11px; padding: 13px 8px 4px; }

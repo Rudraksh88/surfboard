@@ -143,14 +143,18 @@
 
 <style>
   .action-row {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
     gap: 8px;
     padding: 10px 14px;
   }
   .push-button {
     height: 24px;
-    padding: 0 14px;
+    min-width: 0;
+    padding: 0 8px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     border: 0;
     border-radius: var(--control-radius);
     color: var(--ink-hi);

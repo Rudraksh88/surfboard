@@ -1,23 +1,88 @@
 <script>
   // macOS pop-up button (kit: 24px height, radius 6, 12px left inset,
-  // stacked chevrons in a trailing block). A transparent native <select>
-  // covers the control so the menu is the platform one.
+  // stacked chevrons in a trailing block) with an in-page macOS menu —
+  // a native <select> would summon WebKitGTK's GTK menu, which looks
+  // foreign next to the dock's Qt/macOS language.
   let { value, options = [], label = '', compact = false, onchange = () => {} } = $props();
 
+  let open = $state(false);
+  let button = $state(null);
+  let menuStyle = $state('');
+
   const current = $derived(options.find((option) => option.value === value)?.label ?? '');
+
+  function toggle() {
+    if (open) {
+      open = false;
+      return;
+    }
+    const rect = button.getBoundingClientRect();
+    // fixed positioning escapes the group's overflow clip
+    menuStyle = `top: ${rect.bottom + 4}px; right: ${window.innerWidth - rect.right}px; min-width: ${rect.width + 24}px`;
+    open = true;
+  }
+
+  function choose(option) {
+    open = false;
+    if (option.value !== value) onchange(option.value);
+  }
+
+  function windowPointerDown(event) {
+    if (open && !event.composedPath().includes(button)) open = false;
+  }
+
+  function keydown(event) {
+    if (!open) return;
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      open = false;
+      button.focus();
+    }
+  }
 </script>
 
-<div class="popup-button" class:compact>
+<svelte:window
+  onpointerdowncapture={windowPointerDown}
+  onkeydowncapture={keydown}
+  onscrollcapture={() => (open = false)}
+  onresize={() => (open = false)}
+/>
+
+<button
+  bind:this={button}
+  class="popup-button"
+  class:compact
+  class:open
+  aria-haspopup="listbox"
+  aria-expanded={open}
+  aria-label={label}
+  onclick={toggle}
+>
   <span class="popup-label">{current}</span>
   <span class="popup-chevrons" aria-hidden="true">
     <svg viewBox="0 0 10 12"><path d="m2.5 4.4 2.5-2.5 2.5 2.5m-5 3.2 2.5 2.5 2.5-2.5"></path></svg>
   </span>
-  <select {value} onchange={(event) => onchange(event.currentTarget.value)} aria-label={label}>
+</button>
+
+{#if open}
+  <div class="popup-menu" style={menuStyle} role="listbox" aria-label={label}>
     {#each options as option (option.value)}
-      <option value={option.value}>{option.label}</option>
+      <button
+        class="menu-item"
+        role="option"
+        aria-selected={option.value === value}
+        onclick={() => choose(option)}
+      >
+        <span class="check" aria-hidden="true">
+          {#if option.value === value}
+            <svg viewBox="0 0 12 12"><path d="m2.4 6.4 2.4 2.4 4.8-5.4"></path></svg>
+          {/if}
+        </span>
+        {option.label}
+      </button>
     {/each}
-  </select>
-</div>
+  </div>
+{/if}
 
 <style>
   .popup-button {
@@ -27,14 +92,24 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding-left: 12px;
-    padding-right: 2px;
+    padding: 0 2px 0 12px;
+    border: 0;
     border-radius: var(--control-radius);
+    color: inherit;
     background: var(--control-bg);
     box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.08), 0 0.5px 1.5px rgba(0, 0, 0, 0.18);
+    text-align: left;
+    cursor: default;
   }
   .popup-button.compact { min-width: 76px; height: 22px; }
-  .popup-button:hover { background: rgba(255, 255, 255, 0.13); }
+  .popup-button:hover, .popup-button.open { background: rgba(255, 255, 255, 0.13); }
+  .popup-button:focus { outline: 0; }
+  .popup-button:focus-visible {
+    box-shadow:
+      0 0 0 3px var(--accent-soft),
+      inset 0 0.5px 0 rgba(255, 255, 255, 0.08),
+      0 0.5px 1.5px rgba(0, 0, 0, 0.18);
+  }
   .popup-label {
     flex: 1;
     min-width: 0;
@@ -62,17 +137,45 @@
     stroke-linecap: round;
     stroke-linejoin: round;
   }
-  .popup-button select {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    opacity: 0;
+
+  /* kit menu: translucent panel, 12px side inset, 24px items */
+  .popup-menu {
+    position: fixed;
+    z-index: 100;
+    display: grid;
+    padding: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 8px;
+    background: rgba(38, 39, 43, 0.94);
+    backdrop-filter: blur(24px) saturate(1.2);
+    -webkit-backdrop-filter: blur(24px) saturate(1.2);
+    box-shadow:
+      inset 0 0.5px 0 rgba(255, 255, 255, 0.09),
+      0 10px 34px rgba(0, 0, 0, 0.42),
+      0 2px 8px rgba(0, 0, 0, 0.3);
+    animation: menu-in 120ms ease-out;
+  }
+  @keyframes menu-in {
+    from { opacity: 0; transform: translateY(-3px); }
+    to { opacity: 1; transform: none; }
+  }
+  .menu-item {
+    height: 24px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 10px 0 4px;
+    border: 0;
+    border-radius: 5px;
+    color: var(--ink-hi);
+    background: transparent;
+    font-size: 13px;
+    font-weight: 510;
+    text-align: left;
+    white-space: nowrap;
     cursor: default;
   }
-  .popup-button:focus-within {
-    box-shadow:
-      0 0 0 3px var(--accent-soft),
-      inset 0 0.5px 0 rgba(255, 255, 255, 0.08),
-      0 0.5px 1.5px rgba(0, 0, 0, 0.18);
-  }
+  .menu-item:hover, .menu-item:focus-visible { color: white; background: var(--accent); outline: 0; }
+  .check { width: 14px; height: 14px; flex: 0 0 14px; display: grid; place-items: center; }
+  .check svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 </style>

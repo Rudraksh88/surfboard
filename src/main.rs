@@ -50,15 +50,10 @@ type SettingsSlot = Rc<RefCell<Option<SettingsSession>>>;
 
 struct SettingsSurfaceMask {
     surface: gdk::Surface,
-    effect: wayland_mask::SurfaceEffect,
     last_size: Cell<(i32, i32)>,
 }
 
 impl SettingsSurfaceMask {
-    fn is_available(&self) -> bool {
-        self.effect.is_available()
-    }
-
     fn apply_current_geometry(&self) {
         self.apply_geometry(self.surface.width(), self.surface.height());
     }
@@ -86,7 +81,6 @@ impl SettingsSurfaceMask {
             ));
         }
         self.surface.set_input_region(&input);
-        self.effect.apply(&spans);
         self.surface.queue_render();
     }
 }
@@ -1477,25 +1471,23 @@ fn set_settings_application_id(window: &ApplicationWindow) -> Option<()> {
 
 fn attach_settings_surface(window: &ApplicationWindow) -> Option<Rc<SettingsSurfaceMask>> {
     let surface = window.surface()?;
-    // Per-toplevel application id keeps the dock's giant transparent window
-    // excluded from forced blur while reusing the existing Settings SDF rule.
+    // The dedicated app id lets Better Blur force this ordinary toplevel while
+    // the dock's giant transparent window remains excluded by process name.
     set_settings_application_id(window)?;
 
-    // Keep the known-good explicit region path as the compatibility baseline.
-    // The region is replaced on allocation changes; the dedicated Better Blur
-    // SDF still owns the fractional final edge.
-    let effect = wayland_mask::SurfaceEffect::new(window)?;
+    // Better Blur owns this app-id's blur region and tracks it from KWin's live
+    // contentsRect. The client only maintains the rounded click-through input
+    // corners required by our undecorated custom frame.
     let state = Rc::new(SettingsSurfaceMask {
         surface: surface.clone(),
-        effect,
         last_size: Cell::new((0, 0)),
     });
     state.apply_current_geometry();
     surface.queue_render();
 
-    // Width and height notify while GTK is processing the compositor configure,
-    // before WebKit submits the resized buffer. Apply synchronously so the blur
-    // and input regions become pending state for that same surface commit.
+    // Only the rounded input mask is size-specific. Blur deliberately is not:
+    // tying it to these notifications races KWin's surface commit and produces
+    // a one-frame old-size blur during discrete geometry changes.
     {
         let state = Rc::downgrade(&state);
         surface.connect_width_notify(move |_| {
@@ -1543,6 +1535,86 @@ fn settings_initial_size(
     size
 }
 
+/// macOS-style zoom for the Settings toplevel: ask KWin to toggle vertical
+/// maximize while retaining the normal geometry it already owns. Wayland
+/// clients cannot move themselves, so the compositor is the only reliable
+/// place to implement this operation.
+const SETTINGS_ZOOM_SCRIPT: &str = r#"
+const targetPid = __PID__;
+for (const w of workspace.windowList()) {
+    if (w.pid !== targetPid) continue;
+    if (w.resourceClass !== "svelte-dock-settings-surface" &&
+        w.caption !== "svelte-dock Settings") continue;
+    const verticallyMaximized = (w.maximizeMode & 1) !== 0;
+    const horizontallyMaximized = (w.maximizeMode & 2) !== 0;
+    w.setMaximize(!verticallyMaximized, horizontallyMaximized);
+    break;
+}
+"#;
+
+static SETTINGS_ZOOM_WORKER: std::sync::OnceLock<std::sync::mpsc::Sender<()>> =
+    std::sync::OnceLock::new();
+
+fn zoom_settings_window() {
+    let worker = SETTINGS_ZOOM_WORKER.get_or_init(|| {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // KWin script names are process-global. One FIFO worker preserves
+            // every rapid zoom/restore press without concurrent unload/load
+            // races or an unbounded number of short-lived threads.
+            while receiver.recv().is_ok() {
+                if let Err(error) = run_settings_zoom_script() {
+                    eprintln!("[settings] zoom failed: {error}");
+                }
+            }
+        });
+        sender
+    });
+    if worker.send(()).is_err() {
+        eprintln!("[settings] zoom worker stopped");
+    }
+}
+
+fn run_settings_zoom_script() -> Result<(), String> {
+    use zbus::blocking::{Connection, Proxy};
+
+    let pid = std::process::id();
+    let script_name = format!("svelte-dock-settings-zoom-{pid}");
+    let path = std::env::temp_dir().join(format!("{script_name}.js"));
+    let source = SETTINGS_ZOOM_SCRIPT.replace("__PID__", &pid.to_string());
+    std::fs::write(&path, source).map_err(|error| format!("write {}: {error}", path.display()))?;
+    let connection = Connection::session().map_err(|error| format!("session bus: {error}"))?;
+    let scripting = Proxy::new(
+        &connection,
+        "org.kde.KWin",
+        "/Scripting",
+        "org.kde.kwin.Scripting",
+    )
+    .map_err(|error| format!("scripting proxy: {error}"))?;
+    // A stale registration from an interrupted run would fail loadScript.
+    let _: Result<bool, _> = scripting.call("unloadScript", &(&script_name,));
+    let id: i32 = scripting
+        .call(
+            "loadScript",
+            &(path.to_string_lossy().as_ref(), script_name.as_str()),
+        )
+        .map_err(|error| format!("loadScript: {error}"))?;
+    let script = Proxy::new(
+        &connection,
+        "org.kde.KWin",
+        format!("/Scripting/Script{id}"),
+        "org.kde.kwin.Script",
+    )
+    .map_err(|error| format!("script proxy: {error}"))?;
+    script
+        .call::<_, _, ()>("run", &())
+        .map_err(|error| format!("run: {error}"))?;
+    script
+        .call::<_, _, ()>("stop", &())
+        .map_err(|error| format!("stop: {error}"))?;
+    Ok(())
+}
+
 fn capture_settings_window_size(
     surface: &gdk::Surface,
     config: &Rc<RefCell<config::Config>>,
@@ -1568,7 +1640,13 @@ fn queue_settings_window_save(
     surface: &gdk::Surface,
     config: &Rc<RefCell<config::Config>>,
     pending: &Rc<RefCell<Option<glib::SourceId>>>,
+    user_resize: &Rc<Cell<bool>>,
 ) {
+    // Configure events also include maximize, tiling and programmatic zoom.
+    // Only an explicit resize begun from our custom frame is normal geometry.
+    if !user_resize.get() {
+        return;
+    }
     if !capture_settings_window_size(surface, config) {
         return;
     }
@@ -1577,8 +1655,10 @@ fn queue_settings_window_save(
     }
     let config = config.clone();
     let pending_for_timeout = pending.clone();
+    let user_resize = user_resize.clone();
     let source = glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
         pending_for_timeout.borrow_mut().take();
+        user_resize.set(false);
         config::save(&config.borrow());
     });
     *pending.borrow_mut() = Some(source);
@@ -1675,35 +1755,37 @@ fn open_settings(
 
     // Settings must be a real xdg-toplevel: unlike a layer-shell Overlay it can
     // move, minimize, participate in normal stacking, and get out of the user's
-    // way. Give this one toplevel the existing Better Blur override class, then
-    // request the rounded region directly on its own surface.
+    // way. Its dedicated app id selects the compositor-owned Settings blur rule;
+    // the client surface only supplies click-through rounded input corners.
     gtk4::prelude::WidgetExt::realize(&settings_window);
     let initial_size = settings_initial_size(&settings_window, &requested_size);
     settings_window.set_default_size(initial_size.width, initial_size.height);
     config.borrow_mut().settings_window = initial_size;
     let settings_mask = attach_settings_surface(&settings_window);
-    advanced_status.borrow_mut().settings_surface_mask = settings_mask
-        .as_ref()
-        .is_some_and(|mask| mask.is_available());
+    advanced_status.borrow_mut().settings_surface_mask = settings_mask.is_some();
 
-    // Keep only the last normal allocation. Width/height notifications can be
-    // much faster than disk writes during a resize, so mutate memory immediately
-    // and atomically persist after a short quiet period.
+    // Keep only the last user-resized normal allocation. Configure events also
+    // cover KWin zoom/tile operations, whose geometry must never replace the
+    // restore size. The timer below only coalesces disk writes; it is not part
+    // of rendering or compositor synchronization.
     let size_save_source: Rc<RefCell<Option<glib::SourceId>>> =
         Rc::new(RefCell::new(None));
+    let user_resize = Rc::new(Cell::new(false));
     if let Some(surface) = settings_window.surface() {
         {
             let config = config.clone();
             let size_save_source = size_save_source.clone();
+            let user_resize = user_resize.clone();
             surface.connect_width_notify(move |surface| {
-                queue_settings_window_save(surface, &config, &size_save_source);
+                queue_settings_window_save(surface, &config, &size_save_source, &user_resize);
             });
         }
         {
             let config = config.clone();
             let size_save_source = size_save_source.clone();
+            let user_resize = user_resize.clone();
             surface.connect_height_notify(move |surface| {
-                queue_settings_window_save(surface, &config, &size_save_source);
+                queue_settings_window_save(surface, &config, &size_save_source, &user_resize);
             });
         }
     }
@@ -1715,6 +1797,7 @@ fn open_settings(
     drag.set_propagation_phase(gtk4::PropagationPhase::Capture);
     {
         let window = settings_window.clone();
+        let user_resize = user_resize.clone();
         drag.connect_pressed(move |gesture, _, x, y| {
             let Some(device) = gesture.current_event_device() else {
                 return;
@@ -1728,6 +1811,7 @@ fn open_settings(
                 return;
             };
             if let Some(edge) = settings_resize_edge(x, y, width, height) {
+                user_resize.set(true);
                 toplevel.begin_resize(
                     edge,
                     Some(&device),
@@ -1751,6 +1835,10 @@ fn open_settings(
             );
             gesture.set_state(gtk4::EventSequenceState::Claimed);
         });
+    }
+    {
+        let user_resize = user_resize.clone();
+        drag.connect_released(move |_, _, _, _| user_resize.set(false));
     }
     settings_webview.add_controller(drag);
 
@@ -1784,6 +1872,7 @@ fn open_settings(
         let files_menu_dirty = files_menu_dirty.clone();
         let settings_applications = settings_applications.clone();
         let advanced_status = advanced_status.clone();
+        let user_resize = user_resize.clone();
         content.connect_script_message_received(Some("settings"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(command) = bridge::parse_settings(&raw) else {
@@ -1802,25 +1891,10 @@ fn open_settings(
                 bridge::SettingsCommand::Close => window.close(),
                 bridge::SettingsCommand::Minimize => window.minimize(),
                 bridge::SettingsCommand::Zoom => {
-                    // Grow to the monitor's height with the same placement
-                    // margin settings_initial_size leaves; width stays. GDK
-                    // cannot see KWin's reserved work area on Wayland, so
-                    // KWin applies the final constraint.
-                    if let Some(surface) = window.surface() {
-                        let display = surface.display();
-                        let monitor = display.monitor_at_surface(&surface).or_else(|| {
-                            display
-                                .monitors()
-                                .item(0)
-                                .and_then(|item| item.downcast::<gdk::Monitor>().ok())
-                        });
-                        if let Some(monitor) = monitor {
-                            let width = window.width().max(settings_surface::MIN_WIDTH);
-                            let height = (monitor.geometry().height() - 80)
-                                .max(settings_surface::MIN_HEIGHT);
-                            window.set_default_size(width, height);
-                        }
-                    }
+                    // KWin owns maximize state and the corresponding restore
+                    // geometry; requests are serialized by the host worker.
+                    user_resize.set(false);
+                    zoom_settings_window();
                 }
                 bridge::SettingsCommand::Inspector => {
                     // Match the dock context menu's developer action. Profiling
@@ -2071,6 +2145,7 @@ fn open_settings(
         let advanced_status = advanced_status.clone();
         let window = settings_window.clone();
         let size_save_source = size_save_source.clone();
+        let user_resize = user_resize.clone();
         settings_window.connect_close_request(move |_| {
             // A pointer can leave the window before its final pointer-up. The
             // in-memory canonical preview is still authoritative; flush it so
@@ -2094,8 +2169,10 @@ fn open_settings(
             if let Some(source) = size_save_source.borrow_mut().take() {
                 source.remove();
             }
-            if let Some(surface) = window.surface() {
-                capture_settings_window_size(&surface, &config);
+            if user_resize.replace(false) {
+                if let Some(surface) = window.surface() {
+                    capture_settings_window_size(&surface, &config);
+                }
             }
             config::save(&config.borrow());
             advanced_status.borrow_mut().settings_surface_mask = false;

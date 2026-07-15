@@ -315,11 +315,65 @@ kit is duplicated into the user's account.
 - 2026-07-15 nit round 4:
   - **Protocol extended (first host change since rollout):**
     `SettingsCommand::Zoom` (`{"type":"zoom"}`) — the green traffic
-    light is now a real macOS-style zoom button: host grows the window
-    to monitor height minus the same 80px placement margin
-    `settings_initial_size` uses, width unchanged, via
-    `set_default_size` (KWin applies the final work-area constraint).
-    Parse test added beside the minimize one.
+    light is now a real macOS-style zoom button. First cut used
+    `set_default_size(monitor height - 80)`; live testing showed two
+    holes: (a) the window only grows downward — Wayland clients cannot
+    move themselves, so a centered window extended past the dock and
+    off-screen, and the "KWin applies the final constraint" assumption
+    was wrong (KWin honored the oversized request); (b) the blur/input
+    mask stayed at the previous geometry — the region applied from the
+    size notification races the buffer commit on a non-interactive
+    resize (interactive resizes self-heal via continuous updates).
+    Fix: zoom runs as a **one-shot KWin script over D-Bus**
+    (`loadScript`/`Script{id}.run`/`stop`, same session-bus stack as
+    the Better Blur worker): `workspace.clientArea(KWin.MaximizeArea,
+    w)` knows the real work area (dock strut included, invisible to
+    GDK) and `frameGeometry` assignment can move+resize → fills the
+    height around the current x/width with a 16px margin. Window
+    matched by resourceClass `svelte-dock-settings-surface` (caption
+    fallback). Host then schedules `SettingsSurfaceMask::refresh()` at
+    +300ms — resets the last-size guard and re-applies the region +
+    queue_render. Scripting mechanics verified against live KWin with
+    a probe script (journal print). Parse test added beside minimize.
+  - **Second pass after live testing — the script variant above never
+    actually moved the window.** KWin JS-scripting gotchas, all verified
+    against the live compositor:
+    - Mutating a `frameGeometry` copy (`const g = w.frameGeometry;
+      g.y = …; w.frameGeometry = g;`) is a **silent no-op** — the QRectF
+      gadget copy is immutable in KWin's QJSEngine, so the original rect
+      gets reassigned. `Qt.rect()` does not exist in JS scripts (only in
+      declarative ones, and `loadDeclarativeScript` fought back with a
+      component cache keyed by path plus a "File name case mismatch"
+      loader error — abandoned).
+    - Object-literal assignment (`w.frameGeometry = {x,y,width,height}`)
+      does reach KWin, but applies **lazily** — the configure only takes
+      effect whenever the client next commits a buffer, which for an
+      idle GTK/WebKit window can be much later or never.
+    - `Window.setMaximize(vertical, horizontal)` is the right vehicle:
+      KWin-managed like a user-initiated maximize, applies immediately,
+      fills exactly `clientArea` height keeping x/width, and toggles back
+      to KWin's restore geometry. The script matches the exact process and
+      Settings app id without changing focus; host calls are serialized so
+      rapid presses cannot race KWin's process-global script registry.
+    - Restore geometry can be poisoned by raw script writes/fullscreen
+      experiments; interactive move/resize resets it.
+  - **Stale blur root-caused and reproduced on screenshots**: the Settings
+    client was sending a new pixel-sized blur region for every allocation.
+    That size-specific Wayland state could land one surface commit behind a
+    discrete geometry jump, leaving better-blur-dx clipped to the previous
+    size. The first repair (a 220ms settle refresh plus global effect
+    reconfigure) hid the race but visibly lagged and could disrupt every
+    blurred window. Final fix: the dedicated Settings app id now takes Better
+    Blur's compositor-owned force-blur geometry path, despite the shared
+    `svelte-dock` process name remaining blacklisted for the dock's giant input
+    surface. KWin resizes the blur atomically with the toplevel, as it does for
+    regular translucent applications. The Better Blur geometry hook also
+    refreshes SDF effect bounds on `windowFrameGeometryChanged`. Only the
+    rounded input region remains allocation-specific in the client; there is
+    no client blur region, blur debounce, or effect-wide reconfigure.
+  - Settings-window persistence now records geometry only during a resize
+    explicitly begun from the custom window frame. Maximize, quick-tile and
+    zoom configure events cannot overwrite the last normal restore size.
   - Hover fades unified on the pop-up button's timing (tailwind
     duration-200 ease-out = `all 200ms cubic-bezier(0,0,.2,1)`):
     push-buttons (maintenance), ghost reset, stepper chevrons,

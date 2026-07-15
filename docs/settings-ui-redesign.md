@@ -219,6 +219,15 @@ kit is duplicated into the user's account.
   deleted. Protocol verified end-to-end on every control type: popup →
   commit/dockmode, stepper → preview+idle commit, toggles →
   setpreviewsingle/filesmenucommit, per-app popup → recentoverride,
-  Escape-in-field sends no close. NSSwitch metrics are standard AppKit
-  (38x22/18 knob) — kit had no switch node located; calibrate later if
-  one is found.
+  Escape-in-field sends no close.
+- 2026-07-15: rollout approved; post-rollout nits fixed (3d5cfa8):
+  Toggle calibrated to the kit's regular Toggle node 478:1096
+  (54x24 pill, 32x20 capsule knob, 2px inset, off = primary at
+  6-10%); pop-up buttons swapped from native `<select>` (which opened
+  WebKitGTK's GTK menu) to an in-page macOS menu — fixed-position to
+  escape the group's overflow clip, checkmark on current, accent
+  hover, click-away/scroll/Escape dismissal (Escape stops propagation
+  so the window stays open); WebKitGTK's default button focus ring
+  suppressed globally with per-control :focus-visible replacements;
+  Advanced maintenance actions fill the row as a 4-column grid.
+  All controls protocol-verified again through the new menu path.

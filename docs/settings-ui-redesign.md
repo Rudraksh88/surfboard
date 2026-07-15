@@ -231,3 +231,14 @@ kit is duplicated into the user's account.
   suppressed globally with per-control :focus-visible replacements;
   Advanced maintenance actions fill the row as a 4-column grid.
   All controls protocol-verified again through the new menu path.
+- 2026-07-15 (4f6746e): menu selection broke under REAL pointer input —
+  the window-level click-away pointerdown unmounted the menu (a sibling
+  of the button, missing from the composedPath check) before the item's
+  click fired; synthetic `.click()` in the harness had masked it.
+  Lesson recorded: verify menus/popups with `page.mouse.click`, never
+  `element.click()`. Also: menus now anchor macOS-style (selected item
+  over the button, viewport-clamped); toggle capsule transform-centered
+  with press-stretch keeping 18px travel (origin right when on);
+  uniform action-grid padding; custom `OverlayScrollbar.svelte` (fade,
+  smooth hover expand, drag) replaces the native WebKitGTK overlay bar,
+  which cannot be styled or animation-tuned from CSS.

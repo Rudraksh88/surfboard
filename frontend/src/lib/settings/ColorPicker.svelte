@@ -1,5 +1,6 @@
 <script>
   import { onDestroy, tick } from 'svelte';
+  import { cubicOut } from 'svelte/easing';
   import { hexToHsv, hsvToHex, normalizeHexColor, parseHexColor } from '../color.js';
 
   let {
@@ -227,6 +228,14 @@
     (document.querySelector('main.settings-shell') ?? document.body).appendChild(node);
     return { destroy: () => node.remove() };
   }
+
+  function pickerTransition(_node, { shift }) {
+    return {
+      duration: 130,
+      easing: cubicOut,
+      css: (t) => `opacity: ${t}; transform: scale(${0.975 + 0.025 * t}) translateY(${shift * (1 - t)}px)`,
+    };
+  }
 </script>
 
 <svelte:window
@@ -258,6 +267,7 @@
     class="color-picker"
     class:above={opensAbove}
     style={pickerStyle}
+    transition:pickerTransition={{ shift: opensAbove ? 2 : -2 }}
     role="dialog"
     aria-label={`${label} color picker`}
   >
@@ -374,7 +384,6 @@
   .color-well.open svg { transform: rotate(180deg); }
 
   .color-picker {
-    --picker-shift: -2px;
     position: fixed;
     z-index: 950;
     width: 278px;
@@ -391,14 +400,8 @@
       0 18px 48px rgba(0, 0, 0, 0.46),
       0 3px 10px rgba(0, 0, 0, 0.34);
     transform-origin: 85% top;
-    animation: picker-in 130ms cubic-bezier(0.2, 0.75, 0.25, 1);
   }
   .color-picker.above { transform-origin: 85% bottom; }
-  @keyframes picker-in {
-    from { opacity: 0; transform: scale(0.975) translateY(var(--picker-shift)); }
-    to { opacity: 1; transform: scale(1) translateY(0); }
-  }
-  .above { --picker-shift: 2px; }
   .color-field {
     position: relative;
     width: 100%;

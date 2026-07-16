@@ -53,7 +53,7 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .detail.mono { font-family: var(--font-mono); font-size: 11.5px; font-weight: 500; }
+  .detail.mono { font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; font-feature-settings: 'zero'; letter-spacing: 0.03em; }
   .status-light { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; }
   .status-light.ok { background: #35c759; box-shadow: 0 0 6px rgba(53, 199, 89, 0.5); }
   .status-light.wait { background: #fac800; box-shadow: 0 0 6px rgba(250, 200, 0, 0.4); }

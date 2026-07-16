@@ -45,7 +45,15 @@
 
   onDestroy(() => {
     if (open && draft !== lastCommitted) oncommit(draft);
+    if (open) signalOverlay(false);
   });
+
+  function signalOverlay(nextOpen) {
+    window.webkit?.messageHandlers?.settings?.postMessage(JSON.stringify({
+      type: 'overlaystate',
+      open: nextOpen,
+    }));
+  }
 
   function positionPicker() {
     const rect = button.getBoundingClientRect();
@@ -71,6 +79,7 @@
     hsv = hexToHsv(canonical);
     positionPicker();
     open = true;
+    signalOverlay(true);
     await tick();
     colorField?.focus({ preventScroll: true });
   }
@@ -93,6 +102,7 @@
       onpreview(lastCommitted);
     }
     open = false;
+    signalOverlay(false);
     if (focusButton) tick().then(() => button?.focus({ preventScroll: true }));
   }
 
@@ -238,7 +248,7 @@
 >
   <span class="well-swatch" style={`--swatch: ${draft}`}></span>
   <span class="well-hex">{draft}</span>
-  <svg viewBox="0 0 8 8" aria-hidden="true"><path d="m1.5 2.75 2.5 2.5 2.5-2.5"></path></svg>
+  <svg viewBox="0 0 10 10"><path d="m2.2 3.8 2.8 2.8 2.8-2.8"></path></svg>
 </button>
 
 {#if open}
@@ -321,7 +331,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 0 7px 0 5px;
+    padding: 0 0px 0 5px;
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: var(--control-radius);
     color: inherit;
@@ -330,7 +340,7 @@
     cursor: default;
     transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
   }
-  .color-well:hover, .color-well.open { background: rgba(255, 255, 255, 0.08); }
+  .color-well:hover, .color-well.open { background: rgba(255, 255, 255, 0.04); }
   .color-well:focus-visible, .color-well.open {
     border-color: var(--accent-line);
     box-shadow: 0 0 0 3px var(--accent-soft), inset 0 1px 1.5px rgba(0, 0, 0, 0.18);
@@ -339,18 +349,21 @@
     background: var(--swatch);
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2), 0 0 0 0.5px rgba(0, 0, 0, 0.65);
   }
-  .well-swatch { width: 18px; height: 18px; flex: 0 0 18px; border-radius: 4px; }
+  .well-swatch { width: 16px; height: 16px; flex: 0 0 16px; border-radius: 3px; }
   .well-hex {
     color: var(--ink);
     font-family: var(--font-mono);
     font-size: 11px;
-    font-weight: 500;
+    font-weight: 600;
+    font-feature-settings: 'zero';
+    letter-spacing: 0.03em;
     font-variant-numeric: tabular-nums;
   }
   .color-well svg {
-    width: 8px;
-    height: 8px;
-    margin-left: 1px;
+    width: 11px;
+    height: 11px;
+    margin-left: 4px;
+    margin-top: -1px;
     fill: none;
     stroke: var(--ink-lo);
     stroke-width: 1.35;
@@ -475,7 +488,8 @@
     box-shadow: inset 0 1px 1.5px rgba(0, 0, 0, 0.18);
     font-family: var(--font-mono);
     font-size: 11.5px;
-    font-weight: 500;
+    font-weight: 600;
+    font-feature-settings: 'zero';
     letter-spacing: 0.03em;
     text-transform: uppercase;
   }

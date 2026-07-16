@@ -242,6 +242,9 @@
     overflow: hidden;
     color: var(--ink-lo);
     font-family: var(--font-mono);
+    font-weight: 600;
+    font-feature-settings: 'zero';
+    letter-spacing: 0.03em;
     font-size: 10px;
     white-space: nowrap;
     text-overflow: ellipsis;

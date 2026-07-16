@@ -284,6 +284,11 @@ pub enum SettingsCommand {
     /// monitor's full working height, keeping the current width.
     Zoom,
     Inspector,
+    /// A custom WebView overlay is open. The native titlebar gesture yields
+    /// its next press so the page can perform normal outside-click dismissal.
+    OverlayState {
+        open: bool,
+    },
     SurfacePreview {
         patch: crate::config::SurfaceSettingsPatch,
     },
@@ -506,6 +511,10 @@ mod tests {
         assert!(matches!(
             parse_settings(r#"{"type":"zoom"}"#),
             Some(SettingsCommand::Zoom)
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"overlaystate","open":true}"#),
+            Some(SettingsCommand::OverlayState { open: true })
         ));
         assert!(matches!(
             parse_settings(r#"{"type":"savepreset","name":"Work"}"#),

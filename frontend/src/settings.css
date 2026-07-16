@@ -27,7 +27,7 @@ button:focus { outline: none; }
      (docs/settings-ui-redesign.md). Label ramp = labels/primary…quinary. */
   --font-ui: "SF Pro Text", "SF Pro", "Helvetica Now Text", "Noto Sans", sans-serif;
   --font-display: "SF Pro Display", "SF Pro", "Helvetica Now Display", "Noto Sans", sans-serif;
-  --font-mono: "SF Mono", "Berkeley Mono Variable", ui-monospace, monospace;
+  --font-mono: "JetBrains Mono", "JetBrainsMono Nerd Font", "SF Mono", "Berkeley Mono Variable", "Fira Code", ui-monospace, monospace;
   --ink-hi: rgba(255, 255, 255, 0.85);
   --ink: rgba(255, 255, 255, 0.55);
   --ink-lo: rgba(255, 255, 255, 0.28);
@@ -171,7 +171,20 @@ button:focus { outline: none; }
 }
 .app-tooltip.is-visible { opacity: 1; transform: translateY(0); }
 
-.brand { display: flex; align-items: center; gap: 10px; min-height: 36px; margin: 0 8px 24px; }
+.brand { display: flex; align-items: center; gap: 10px; min-height: 36px; margin: 0 8px 24px 5px; }
+.brand-wordmark {
+  display: inline-block;
+  color: transparent;
+  background: linear-gradient(to bottom, #fff 0%, rgba(255, 255, 255, 0.2) 100%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.038em;
+}
 .brand-glyph { width: 40px; height: 25px; display: flex; align-items: center; }
 .brand-glyph i { width: 15px; height: 15px; margin-left: -4px; border-radius: 8px 4px 8px 4px; transform: rotate(-10deg); box-shadow: 0 4px 12px rgba(0,0,0,.18); }
 .brand-glyph i:first-child { margin-left: 0; background: linear-gradient(135deg, #41c7ff, #447dff); }
@@ -243,7 +256,7 @@ nav button:disabled { opacity: .58; }
 .title-block:active { cursor: grabbing; }
 .title-block h1 { margin: 0; font-family: var(--font-display); font-size: 17px; line-height: 1; font-weight: 600; letter-spacing: -0.1px; }
 
-.connecting-state { height: calc(100% - 76px); display: grid; place-items: center; color: var(--ink-lo); font: 400 11px/1 var(--font-mono); }
+.connecting-state { height: calc(100% - 76px); display: grid; place-items: center; color: var(--ink-lo); font: 600 11px/1 var(--font-mono); font-feature-settings: 'zero'; letter-spacing: 0.03em; }
 
 /* macOS System Settings grouped lists */
 .section-column {

@@ -3,6 +3,8 @@
   // stacked chevrons in a trailing block) with an in-page macOS menu —
   // a native <select> would summon WebKitGTK's GTK menu, which looks
   // foreign next to the dock's Qt/macOS language.
+  import { onDestroy } from 'svelte';
+
   let { value, options = [], label = '', compact = false, onchange = () => {} } = $props();
 
   const ITEM_HEIGHT = 24;
@@ -19,9 +21,26 @@
   const current = $derived(options.find((option) => option.value === value)?.label ?? '');
   const highlighted = $derived(hovered ?? value);
 
+  onDestroy(() => {
+    if (open) signalOverlay(false);
+  });
+
+  function signalOverlay(nextOpen) {
+    window.webkit?.messageHandlers?.settings?.postMessage(JSON.stringify({
+      type: 'overlaystate',
+      open: nextOpen,
+    }));
+  }
+
+  function setOpen(nextOpen) {
+    if (open === nextOpen) return;
+    open = nextOpen;
+    signalOverlay(nextOpen);
+  }
+
   function toggle() {
     if (open) {
-      open = false;
+      setOpen(false);
       return;
     }
     const rect = button.getBoundingClientRect();
@@ -35,11 +54,11 @@
     const left = Math.max(8, rect.left - 11);
     menuStyle = `top: ${top}px; left: ${left}px; min-width: ${rect.width + 22}px`;
     hovered = null;
-    open = true;
+    setOpen(true);
   }
 
   function choose(option) {
-    open = false;
+    setOpen(false);
     if (option.value !== value) onchange(option.value);
   }
 
@@ -48,20 +67,20 @@
     const path = event.composedPath();
     // the menu is a sibling of the button; closing on its own pointerdown
     // would unmount it before the item's click can fire
-    if (!path.includes(button) && !path.includes(menu)) open = false;
+    if (!path.includes(button) && !path.includes(menu)) setOpen(false);
   }
 
   function keydown(event) {
     if (!open) return;
     if (event.key === 'Escape') {
       event.stopPropagation();
-      open = false;
+      setOpen(false);
       button.focus();
     }
   }
 
   function scrollAway(event) {
-    if (open && !event.composedPath().includes(menu)) open = false;
+    if (open && !event.composedPath().includes(menu)) setOpen(false);
   }
 
   // reparent the menu to the shell root: inside the section column it
@@ -78,7 +97,7 @@
   onpointerdowncapture={windowPointerDown}
   onkeydowncapture={keydown}
   onscrollcapture={scrollAway}
-  onresize={() => (open = false)}
+  onresize={() => setOpen(false)}
 />
 
 <button

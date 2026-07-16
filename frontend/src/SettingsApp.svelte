@@ -194,8 +194,7 @@
     </div>
 
     <div class="brand">
-      <span class="brand-glyph" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-      <span class="brand-name">svelte<span>dock</span></span>
+      <span class="brand-wordmark px-1">blade</span>
     </div>
 
     <nav aria-label="Settings sections">

@@ -1796,6 +1796,10 @@ fn open_settings(
 
     // WebKit owns the visible titlebar, so a capture-phase gesture hands only
     // its non-interactive header areas to the compositor's native move loop.
+    // A custom WebView overlay temporarily blocks this gesture so its first
+    // outside press can reach the DOM and dismiss it instead of moving the
+    // window. The overlay sends its state through the existing settings bridge.
+    let settings_overlay_open = Rc::new(Cell::new(false));
     let drag = gtk4::GestureClick::new();
     drag.set_button(1);
     drag.set_propagation_phase(gtk4::PropagationPhase::Capture);
@@ -1805,7 +1809,11 @@ fn open_settings(
         let window = settings_window.clone();
         let user_resize = user_resize.clone();
         let last_header_press = last_header_press.clone();
+        let settings_overlay_open = settings_overlay_open.clone();
         drag.connect_pressed(move |gesture, _, x, y| {
+            if settings_overlay_open.get() {
+                return;
+            }
             let Some(device) = gesture.current_event_device() else {
                 return;
             };
@@ -1893,6 +1901,7 @@ fn open_settings(
         let settings_applications = settings_applications.clone();
         let advanced_status = advanced_status.clone();
         let user_resize = user_resize.clone();
+        let settings_overlay_open = settings_overlay_open.clone();
         content.connect_script_message_received(Some("settings"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(command) = bridge::parse_settings(&raw) else {
@@ -1900,6 +1909,7 @@ fn open_settings(
             };
             match command {
                 bridge::SettingsCommand::Ready => {
+                    settings_overlay_open.set(false);
                     push_settings_snapshot(
                         &webview,
                         revision.get(),
@@ -1915,6 +1925,9 @@ fn open_settings(
                     // geometry; requests are serialized by the host worker.
                     user_resize.set(false);
                     zoom_settings_window();
+                }
+                bridge::SettingsCommand::OverlayState { open } => {
+                    settings_overlay_open.set(open);
                 }
                 bridge::SettingsCommand::Inspector => {
                     // Match the dock context menu's developer action. Profiling

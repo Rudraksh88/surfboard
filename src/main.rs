@@ -120,14 +120,12 @@ impl RuntimeChannelStatus {
 struct AdvancedRuntimeStatus {
     live_preview: RuntimeChannelStatus,
     durable_sync: RuntimeChannelStatus,
-    wayland_connection: bool,
     settings_surface_mask: bool,
     thumbnail_renderer: bool,
-    related_webview: bool,
 }
 
 impl AdvancedRuntimeStatus {
-    fn new(wayland_connection: bool) -> Self {
+    fn new() -> Self {
         Self {
             live_preview: RuntimeChannelStatus::checking(
                 "Waiting for Better Blur to accept the live SDF contract.",
@@ -135,10 +133,8 @@ impl AdvancedRuntimeStatus {
             durable_sync: RuntimeChannelStatus::checking(
                 "Waiting for the first durable compositor synchronization.",
             ),
-            wayland_connection,
             settings_surface_mask: false,
             thumbnail_renderer: sibling_binary_available("svelte-dock-thumbnailer"),
-            related_webview: true,
         }
     }
 
@@ -480,7 +476,7 @@ fn build_dock(app: &Application) {
     // one Wayland connection, shared: dispatched on the wl thread, requests
     // (activate/close) sent from this thread. None if not on Wayland.
     let conn = Connection::connect_to_env().ok();
-    let advanced_status = Rc::new(RefCell::new(AdvancedRuntimeStatus::new(conn.is_some())));
+    let advanced_status = Rc::new(RefCell::new(AdvancedRuntimeStatus::new()));
     let proxies: ProxyMap = Rc::new(RefCell::new(HashMap::new()));
     let last_json: Rc<RefCell<String>> = Rc::new(RefCell::new("[]".into()));
     let last_desktops_json: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));

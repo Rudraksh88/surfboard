@@ -118,10 +118,8 @@
       <div class="group-title"><h2>Runtime capabilities</h2></div>
     </header>
     <section class="group" aria-label="Runtime capabilities">
-      <DetailRow label="Wayland connection" hint="Fractional input and blur regions" detail={runtimeStatus?.wayland_connection ? 'Active' : 'Unavailable'} status={runtimeStatus?.wayland_connection ? 'ok' : 'wait'} />
       <DetailRow label="Settings surface mask" hint="Direct input + compositor SDF" detail={runtimeStatus?.settings_surface_mask ? 'Active' : 'Unavailable'} status={runtimeStatus?.settings_surface_mask ? 'ok' : 'wait'} />
       <DetailRow label="Thumbnail renderer" hint="PipeWire preview helper" detail={runtimeStatus?.thumbnail_renderer ? 'Installed' : 'Missing'} status={runtimeStatus?.thumbnail_renderer ? 'ok' : 'wait'} />
-      <DetailRow label="Related WebView" hint="Shared WebKit context with the dock" detail={runtimeStatus?.related_webview ? 'Active' : 'Unavailable'} status={runtimeStatus?.related_webview ? 'ok' : 'wait'} />
     </section>
   </div>
 

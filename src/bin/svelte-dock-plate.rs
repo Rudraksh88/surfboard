@@ -239,6 +239,7 @@ fn paint_plus_lighter_pairs(
     width: f64,
     height: f64,
     shape: &shape::Shape,
+    inner_edge: f64,
     pairs: &[(f64, f64)],
 ) {
     let w = width.ceil() as i32;
@@ -265,7 +266,7 @@ fn paint_plus_lighter_pairs(
             let steps = depth.ceil().max(1.0) as usize;
             let step = depth / steps as f64;
             for i in 0..steps {
-                let inset = 0.5 + i as f64 * step;
+                let inset = inner_edge + i as f64 * step;
                 let alpha = amount * (1.0 - i as f64 / steps as f64);
                 shape::append_path(&lcr, width, height, inset, shape);
                 lcr.set_source_rgba(1.0, 1.0, 1.0, alpha);
@@ -277,7 +278,7 @@ fn paint_plus_lighter_pairs(
             // stroke: full at y=0, gone just past the corner arc — holding
             // strength through the arc reads as a constant stroke that dies
             // abruptly, because the arc spans nearly the whole plate side.
-            let fade = ((shape.radius + depth) / height).clamp(0.0, 0.5);
+            let fade = ((inner_edge + shape.radius + depth) / height).clamp(0.0, 0.5);
             let mask = gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, height);
             mask.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 1.0);
             mask.add_color_stop_rgba(fade, 1.0, 1.0, 1.0, 0.0);
@@ -302,7 +303,9 @@ fn paint_plus_lighter_pairs(
     }
 
     let _ = cr.save();
-    shape::append_path(cr, width, height, 0.5, shape);
+    // Never let superluminant RGB occupy the dark ring or the fractional
+    // plate fringe. Its outer boundary is the dark stroke's inner edge.
+    shape::append_path(cr, width, height, inner_edge, shape);
     cr.clip();
     cr.set_operator(gtk4::cairo::Operator::Add);
     let _ = cr.set_source_surface(&light, 0.0, 0.0);
@@ -329,11 +332,13 @@ fn draw_glass_outline(
     //
     // Persisted defaults below are the current effective, tuned values. The
     // two pairs' depths and edge-light levels are independently editable.
+    let inner_edge = glass_inner_effect_edge(outline.glass_outer_width);
     paint_plus_lighter_pairs(
         cr,
         width,
         height,
         shape,
+        inner_edge,
         &[
             (
                 outline.glass_deep_depth,
@@ -358,6 +363,13 @@ fn draw_glass_outline(
     cr.set_line_width(outline.glass_outer_width);
     let _ = cr.stroke();
     let _ = cr.restore();
+}
+
+fn glass_inner_effect_edge(outer_width: f64) -> f64 {
+    // The dark ring path is inset by its stroke width, so its inner edge is
+    // the path inset plus half the stroke. Keep the additive layer inside the
+    // plate fill as well when a sub-pixel dark width is selected.
+    (outer_width + outer_width / 2.0).max(0.5)
 }
 
 fn main() -> glib::ExitCode {
@@ -831,5 +843,12 @@ mod layout_tests {
         assert_eq!(outline.glass_rim_light, 1.0);
         assert_eq!(outline.glass_outer_width, 0.25);
         assert_eq!(outline.glass_outer_opacity, 0.5);
+    }
+
+    #[test]
+    fn glass_inner_effect_starts_after_the_dark_stroke() {
+        assert_eq!(glass_inner_effect_edge(1.0), 1.5);
+        assert_eq!(glass_inner_effect_edge(2.0), 3.0);
+        assert_eq!(glass_inner_effect_edge(0.25), 0.5);
     }
 }

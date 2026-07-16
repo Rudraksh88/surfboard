@@ -211,7 +211,7 @@
     grid-template-columns: 24px minmax(0, 1fr) auto;
     align-items: center;
     gap: 10px;
-    padding: 6px 14px;
+    padding: 10px 16px;
   }
   :global(.group > *) + .app-rule { border-top: 1px solid var(--hairline); }
   .app-icon {

@@ -175,7 +175,7 @@
     grid-template-columns: minmax(0, 1fr) 158px auto;
     align-items: center;
     gap: 16px;
-    padding: 6px 14px;
+    padding: 10px 16px;
   }
   :global(.group > *) + .slider-row { border-top: 1px solid var(--hairline); }
 

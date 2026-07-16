@@ -24,7 +24,7 @@
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: 16px;
-    padding: 6px 14px;
+    padding: 10px 16px;
   }
   :global(.group > *) + .popup-row { border-top: 1px solid var(--hairline); }
 

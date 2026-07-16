@@ -289,9 +289,10 @@ nav button:disabled { opacity: .58; }
   gap: 22px;
   max-width: 580px;
   margin-inline: auto;
-  padding: 2px 14px 20px 2px;
+  padding: 0px 14px 20px 2px;
   overflow-y: auto;
   overflow-x: hidden;
+  margin-top: -6px;
   /* the custom OverlayScrollbar owns fade/expand; hide the native bar */
   scrollbar-width: none;
   animation: column-in 220ms ease-out;

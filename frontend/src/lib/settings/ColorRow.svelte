@@ -29,7 +29,7 @@
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: 16px;
-    padding: 6px 14px;
+    padding: 10px 16px;
   }
   :global(.group > *) + .color-row { border-top: 1px solid var(--hairline); }
   .row-copy { min-width: 0; display: grid; gap: 2px; }

@@ -55,7 +55,7 @@
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: 16px;
-    padding: 6px 14px;
+    padding: 10px 16px;
     border: 0;
     color: inherit;
     background: transparent;

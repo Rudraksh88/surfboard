@@ -2,6 +2,7 @@
   import Check from '@lucide/svelte/icons/check';
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
+  import { fade } from 'svelte/transition';
 
   let {
     presets = [],
@@ -34,7 +35,13 @@
           <strong>{activePreset ?? 'Factory defaults'}</strong>
           <small>{changed ? 'Current settings contain changes' : 'Current settings match this baseline'}</small>
         </span>
-        {#if changed}<i class="changed-dot" aria-hidden="true"></i>{:else}<span class="match-icon"><Check aria-hidden="true" /></span>{/if}
+        <span class="baseline-mark">
+          {#if changed}
+            <i class="changed-dot" aria-hidden="true" in:fade={{ duration: 150 }} out:fade={{ duration: 200 }}></i>
+          {:else}
+            <span class="match-icon" in:fade={{ duration: 150 }} out:fade={{ duration: 200 }}><Check aria-hidden="true" /></span>
+          {/if}
+        </span>
         <button class="push-button" onclick={onloaddefaults}>
           <RotateCcw aria-hidden="true" />
           Restore defaults
@@ -53,7 +60,7 @@
         <div class="text-field">
           <input bind:value={presetName} maxlength="48" placeholder="Preset name" aria-label="Preset name" />
         </div>
-        <button class="push-button primary" type="submit" disabled={!presetName.trim()}>Save preset</button>
+        <button class="push-button" type="submit" disabled={!presetName.trim()}>Save preset</button>
       </form>
     </section>
     <p class="group-footnote">Saving with an existing name replaces that preset and captures all dock appearance, layout, behavior, preview, and menu settings.</p>
@@ -160,10 +167,12 @@
   }
   .push-button { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 11px; }
   .push-button :global(svg) { width: 12px; height: 12px; }
-  .push-button.primary { background: var(--accent); color: white; }
   .push-button:hover:not(:disabled), .icon-button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); }
-  .push-button.primary:hover:not(:disabled) { background: #1878e2; }
   .push-button:disabled { opacity: 0.42; }
+
+  /* Fixed slot so the dot↔check swap on the baseline row never shifts layout */
+  .baseline-mark { position: relative; width: 16px; height: 16px; display: grid; place-items: center; }
+  .baseline-mark > * { grid-area: 1 / 1; }
   .icon-button { width: 26px; display: grid; place-items: center; padding: 0; }
   .icon-button :global(svg) { width: 13px; height: 13px; }
   .icon-button.danger:hover { color: #ff696e; background: rgba(255, 92, 96, 0.12); }

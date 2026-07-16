@@ -1,6 +1,7 @@
 <script>
   // macOS form row hosting a pop-up button on the trailing edge.
   import PopupButton from './PopupButton.svelte';
+  import ChangedDot from './ChangedDot.svelte';
 
   let { label, hint = '', value, options = [], changed = false, onchange = () => {} } = $props();
 </script>
@@ -9,7 +10,7 @@
   <div class="row-copy">
     <span class="label-line">
       <span class="row-label">{label}</span>
-      {#if changed}<i class="changed-dot" title="Changed from baseline" aria-label="Changed from baseline"></i>{/if}
+      <ChangedDot {changed} />
     </span>
     {#if hint}<small>{hint}</small>{/if}
   </div>

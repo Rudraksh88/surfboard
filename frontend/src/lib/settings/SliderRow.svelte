@@ -1,4 +1,5 @@
 <script>
+  import ChangedDot from './ChangedDot.svelte';
   // One macOS form row: label + optional subtitle left, slider and a
   // stepper-equipped value field right (macOS 27 kit metrics: 42px row,
   // 16px gap, SF Pro Medium 13/16 + 11/14, 24px field with a 20px stepper).
@@ -119,7 +120,7 @@
   <div class="row-copy">
     <span class="label-line">
       <label for={`row-${label.replaceAll(' ', '-').toLowerCase()}`}>{label}</label>
-      {#if changed}<i class="changed-dot" title="Changed from baseline" aria-label="Changed from baseline"></i>{/if}
+      <ChangedDot {changed} />
     </span>
     {#if hint}<small>{hint}</small>{/if}
   </div>

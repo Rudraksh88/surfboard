@@ -4,6 +4,7 @@
   import PopupButton from './PopupButton.svelte';
   import { tip } from './tooltip.js';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
+  import ChangedDot from './ChangedDot.svelte';
 
   let { recentFiles, menus, baselineRecentFiles, baselineMenus, applicationCatalog, onrecentoverride, channel } = $props();
 
@@ -126,7 +127,7 @@
           <span class="row-copy">
             <span class="app-label">
               <strong>{application.name}</strong>
-              {#if recentOverride(application.app_id) !== baselineOverride(application.app_id)}<i class="changed-dot" title="Changed from baseline" aria-label="Changed from baseline"></i>{/if}
+              <ChangedDot changed={recentOverride(application.app_id) !== baselineOverride(application.app_id)} />
             </span>
             <small>{application.app_id}</small>
           </span>

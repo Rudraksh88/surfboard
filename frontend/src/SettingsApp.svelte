@@ -10,6 +10,7 @@
   import { changedSections } from './lib/settings-baseline.js';
   import { attachScrollFx } from './lib/settings/scroll-fx.js';
   import { tip } from './lib/settings/tooltip.js';
+  import { fade } from 'svelte/transition';
   import OverlayScrollbar from './lib/settings/OverlayScrollbar.svelte';
   import AppearanceSection from './lib/settings/AppearanceSection.svelte';
   import LayoutSection from './lib/settings/LayoutSection.svelte';
@@ -206,7 +207,7 @@
         >
           <section.icon size={16} strokeWidth={2} aria-hidden="true" />
           <span>{section.label}</span>
-          {#if sectionChanges[section.id]}<i class="nav-changed-dot" aria-label="Contains changes"></i>{/if}
+          {#if sectionChanges[section.id]}<i class="nav-changed-dot" aria-label="Contains changes" in:fade={{ duration: 150 }} out:fade={{ duration: 200 }}></i>{/if}
         </button>
       {/each}
     </nav>

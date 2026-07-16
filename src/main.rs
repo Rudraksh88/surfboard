@@ -2226,6 +2226,16 @@ fn open_settings(
                         |_| {},
                     );
                 }
+                bridge::SettingsCommand::OpenUrl { url } => {
+                    if url.starts_with("https://") || url.starts_with("http://") {
+                        let _ = gio::AppInfo::launch_default_for_uri(
+                            &url,
+                            None::<&gio::AppLaunchContext>,
+                        );
+                    } else {
+                        eprintln!("[settings] refusing to open non-http url {url:?}");
+                    }
+                }
             }
         });
     }

@@ -6,6 +6,7 @@
   import Menu from '@lucide/svelte/icons/menu';
   import Wrench from '@lucide/svelte/icons/wrench';
   import Bookmark from '@lucide/svelte/icons/bookmark';
+  import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import { createPatchChannel } from './lib/settings-channel.js';
   import { changedSections } from './lib/settings-baseline.js';
   import { attachScrollFx } from './lib/settings/scroll-fx.js';
@@ -19,6 +20,7 @@
   import FilesSection from './lib/settings/FilesSection.svelte';
   import AdvancedSection from './lib/settings/AdvancedSection.svelte';
   import PresetsSection from './lib/settings/PresetsSection.svelte';
+  import UpdatesSection from './lib/settings/UpdatesSection.svelte';
 
   const send = (message) =>
     window.webkit?.messageHandlers?.settings?.postMessage(JSON.stringify(message));
@@ -51,6 +53,7 @@
     files: 'Files and menus',
     advanced: 'Advanced',
     presets: 'Presets',
+    updates: 'Updates',
   }[selectedSection] ?? 'Settings');
 
   const surfaceChannel = createPatchChannel(send, {
@@ -120,6 +123,7 @@
     { id: 'files', label: 'Files and menus', icon: Menu },
     { id: 'presets', label: 'Presets', icon: Bookmark },
     { id: 'advanced', label: 'Advanced', icon: Wrench },
+    { id: 'updates', label: 'Updates', icon: RefreshCw },
   ];
 
   function setDockMode(mode) {
@@ -278,6 +282,8 @@
         ondeletepreset={(name) => send({ type: 'deletepreset', name })}
         onloaddefaults={() => send({ type: 'loaddefaults' })}
       />
+    {:else if selectedSection === 'updates'}
+      <UpdatesSection onopenurl={(url) => send({ type: 'openurl', url })} />
     {/if}
     <OverlayScrollbar scroller={sectionScroller} />
   </section>

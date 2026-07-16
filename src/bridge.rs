@@ -348,6 +348,11 @@ pub enum SettingsCommand {
     LoadDefaults,
     ResyncBetterBlur,
     ReloadDock,
+    /// Open an external link in the default browser. The handler only
+    /// accepts http(s) URLs.
+    OpenUrl {
+        url: String,
+    },
 }
 
 #[derive(Clone, Copy, serde::Deserialize, Debug, PartialEq, Eq)]
@@ -584,6 +589,10 @@ mod tests {
         assert!(matches!(
             parse_settings(r#"{"type":"reloaddock"}"#),
             Some(SettingsCommand::ReloadDock)
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"openurl","url":"https://example.com"}"#),
+            Some(SettingsCommand::OpenUrl { url }) if url == "https://example.com"
         ));
     }
 }

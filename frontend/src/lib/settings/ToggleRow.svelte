@@ -3,7 +3,7 @@
   // macOS form row with the kit's regular Toggle: 54x24 pill track,
   // 32x20 white capsule knob inset 2px, 20px travel; off track =
   // labels/primary at 6% (dark: white at 10%).
-  let { label, hint = '', checked = false, changed = false, onchange = () => {} } = $props();
+  let { label, hint = '', checked = false, changed = false, disabled = false, onchange = () => {} } = $props();
 </script>
 
 <button
@@ -11,6 +11,7 @@
   class:on={checked}
   role="switch"
   aria-checked={checked}
+  {disabled}
   onclick={() => onchange(!checked)}
 >
   <span class="row-copy">
@@ -100,6 +101,7 @@
     transform-origin: right center;
     box-shadow: 0 1px 10px 2px rgba(0, 0, 0, 0.3);
   }
+  .toggle-row:disabled { opacity: 0.45; }
   .toggle-row:focus { outline: 0; }
   .toggle-row:focus-visible .switch { box-shadow: 0 0 0 3.5px var(--accent-soft); }
 </style>

@@ -23,7 +23,10 @@ The source geometry lives in `src/bin/svelte_dock_plate/shape.rs`:
 outlines. `region_spans()` samples the same cubic curve, scan-converts it into
 horizontal integer spans, and merges adjacent identical rows. The resulting
 rectangles are suitable for both Cairo/GDK regions and Wayland `wl_region`
-requests without sending a rectangle for every pixel.
+requests without sending a rectangle for every pixel. Input keeps this outer
+region. Compositor blur can use an inset scan conversion: Dual reaches the
+surface boundary, while Glass begins at half its outer stroke width, matching
+the outermost painted edge.
 
 Do not independently approximate the corners with CSS `border-radius`, circular
 arcs, or a second set of constants. Any visual or tuning change belongs in the
@@ -68,8 +71,8 @@ it has no logical default height or independent runtime margin.
 `src/bin/svelte-dock-plate.rs` renders the plate in a GTK `DrawingArea`:
 
 1. Fill the outer squircle with the translucent plate tint.
-2. Stroke the outer dark outline on the same path.
-3. Stroke an inset squircle for the inner white highlight.
+2. Render either the dual outline or the layered Glass treatment.
+3. For Glass, begin the additive rim and bloom at the dark stroke's inner edge.
 
 The previous nested GTK boxes and rounded CSS borders were removed because GTK
 rounded rectangles cannot express this cubic shape. The plate still uses its
@@ -116,13 +119,14 @@ For `svelte-dock-plate`, configure:
 - corner radius: `28px` (the same value as `shape::RADIUS`)
 - Squircle corner shape: enabled
 
-This override deliberately transfers boundary ownership from the binary client
-region to Better Blur. The effect uses the full undecorated surface as its
-coarse blur bounds, then applies a derivative-antialiased superellipse SDF as
-the final screen operation. Its exponent `3.1` closely approximates the plate's `K=0.8`
-cubic and its `1.5` feather strengthens edge coverage without moving the
-geometric boundary. Radius changes are therefore authoritative and do not
-require changing the client mask.
+This override deliberately transfers fractional boundary ownership from the
+binary client region to Better Blur. The effect uses the full undecorated
+surface as its coarse blur bounds, then applies a derivative-antialiased
+superellipse SDF as the final screen operation. The dock supplies a fractional
+plate-mask inset alongside the radius and exponent, allowing that SDF to match
+a thin Glass outline instead of relying on a thick outline to cover excess
+blur. Its exponent `3.1` closely approximates the plate's `K=0.8` cubic and its
+`1.5` feather strengthens edge coverage without moving the geometric boundary.
 
 The SDF runs only for windows whose override selects Squircle. It adds a small
 amount of fragment work to the final plate composite, but does not add blur

@@ -2339,6 +2339,7 @@ fn push_settings_snapshot(
                 "client_radius": plate.radius,
                 "blur_radius": plate.blur_radius,
                 "blur_compensation": plate.blur_radius - plate.radius,
+                "blur_mask_inset": plate.blur_mask_inset(),
                 "cubic_k": plate.k,
                 "squircle_exponent": plate.squircle_exponent(),
             },
@@ -3243,6 +3244,7 @@ fn sync_better_blur_settings(settings: &config::SurfaceSettings) -> Result<(), S
     let t = &settings.tooltip;
     let values = [
         ("SquircleExponent", settings.plate.squircle_exponent()),
+        ("PlateMaskInset", settings.plate.blur_mask_inset()),
         ("PointedTooltipRadius", t.radius),
         ("PointedTooltipArrowHeight", t.arrow_height),
         ("PointedTooltipArrowHalf", t.arrow_half),
@@ -3342,6 +3344,7 @@ fn run_better_blur_preview_worker(
                 "previewDockSurfaces",
                 &(
                     settings.plate.blur_radius,
+                    settings.plate.blur_mask_inset(),
                     settings.plate.squircle_exponent(),
                     tooltip.radius,
                     tooltip.arrow_height,

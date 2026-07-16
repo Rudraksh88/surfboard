@@ -132,6 +132,13 @@ impl PlateOutline {
         self.glass_outer_opacity = finite_clamped(self.glass_outer_opacity, 0.5, 0.0, 1.0);
         self
     }
+
+    fn blur_mask_inset(&self) -> f64 {
+        match self.style {
+            PlateOutlineStyle::Dual => 0.0,
+            PlateOutlineStyle::Glass => self.glass_outer_width / 2.0,
+        }
+    }
 }
 
 fn finite_clamped(value: f64, fallback: f64, min: f64, max: f64) -> f64 {
@@ -166,14 +173,26 @@ impl PlateMask {
         })
     }
 
-    fn apply(&self, spans: &[wayland_mask::SpanRect]) {
-        let rectangles: Vec<_> = spans
+    fn apply(
+        &self,
+        width: i32,
+        height: i32,
+        shape: &shape::Shape,
+        blur_inset: f64,
+    ) {
+        let input_spans = shape::region_spans(width, height, shape);
+        let rectangles: Vec<_> = input_spans
             .iter()
             .map(|r| gtk4::cairo::RectangleInt::new(r.x, r.y, r.width, r.height))
             .collect();
         self.gdk_surface
             .set_input_region(&gtk4::cairo::Region::create_rectangles(&rectangles));
-        self.effect.apply(spans);
+        self.effect.apply(&shape::region_spans_inset(
+            width,
+            height,
+            shape,
+            blur_inset,
+        ));
     }
 }
 
@@ -469,6 +488,7 @@ fn build(app: &Application) {
         let plate_mask = plate_mask.clone();
         let size = size.clone();
         let plate_shape = plate_shape.clone();
+        let plate_outline = plate_outline.clone();
         glib::timeout_add_local(Duration::from_millis(16), move || {
             const EASE: f64 = 0.42;
             const Y_EASE: f64 = 0.22;
@@ -496,11 +516,12 @@ fn build(app: &Application) {
                 window.set_size_request((next.0 + EDGE_BLEED * 2).max(1), next.1.max(1));
                 plate_canvas.queue_draw();
                 if let Some(mask) = plate_mask.borrow().as_ref() {
-                    mask.apply(&shape::region_spans(
+                    mask.apply(
                         next.0 + EDGE_BLEED * 2,
                         next.1,
                         &plate_shape.borrow(),
-                    ));
+                        plate_outline.borrow().blur_mask_inset(),
+                    );
                 }
                 s.applied = next;
             }
@@ -686,14 +707,16 @@ fn build(app: &Application) {
                         // (not right after present) so KWin has really committed the
                         // surface first — otherwise the re-raise could race us.
                         let plate_mask = plate_mask.clone();
-                        let initial_spans = shape::region_spans(
-                            next.0 + EDGE_BLEED * 2,
-                            next.1,
-                            &plate_shape.borrow(),
-                        );
+                        let initial_shape = *plate_shape.borrow();
+                        let initial_blur_inset = plate_outline.borrow().blur_mask_inset();
                         window.add_tick_callback(move |window, _| {
                             if let Some(mask) = PlateMask::new(window) {
-                                mask.apply(&initial_spans);
+                                mask.apply(
+                                    next.0 + EDGE_BLEED * 2,
+                                    next.1,
+                                    &initial_shape,
+                                    initial_blur_inset,
+                                );
                                 *plate_mask.borrow_mut() = Some(mask);
                                 // ext_background_effect_v1 applies on the next
                                 // wl_surface commit; let GTK own that commit.
@@ -780,11 +803,12 @@ fn build(app: &Application) {
                         s.bottom_target = next_margin;
                         s.bottom_current = next_margin;
                         if let Some(mask) = plate_mask.borrow().as_ref() {
-                            mask.apply(&shape::region_spans(
+                            mask.apply(
                                 s.applied.0 + EDGE_BLEED * 2,
                                 next_height.round() as i32,
                                 &plate_shape.borrow(),
-                            ));
+                                plate_outline.borrow().blur_mask_inset(),
+                            );
                         }
                     }
                     plate_canvas.queue_draw();
@@ -795,6 +819,17 @@ fn build(app: &Application) {
                 }
                 Msg::Outline(next_outline) => {
                     *plate_outline.borrow_mut() = next_outline;
+                    if plate_presented {
+                        let s = size.borrow();
+                        if let Some(mask) = plate_mask.borrow().as_ref() {
+                            mask.apply(
+                                s.applied.0 + EDGE_BLEED * 2,
+                                s.applied.1,
+                                &plate_shape.borrow(),
+                                next_outline.blur_mask_inset(),
+                            );
+                        }
+                    }
                     plate_canvas.queue_draw();
                 }
                 Msg::Quit => {
@@ -843,6 +878,7 @@ mod layout_tests {
         assert_eq!(outline.glass_rim_light, 1.0);
         assert_eq!(outline.glass_outer_width, 0.25);
         assert_eq!(outline.glass_outer_opacity, 0.5);
+        assert_eq!(outline.blur_mask_inset(), 0.0);
     }
 
     #[test]
@@ -850,5 +886,15 @@ mod layout_tests {
         assert_eq!(glass_inner_effect_edge(1.0), 1.5);
         assert_eq!(glass_inner_effect_edge(2.0), 3.0);
         assert_eq!(glass_inner_effect_edge(0.25), 0.5);
+    }
+
+    #[test]
+    fn glass_blur_mask_tracks_the_outermost_stroke_edge() {
+        let mut outline = PlateOutline::default();
+        assert_eq!(outline.blur_mask_inset(), 0.0);
+        outline.style = PlateOutlineStyle::Glass;
+        assert_eq!(outline.blur_mask_inset(), 0.5);
+        outline.glass_outer_width = 0.5;
+        assert_eq!(outline.blur_mask_inset(), 0.25);
     }
 }

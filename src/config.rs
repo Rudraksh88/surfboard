@@ -522,6 +522,17 @@ impl PlateShapeSettings {
         -std::f64::consts::LN_2 / midpoint.ln()
     }
 
+    /// The blur boundary follows the outermost painted outline edge. Dual's
+    /// dark stroke reaches the surface boundary; Glass is inset by half of its
+    /// configurable stroke width.
+    pub fn blur_mask_inset(&self) -> f64 {
+        if self.outline_style == "glass" {
+            self.glass_outer_width / 2.0
+        } else {
+            0.0
+        }
+    }
+
     pub fn background_rgb(&self) -> (f64, f64, f64) {
         color_rgb(&self.background_color).unwrap_or((0.0, 0.0, 0.0))
     }
@@ -1463,6 +1474,7 @@ mod tests {
         assert_eq!(settings.plate.glass_rim_light, 1.0);
         assert_eq!(settings.plate.glass_outer_width, 0.25);
         assert_eq!(settings.plate.glass_outer_opacity, 0.5);
+        assert_eq!(settings.plate.blur_mask_inset(), 0.0);
         assert_eq!(settings.tooltip.shoulder, 1.6);
         assert_eq!(settings.tooltip.tip_radius, 0.6);
         assert_eq!(settings.tooltip.inset, 0.0);
@@ -1496,6 +1508,7 @@ mod tests {
         assert_eq!(settings.plate.inner_outline_color, "#FFFFFF");
         assert_eq!(settings.plate.glass_rim_light, 0.4);
         assert_eq!(settings.plate.glass_deep_depth, default_glass_deep_depth());
+        assert_eq!(settings.plate.blur_mask_inset(), 0.5);
         assert_eq!(settings.tooltip.arrow_half, 2.0);
         assert_eq!(settings.tooltip.shoulder, 1.6);
         assert_eq!(settings.tooltip.radius, default_tooltip_radius());

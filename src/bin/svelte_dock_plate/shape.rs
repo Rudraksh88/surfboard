@@ -91,10 +91,21 @@ pub fn append_path(cr: &cairo::Context, width: f64, height: f64, inset: f64, sha
 }
 
 pub fn region_spans(width: i32, height: i32, shape: &Shape) -> Vec<SpanRect> {
+    region_spans_inset(width, height, shape, 0.0)
+}
+
+pub fn region_spans_inset(
+    width: i32,
+    height: i32,
+    shape: &Shape,
+    inset: f64,
+) -> Vec<SpanRect> {
     if width <= 0 || height <= 0 {
         return Vec::new();
     }
-    let points = sampled_outline(width as f64, height as f64, shape);
+    let inset = finite_or(inset, 0.0)
+        .clamp(0.0, (width.min(height) as f64 / 2.0).max(0.0));
+    let points = sampled_outline(width as f64, height as f64, inset, shape);
     let mut rows = Vec::with_capacity(height as usize);
 
     for y in 0..height {
@@ -141,42 +152,50 @@ pub fn region_spans(width: i32, height: i32, shape: &Shape) -> Vec<SpanRect> {
     merged
 }
 
-fn sampled_outline(width: f64, height: f64, shape: &Shape) -> Vec<(f64, f64)> {
-    let radius = shape.radius.min(width / 2.0).min(height / 2.0).max(0.0);
+fn sampled_outline(width: f64, height: f64, inset: f64, shape: &Shape) -> Vec<(f64, f64)> {
+    let left = inset;
+    let top = inset;
+    let right = (width - inset).max(left);
+    let bottom = (height - inset).max(top);
+    let radius = shape
+        .radius
+        .min((right - left) / 2.0)
+        .min((bottom - top) / 2.0)
+        .max(0.0);
     let handle = shape.k * radius;
-    let mut points = vec![(width / 2.0, 0.0), (width - radius, 0.0)];
+    let mut points = vec![((left + right) / 2.0, top), (right - radius, top)];
     append_cubic(
         &mut points,
-        (width - radius, 0.0),
-        (width - radius + handle, 0.0),
-        (width, radius - handle),
-        (width, radius),
+        (right - radius, top),
+        (right - radius + handle, top),
+        (right, top + radius - handle),
+        (right, top + radius),
     );
-    points.push((width, height - radius));
+    points.push((right, bottom - radius));
     append_cubic(
         &mut points,
-        (width, height - radius),
-        (width, height - radius + handle),
-        (width - radius + handle, height),
-        (width - radius, height),
+        (right, bottom - radius),
+        (right, bottom - radius + handle),
+        (right - radius + handle, bottom),
+        (right - radius, bottom),
     );
-    points.push((radius, height));
+    points.push((left + radius, bottom));
     append_cubic(
         &mut points,
-        (radius, height),
-        (radius - handle, height),
-        (0.0, height - radius + handle),
-        (0.0, height - radius),
+        (left + radius, bottom),
+        (left + radius - handle, bottom),
+        (left, bottom - radius + handle),
+        (left, bottom - radius),
     );
-    points.push((0.0, radius));
+    points.push((left, top + radius));
     append_cubic(
         &mut points,
-        (0.0, radius),
-        (0.0, radius - handle),
-        (radius - handle, 0.0),
-        (radius, 0.0),
+        (left, top + radius),
+        (left, top + radius - handle),
+        (left + radius - handle, top),
+        (left + radius, top),
     );
-    points.push((width / 2.0, 0.0));
+    points.push(((left + right) / 2.0, top));
     points
 }
 
@@ -222,5 +241,17 @@ mod tests {
         assert!(spans
             .iter()
             .all(|r| r.x >= 0 && r.width > 0 && r.x + r.width <= 8));
+    }
+
+    #[test]
+    fn inset_region_stays_inside_the_canonical_plate() {
+        let full = region_spans(300, 74, &Shape::default());
+        let inset = region_spans_inset(300, 74, &Shape::default(), 1.5);
+        assert!(!inset.is_empty());
+        assert!(inset.iter().map(|r| r.height).sum::<i32>()
+            < full.iter().map(|r| r.height).sum::<i32>());
+        assert!(inset
+            .iter()
+            .all(|r| r.x >= 1 && r.x + r.width <= 299));
     }
 }

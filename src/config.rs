@@ -75,6 +75,18 @@ pub struct PlateShapeSettings {
     pub outer_outline_color: String,
     #[serde(default = "default_plate_inner_outline_color")]
     pub inner_outline_color: String,
+    #[serde(default = "default_glass_deep_depth")]
+    pub glass_deep_depth: f64,
+    #[serde(default = "default_glass_deep_light")]
+    pub glass_deep_light: f64,
+    #[serde(default = "default_glass_rim_depth")]
+    pub glass_rim_depth: f64,
+    #[serde(default = "default_glass_rim_light")]
+    pub glass_rim_light: f64,
+    #[serde(default = "default_glass_outer_width")]
+    pub glass_outer_width: f64,
+    #[serde(default = "default_glass_outer_opacity")]
+    pub glass_outer_opacity: f64,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
@@ -322,6 +334,18 @@ pub struct PlateShapePatch {
     pub outer_outline_color: Option<String>,
     #[serde(default)]
     pub inner_outline_color: Option<String>,
+    #[serde(default)]
+    pub glass_deep_depth: Option<f64>,
+    #[serde(default)]
+    pub glass_deep_light: Option<f64>,
+    #[serde(default)]
+    pub glass_rim_depth: Option<f64>,
+    #[serde(default)]
+    pub glass_rim_light: Option<f64>,
+    #[serde(default)]
+    pub glass_outer_width: Option<f64>,
+    #[serde(default)]
+    pub glass_outer_opacity: Option<f64>,
 }
 
 #[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
@@ -401,6 +425,24 @@ impl SurfaceSettings {
             if let Some(value) = &plate.inner_outline_color {
                 self.plate.inner_outline_color = value.clone();
             }
+            if let Some(value) = plate.glass_deep_depth {
+                self.plate.glass_deep_depth = value;
+            }
+            if let Some(value) = plate.glass_deep_light {
+                self.plate.glass_deep_light = value;
+            }
+            if let Some(value) = plate.glass_rim_depth {
+                self.plate.glass_rim_depth = value;
+            }
+            if let Some(value) = plate.glass_rim_light {
+                self.plate.glass_rim_light = value;
+            }
+            if let Some(value) = plate.glass_outer_width {
+                self.plate.glass_outer_width = value;
+            }
+            if let Some(value) = plate.glass_outer_opacity {
+                self.plate.glass_outer_opacity = value;
+            }
         }
         if let Some(tooltip) = &patch.tooltip {
             if let Some(value) = tooltip.radius {
@@ -457,6 +499,21 @@ impl PlateShapeSettings {
             &self.inner_outline_color,
             &default_plate_inner_outline_color(),
         );
+        self.glass_deep_depth =
+            finite_or(self.glass_deep_depth, default_glass_deep_depth()).clamp(0.0, 64.0);
+        self.glass_deep_light =
+            finite_or(self.glass_deep_light, default_glass_deep_light()).clamp(0.0, 1.0);
+        self.glass_rim_depth =
+            finite_or(self.glass_rim_depth, default_glass_rim_depth()).clamp(0.0, 12.0);
+        self.glass_rim_light =
+            finite_or(self.glass_rim_light, default_glass_rim_light()).clamp(0.0, 1.0);
+        self.glass_outer_width =
+            finite_or(self.glass_outer_width, default_glass_outer_width()).clamp(0.25, 3.0);
+        self.glass_outer_opacity = finite_or(
+            self.glass_outer_opacity,
+            default_glass_outer_opacity(),
+        )
+        .clamp(0.0, 1.0);
     }
 
     /// Superellipse exponent whose midpoint matches the configured cubic.
@@ -725,6 +782,12 @@ impl Default for PlateShapeSettings {
             outline_style: default_plate_outline_style(),
             outer_outline_color: default_plate_outer_outline_color(),
             inner_outline_color: default_plate_inner_outline_color(),
+            glass_deep_depth: default_glass_deep_depth(),
+            glass_deep_light: default_glass_deep_light(),
+            glass_rim_depth: default_glass_rim_depth(),
+            glass_rim_light: default_glass_rim_light(),
+            glass_outer_width: default_glass_outer_width(),
+            glass_outer_opacity: default_glass_outer_opacity(),
         }
     }
 }
@@ -1129,6 +1192,24 @@ fn default_plate_outer_outline_color() -> String {
 fn default_plate_inner_outline_color() -> String {
     "#FFFFFF".to_string()
 }
+fn default_glass_deep_depth() -> f64 {
+    25.6
+}
+fn default_glass_deep_light() -> f64 {
+    0.065_568_627_450_980_39
+}
+fn default_glass_rim_depth() -> f64 {
+    2.4
+}
+fn default_glass_rim_light() -> f64 {
+    0.381_490_196_078_431_35
+}
+fn default_glass_outer_width() -> f64 {
+    1.0
+}
+fn default_glass_outer_opacity() -> f64 {
+    0.5
+}
 fn normalized_plate_outline_style(value: &str) -> String {
     match value.trim().to_ascii_lowercase().as_str() {
         "glass" => "glass".to_string(),
@@ -1347,6 +1428,12 @@ mod tests {
                 outline_style: "unknown".into(),
                 outer_outline_color: "invalid".into(),
                 inner_outline_color: "also-invalid".into(),
+                glass_deep_depth: f64::NAN,
+                glass_deep_light: -1.0,
+                glass_rim_depth: 99.0,
+                glass_rim_light: 2.0,
+                glass_outer_width: 0.0,
+                glass_outer_opacity: f64::INFINITY,
             },
             tooltip: TooltipShapeSettings {
                 radius: 5.0,
@@ -1370,6 +1457,12 @@ mod tests {
         assert_eq!(settings.plate.outline_style, "dual");
         assert_eq!(settings.plate.outer_outline_color, "#121212");
         assert_eq!(settings.plate.inner_outline_color, "#FFFFFF");
+        assert_eq!(settings.plate.glass_deep_depth, 25.6);
+        assert_eq!(settings.plate.glass_deep_light, 0.0);
+        assert_eq!(settings.plate.glass_rim_depth, 12.0);
+        assert_eq!(settings.plate.glass_rim_light, 1.0);
+        assert_eq!(settings.plate.glass_outer_width, 0.25);
+        assert_eq!(settings.plate.glass_outer_opacity, 0.5);
         assert_eq!(settings.tooltip.shoulder, 1.6);
         assert_eq!(settings.tooltip.tip_radius, 0.6);
         assert_eq!(settings.tooltip.inset, 0.0);
@@ -1386,6 +1479,7 @@ mod tests {
                 radius: Some(40.0),
                 outline_style: Some("GLASS".into()),
                 outer_outline_color: Some("#234567".into()),
+                glass_rim_light: Some(0.4),
                 ..Default::default()
             }),
             tooltip: Some(TooltipShapePatch {
@@ -1400,6 +1494,8 @@ mod tests {
         assert_eq!(settings.plate.outline_style, "glass");
         assert_eq!(settings.plate.outer_outline_color, "#234567");
         assert_eq!(settings.plate.inner_outline_color, "#FFFFFF");
+        assert_eq!(settings.plate.glass_rim_light, 0.4);
+        assert_eq!(settings.plate.glass_deep_depth, default_glass_deep_depth());
         assert_eq!(settings.tooltip.arrow_half, 2.0);
         assert_eq!(settings.tooltip.shoulder, 1.6);
         assert_eq!(settings.tooltip.radius, default_tooltip_radius());

@@ -86,6 +86,12 @@ struct PlateOutline {
     style: PlateOutlineStyle,
     outer: (f64, f64, f64),
     inner: (f64, f64, f64),
+    glass_deep_depth: f64,
+    glass_deep_light: f64,
+    glass_rim_depth: f64,
+    glass_rim_light: f64,
+    glass_outer_width: f64,
+    glass_outer_opacity: f64,
 }
 
 impl Default for PlateOutline {
@@ -94,6 +100,12 @@ impl Default for PlateOutline {
             style: PlateOutlineStyle::Dual,
             outer: (0x12 as f64 / 255.0, 0x12 as f64 / 255.0, 0x12 as f64 / 255.0),
             inner: (1.0, 1.0, 1.0),
+            glass_deep_depth: 25.6,
+            glass_deep_light: 0.065_568_627_450_980_39,
+            glass_rim_depth: 2.4,
+            glass_rim_light: 0.381_490_196_078_431_35,
+            glass_outer_width: 1.0,
+            glass_outer_opacity: 0.5,
         }
     }
 }
@@ -102,7 +114,31 @@ impl PlateOutline {
     fn normalized(mut self) -> Self {
         self.outer = normalized_rgb(self.outer);
         self.inner = normalized_rgb(self.inner);
+        self.glass_deep_depth = finite_clamped(self.glass_deep_depth, 25.6, 0.0, 64.0);
+        self.glass_deep_light = finite_clamped(
+            self.glass_deep_light,
+            0.065_568_627_450_980_39,
+            0.0,
+            1.0,
+        );
+        self.glass_rim_depth = finite_clamped(self.glass_rim_depth, 2.4, 0.0, 12.0);
+        self.glass_rim_light = finite_clamped(
+            self.glass_rim_light,
+            0.381_490_196_078_431_35,
+            0.0,
+            1.0,
+        );
+        self.glass_outer_width = finite_clamped(self.glass_outer_width, 1.0, 0.25, 3.0);
+        self.glass_outer_opacity = finite_clamped(self.glass_outer_opacity, 0.5, 0.0, 1.0);
         self
+    }
+}
+
+fn finite_clamped(value: f64, fallback: f64, min: f64, max: f64) -> f64 {
+    if value.is_finite() {
+        value.clamp(min, max)
+    } else {
+        fallback
     }
 }
 
@@ -189,10 +225,6 @@ fn draw_dual_outline(
     let _ = cr.stroke();
 }
 
-// Single eyeballing knob for the glass treatment: scales both the depth and
-// the added light of each inset-shadow pair. 1.0 = Figma-spec values.
-const GLASS_TUNE: f64 = 1.6;
-
 // Emulates Figma/Apple plus-lighter for the glass inset-shadow pairs. The
 // compositor blends us src-over: screen = plate_premul + backdrop·(1−alpha).
 // Adding light to the COLOR channels while leaving alpha untouched therefore
@@ -222,6 +254,9 @@ fn paint_plus_lighter_pairs(
             return;
         };
         for &(depth, amount) in pairs {
+            if depth <= 0.0 || amount <= 0.0 {
+                continue;
+            }
             let _ = lcr.save();
             let _ = lcr.push_group();
             // Contour rings: an inset glow measured from the squircle edge,
@@ -280,6 +315,7 @@ fn draw_glass_outline(
     width: f64,
     height: f64,
     shape: &shape::Shape,
+    outline: &PlateOutline,
 ) {
     // Figma "Glass Effect" layer (node 4355:7962), two opposing inset-shadow
     // pairs, all four PLUS LIGHTER (confirmed in the effects panel; copy-as-
@@ -291,19 +327,22 @@ fn draw_glass_outline(
     // shadow_color · 0.5. Negative spread also pulls the shadow off the
     // left/right sides, so there is no side component to draw.
     //
-    // (depth px, added light at edge):
-    //   inset 0 ±16px 16px -16px #161616  → (16.0, 0x16/255 · 0.5)
-    //   inset 0 ±2.5px 1.5px -2.5px #808080 → (1.5, 0x80/255 · 0.5)
+    // Persisted defaults below are the current effective, tuned values. The
+    // two pairs' depths and edge-light levels are independently editable.
     paint_plus_lighter_pairs(
         cr,
         width,
         height,
         shape,
-        // Figma spec × GLASS_TUNE (eyeballing headroom; 1.0 = spec-faithful),
-        // each pair's light trimmed to 95% (user tuning, 2026-07-16).
         &[
-            (16.0 * GLASS_TUNE, 0x16 as f64 / 255.0 * 0.5 * GLASS_TUNE * 0.95),
-            (1.5 * GLASS_TUNE, 0x80 as f64 / 255.0 * 0.5 * GLASS_TUNE * 0.95),
+            (
+                outline.glass_deep_depth,
+                outline.glass_deep_light,
+            ),
+            (
+                outline.glass_rim_depth,
+                outline.glass_rim_light,
+            ),
         ],
     );
 
@@ -314,9 +353,9 @@ fn draw_glass_outline(
     // plate fill or the glass light underneath.
     let _ = cr.save();
     cr.set_operator(gtk4::cairo::Operator::Source);
-    shape::append_path(cr, width, height, 1.0, shape);
-    cr.set_source_rgba(0.0, 0.0, 0.0, 0.5);
-    cr.set_line_width(1.0);
+    shape::append_path(cr, width, height, outline.glass_outer_width, shape);
+    cr.set_source_rgba(0.0, 0.0, 0.0, outline.glass_outer_opacity);
+    cr.set_line_width(outline.glass_outer_width);
     let _ = cr.stroke();
     let _ = cr.restore();
 }
@@ -393,7 +432,7 @@ fn build(app: &Application) {
                     &outline,
                 ),
                 PlateOutlineStyle::Glass => {
-                    draw_glass_outline(cr, width as f64, height as f64, &shape)
+                    draw_glass_outline(cr, width as f64, height as f64, &shape, &outline)
                 }
             }
         });
@@ -526,6 +565,12 @@ fn build(app: &Application) {
                     let inner_red = it.next().and_then(|s| s.parse().ok());
                     let inner_green = it.next().and_then(|s| s.parse().ok());
                     let inner_blue = it.next().and_then(|s| s.parse().ok());
+                    let glass_deep_depth = it.next().and_then(|s| s.parse().ok());
+                    let glass_deep_light = it.next().and_then(|s| s.parse().ok());
+                    let glass_rim_depth = it.next().and_then(|s| s.parse().ok());
+                    let glass_rim_light = it.next().and_then(|s| s.parse().ok());
+                    let glass_outer_width = it.next().and_then(|s| s.parse().ok());
+                    let glass_outer_opacity = it.next().and_then(|s| s.parse().ok());
                     if let (
                         Some(style),
                         Some(outer_red),
@@ -534,6 +579,12 @@ fn build(app: &Application) {
                         Some(inner_red),
                         Some(inner_green),
                         Some(inner_blue),
+                        Some(glass_deep_depth),
+                        Some(glass_deep_light),
+                        Some(glass_rim_depth),
+                        Some(glass_rim_light),
+                        Some(glass_outer_width),
+                        Some(glass_outer_opacity),
                     ) = (
                         style,
                         outer_red,
@@ -542,12 +593,24 @@ fn build(app: &Application) {
                         inner_red,
                         inner_green,
                         inner_blue,
+                        glass_deep_depth,
+                        glass_deep_light,
+                        glass_rim_depth,
+                        glass_rim_light,
+                        glass_outer_width,
+                        glass_outer_opacity,
                     ) {
                         let _ = tx.send_blocking(Msg::Outline(
                             PlateOutline {
                                 style,
                                 outer: (outer_red, outer_green, outer_blue),
                                 inner: (inner_red, inner_green, inner_blue),
+                                glass_deep_depth,
+                                glass_deep_light,
+                                glass_rim_depth,
+                                glass_rim_light,
+                                glass_outer_width,
+                                glass_outer_opacity,
                             }
                             .normalized(),
                         ));
@@ -752,9 +815,21 @@ mod layout_tests {
             style: PlateOutlineStyle::Dual,
             outer: (-1.0, 0.5, 2.0),
             inner: (f64::NAN, 0.25, 0.75),
+            glass_deep_depth: f64::NAN,
+            glass_deep_light: -1.0,
+            glass_rim_depth: 20.0,
+            glass_rim_light: 2.0,
+            glass_outer_width: 0.0,
+            glass_outer_opacity: f64::INFINITY,
         }
         .normalized();
         assert_eq!(outline.outer, (0.0, 0.5, 1.0));
         assert_eq!(outline.inner, (0.0, 0.25, 0.75));
+        assert_eq!(outline.glass_deep_depth, 25.6);
+        assert_eq!(outline.glass_deep_light, 0.0);
+        assert_eq!(outline.glass_rim_depth, 12.0);
+        assert_eq!(outline.glass_rim_light, 1.0);
+        assert_eq!(outline.glass_outer_width, 0.25);
+        assert_eq!(outline.glass_outer_opacity, 0.5);
     }
 }

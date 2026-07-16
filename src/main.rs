@@ -3204,8 +3204,14 @@ fn sync_surface_helpers(
     surface_send(
         plate,
         &format!(
-            "outline {} {outer_red} {outer_green} {outer_blue} {inner_red} {inner_green} {inner_blue}",
-            settings.plate.outline_style
+            "outline {} {outer_red} {outer_green} {outer_blue} {inner_red} {inner_green} {inner_blue} {} {} {} {} {} {}",
+            settings.plate.outline_style,
+            settings.plate.glass_deep_depth,
+            settings.plate.glass_deep_light,
+            settings.plate.glass_rim_depth,
+            settings.plate.glass_rim_light,
+            settings.plate.glass_outer_width,
+            settings.plate.glass_outer_opacity,
         ),
     );
     let t = &settings.tooltip;

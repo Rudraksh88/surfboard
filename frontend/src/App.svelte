@@ -61,6 +61,12 @@
       outline_style: 'dual',
       outer_outline_color: '#121212',
       inner_outline_color: '#FFFFFF',
+      glass_deep_depth: 25.6,
+      glass_deep_light: 0.06556862745098039,
+      glass_rim_depth: 2.4,
+      glass_rim_light: 0.38149019607843135,
+      glass_outer_width: 1,
+      glass_outer_opacity: 0.5,
     },
     tooltip: {
       radius: 5,

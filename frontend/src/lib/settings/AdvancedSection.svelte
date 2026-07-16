@@ -1,5 +1,6 @@
 <script>
   import DetailRow from './DetailRow.svelte';
+  import { tip } from './tooltip.js';
 
   let { snapshot, runtimeStatus, settingsContract, onresync, onreload, oninspector } = $props();
 
@@ -91,7 +92,7 @@
   <div class="group-block">
     <header class="group-head">
       <div class="group-title"><h2>Compositor synchronization</h2></div>
-      <button class="ghost-button" onclick={onresync} title="Re-synchronize Better Blur" aria-label="Re-synchronize Better Blur">
+      <button class="ghost-button" onclick={onresync} use:tip={'Re-synchronize Better Blur'} aria-label="Re-synchronize Better Blur">
         <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.2 5.2A6 6 0 1 1 3 9m1.2-3.8V2.8m0 2.4h2.4"></path></svg>
       </button>
     </header>

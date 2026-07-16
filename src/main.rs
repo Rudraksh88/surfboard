@@ -1692,17 +1692,25 @@ fn settings_resize_edge(x: f64, y: f64, width: i32, height: i32) -> Option<gdk::
 }
 
 fn settings_drag_handle(x: f64, y: f64, width: i32) -> bool {
-    // Main title block/empty topbar, plus the empty strip beside the traffic
-    // lights. Interactive buttons live outside these rectangles.
-    let sidebar = if width <= 740 {
-        72.0
-    } else if width <= 780 {
-        190.0
-    } else {
-        228.0
-    };
-    (y >= 0.0 && y < 94.0 && x >= sidebar && x < width as f64 - 108.0)
-        || (y >= 0.0 && y < 58.0 && x >= 82.0 && x < sidebar)
+    // The whole top strip (sidebar brand row + content topbar) is chrome you
+    // can grab to move the window — except the traffic-light cluster, which
+    // must never begin a move, and the overlay-scrollbar lane on the far right.
+    //
+    // Cluster geometry (CSS): sidebar left-pad 14 + .window-chrome margin-left
+    // 10 puts the first 15px dot at x≈24; three dots + two 9px gaps end at
+    // x≈87, vertical band y≈23–38. Pad to a 96×52 keep-out so the right edge
+    // of the green (zoom) dot no longer falls inside the drag region.
+    const HEADER_BOTTOM: f64 = 94.0;
+    const LIGHTS_RIGHT: f64 = 96.0;
+    const LIGHTS_BOTTOM: f64 = 52.0;
+    const SCROLLBAR_LANE: f64 = 20.0;
+    if y < 0.0 || y >= HEADER_BOTTOM {
+        return false;
+    }
+    if x < 0.0 || x >= width as f64 - SCROLLBAR_LANE {
+        return false;
+    }
+    !(x < LIGHTS_RIGHT && y < LIGHTS_BOTTOM)
 }
 
 fn open_settings(
@@ -1795,9 +1803,12 @@ fn open_settings(
     let drag = gtk4::GestureClick::new();
     drag.set_button(1);
     drag.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    // Last header press time (ms) for our own double-click detection — see below.
+    let last_header_press = Rc::new(Cell::new(0u32));
     {
         let window = settings_window.clone();
         let user_resize = user_resize.clone();
+        let last_header_press = last_header_press.clone();
         drag.connect_pressed(move |gesture, _, x, y| {
             let Some(device) = gesture.current_event_device() else {
                 return;
@@ -1824,6 +1835,19 @@ fn open_settings(
                 return;
             }
             if !settings_drag_handle(x, y, width) {
+                return;
+            }
+            // Double-click the header to toggle zoom (vertical maximize), like a
+            // macOS titlebar. begin_move grabs the pointer compositor-side and
+            // resets GtkGestureClick's own press counter, so n_press never sees
+            // the second click — time it ourselves instead.
+            let now = gesture.current_event_time();
+            let prev = last_header_press.replace(now);
+            if now.wrapping_sub(prev) < 400 {
+                last_header_press.set(0);
+                user_resize.set(false);
+                zoom_settings_window();
+                gesture.set_state(gtk4::EventSequenceState::Claimed);
                 return;
             }
             toplevel.begin_move(
@@ -3316,13 +3340,18 @@ svelte-dock-plate\t30\t\t\t\tsquircle"
     }
 
     #[test]
-    fn settings_drag_regions_exclude_window_controls_and_content() {
+    fn settings_drag_regions_exclude_controls_and_scrollbar() {
+        // draggable: content topbar, sidebar brand row, far-right empty topbar
         assert!(settings_drag_handle(300.0, 40.0, 900));
         assert!(settings_drag_handle(120.0, 30.0, 900));
-        assert!(!settings_drag_handle(40.0, 30.0, 900));
-        assert!(!settings_drag_handle(850.0, 40.0, 900));
-        assert!(!settings_drag_handle(300.0, 120.0, 900));
+        assert!(settings_drag_handle(850.0, 40.0, 900));
         assert!(settings_drag_handle(250.0, 40.0, 720));
+        // not draggable: traffic-light cluster (incl. the green dot's x≈87 right
+        // edge), the overlay-scrollbar lane, and anything below the header
+        assert!(!settings_drag_handle(40.0, 30.0, 900));
+        assert!(!settings_drag_handle(86.0, 30.0, 900));
+        assert!(!settings_drag_handle(890.0, 40.0, 900));
+        assert!(!settings_drag_handle(300.0, 120.0, 900));
     }
 
     #[test]

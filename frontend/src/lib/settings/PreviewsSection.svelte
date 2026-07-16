@@ -1,6 +1,7 @@
 <script>
   import SliderRow from './SliderRow.svelte';
   import ToggleRow from './ToggleRow.svelte';
+  import { tip } from './tooltip.js';
 
   let { windowPreviews, previewSingleWindow, onsetsingle, onnavigate, channel } = $props();
 </script>
@@ -9,7 +10,7 @@
   <div class="group-block">
     <header class="group-head">
       <div class="group-title"><h2>Window previews</h2></div>
-      <button class="ghost-button" onclick={() => channel.reset()} title="Reset window preview defaults" aria-label="Reset window preview defaults">
+      <button class="ghost-button" onclick={() => channel.reset()} use:tip={'Reset window preview defaults'} aria-label="Reset window preview defaults">
         <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.2 5.2A6 6 0 1 1 3 9m1.2-3.8V2.8m0 2.4h2.4"></path></svg>
       </button>
     </header>

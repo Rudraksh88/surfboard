@@ -314,7 +314,7 @@
         <button
           type="button"
           class:selected={preset === draft}
-          style={`--preset: ${preset}`}
+          style={`--preset: ${preset}; --preset-indicator: ${preset === '#3A3A3C' || preset === '#000000' ? '#FFFFFFa0' : '#000000a0'}`}
           aria-label={preset}
           aria-pressed={preset === draft}
           onclick={() => setHex(preset, true)}
@@ -351,7 +351,7 @@
   }
   .well-swatch { width: 16px; height: 16px; flex: 0 0 16px; border-radius: 3px; }
   .well-hex {
-    color: var(--ink);
+    color: var(--ink-hi);
     font-family: var(--font-mono);
     font-size: 11px;
     font-weight: 600;
@@ -520,12 +520,13 @@
   .presets button.selected::after {
     content: '';
     position: absolute;
-    inset: 6px;
-    border: 1.5px solid white;
-    border-top: 0;
-    border-left: 0;
-    transform: translateY(-1px) rotate(45deg) scale(0.65, 1);
-    filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.65));
+    top: 50%;
+    left: 50%;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--preset-indicator);
+    transform: translate(-50%, -50%);
   }
   .presets button:focus-visible {
     outline: 0;

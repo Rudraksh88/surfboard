@@ -1,6 +1,7 @@
 <script>
   import SliderRow from './SliderRow.svelte';
   import { tip } from './tooltip.js';
+  import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 
   let { surface, channel } = $props();
 
@@ -15,7 +16,7 @@
         <h2>Dock plate</h2>
       </div>
       <button class="ghost-button" onclick={() => channel.reset({ target: 'plate' })} use:tip={'Reset dock plate defaults'} aria-label="Reset dock plate defaults">
-        <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.2 5.2A6 6 0 1 1 3 9m1.2-3.8V2.8m0 2.4h2.4"></path></svg>
+        <RotateCcw aria-hidden="true" />
       </button>
     </header>
     <section class="group" aria-label="Dock plate surface">
@@ -32,7 +33,7 @@
         <h2>Tooltip</h2>
       </div>
       <button class="ghost-button" onclick={() => channel.reset({ target: 'tooltip' })} use:tip={'Reset tooltip defaults'} aria-label="Reset tooltip defaults">
-        <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.2 5.2A6 6 0 1 1 3 9m1.2-3.8V2.8m0 2.4h2.4"></path></svg>
+        <RotateCcw aria-hidden="true" />
       </button>
     </header>
     <section class="group" aria-label="Tooltip surface">

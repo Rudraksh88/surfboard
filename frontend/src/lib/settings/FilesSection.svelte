@@ -3,6 +3,7 @@
   import ToggleRow from './ToggleRow.svelte';
   import PopupButton from './PopupButton.svelte';
   import { tip } from './tooltip.js';
+  import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 
   let { recentFiles, menus, applicationCatalog, onrecentoverride, channel } = $props();
 
@@ -52,7 +53,7 @@
     <header class="group-head">
       <div class="group-title"><h2>Recent files</h2></div>
       <button class="ghost-button" onclick={() => channel.reset()} use:tip={'Reset files and menu defaults'} aria-label="Reset files and menu defaults">
-        <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.2 5.2A6 6 0 1 1 3 9m1.2-3.8V2.8m0 2.4h2.4"></path></svg>
+        <RotateCcw aria-hidden="true" />
       </button>
     </header>
     <section class="group" aria-label="Recent files">

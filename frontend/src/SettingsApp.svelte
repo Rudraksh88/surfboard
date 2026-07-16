@@ -5,7 +5,9 @@
   import GalleryHorizontalEnd from '@lucide/svelte/icons/gallery-horizontal-end';
   import Menu from '@lucide/svelte/icons/menu';
   import Wrench from '@lucide/svelte/icons/wrench';
+  import Bookmark from '@lucide/svelte/icons/bookmark';
   import { createPatchChannel } from './lib/settings-channel.js';
+  import { changedSections } from './lib/settings-baseline.js';
   import { attachScrollFx } from './lib/settings/scroll-fx.js';
   import { tip } from './lib/settings/tooltip.js';
   import OverlayScrollbar from './lib/settings/OverlayScrollbar.svelte';
@@ -15,6 +17,7 @@
   import PreviewsSection from './lib/settings/PreviewsSection.svelte';
   import FilesSection from './lib/settings/FilesSection.svelte';
   import AdvancedSection from './lib/settings/AdvancedSection.svelte';
+  import PresetsSection from './lib/settings/PresetsSection.svelte';
 
   const send = (message) =>
     window.webkit?.messageHandlers?.settings?.postMessage(JSON.stringify(message));
@@ -30,6 +33,8 @@
   let chromeHovered = $state(false);
 
   const config = $derived(snapshot?.config);
+  const baseline = $derived(snapshot?.baseline);
+  const sectionChanges = $derived(changedSections(config, baseline));
   const dockMode = $derived(config?.dock_mode ?? 'floating');
   const shellRadius = $derived(snapshot?.settings_surface?.radius ?? 20);
   const settingsContract = $derived({
@@ -44,6 +49,7 @@
     previews: 'Window previews',
     files: 'Files and menus',
     advanced: 'Advanced',
+    presets: 'Presets',
   }[selectedSection] ?? 'Settings');
 
   const surfaceChannel = createPatchChannel(send, {
@@ -111,6 +117,7 @@
     { id: 'behavior', label: 'Behavior', icon: Rocket },
     { id: 'previews', label: 'Window previews', icon: GalleryHorizontalEnd },
     { id: 'files', label: 'Files and menus', icon: Menu },
+    { id: 'presets', label: 'Presets', icon: Bookmark },
     { id: 'advanced', label: 'Advanced', icon: Wrench },
   ];
 
@@ -199,6 +206,7 @@
         >
           <section.icon size={16} strokeWidth={2} aria-hidden="true" />
           <span>{section.label}</span>
+          {#if sectionChanges[section.id]}<i class="nav-changed-dot" aria-label="Contains changes"></i>{/if}
         </button>
       {/each}
     </nav>
@@ -216,23 +224,27 @@
       </div>
     </header>
 
-    {#if !config}
+    {#if !config || !baseline}
       <div class="connecting-state">Waiting for the dock host…</div>
     {:else if selectedSection === 'appearance'}
-      <AppearanceSection surface={config.surfaces} channel={surfaceChannel} />
+      <AppearanceSection surface={config.surfaces} baseline={baseline.surfaces} channel={surfaceChannel} />
     {:else if selectedSection === 'layout'}
-      <LayoutSection layout={config.layout} channel={layoutChannel} />
+      <LayoutSection layout={config.layout} baseline={baseline.layout} channel={layoutChannel} />
     {:else if selectedSection === 'behavior'}
       <BehaviorSection
         behavior={config.behavior}
+        baseline={baseline.behavior}
         {dockMode}
+        baselineDockMode={baseline.dock_mode}
         ondockmode={setDockMode}
         channel={behaviorChannel}
       />
     {:else if selectedSection === 'previews'}
       <PreviewsSection
         windowPreviews={config.window_previews}
+        baseline={baseline.window_previews}
         previewSingleWindow={config.thumb_single_window ?? false}
+        baselineSingleWindow={baseline.thumb_single_window ?? false}
         onsetsingle={setPreviewSingle}
         onnavigate={(section) => (selectedSection = section)}
         channel={windowPreviewChannel}
@@ -241,6 +253,8 @@
       <FilesSection
         recentFiles={config.recent_files}
         menus={config.menus}
+        baselineRecentFiles={baseline.recent_files}
+        baselineMenus={baseline.menus}
         {applicationCatalog}
         onrecentoverride={setRecentOverride}
         channel={filesMenuChannel}
@@ -253,6 +267,16 @@
         onresync={() => send({ type: 'resyncbetterblur' })}
         onreload={() => send({ type: 'reloaddock' })}
         oninspector={() => send({ type: 'inspector' })}
+      />
+    {:else if selectedSection === 'presets'}
+      <PresetsSection
+        presets={config.presets ?? []}
+        activePreset={config.active_preset ?? null}
+        changed={sectionChanges.presets ?? false}
+        onsavepreset={(name) => send({ type: 'savepreset', name })}
+        onloadpreset={(name) => send({ type: 'loadpreset', name })}
+        ondeletepreset={(name) => send({ type: 'deletepreset', name })}
+        onloaddefaults={() => send({ type: 'loaddefaults' })}
       />
     {/if}
     <OverlayScrollbar scroller={sectionScroller} />

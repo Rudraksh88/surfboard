@@ -1,12 +1,18 @@
 <script>
   import SliderRow from './SliderRow.svelte';
+  import ToggleRow from './ToggleRow.svelte';
+  import ColorRow from './ColorRow.svelte';
   import { tip } from './tooltip.js';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 
-  let { surface, channel } = $props();
+  let { surface, baseline, channel } = $props();
 
   const plate = $derived(surface.plate);
   const tooltip = $derived(surface.tooltip);
+  const iconShadow = $derived(surface.icon_shadow);
+  const baselinePlate = $derived(baseline.plate);
+  const baselineTooltip = $derived(baseline.tooltip);
+  const baselineIconShadow = $derived(baseline.icon_shadow);
 </script>
 
 <div class="section-column">
@@ -15,16 +21,37 @@
       <div class="group-title">
         <h2>Dock plate</h2>
       </div>
-      <button class="ghost-button" onclick={() => channel.reset({ target: 'plate' })} use:tip={'Reset dock plate defaults'} aria-label="Reset dock plate defaults">
+      <button class="ghost-button" onclick={() => channel.reset({ target: 'plate' })} use:tip={'Restore dock plate baseline'} aria-label="Restore dock plate baseline">
         <RotateCcw aria-hidden="true" />
       </button>
     </header>
     <section class="group" aria-label="Dock plate surface">
-      <SliderRow label="Corner radius" hint="Rounding of the plate" value={plate.radius} min={1} max={64} step={0.5} unit="px" onpreview={(v) => channel.preview('plate', 'radius', v)} oncommit={(v) => channel.commit('plate', 'radius', v)} />
-      <SliderRow label="Blur radius" hint="Compositor edge compensation" value={plate.blur_radius} min={1} max={64} step={0.5} unit="px" onpreview={(v) => channel.preview('plate', 'blur_radius', v)} oncommit={(v) => channel.commit('plate', 'blur_radius', v)} />
-      <SliderRow label="Squircle character" hint="Cubic corner handle K" value={plate.k} min={0.5523} max={0.95} step={0.005} onpreview={(v) => channel.preview('plate', 'k', v)} oncommit={(v) => channel.commit('plate', 'k', v)} />
+      <ColorRow label="Background color" hint="Tint of the frosted plate" value={plate.background_color} changed={plate.background_color !== baselinePlate.background_color} onpreview={(v) => channel.preview('plate', 'background_color', v)} oncommit={(v) => channel.commit('plate', 'background_color', v)} />
+      <SliderRow label="Background opacity" hint="Strength of the plate tint" value={plate.background_opacity} min={0} max={1} step={0.01} changed={plate.background_opacity !== baselinePlate.background_opacity} onpreview={(v) => channel.preview('plate', 'background_opacity', v)} oncommit={(v) => channel.commit('plate', 'background_opacity', v)} />
+      <SliderRow label="Corner radius" hint="Rounding of the plate" value={plate.radius} min={1} max={64} step={0.5} unit="px" changed={plate.radius !== baselinePlate.radius} onpreview={(v) => channel.preview('plate', 'radius', v)} oncommit={(v) => channel.commit('plate', 'radius', v)} />
+      <SliderRow label="Blur radius" hint="Compositor edge compensation" value={plate.blur_radius} min={1} max={64} step={0.5} unit="px" changed={plate.blur_radius !== baselinePlate.blur_radius} onpreview={(v) => channel.preview('plate', 'blur_radius', v)} oncommit={(v) => channel.commit('plate', 'blur_radius', v)} />
+      <SliderRow label="Squircle character" hint="Cubic corner handle K" value={plate.k} min={0.5523} max={0.95} step={0.005} changed={plate.k !== baselinePlate.k} onpreview={(v) => channel.preview('plate', 'k', v)} oncommit={(v) => channel.commit('plate', 'k', v)} />
     </section>
     <p class="group-footnote">The squircle glass behind the icon row. Changes preview on the real dock immediately and save automatically.</p>
+  </div>
+
+  <div class="group-block">
+    <header class="group-head">
+      <div class="group-title"><h2>Icon shadows</h2></div>
+      <button class="ghost-button" onclick={() => channel.reset({ target: 'iconshadow' })} use:tip={'Restore icon shadow baseline'} aria-label="Restore icon shadow baseline">
+        <RotateCcw aria-hidden="true" />
+      </button>
+    </header>
+    <section class="group" aria-label="Icon shadow appearance">
+      <ToggleRow label="Icon shadows" hint="Add depth beneath application icons" checked={iconShadow.enabled} changed={iconShadow.enabled !== baselineIconShadow.enabled} onchange={(v) => channel.commit('icon_shadow', 'enabled', v)} />
+      <ColorRow label="Shadow color" hint="Shared tint for both shadow layers" value={iconShadow.color} changed={iconShadow.color !== baselineIconShadow.color} onpreview={(v) => channel.preview('icon_shadow', 'color', v)} oncommit={(v) => channel.commit('icon_shadow', 'color', v)} />
+      <SliderRow label="Key offset" hint="Vertical position of the main shadow" value={iconShadow.key_offset_y} min={-16} max={24} step={1} unit="px" changed={iconShadow.key_offset_y !== baselineIconShadow.key_offset_y} onpreview={(v) => channel.preview('icon_shadow', 'key_offset_y', v)} oncommit={(v) => channel.commit('icon_shadow', 'key_offset_y', v)} />
+      <SliderRow label="Key blur" hint="Softness of the main shadow" value={iconShadow.key_blur} min={0} max={32} step={1} unit="px" changed={iconShadow.key_blur !== baselineIconShadow.key_blur} onpreview={(v) => channel.preview('icon_shadow', 'key_blur', v)} oncommit={(v) => channel.commit('icon_shadow', 'key_blur', v)} />
+      <SliderRow label="Key opacity" hint="Strength of the main shadow" value={iconShadow.key_opacity} min={0} max={1} step={0.01} changed={iconShadow.key_opacity !== baselineIconShadow.key_opacity} onpreview={(v) => channel.preview('icon_shadow', 'key_opacity', v)} oncommit={(v) => channel.commit('icon_shadow', 'key_opacity', v)} />
+      <SliderRow label="Ambient offset" hint="Vertical position of the close shadow" value={iconShadow.ambient_offset_y} min={-16} max={24} step={1} unit="px" changed={iconShadow.ambient_offset_y !== baselineIconShadow.ambient_offset_y} onpreview={(v) => channel.preview('icon_shadow', 'ambient_offset_y', v)} oncommit={(v) => channel.commit('icon_shadow', 'ambient_offset_y', v)} />
+      <SliderRow label="Ambient blur" hint="Softness of the close shadow" value={iconShadow.ambient_blur} min={0} max={32} step={1} unit="px" changed={iconShadow.ambient_blur !== baselineIconShadow.ambient_blur} onpreview={(v) => channel.preview('icon_shadow', 'ambient_blur', v)} oncommit={(v) => channel.commit('icon_shadow', 'ambient_blur', v)} />
+      <SliderRow label="Ambient opacity" hint="Strength of the close shadow" value={iconShadow.ambient_opacity} min={0} max={1} step={0.01} changed={iconShadow.ambient_opacity !== baselineIconShadow.ambient_opacity} onpreview={(v) => channel.preview('icon_shadow', 'ambient_opacity', v)} oncommit={(v) => channel.commit('icon_shadow', 'ambient_opacity', v)} />
+    </section>
   </div>
 
   <div class="group-block">
@@ -32,18 +59,20 @@
       <div class="group-title">
         <h2>Tooltip</h2>
       </div>
-      <button class="ghost-button" onclick={() => channel.reset({ target: 'tooltip' })} use:tip={'Reset tooltip defaults'} aria-label="Reset tooltip defaults">
+      <button class="ghost-button" onclick={() => channel.reset({ target: 'tooltip' })} use:tip={'Restore tooltip baseline'} aria-label="Restore tooltip baseline">
         <RotateCcw aria-hidden="true" />
       </button>
     </header>
     <section class="group" aria-label="Tooltip surface">
-      <SliderRow label="Body radius" hint="Rounded label body" value={tooltip.radius} min={0.5} max={32} step={0.5} unit="px" onpreview={(v) => channel.preview('tooltip', 'radius', v)} oncommit={(v) => channel.commit('tooltip', 'radius', v)} />
-      <SliderRow label="Arrow height" hint="Tip projection below body" value={tooltip.arrow_height} min={1} max={32} step={0.5} unit="px" onpreview={(v) => channel.preview('tooltip', 'arrow_height', v)} oncommit={(v) => channel.commit('tooltip', 'arrow_height', v)} />
-      <SliderRow label="Arrow half-width" hint="Half of the arrow base" value={tooltip.arrow_half} min={0.5} max={32} step={0.1} unit="px" onpreview={(v) => channel.preview('tooltip', 'arrow_half', v)} oncommit={(v) => channel.commit('tooltip', 'arrow_half', v)} />
-      <SliderRow label="Shoulder rounding" hint="Body-to-arrow transition" value={tooltip.shoulder} min={0} max={25.6} step={0.1} unit="px" onpreview={(v) => channel.preview('tooltip', 'shoulder', v)} oncommit={(v) => channel.commit('tooltip', 'shoulder', v)} />
-      <SliderRow label="Tip rounding" hint="Cubic arrow tip radius" value={tooltip.tip_radius} min={0} max={9.6} step={0.1} unit="px" onpreview={(v) => channel.preview('tooltip', 'tip_radius', v)} oncommit={(v) => channel.commit('tooltip', 'tip_radius', v)} />
-      <SliderRow label="Blur inset" hint="Mask alignment compensation" value={tooltip.inset} min={0} max={8} step={0.1} unit="px" onpreview={(v) => channel.preview('tooltip', 'inset', v)} oncommit={(v) => channel.commit('tooltip', 'inset', v)} />
-      <SliderRow label="Edge feather" hint="Antialiased edge coverage" value={tooltip.feather} min={0.25} max={4} step={0.05} onpreview={(v) => channel.preview('tooltip', 'feather', v)} oncommit={(v) => channel.commit('tooltip', 'feather', v)} />
+      <SliderRow label="Horizontal padding" hint="Space beside the tooltip label" value={tooltip.padding_x} min={0} max={48} step={1} unit="px" changed={tooltip.padding_x !== baselineTooltip.padding_x} onpreview={(v) => channel.preview('tooltip', 'padding_x', v)} oncommit={(v) => channel.commit('tooltip', 'padding_x', v)} />
+      <SliderRow label="Vertical padding" hint="Space above and below the label" value={tooltip.padding_y} min={0} max={24} step={1} unit="px" changed={tooltip.padding_y !== baselineTooltip.padding_y} onpreview={(v) => channel.preview('tooltip', 'padding_y', v)} oncommit={(v) => channel.commit('tooltip', 'padding_y', v)} />
+      <SliderRow label="Body radius" hint="Rounded label body" value={tooltip.radius} min={0.5} max={32} step={0.5} unit="px" changed={tooltip.radius !== baselineTooltip.radius} onpreview={(v) => channel.preview('tooltip', 'radius', v)} oncommit={(v) => channel.commit('tooltip', 'radius', v)} />
+      <SliderRow label="Arrow height" hint="Tip projection below body" value={tooltip.arrow_height} min={1} max={32} step={0.5} unit="px" changed={tooltip.arrow_height !== baselineTooltip.arrow_height} onpreview={(v) => channel.preview('tooltip', 'arrow_height', v)} oncommit={(v) => channel.commit('tooltip', 'arrow_height', v)} />
+      <SliderRow label="Arrow half-width" hint="Half of the arrow base" value={tooltip.arrow_half} min={0.5} max={32} step={0.1} unit="px" changed={tooltip.arrow_half !== baselineTooltip.arrow_half} onpreview={(v) => channel.preview('tooltip', 'arrow_half', v)} oncommit={(v) => channel.commit('tooltip', 'arrow_half', v)} />
+      <SliderRow label="Shoulder rounding" hint="Body-to-arrow transition" value={tooltip.shoulder} min={0} max={25.6} step={0.1} unit="px" changed={tooltip.shoulder !== baselineTooltip.shoulder} onpreview={(v) => channel.preview('tooltip', 'shoulder', v)} oncommit={(v) => channel.commit('tooltip', 'shoulder', v)} />
+      <SliderRow label="Tip rounding" hint="Cubic arrow tip radius" value={tooltip.tip_radius} min={0} max={9.6} step={0.1} unit="px" changed={tooltip.tip_radius !== baselineTooltip.tip_radius} onpreview={(v) => channel.preview('tooltip', 'tip_radius', v)} oncommit={(v) => channel.commit('tooltip', 'tip_radius', v)} />
+      <SliderRow label="Blur inset" hint="Mask alignment compensation" value={tooltip.inset} min={0} max={8} step={0.1} unit="px" changed={tooltip.inset !== baselineTooltip.inset} onpreview={(v) => channel.preview('tooltip', 'inset', v)} oncommit={(v) => channel.commit('tooltip', 'inset', v)} />
+      <SliderRow label="Edge feather" hint="Antialiased edge coverage" value={tooltip.feather} min={0.25} max={4} step={0.05} changed={tooltip.feather !== baselineTooltip.feather} onpreview={(v) => channel.preview('tooltip', 'feather', v)} oncommit={(v) => channel.commit('tooltip', 'feather', v)} />
     </section>
     <p class="group-footnote">The pointed label shown above hovered dock icons.</p>
   </div>

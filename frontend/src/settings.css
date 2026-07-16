@@ -207,6 +207,16 @@ nav button {
 nav button svg { width: 16px; height: 16px; opacity: .82; }
 nav button.active { color: white; background: var(--accent); }
 nav button.active svg { opacity: 1; }
+.nav-changed-dot {
+  position: absolute;
+  right: 10px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #5ac8fa;
+  box-shadow: 0 0 7px rgba(90, 200, 250, 0.48);
+}
+nav button.active .nav-changed-dot { background: white; box-shadow: 0 0 7px rgba(255, 255, 255, 0.4); }
 nav button:not(:disabled) { cursor: default; }
 nav button:not(:disabled):not(.active):hover { background: rgba(255,255,255,.06); }
 nav button:focus-visible { z-index: 1; box-shadow: 0 0 0 3px var(--accent-soft); }
@@ -296,6 +306,15 @@ nav button:disabled { opacity: .58; }
   font-weight: 600;
   letter-spacing: 0.005em;
   color: var(--ink);
+}
+.changed-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  display: inline-block;
+  border-radius: 50%;
+  background: #5ac8fa;
+  box-shadow: 0 0 7px rgba(90, 200, 250, 0.45);
 }
 .group {
   border: 1px solid rgba(255, 255, 255, 0.055);

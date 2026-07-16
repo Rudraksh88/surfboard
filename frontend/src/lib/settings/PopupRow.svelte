@@ -2,12 +2,15 @@
   // macOS form row hosting a pop-up button on the trailing edge.
   import PopupButton from './PopupButton.svelte';
 
-  let { label, hint = '', value, options = [], onchange = () => {} } = $props();
+  let { label, hint = '', value, options = [], changed = false, onchange = () => {} } = $props();
 </script>
 
 <div class="popup-row">
   <div class="row-copy">
-    <span class="row-label">{label}</span>
+    <span class="label-line">
+      <span class="row-label">{label}</span>
+      {#if changed}<i class="changed-dot" title="Changed from baseline" aria-label="Changed from baseline"></i>{/if}
+    </span>
     {#if hint}<small>{hint}</small>{/if}
   </div>
   <PopupButton {value} {options} {label} {onchange} />
@@ -25,6 +28,7 @@
   :global(.group > *) + .popup-row { border-top: 1px solid var(--hairline); }
 
   .row-copy { min-width: 0; display: grid; gap: 2px; }
+  .label-line { min-width: 0; display: flex; align-items: center; gap: 7px; }
   .row-label {
     color: var(--ink-hi);
     font-size: 13px;

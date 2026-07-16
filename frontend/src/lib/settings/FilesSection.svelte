@@ -5,7 +5,7 @@
   import { tip } from './tooltip.js';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 
-  let { recentFiles, menus, applicationCatalog, onrecentoverride, channel } = $props();
+  let { recentFiles, menus, baselineRecentFiles, baselineMenus, applicationCatalog, onrecentoverride, channel } = $props();
 
   let appSearch = $state('');
   let customAppId = $state('');
@@ -15,6 +15,11 @@
       applicationCatalog.map((application) => [application.app_id, application]),
     );
     for (const appId of Object.keys(recentFiles.app_overrides ?? {})) {
+      if (!applications.has(appId)) {
+        applications.set(appId, { app_id: appId, name: appId, icon: null });
+      }
+    }
+    for (const appId of Object.keys(baselineRecentFiles.app_overrides ?? {})) {
       if (!applications.has(appId)) {
         applications.set(appId, { app_id: appId, name: appId, icon: null });
       }
@@ -35,6 +40,11 @@
     return current === null ? 'auto' : current ? 'on' : 'off';
   }
 
+  function baselineOverride(appId) {
+    const overrides = baselineRecentFiles.app_overrides ?? {};
+    return Object.prototype.hasOwnProperty.call(overrides, appId) ? overrides[appId] : null;
+  }
+
   function setOverride(appId, mode) {
     onrecentoverride(appId, mode === 'auto' ? null : mode === 'on');
   }
@@ -52,7 +62,7 @@
   <div class="group-block">
     <header class="group-head">
       <div class="group-title"><h2>Recent files</h2></div>
-      <button class="ghost-button" onclick={() => channel.reset()} use:tip={'Reset files and menu defaults'} aria-label="Reset files and menu defaults">
+      <button class="ghost-button" onclick={() => channel.reset()} use:tip={'Restore files and menu baseline'} aria-label="Restore files and menu baseline">
         <RotateCcw aria-hidden="true" />
       </button>
     </header>
@@ -61,9 +71,10 @@
         label="Show Recent Files"
         hint="App-specific document history in dock menus"
         checked={recentFiles.enabled !== false}
+        changed={recentFiles.enabled !== baselineRecentFiles.enabled}
         onchange={() => channel.commit('recent_enabled', recentFiles.enabled === false)}
       />
-      <SliderRow label="Items per application" hint="Maximum entries in the Recents submenu" value={recentFiles.limit} min={1} max={10} step={1} onpreview={(v) => channel.preview('recent_limit', v)} oncommit={(v) => channel.commit('recent_limit', v)} />
+      <SliderRow label="Items per application" hint="Maximum entries in the Recents submenu" value={recentFiles.limit} min={1} max={10} step={1} changed={recentFiles.limit !== baselineRecentFiles.limit} onpreview={(v) => channel.preview('recent_limit', v)} oncommit={(v) => channel.commit('recent_limit', v)} />
     </section>
     <p class="group-footnote">History stays app-scoped and private; disabled apps contribute no menu work.</p>
   </div>
@@ -77,12 +88,14 @@
         label="Media controls"
         hint="MPRIS playback actions when an app is playing"
         checked={menus.media_controls !== false}
+        changed={menus.media_controls !== baselineMenus.media_controls}
         onchange={() => channel.commit('media_controls', menus.media_controls === false)}
       />
       <ToggleRow
         label="Places and devices"
         hint="File-manager locations and mounted drives"
         checked={menus.places_and_devices !== false}
+        changed={menus.places_and_devices !== baselineMenus.places_and_devices}
         onchange={() => channel.commit('places_and_devices', menus.places_and_devices === false)}
       />
     </section>
@@ -111,7 +124,10 @@
             {#if application.icon}<img src={application.icon} alt="" />{:else}{application.name.slice(0, 1).toUpperCase()}{/if}
           </span>
           <span class="row-copy">
-            <strong>{application.name}</strong>
+            <span class="app-label">
+              <strong>{application.name}</strong>
+              {#if recentOverride(application.app_id) !== baselineOverride(application.app_id)}<i class="changed-dot" title="Changed from baseline" aria-label="Changed from baseline"></i>{/if}
+            </span>
             <small>{application.app_id}</small>
           </span>
           <PopupButton
@@ -211,6 +227,7 @@
   }
   .app-icon img { width: 20px; height: 20px; object-fit: contain; }
   .row-copy { min-width: 0; display: grid; gap: 1px; }
+  .app-label { min-width: 0; display: flex; align-items: center; gap: 7px; }
   .app-rule strong {
     color: var(--ink-hi);
     font-size: 13px;

@@ -11,6 +11,7 @@
     max = 100,
     step = 1,
     unit = '',
+    changed = false,
     onpreview = () => {},
     oncommit = () => {},
   } = $props();
@@ -116,7 +117,10 @@
 
 <div class="slider-row">
   <div class="row-copy">
-    <label for={`row-${label.replaceAll(' ', '-').toLowerCase()}`}>{label}</label>
+    <span class="label-line">
+      <label for={`row-${label.replaceAll(' ', '-').toLowerCase()}`}>{label}</label>
+      {#if changed}<i class="changed-dot" title="Changed from baseline" aria-label="Changed from baseline"></i>{/if}
+    </span>
     {#if hint}<small>{hint}</small>{/if}
   </div>
   <input
@@ -175,6 +179,7 @@
   :global(.group > *) + .slider-row { border-top: 1px solid var(--hairline); }
 
   .row-copy { min-width: 0; display: grid; gap: 2px; }
+  .label-line { min-width: 0; display: flex; align-items: center; gap: 7px; }
   label {
     color: var(--ink-hi);
     font-size: 13px;

@@ -2,7 +2,7 @@
   // macOS form row with the kit's regular Toggle: 54x24 pill track,
   // 32x20 white capsule knob inset 2px, 20px travel; off track =
   // labels/primary at 6% (dark: white at 10%).
-  let { label, hint = '', checked = false, onchange = () => {} } = $props();
+  let { label, hint = '', checked = false, changed = false, onchange = () => {} } = $props();
 </script>
 
 <button
@@ -13,7 +13,10 @@
   onclick={() => onchange(!checked)}
 >
   <span class="row-copy">
-    <strong>{label}</strong>
+    <span class="label-line">
+      <strong>{label}</strong>
+      {#if changed}<i class="changed-dot" title="Changed from baseline" aria-label="Changed from baseline"></i>{/if}
+    </span>
     {#if hint}<small>{hint}</small>{/if}
   </span>
   <span class="switch" aria-hidden="true"><i></i></span>
@@ -37,6 +40,7 @@
   :global(.group > *) + .toggle-row { border-top: 1px solid var(--hairline); }
 
   .row-copy { min-width: 0; display: grid; gap: 2px; }
+  .label-line { min-width: 0; display: flex; align-items: center; gap: 7px; }
   strong {
     color: var(--ink-hi);
     font-size: 13px;

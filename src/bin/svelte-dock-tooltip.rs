@@ -15,8 +15,8 @@ use gtk4_layer_shell::{Edge, Layer, LayerShell};
 mod wayland_mask;
 
 const APP_ID: &str = "org.dock.svelte.tooltip";
-const TOOLTIP_PAD_X: i32 = 15;
-const TOOLTIP_PAD_Y: i32 = 6;
+const DEFAULT_PADDING_X: f64 = 15.0;
+const DEFAULT_PADDING_Y: f64 = 6.0;
 const DEFAULT_RADIUS: f64 = 5.0;
 const DEFAULT_ARROW_HEIGHT: f64 = 8.0;
 const DEFAULT_ARROW_HALF: f64 = 6.3;
@@ -35,6 +35,8 @@ struct TooltipShape {
     inset: f64,
     #[allow(dead_code)]
     feather: f64,
+    padding_x: f64,
+    padding_y: f64,
 }
 
 impl Default for TooltipShape {
@@ -47,6 +49,8 @@ impl Default for TooltipShape {
             tip_radius: DEFAULT_TIP_RADIUS,
             inset: DEFAULT_INSET,
             feather: DEFAULT_FEATHER,
+            padding_x: DEFAULT_PADDING_X,
+            padding_y: DEFAULT_PADDING_Y,
         }
     }
 }
@@ -62,11 +66,25 @@ impl TooltipShape {
             .clamp(0.0, (self.arrow_height * 0.3).min(self.arrow_half * 0.3));
         self.inset = finite_or(self.inset, DEFAULT_INSET).clamp(0.0, 8.0);
         self.feather = finite_or(self.feather, DEFAULT_FEATHER).clamp(0.25, 4.0);
+        self.padding_x = finite_or(self.padding_x, DEFAULT_PADDING_X)
+            .round()
+            .clamp(0.0, 48.0);
+        self.padding_y = finite_or(self.padding_y, DEFAULT_PADDING_Y)
+            .round()
+            .clamp(0.0, 24.0);
         self
     }
 
     fn arrow_height_px(self) -> i32 {
         self.arrow_height.ceil().max(1.0) as i32
+    }
+
+    fn padding_x_px(self) -> i32 {
+        self.padding_x.round() as i32
+    }
+
+    fn padding_y_px(self) -> i32 {
+        self.padding_y.round() as i32
     }
 }
 
@@ -164,10 +182,10 @@ fn build(app: &Application) {
 
     let label = gtk4::Label::new(None);
     label.add_css_class("tooltip-label");
-    label.set_margin_start(TOOLTIP_PAD_X);
-    label.set_margin_end(TOOLTIP_PAD_X);
-    label.set_margin_top(TOOLTIP_PAD_Y);
-    label.set_margin_bottom(TOOLTIP_PAD_Y);
+    label.set_margin_start(DEFAULT_PADDING_X as i32);
+    label.set_margin_end(DEFAULT_PADDING_X as i32);
+    label.set_margin_top(DEFAULT_PADDING_Y as i32);
+    label.set_margin_bottom(DEFAULT_PADDING_Y as i32);
     label.set_xalign(0.5);
     label.set_single_line_mode(true);
     label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
@@ -247,6 +265,8 @@ fn build(app: &Application) {
                     let tip_radius = it.next().and_then(|s| s.parse().ok());
                     let inset = it.next().and_then(|s| s.parse().ok());
                     let feather = it.next().and_then(|s| s.parse().ok());
+                    let padding_x = it.next().and_then(|s| s.parse().ok());
+                    let padding_y = it.next().and_then(|s| s.parse().ok());
                     if let (
                         Some(radius),
                         Some(arrow_height),
@@ -255,6 +275,8 @@ fn build(app: &Application) {
                         Some(tip_radius),
                         Some(inset),
                         Some(feather),
+                        Some(padding_x),
+                        Some(padding_y),
                     ) = (
                         radius,
                         arrow_height,
@@ -263,6 +285,8 @@ fn build(app: &Application) {
                         tip_radius,
                         inset,
                         feather,
+                        padding_x,
+                        padding_y,
                     ) {
                         let _ = tx.send_blocking(Msg::Shape(
                             TooltipShape {
@@ -273,6 +297,8 @@ fn build(app: &Application) {
                                 tip_radius,
                                 inset,
                                 feather,
+                                padding_x,
+                                padding_y,
                             }
                             .normalized(),
                         ));
@@ -293,10 +319,18 @@ fn build(app: &Application) {
                 Msg::Zone(zone) => current_zone = zone,
                 Msg::Shape(next_shape) => {
                     *tooltip_shape.borrow_mut() = next_shape;
+                    label.set_margin_start(next_shape.padding_x_px());
+                    label.set_margin_end(next_shape.padding_x_px());
+                    label.set_margin_top(next_shape.padding_y_px());
+                    label.set_margin_bottom(next_shape.padding_y_px());
                     if let Some((w, body_h)) = current_tooltip {
                         let total_h = body_h + next_shape.arrow_height_px();
                         overlay.set_size_request(w, total_h);
                         bubble.set_size_request(w, total_h);
+                        label.set_size_request(
+                            (w - next_shape.padding_x_px() * 2).max(1),
+                            (body_h - next_shape.padding_y_px() * 2).max(1),
+                        );
                         window.set_size_request(w, total_h);
                         if let Some(effect) = effect.borrow().as_ref() {
                             effect.apply(&tooltip_region_spans(w, total_h, &next_shape));
@@ -327,8 +361,8 @@ fn build(app: &Application) {
                     overlay.set_size_request(w, total_h);
                     bubble.set_size_request(w, total_h);
                     label.set_size_request(
-                        (w - TOOLTIP_PAD_X * 2).max(1),
-                        (body_h - TOOLTIP_PAD_Y * 2).max(1),
+                        (w - shape.padding_x_px() * 2).max(1),
+                        (body_h - shape.padding_y_px() * 2).max(1),
                     );
                     window.set_size_request(w, total_h);
                     if let Some(effect) = effect.borrow().as_ref() {

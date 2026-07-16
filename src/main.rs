@@ -1961,14 +1961,14 @@ fn open_settings(
                 }
                 bridge::SettingsCommand::ResetSurface { target } => {
                     let mut next = config.borrow().surfaces.clone();
+                    let baseline = config.borrow().baseline_settings().surfaces;
                     match target {
-                        bridge::SurfaceTarget::Plate => {
-                            next.plate = config::PlateShapeSettings::default()
+                        bridge::SurfaceTarget::Plate => next.plate = baseline.plate,
+                        bridge::SurfaceTarget::Tooltip => next.tooltip = baseline.tooltip,
+                        bridge::SurfaceTarget::IconShadow => {
+                            next.icon_shadow = baseline.icon_shadow
                         }
-                        bridge::SurfaceTarget::Tooltip => {
-                            next.tooltip = config::TooltipShapeSettings::default()
-                        }
-                        bridge::SurfaceTarget::All => next = config::SurfaceSettings::default(),
+                        bridge::SurfaceTarget::All => next = baseline,
                     }
                     let next = apply_surface_settings(
                         next,
@@ -1997,8 +1997,9 @@ fn open_settings(
                     layout_preview_dirty.set(false);
                 }
                 bridge::SettingsCommand::ResetLayout => {
+                    let baseline = config.borrow().baseline_settings().layout;
                     apply_layout_settings(
-                        config::LayoutSettings::default(),
+                        baseline,
                         &config,
                         &dock_webview,
                         &slot,
@@ -2029,10 +2030,11 @@ fn open_settings(
                     behavior_preview_dirty.set(false);
                 }
                 bridge::SettingsCommand::ResetBehavior => {
-                    let mode = config::normalized_dock_mode("floating");
+                    let baseline = config.borrow().baseline_settings();
+                    let mode = baseline.dock_mode;
                     config.borrow_mut().dock_mode = mode.clone();
                     apply_behavior_settings(
-                        config::BehaviorSettings::default(),
+                        baseline.behavior,
                         &config,
                         &dock_webview,
                         &slot,
@@ -2075,9 +2077,10 @@ fn open_settings(
                     settings_changed(&slot, &revision, &config.borrow());
                 }
                 bridge::SettingsCommand::ResetPreviewSettings => {
-                    config.borrow_mut().thumb_single_window = false;
+                    let baseline = config.borrow().baseline_settings();
+                    config.borrow_mut().thumb_single_window = baseline.thumb_single_window;
                     apply_window_preview_settings(
-                        config::WindowPreviewSettings::default(),
+                        baseline.window_previews,
                         &config,
                         &dock_webview,
                         &slot,
@@ -2129,12 +2132,73 @@ fn open_settings(
                     settings_changed(&slot, &revision, &config.borrow());
                 }
                 bridge::SettingsCommand::ResetFilesMenu => {
-                    config.borrow_mut().recent_files = config::RecentFilesConfig::default();
-                    config.borrow_mut().menus = config::MenuSettings::default();
+                    let baseline = config.borrow().baseline_settings();
+                    config.borrow_mut().recent_files = baseline.recent_files;
+                    config.borrow_mut().menus = baseline.menus;
                     push_recent_files_config(&dock_webview, &config.borrow().recent_files);
                     push_menu_settings(&dock_webview, &config.borrow().menus);
                     persist_files_menu_settings(&config);
                     settings_changed(&slot, &revision, &config.borrow());
+                    files_menu_dirty.set(false);
+                }
+                bridge::SettingsCommand::SavePreset { name } => {
+                    if config.borrow_mut().save_preset(&name).is_some() {
+                        config::save(&config.borrow());
+                        let surfaces = config.borrow().surfaces.clone();
+                        let _ = surface_sync_tx.try_send(surfaces);
+                        settings_changed(&slot, &revision, &config.borrow());
+                        surface_preview_dirty.set(false);
+                        layout_preview_dirty.set(false);
+                        behavior_preview_dirty.set(false);
+                        window_preview_dirty.set(false);
+                        files_menu_dirty.set(false);
+                    }
+                }
+                bridge::SettingsCommand::LoadPreset { name } => {
+                    let preset = { config.borrow().preset_settings(&name) };
+                    if let Some(settings) = preset {
+                        apply_complete_dock_settings(
+                            settings,
+                            Some(name),
+                            &config,
+                            &dock_webview,
+                            &plate,
+                            &tooltip,
+                            &surface_preview_tx,
+                            &surface_sync_tx,
+                            &slot,
+                            &revision,
+                        );
+                        surface_preview_dirty.set(false);
+                        layout_preview_dirty.set(false);
+                        behavior_preview_dirty.set(false);
+                        window_preview_dirty.set(false);
+                        files_menu_dirty.set(false);
+                    }
+                }
+                bridge::SettingsCommand::DeletePreset { name } => {
+                    if config.borrow_mut().delete_preset(&name) {
+                        config::save(&config.borrow());
+                        settings_changed(&slot, &revision, &config.borrow());
+                    }
+                }
+                bridge::SettingsCommand::LoadDefaults => {
+                    apply_complete_dock_settings(
+                        config::DockSettings::default(),
+                        None,
+                        &config,
+                        &dock_webview,
+                        &plate,
+                        &tooltip,
+                        &surface_preview_tx,
+                        &surface_sync_tx,
+                        &slot,
+                        &revision,
+                    );
+                    surface_preview_dirty.set(false);
+                    layout_preview_dirty.set(false);
+                    behavior_preview_dirty.set(false);
+                    window_preview_dirty.set(false);
                     files_menu_dirty.set(false);
                 }
                 bridge::SettingsCommand::ResyncBetterBlur => {
@@ -2247,9 +2311,11 @@ fn push_settings_snapshot(
 ) {
     let plate = &config.surfaces.plate;
     let tooltip = &config.surfaces.tooltip;
+    let baseline = config.baseline_settings();
     let payload = serde_json::json!({
         "revision": revision,
         "config": config,
+        "baseline": baseline,
         "runtime": runtime,
         "settings_surface": {
             "width": config.settings_window.width,
@@ -2344,6 +2410,43 @@ fn settings_changed(slot: &SettingsSlot, revision: &Cell<u64>, config: &config::
     if let Some(session) = slot.borrow().as_ref() {
         push_settings_snapshot(&session.webview, next, config, &session.runtime.borrow());
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_complete_dock_settings(
+    mut settings: config::DockSettings,
+    active_preset: Option<String>,
+    config: &Rc<RefCell<config::Config>>,
+    dock_webview: &WebView,
+    plate: &SurfaceChild,
+    tooltip: &SurfaceChild,
+    surface_preview_tx: &async_channel::Sender<config::SurfaceSettings>,
+    surface_sync_tx: &async_channel::Sender<config::SurfaceSettings>,
+    settings_slot: &SettingsSlot,
+    revision: &Cell<u64>,
+) {
+    settings.normalize();
+    {
+        let mut config = config.borrow_mut();
+        settings.apply_to(&mut config);
+        config.active_preset = active_preset;
+    }
+
+    let current = config.borrow().clone();
+    sync_surface_helpers(plate, tooltip, &current.surfaces);
+    sync_layout_helper(plate, &current.layout);
+    surface_send(plate, &format!("mode {}", current.dock_mode));
+    let _ = surface_preview_tx.try_send(current.surfaces.clone());
+    let _ = surface_sync_tx.try_send(current.surfaces.clone());
+    push_surface_settings(dock_webview, &current.surfaces);
+    push_layout_settings(dock_webview, &current.layout);
+    push_behavior_settings(dock_webview, &current.behavior);
+    push_thumbs_config(dock_webview, &current);
+    push_recent_files_config(dock_webview, &current.recent_files);
+    push_menu_settings(dock_webview, &current.menus);
+    send_dock_mode(dock_webview, &current.dock_mode);
+    config::save(&current);
+    settings_changed(settings_slot, revision, &current);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3079,18 +3182,28 @@ fn sync_surface_helpers(
         plate,
         &format!("shape {} {}", settings.plate.radius, settings.plate.k),
     );
+    let (red, green, blue) = settings.plate.background_rgb();
+    surface_send(
+        plate,
+        &format!(
+            "style {red} {green} {blue} {}",
+            settings.plate.background_opacity
+        ),
+    );
     let t = &settings.tooltip;
     surface_send(
         tooltip,
         &format!(
-            "shape {} {} {} {} {} {} {}",
+            "shape {} {} {} {} {} {} {} {} {}",
             t.radius,
             t.arrow_height,
             t.arrow_half,
             t.shoulder,
             t.tip_radius,
             t.inset,
-            t.feather
+            t.feather,
+            t.padding_x,
+            t.padding_y
         ),
     );
 }

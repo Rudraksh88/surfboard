@@ -1,7 +1,7 @@
 <script>
   import { tick, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
-  import { dockGeometry } from './lib/dock-geometry.js';
+  import { dockExclusiveZone, dockGeometry } from './lib/dock-geometry.js';
   import { buildTaskGroups } from './lib/task-groups.js';
   import { appMenuItems, dockMenuItems, separatorMenuItems } from './lib/menu-spec.js';
   import {
@@ -52,7 +52,13 @@
   // One geometry contract for the native Cairo paths and Better Blur's SDFs.
   // updateSurfaceSettings is the runtime API used by the eventual settings UI.
   let surfaceSettings = $state({
-    plate: { radius: 28, blur_radius: 32, k: 0.8 },
+    plate: {
+      radius: 28,
+      blur_radius: 32,
+      k: 0.8,
+      background_color: '#000000',
+      background_opacity: 0.3,
+    },
     tooltip: {
       radius: 5,
       arrow_height: 8,
@@ -61,6 +67,18 @@
       tip_radius: 1.6,
       inset: 1,
       feather: 1,
+      padding_x: 15,
+      padding_y: 6,
+    },
+    icon_shadow: {
+      enabled: true,
+      color: '#000000',
+      key_offset_y: 7,
+      key_blur: 10,
+      key_opacity: 0.46,
+      ambient_offset_y: 2,
+      ambient_blur: 3,
+      ambient_opacity: 0.2,
     },
   });
   // Canonical semantic layout inputs. Every allocation/anchor below is derived
@@ -199,6 +217,7 @@
       const next = {
         plate: { ...surfaceSettings.plate, ...(patch.plate || {}) },
         tooltip: { ...surfaceSettings.tooltip, ...(patch.tooltip || {}) },
+        icon_shadow: { ...surfaceSettings.icon_shadow, ...(patch.icon_shadow || {}) },
       };
       toRust({ type: 'setsurfacesettings', settings: next });
       return next;
@@ -328,11 +347,11 @@
   let THUMB_GRACE_MS = $derived(behaviorSettings.thumbnail_grace_ms); // corridor grace between icon and popup surfaces
   const WHEEL_STEP = 40; // wheel delta accumulated before cycling one window
   const WHEEL_COOLDOWN_MS = 150; // min time between cycles (rate-limits trackpads)
-  const TOOLTIP_H = 32;
+  let TOOLTIP_PAD_X = $derived(surfaceSettings.tooltip.padding_x);
+  let TOOLTIP_PAD_Y = $derived(surfaceSettings.tooltip.padding_y);
+  let TOOLTIP_H = $derived(20 + TOOLTIP_PAD_Y * 2);
   let TOOLTIP_GAP = $derived(GEOMETRY.tooltipGap);
   const TOOLTIP_MAX_W = 340;
-  const TOOLTIP_PAD_X = 15;
-  const TOOLTIP_PAD_Y = 6;
   const TOOLTIP_WIDTH_FUDGE = 4;
   const TOOLTIP_CX_NUDGE = -2; // px: tooltip horizontal centering correction (ZPR-27, calibrated by eye)
   let TOOLTIP_BOTTOM = $derived(PAD_BOTTOM + BASE * (1 + BUMP) + TOOLTIP_GAP);
@@ -540,21 +559,18 @@
   // launch-bounce style: 'a' double-hop (default) · 'c' squash & stretch.
   let bounceVariant = $derived(behaviorSettings.launch_animation);
   window.__bounce = (v) => window.__dock.updateBehaviorSettings({ launch_animation: v });
-  let iconShadow = $state({
-    enabled: true,
-    keyColor: 'rgba(0, 0, 0, 0.46)',
-    keyX: 0,
-    keyY: 7,
-    keyBlur: 10,
-    ambientColor: 'rgba(0, 0, 0, 0.2)',
-    ambientX: 0,
-    ambientY: 2,
-    ambientBlur: 3,
-  });
+  let iconShadow = $derived(surfaceSettings.icon_shadow);
+  const rgba = (color, opacity) => {
+    const hex = String(color || '#000000').replace('#', '');
+    const channels = hex.length === 6
+      ? [hex.slice(0, 2), hex.slice(2, 4), hex.slice(4, 6)].map((part) => parseInt(part, 16))
+      : [0, 0, 0];
+    return `rgba(${channels[0]}, ${channels[1]}, ${channels[2]}, ${opacity})`;
+  };
   const shadowFilterFor = (s, scale = 1) =>
     [
-      `drop-shadow(${s.ambientX * scale}px ${s.ambientY * scale}px ${s.ambientBlur * scale}px ${s.ambientColor})`,
-      `drop-shadow(${s.keyX * scale}px ${s.keyY * scale}px ${s.keyBlur * scale}px ${s.keyColor})`,
+      `drop-shadow(0 ${s.ambient_offset_y * scale}px ${s.ambient_blur * scale}px ${rgba(s.color, s.ambient_opacity)})`,
+      `drop-shadow(0 ${s.key_offset_y * scale}px ${s.key_blur * scale}px ${rgba(s.color, s.key_opacity)})`,
     ].join(' ');
   // Follower (rendered at its visual size): unscaled shadow.
   let iconShadowFilter = $derived(iconShadow.enabled ? shadowFilterFor(iconShadow) : 'none');
@@ -569,11 +585,10 @@
   );
   window.__iconShadow = (patch = {}) => {
     if (typeof patch === 'boolean') {
-      iconShadow = { ...iconShadow, enabled: patch };
+      return window.__dock.updateSurfaceSettings({ icon_shadow: { enabled: patch } }).icon_shadow;
     } else {
-      iconShadow = { ...iconShadow, ...patch };
+      return window.__dock.updateSurfaceSettings({ icon_shadow: patch }).icon_shadow;
     }
-    return iconShadow;
   };
   let hoverInside = false;
   let hoverActive = false;
@@ -929,6 +944,8 @@
     tooltipVisible;
     tooltipName;
     tooltipX;
+    surfaceSettings.tooltip.padding_x;
+    surfaceSettings.tooltip.padding_y;
     scheduleTooltipPlate();
   });
 
@@ -1214,7 +1231,15 @@
     const maxH = Math.ceil(Math.max(hoverHeadroomH, dragSafeH)) + bottomFill;
     winW = maxW;
     winH = maxH;
-    const zone = Math.ceil(restingH) + bottomFill + RESERVED_TOP_CLEARANCE;
+    // The native plate's layer-shell margin also contributes to the effective
+    // work-area boundary. Offset it here so zero top clearance is truly flush
+    // with the visible plate top while the plate keeps its floating margin.
+    const zone = dockExclusiveZone({
+      restingHeight: restingH,
+      bottomFill,
+      floatingMargin: MARGIN_BOTTOM,
+      topClearance: RESERVED_TOP_CLEARANCE,
+    });
     const layoutKey = `${maxW}:${maxH}:${zone}:${MARGIN_BOTTOM}`;
     if (layoutKey === lastLayoutKey) return;
     lastLayoutKey = layoutKey;

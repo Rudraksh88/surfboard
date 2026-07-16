@@ -43,3 +43,19 @@ export function dockGeometry(options = {}) {
     plateHeight: iconSize + padTop + padBottom,
   };
 }
+
+// gtk-layer-shell places the work-area boundary at exclusive_zone + margin.
+// Cancel the configured floating margin in the raw zone so topClearance=0
+// means windows meet the plate's visible top, while the plate still floats.
+export function dockExclusiveZone({
+  restingHeight,
+  bottomFill,
+  floatingMargin,
+  topClearance,
+} = {}) {
+  const height = Math.max(0, Math.ceil(finite(restingHeight, 0)));
+  const fill = Math.max(0, Math.round(finite(bottomFill, 0)));
+  const margin = Math.max(0, Math.round(finite(floatingMargin, 0)));
+  const clearance = Math.max(0, Math.round(finite(topClearance, 0)));
+  return Math.max(0, height + fill + clearance - margin);
+}

@@ -35,6 +35,13 @@ pub struct Config {
     /// Last normal (non-maximized) Settings toplevel allocation.
     #[serde(default)]
     pub settings_window: SettingsWindowSettings,
+    /// Named snapshots of every dock-facing option. Settings-window chrome is
+    /// intentionally excluded so loading a visual preset never moves/resizes UI.
+    #[serde(default)]
+    pub presets: Vec<SettingsPreset>,
+    /// The preset used as the changed-value baseline. Missing means defaults.
+    #[serde(default)]
+    pub active_preset: Option<String>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
@@ -43,6 +50,8 @@ pub struct SurfaceSettings {
     pub plate: PlateShapeSettings,
     #[serde(default)]
     pub tooltip: TooltipShapeSettings,
+    #[serde(default)]
+    pub icon_shadow: IconShadowSettings,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
@@ -56,6 +65,10 @@ pub struct PlateShapeSettings {
     /// Cubic corner handle as a fraction of radius (0.8 = current squircle).
     #[serde(default = "default_plate_k")]
     pub k: f64,
+    #[serde(default = "default_plate_background_color")]
+    pub background_color: String,
+    #[serde(default = "default_plate_background_opacity")]
+    pub background_opacity: f64,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
@@ -74,6 +87,58 @@ pub struct TooltipShapeSettings {
     pub inset: f64,
     #[serde(default = "default_tooltip_feather")]
     pub feather: f64,
+    #[serde(default = "default_tooltip_padding_x")]
+    pub padding_x: f64,
+    #[serde(default = "default_tooltip_padding_y")]
+    pub padding_y: f64,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+pub struct IconShadowSettings {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_icon_shadow_color")]
+    pub color: String,
+    #[serde(default = "default_icon_shadow_key_offset_y")]
+    pub key_offset_y: f64,
+    #[serde(default = "default_icon_shadow_key_blur")]
+    pub key_blur: f64,
+    #[serde(default = "default_icon_shadow_key_opacity")]
+    pub key_opacity: f64,
+    #[serde(default = "default_icon_shadow_ambient_offset_y")]
+    pub ambient_offset_y: f64,
+    #[serde(default = "default_icon_shadow_ambient_blur")]
+    pub ambient_blur: f64,
+    #[serde(default = "default_icon_shadow_ambient_opacity")]
+    pub ambient_opacity: f64,
+}
+
+/// The complete user-visible dock contract stored by a named preset.
+#[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+pub struct DockSettings {
+    #[serde(default = "default_dock_mode")]
+    pub dock_mode: String,
+    #[serde(default)]
+    pub recent_files: RecentFilesConfig,
+    #[serde(default)]
+    pub thumb_single_window: bool,
+    #[serde(default)]
+    pub surfaces: SurfaceSettings,
+    #[serde(default)]
+    pub layout: LayoutSettings,
+    #[serde(default)]
+    pub behavior: BehaviorSettings,
+    #[serde(default)]
+    pub window_previews: WindowPreviewSettings,
+    #[serde(default)]
+    pub menus: MenuSettings,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+pub struct SettingsPreset {
+    pub name: String,
+    #[serde(default)]
+    pub settings: DockSettings,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
@@ -228,6 +293,8 @@ pub struct SurfaceSettingsPatch {
     pub plate: Option<PlateShapePatch>,
     #[serde(default)]
     pub tooltip: Option<TooltipShapePatch>,
+    #[serde(default)]
+    pub icon_shadow: Option<IconShadowPatch>,
 }
 
 #[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
@@ -239,6 +306,10 @@ pub struct PlateShapePatch {
     pub blur_radius: Option<f64>,
     #[serde(default)]
     pub k: Option<f64>,
+    #[serde(default)]
+    pub background_color: Option<String>,
+    #[serde(default)]
+    pub background_opacity: Option<f64>,
 }
 
 #[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
@@ -258,12 +329,38 @@ pub struct TooltipShapePatch {
     pub inset: Option<f64>,
     #[serde(default)]
     pub feather: Option<f64>,
+    #[serde(default)]
+    pub padding_x: Option<f64>,
+    #[serde(default)]
+    pub padding_y: Option<f64>,
+}
+
+#[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct IconShadowPatch {
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub key_offset_y: Option<f64>,
+    #[serde(default)]
+    pub key_blur: Option<f64>,
+    #[serde(default)]
+    pub key_opacity: Option<f64>,
+    #[serde(default)]
+    pub ambient_offset_y: Option<f64>,
+    #[serde(default)]
+    pub ambient_blur: Option<f64>,
+    #[serde(default)]
+    pub ambient_opacity: Option<f64>,
 }
 
 impl SurfaceSettings {
     pub fn normalize(&mut self) {
         self.plate.normalize();
         self.tooltip.normalize();
+        self.icon_shadow.normalize();
     }
 
     pub fn apply_patch(&mut self, patch: &SurfaceSettingsPatch) {
@@ -276,6 +373,12 @@ impl SurfaceSettings {
             }
             if let Some(value) = plate.k {
                 self.plate.k = value;
+            }
+            if let Some(value) = &plate.background_color {
+                self.plate.background_color = value.clone();
+            }
+            if let Some(value) = plate.background_opacity {
+                self.plate.background_opacity = value;
             }
         }
         if let Some(tooltip) = &patch.tooltip {
@@ -300,6 +403,15 @@ impl SurfaceSettings {
             if let Some(value) = tooltip.feather {
                 self.tooltip.feather = value;
             }
+            if let Some(value) = tooltip.padding_x {
+                self.tooltip.padding_x = value;
+            }
+            if let Some(value) = tooltip.padding_y {
+                self.tooltip.padding_y = value;
+            }
+        }
+        if let Some(icon_shadow) = &patch.icon_shadow {
+            self.icon_shadow.apply_patch(icon_shadow);
         }
         self.normalize();
     }
@@ -311,12 +423,20 @@ impl PlateShapeSettings {
         self.blur_radius =
             finite_or(self.blur_radius, default_plate_blur_radius()).clamp(1.0, 64.0);
         self.k = finite_or(self.k, default_plate_k()).clamp(0.552_284_749_8, 0.95);
+        self.background_color =
+            normalize_hex_color(&self.background_color, &default_plate_background_color());
+        self.background_opacity =
+            finite_or(self.background_opacity, default_plate_background_opacity()).clamp(0.0, 1.0);
     }
 
     /// Superellipse exponent whose midpoint matches the configured cubic.
     pub fn squircle_exponent(&self) -> f64 {
         let midpoint = 0.5 + 0.375 * self.k;
         -std::f64::consts::LN_2 / midpoint.ln()
+    }
+
+    pub fn background_rgb(&self) -> (f64, f64, f64) {
+        color_rgb(&self.background_color).unwrap_or((0.0, 0.0, 0.0))
     }
 }
 
@@ -332,6 +452,65 @@ impl TooltipShapeSettings {
             .clamp(0.0, (self.arrow_height * 0.3).min(self.arrow_half * 0.3));
         self.inset = finite_or(self.inset, default_tooltip_inset()).clamp(0.0, 8.0);
         self.feather = finite_or(self.feather, default_tooltip_feather()).clamp(0.25, 4.0);
+        self.padding_x = pixel_metric(self.padding_x, default_tooltip_padding_x(), 0.0, 48.0);
+        self.padding_y = pixel_metric(self.padding_y, default_tooltip_padding_y(), 0.0, 24.0);
+    }
+}
+
+impl IconShadowSettings {
+    pub fn normalize(&mut self) {
+        self.color = normalize_hex_color(&self.color, &default_icon_shadow_color());
+        self.key_offset_y = pixel_metric(
+            self.key_offset_y,
+            default_icon_shadow_key_offset_y(),
+            -16.0,
+            24.0,
+        );
+        self.key_blur = pixel_metric(self.key_blur, default_icon_shadow_key_blur(), 0.0, 32.0);
+        self.key_opacity =
+            finite_or(self.key_opacity, default_icon_shadow_key_opacity()).clamp(0.0, 1.0);
+        self.ambient_offset_y = pixel_metric(
+            self.ambient_offset_y,
+            default_icon_shadow_ambient_offset_y(),
+            -16.0,
+            24.0,
+        );
+        self.ambient_blur = pixel_metric(
+            self.ambient_blur,
+            default_icon_shadow_ambient_blur(),
+            0.0,
+            32.0,
+        );
+        self.ambient_opacity =
+            finite_or(self.ambient_opacity, default_icon_shadow_ambient_opacity()).clamp(0.0, 1.0);
+    }
+
+    pub fn apply_patch(&mut self, patch: &IconShadowPatch) {
+        if let Some(value) = patch.enabled {
+            self.enabled = value;
+        }
+        if let Some(value) = &patch.color {
+            self.color = value.clone();
+        }
+        if let Some(value) = patch.key_offset_y {
+            self.key_offset_y = value;
+        }
+        if let Some(value) = patch.key_blur {
+            self.key_blur = value;
+        }
+        if let Some(value) = patch.key_opacity {
+            self.key_opacity = value;
+        }
+        if let Some(value) = patch.ambient_offset_y {
+            self.ambient_offset_y = value;
+        }
+        if let Some(value) = patch.ambient_blur {
+            self.ambient_blur = value;
+        }
+        if let Some(value) = patch.ambient_opacity {
+            self.ambient_opacity = value;
+        }
+        self.normalize();
     }
 }
 
@@ -488,6 +667,7 @@ impl Default for SurfaceSettings {
         Self {
             plate: PlateShapeSettings::default(),
             tooltip: TooltipShapeSettings::default(),
+            icon_shadow: IconShadowSettings::default(),
         }
     }
 }
@@ -498,6 +678,8 @@ impl Default for PlateShapeSettings {
             radius: default_plate_radius(),
             blur_radius: default_plate_blur_radius(),
             k: default_plate_k(),
+            background_color: default_plate_background_color(),
+            background_opacity: default_plate_background_opacity(),
         }
     }
 }
@@ -512,6 +694,23 @@ impl Default for TooltipShapeSettings {
             tip_radius: default_tooltip_tip_radius(),
             inset: default_tooltip_inset(),
             feather: default_tooltip_feather(),
+            padding_x: default_tooltip_padding_x(),
+            padding_y: default_tooltip_padding_y(),
+        }
+    }
+}
+
+impl Default for IconShadowSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            color: default_icon_shadow_color(),
+            key_offset_y: default_icon_shadow_key_offset_y(),
+            key_blur: default_icon_shadow_key_blur(),
+            key_opacity: default_icon_shadow_key_opacity(),
+            ambient_offset_y: default_icon_shadow_ambient_offset_y(),
+            ambient_blur: default_icon_shadow_ambient_blur(),
+            ambient_opacity: default_icon_shadow_ambient_opacity(),
         }
     }
 }
@@ -572,7 +771,7 @@ impl Default for SettingsWindowSettings {
     }
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
 pub struct RecentFilesConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -620,6 +819,139 @@ impl Default for Config {
             window_previews: WindowPreviewSettings::default(),
             menus: MenuSettings::default(),
             settings_window: SettingsWindowSettings::default(),
+            presets: Vec::new(),
+            active_preset: None,
+        }
+    }
+}
+
+impl Default for DockSettings {
+    fn default() -> Self {
+        let config = Config::default();
+        Self::from(&config)
+    }
+}
+
+impl From<&Config> for DockSettings {
+    fn from(config: &Config) -> Self {
+        Self {
+            dock_mode: config.dock_mode.clone(),
+            recent_files: config.recent_files.clone(),
+            thumb_single_window: config.thumb_single_window,
+            surfaces: config.surfaces.clone(),
+            layout: config.layout.clone(),
+            behavior: config.behavior.clone(),
+            window_previews: config.window_previews.clone(),
+            menus: config.menus.clone(),
+        }
+    }
+}
+
+impl DockSettings {
+    pub fn normalize(&mut self) {
+        self.dock_mode = normalized_dock_mode(&self.dock_mode);
+        self.recent_files.normalize();
+        self.surfaces.normalize();
+        self.layout.normalize();
+        self.behavior.normalize();
+        self.window_previews.normalize();
+    }
+
+    pub fn apply_to(&self, config: &mut Config) {
+        config.dock_mode = self.dock_mode.clone();
+        config.recent_files = self.recent_files.clone();
+        config.thumb_single_window = self.thumb_single_window;
+        config.surfaces = self.surfaces.clone();
+        config.layout = self.layout.clone();
+        config.behavior = self.behavior.clone();
+        config.window_previews = self.window_previews.clone();
+        config.menus = self.menus.clone();
+    }
+}
+
+impl Config {
+    pub fn dock_settings(&self) -> DockSettings {
+        DockSettings::from(self)
+    }
+
+    pub fn baseline_settings(&self) -> DockSettings {
+        self.active_preset
+            .as_deref()
+            .and_then(|active| {
+                self.presets
+                    .iter()
+                    .find(|preset| preset.name == active)
+                    .map(|preset| preset.settings.clone())
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn save_preset(&mut self, raw_name: &str) -> Option<String> {
+        let name = normalized_preset_name(raw_name)?;
+        let settings = self.dock_settings();
+        if let Some(preset) = self
+            .presets
+            .iter_mut()
+            .find(|preset| preset.name.eq_ignore_ascii_case(&name))
+        {
+            preset.settings = settings;
+            self.active_preset = Some(preset.name.clone());
+            return self.active_preset.clone();
+        }
+        self.presets.push(SettingsPreset {
+            name: name.clone(),
+            settings,
+        });
+        self.presets
+            .sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        self.active_preset = Some(name.clone());
+        Some(name)
+    }
+
+    pub fn preset_settings(&self, name: &str) -> Option<DockSettings> {
+        self.presets
+            .iter()
+            .find(|preset| preset.name == name)
+            .map(|preset| preset.settings.clone())
+    }
+
+    pub fn delete_preset(&mut self, name: &str) -> bool {
+        let before = self.presets.len();
+        self.presets.retain(|preset| preset.name != name);
+        if self.active_preset.as_deref() == Some(name) {
+            self.active_preset = None;
+        }
+        self.presets.len() != before
+    }
+
+    pub fn normalize(&mut self) {
+        self.dock_mode = normalized_dock_mode(&self.dock_mode);
+        self.recent_files.normalize();
+        self.surfaces.normalize();
+        self.layout.normalize();
+        self.behavior.normalize();
+        self.window_previews.normalize();
+        self.settings_window.normalize();
+
+        self.presets.retain_mut(|preset| {
+            let Some(name) = normalized_preset_name(&preset.name) else {
+                return false;
+            };
+            preset.name = name;
+            preset.settings.normalize();
+            true
+        });
+        let mut seen = std::collections::HashSet::new();
+        self.presets
+            .retain(|preset| seen.insert(preset.name.to_lowercase()));
+        self.presets
+            .sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        if self
+            .active_preset
+            .as_ref()
+            .is_some_and(|active| !self.presets.iter().any(|preset| &preset.name == active))
+        {
+            self.active_preset = None;
         }
     }
 }
@@ -630,6 +962,36 @@ fn finite_or(value: f64, fallback: f64) -> f64 {
     } else {
         fallback
     }
+}
+
+fn normalize_hex_color(value: &str, fallback: &str) -> String {
+    let value = value.trim();
+    if value.len() == 7
+        && value.starts_with('#')
+        && value[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        value.to_ascii_uppercase()
+    } else {
+        fallback.to_string()
+    }
+}
+
+fn color_rgb(value: &str) -> Option<(f64, f64, f64)> {
+    let value = value.strip_prefix('#')?;
+    if value.len() != 6 {
+        return None;
+    }
+    let channel = |range| {
+        u8::from_str_radix(&value[range], 16)
+            .ok()
+            .map(|v| v as f64 / 255.0)
+    };
+    Some((channel(0..2)?, channel(2..4)?, channel(4..6)?))
+}
+
+fn normalized_preset_name(value: &str) -> Option<String> {
+    let name: String = value.trim().chars().take(48).collect();
+    (!name.is_empty() && !name.chars().any(char::is_control)).then_some(name)
 }
 
 fn pixel_metric(value: f64, fallback: f64, minimum: f64, maximum: f64) -> f64 {
@@ -707,6 +1069,12 @@ fn default_plate_blur_radius() -> f64 {
 fn default_plate_k() -> f64 {
     0.8
 }
+fn default_plate_background_color() -> String {
+    "#000000".to_string()
+}
+fn default_plate_background_opacity() -> f64 {
+    0.3
+}
 fn default_tooltip_radius() -> f64 {
     5.0
 }
@@ -727,6 +1095,34 @@ fn default_tooltip_inset() -> f64 {
 }
 fn default_tooltip_feather() -> f64 {
     1.0
+}
+fn default_tooltip_padding_x() -> f64 {
+    15.0
+}
+fn default_tooltip_padding_y() -> f64 {
+    6.0
+}
+
+fn default_icon_shadow_color() -> String {
+    "#000000".to_string()
+}
+fn default_icon_shadow_key_offset_y() -> f64 {
+    7.0
+}
+fn default_icon_shadow_key_blur() -> f64 {
+    10.0
+}
+fn default_icon_shadow_key_opacity() -> f64 {
+    0.46
+}
+fn default_icon_shadow_ambient_offset_y() -> f64 {
+    2.0
+}
+fn default_icon_shadow_ambient_blur() -> f64 {
+    3.0
+}
+fn default_icon_shadow_ambient_opacity() -> f64 {
+    0.2
 }
 
 fn default_true() -> bool {
@@ -761,13 +1157,7 @@ pub fn load() -> Config {
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
-    config.recent_files.normalize();
-    config.surfaces.normalize();
-    config.layout.normalize();
-    config.behavior.normalize();
-    config.window_previews.normalize();
-    config.settings_window.normalize();
-    config.dock_mode = normalized_dock_mode(&config.dock_mode);
+    config.normalize();
     config
 }
 
@@ -892,6 +1282,8 @@ mod tests {
                 radius: -4.0,
                 blur_radius: f64::INFINITY,
                 k: 5.0,
+                background_color: "not-a-color".into(),
+                background_opacity: 2.0,
             },
             tooltip: TooltipShapeSettings {
                 radius: 5.0,
@@ -901,16 +1293,23 @@ mod tests {
                 tip_radius: 10.0,
                 inset: -1.0,
                 feather: 0.0,
+                padding_x: 99.0,
+                padding_y: -2.0,
             },
+            icon_shadow: IconShadowSettings::default(),
         };
         settings.normalize();
         assert_eq!(settings.plate.radius, 1.0);
         assert_eq!(settings.plate.blur_radius, 32.0);
         assert_eq!(settings.plate.k, 0.95);
+        assert_eq!(settings.plate.background_color, "#000000");
+        assert_eq!(settings.plate.background_opacity, 1.0);
         assert_eq!(settings.tooltip.shoulder, 1.6);
         assert_eq!(settings.tooltip.tip_radius, 0.6);
         assert_eq!(settings.tooltip.inset, 0.0);
         assert_eq!(settings.tooltip.feather, 0.25);
+        assert_eq!(settings.tooltip.padding_x, 48.0);
+        assert_eq!(settings.tooltip.padding_y, 0.0);
     }
 
     #[test]
@@ -926,6 +1325,7 @@ mod tests {
                 shoulder: Some(9.0),
                 ..Default::default()
             }),
+            ..Default::default()
         });
         assert_eq!(settings.plate.radius, 40.0);
         assert_eq!(settings.plate.blur_radius, default_plate_blur_radius());
@@ -962,5 +1362,43 @@ mod tests {
         assert_eq!(settings.hover_delay_ms, 500);
         assert_eq!(settings.thumbnail_dwell_ms, 350);
         assert_eq!(normalized_dock_mode("unknown"), "floating");
+    }
+
+    #[test]
+    fn presets_capture_full_dock_state_and_become_the_baseline() {
+        let mut config = Config::default();
+        config.layout.icon_size = 72.0;
+        config.surfaces.icon_shadow.enabled = false;
+        config
+            .recent_files
+            .app_overrides
+            .insert("org.example.App".into(), false);
+
+        assert_eq!(
+            config.save_preset("  Large icons  ").as_deref(),
+            Some("Large icons")
+        );
+        let saved = config.dock_settings();
+        assert_eq!(config.baseline_settings(), saved);
+
+        config.layout.icon_size = 42.0;
+        assert_ne!(config.dock_settings(), config.baseline_settings());
+        let preset = config.preset_settings("Large icons").unwrap();
+        preset.apply_to(&mut config);
+        assert_eq!(config.dock_settings(), saved);
+    }
+
+    #[test]
+    fn preset_names_are_bounded_deduplicated_and_active_delete_falls_back_to_defaults() {
+        let mut config = Config::default();
+        assert!(config.save_preset("\n").is_none());
+        config.save_preset("Night").unwrap();
+        config.layout.icon_size = 80.0;
+        assert_eq!(config.save_preset("night").as_deref(), Some("Night"));
+        assert_eq!(config.presets.len(), 1);
+        assert_eq!(config.baseline_settings().layout.icon_size, 80.0);
+        assert!(config.delete_preset("Night"));
+        assert_eq!(config.active_preset, None);
+        assert_eq!(config.baseline_settings(), DockSettings::default());
     }
 }

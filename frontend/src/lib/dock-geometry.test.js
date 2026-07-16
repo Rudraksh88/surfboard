@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { DESIGN_BASE, dockGeometry } from './dock-geometry.js';
+import { DESIGN_BASE, dockExclusiveZone, dockGeometry } from './dock-geometry.js';
 
 test('default geometry preserves the tuned dock proportions', () => {
   assert.deepEqual(dockGeometry(), {
@@ -88,4 +88,39 @@ test('host-equivalent bounds keep dependent geometry physically valid', () => {
 test('invalid future settings fall back to finite geometry', () => {
   assert.deepEqual(dockGeometry({ iconSize: 'invalid', padTop: Number.NaN }), dockGeometry());
   assert.equal(dockGeometry({ iconSize: -10, indicatorBottomOffset: -4 }).base, 24);
+});
+
+test('floating margin is cancelled from the raw exclusive zone', () => {
+  const zone = dockExclusiveZone({
+    restingHeight: 82,
+    bottomFill: 8,
+    floatingMargin: 8,
+    topClearance: 0,
+  });
+  assert.equal(zone, 82);
+  // Layer-shell adds the 8px window margin, putting the boundary at the
+  // floating plate's visible top: 82px plate + 8px float.
+  assert.equal(zone + 8, 90);
+});
+
+test('top clearance remains an explicit positive gap above the plate', () => {
+  assert.equal(dockExclusiveZone({
+    restingHeight: 82,
+    bottomFill: 8,
+    floatingMargin: 8,
+    topClearance: 12,
+  }), 94);
+});
+
+test('docked mode also keeps zero top clearance flush', () => {
+  const zone = dockExclusiveZone({
+    restingHeight: 82,
+    bottomFill: 0,
+    floatingMargin: 8,
+    topClearance: 0,
+  });
+  assert.equal(zone, 74);
+  // The helper's docked margin/radius compensation preserves this invariant:
+  // effective boundary = raw zone + configured floating margin.
+  assert.equal(zone + 8, 82);
 });

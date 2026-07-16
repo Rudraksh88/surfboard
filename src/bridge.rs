@@ -331,6 +331,16 @@ pub enum SettingsCommand {
         enabled: Option<bool>,
     },
     ResetFilesMenu,
+    SavePreset {
+        name: String,
+    },
+    LoadPreset {
+        name: String,
+    },
+    DeletePreset {
+        name: String,
+    },
+    LoadDefaults,
     ResyncBetterBlur,
     ReloadDock,
 }
@@ -340,6 +350,7 @@ pub enum SettingsCommand {
 pub enum SurfaceTarget {
     Plate,
     Tooltip,
+    IconShadow,
     All,
 }
 
@@ -495,6 +506,14 @@ mod tests {
         assert!(matches!(
             parse_settings(r#"{"type":"zoom"}"#),
             Some(SettingsCommand::Zoom)
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"savepreset","name":"Work"}"#),
+            Some(SettingsCommand::SavePreset { name }) if name == "Work"
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"loaddefaults"}"#),
+            Some(SettingsCommand::LoadDefaults)
         ));
         assert!(parse_settings(r#"{"type":"layoutcommit","patch":{"not_a_metric":1}}"#).is_none());
         assert!(matches!(

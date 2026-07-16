@@ -32,7 +32,37 @@ enum Msg {
     Mode(bool),
     Margin(i32),
     Shape(shape::Shape),
+    Style(PlateStyle),
     Quit,
+}
+
+#[derive(Clone, Copy)]
+struct PlateStyle {
+    red: f64,
+    green: f64,
+    blue: f64,
+    opacity: f64,
+}
+
+impl Default for PlateStyle {
+    fn default() -> Self {
+        Self {
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            opacity: 0.3,
+        }
+    }
+}
+
+impl PlateStyle {
+    fn normalized(mut self) -> Self {
+        self.red = self.red.clamp(0.0, 1.0);
+        self.green = self.green.clamp(0.0, 1.0);
+        self.blue = self.blue.clamp(0.0, 1.0);
+        self.opacity = self.opacity.clamp(0.0, 1.0);
+        self
+    }
 }
 
 struct PlateMask {
@@ -97,6 +127,7 @@ fn main() -> glib::ExitCode {
 
 fn build(app: &Application) {
     let plate_shape = Rc::new(RefCell::new(shape::Shape::default()));
+    let plate_style = Rc::new(RefCell::new(PlateStyle::default()));
     let provider = gtk4::CssProvider::new();
     provider.load_from_data(
         "window, window.background, window.csd, window.solid-csd { \
@@ -138,12 +169,14 @@ fn build(app: &Application) {
     plate_canvas.set_vexpand(true);
     {
         let plate_shape = plate_shape.clone();
+        let plate_style = plate_style.clone();
         plate_canvas.set_draw_func(move |_, cr, width, height| {
             cr.set_antialias(gtk4::cairo::Antialias::Best);
             let shape = plate_shape.borrow();
+            let style = plate_style.borrow();
 
             shape::append_path(cr, width as f64, height as f64, 0.5, &shape);
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.3);
+            cr.set_source_rgba(style.red, style.green, style.blue, style.opacity);
             let _ = cr.fill_preserve();
             cr.set_source_rgb(
                 0x12 as f64 / 255.0,
@@ -260,6 +293,25 @@ fn build(app: &Application) {
                             tx.send_blocking(Msg::Shape(shape::Shape { radius, k }.normalized()));
                     }
                 }
+                Some("style") => {
+                    let red = it.next().and_then(|s| s.parse().ok());
+                    let green = it.next().and_then(|s| s.parse().ok());
+                    let blue = it.next().and_then(|s| s.parse().ok());
+                    let opacity = it.next().and_then(|s| s.parse().ok());
+                    if let (Some(red), Some(green), Some(blue), Some(opacity)) =
+                        (red, green, blue, opacity)
+                    {
+                        let _ = tx.send_blocking(Msg::Style(
+                            PlateStyle {
+                                red,
+                                green,
+                                blue,
+                                opacity,
+                            }
+                            .normalized(),
+                        ));
+                    }
+                }
                 _ => {}
             }
         }
@@ -281,8 +333,9 @@ fn build(app: &Application) {
         // the plate) is `exclusive_zone + bottom_margin`. Docked mode's negative margin
         // (-r, the off-screen-corner trick) would shrink both by r — letting windows
         // overlap the plate and dragging the tooltip r lower. Add the margin's deviation
-        // from the normal +MARGIN_BOTTOM back into the exclusive zone so the strut lands
-        // at the plate's visible top + the same gap in both modes (floating: +0). ZPR-9.
+        // from the normal +MARGIN_BOTTOM back into the exclusive zone so the effective
+        // boundary stays `raw zone + floating margin` in both modes. The frontend offsets
+        // that margin when zero top clearance should sit flush with the plate. ZPR-9.
         while let Ok(msg) = rx.recv().await {
             match msg {
                 Msg::Size(w, h) => {
@@ -417,8 +470,12 @@ fn build(app: &Application) {
                                 &plate_shape.borrow(),
                             ));
                         }
-                        plate_canvas.queue_draw();
                     }
+                    plate_canvas.queue_draw();
+                }
+                Msg::Style(next_style) => {
+                    *plate_style.borrow_mut() = next_style;
+                    plate_canvas.queue_draw();
                 }
                 Msg::Quit => {
                     app.quit();

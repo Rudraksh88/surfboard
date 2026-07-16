@@ -58,6 +58,9 @@
       k: 0.8,
       background_color: '#000000',
       background_opacity: 0.3,
+      outline_style: 'dual',
+      outer_outline_color: '#121212',
+      inner_outline_color: '#FFFFFF',
     },
     tooltip: {
       radius: 5,

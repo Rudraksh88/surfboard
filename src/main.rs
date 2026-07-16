@@ -3199,6 +3199,15 @@ fn sync_surface_helpers(
             settings.plate.background_opacity
         ),
     );
+    let (outer_red, outer_green, outer_blue) = settings.plate.outer_outline_rgb();
+    let (inner_red, inner_green, inner_blue) = settings.plate.inner_outline_rgb();
+    surface_send(
+        plate,
+        &format!(
+            "outline {} {outer_red} {outer_green} {outer_blue} {inner_red} {inner_green} {inner_blue}",
+            settings.plate.outline_style
+        ),
+    );
     let t = &settings.tooltip;
     surface_send(
         tooltip,

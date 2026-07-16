@@ -478,10 +478,14 @@ mod tests {
         ));
         assert!(matches!(
             parse_settings(
-                r#"{"type":"surfacepreview","patch":{"plate":{"radius":31.5}}}"#
+                r##"{"type":"surfacepreview","patch":{"plate":{"radius":31.5,"outline_style":"glass","outer_outline_color":"#234567"}}}"##
             ),
             Some(SettingsCommand::SurfacePreview { patch })
-                if patch.plate.as_ref().and_then(|plate| plate.radius) == Some(31.5)
+                if patch.plate.as_ref().is_some_and(|plate|
+                    plate.radius == Some(31.5)
+                        && plate.outline_style.as_deref() == Some("glass")
+                        && plate.outer_outline_color.as_deref() == Some("#234567")
+                )
         ));
         assert!(matches!(
             parse_settings(r#"{"type":"resetsurface","target":"tooltip"}"#),

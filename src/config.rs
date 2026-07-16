@@ -69,6 +69,12 @@ pub struct PlateShapeSettings {
     pub background_color: String,
     #[serde(default = "default_plate_background_opacity")]
     pub background_opacity: f64,
+    #[serde(default = "default_plate_outline_style")]
+    pub outline_style: String,
+    #[serde(default = "default_plate_outer_outline_color")]
+    pub outer_outline_color: String,
+    #[serde(default = "default_plate_inner_outline_color")]
+    pub inner_outline_color: String,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
@@ -310,6 +316,12 @@ pub struct PlateShapePatch {
     pub background_color: Option<String>,
     #[serde(default)]
     pub background_opacity: Option<f64>,
+    #[serde(default)]
+    pub outline_style: Option<String>,
+    #[serde(default)]
+    pub outer_outline_color: Option<String>,
+    #[serde(default)]
+    pub inner_outline_color: Option<String>,
 }
 
 #[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
@@ -380,6 +392,15 @@ impl SurfaceSettings {
             if let Some(value) = plate.background_opacity {
                 self.plate.background_opacity = value;
             }
+            if let Some(value) = &plate.outline_style {
+                self.plate.outline_style = value.clone();
+            }
+            if let Some(value) = &plate.outer_outline_color {
+                self.plate.outer_outline_color = value.clone();
+            }
+            if let Some(value) = &plate.inner_outline_color {
+                self.plate.inner_outline_color = value.clone();
+            }
         }
         if let Some(tooltip) = &patch.tooltip {
             if let Some(value) = tooltip.radius {
@@ -427,6 +448,15 @@ impl PlateShapeSettings {
             normalize_hex_color(&self.background_color, &default_plate_background_color());
         self.background_opacity =
             finite_or(self.background_opacity, default_plate_background_opacity()).clamp(0.0, 1.0);
+        self.outline_style = normalized_plate_outline_style(&self.outline_style);
+        self.outer_outline_color = normalize_hex_color(
+            &self.outer_outline_color,
+            &default_plate_outer_outline_color(),
+        );
+        self.inner_outline_color = normalize_hex_color(
+            &self.inner_outline_color,
+            &default_plate_inner_outline_color(),
+        );
     }
 
     /// Superellipse exponent whose midpoint matches the configured cubic.
@@ -437,6 +467,18 @@ impl PlateShapeSettings {
 
     pub fn background_rgb(&self) -> (f64, f64, f64) {
         color_rgb(&self.background_color).unwrap_or((0.0, 0.0, 0.0))
+    }
+
+    pub fn outer_outline_rgb(&self) -> (f64, f64, f64) {
+        color_rgb(&self.outer_outline_color).unwrap_or((
+            0x12 as f64 / 255.0,
+            0x12 as f64 / 255.0,
+            0x12 as f64 / 255.0,
+        ))
+    }
+
+    pub fn inner_outline_rgb(&self) -> (f64, f64, f64) {
+        color_rgb(&self.inner_outline_color).unwrap_or((1.0, 1.0, 1.0))
     }
 }
 
@@ -680,6 +722,9 @@ impl Default for PlateShapeSettings {
             k: default_plate_k(),
             background_color: default_plate_background_color(),
             background_opacity: default_plate_background_opacity(),
+            outline_style: default_plate_outline_style(),
+            outer_outline_color: default_plate_outer_outline_color(),
+            inner_outline_color: default_plate_inner_outline_color(),
         }
     }
 }
@@ -1075,6 +1120,21 @@ fn default_plate_background_color() -> String {
 fn default_plate_background_opacity() -> f64 {
     0.3
 }
+fn default_plate_outline_style() -> String {
+    "dual".to_string()
+}
+fn default_plate_outer_outline_color() -> String {
+    "#121212".to_string()
+}
+fn default_plate_inner_outline_color() -> String {
+    "#FFFFFF".to_string()
+}
+fn normalized_plate_outline_style(value: &str) -> String {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "glass" => "glass".to_string(),
+        _ => default_plate_outline_style(),
+    }
+}
 fn default_tooltip_radius() -> f64 {
     5.0
 }
@@ -1284,6 +1344,9 @@ mod tests {
                 k: 5.0,
                 background_color: "not-a-color".into(),
                 background_opacity: 2.0,
+                outline_style: "unknown".into(),
+                outer_outline_color: "invalid".into(),
+                inner_outline_color: "also-invalid".into(),
             },
             tooltip: TooltipShapeSettings {
                 radius: 5.0,
@@ -1304,6 +1367,9 @@ mod tests {
         assert_eq!(settings.plate.k, 0.95);
         assert_eq!(settings.plate.background_color, "#000000");
         assert_eq!(settings.plate.background_opacity, 1.0);
+        assert_eq!(settings.plate.outline_style, "dual");
+        assert_eq!(settings.plate.outer_outline_color, "#121212");
+        assert_eq!(settings.plate.inner_outline_color, "#FFFFFF");
         assert_eq!(settings.tooltip.shoulder, 1.6);
         assert_eq!(settings.tooltip.tip_radius, 0.6);
         assert_eq!(settings.tooltip.inset, 0.0);
@@ -1318,6 +1384,8 @@ mod tests {
         settings.apply_patch(&SurfaceSettingsPatch {
             plate: Some(PlateShapePatch {
                 radius: Some(40.0),
+                outline_style: Some("GLASS".into()),
+                outer_outline_color: Some("#234567".into()),
                 ..Default::default()
             }),
             tooltip: Some(TooltipShapePatch {
@@ -1329,6 +1397,9 @@ mod tests {
         });
         assert_eq!(settings.plate.radius, 40.0);
         assert_eq!(settings.plate.blur_radius, default_plate_blur_radius());
+        assert_eq!(settings.plate.outline_style, "glass");
+        assert_eq!(settings.plate.outer_outline_color, "#234567");
+        assert_eq!(settings.plate.inner_outline_color, "#FFFFFF");
         assert_eq!(settings.tooltip.arrow_half, 2.0);
         assert_eq!(settings.tooltip.shoulder, 1.6);
         assert_eq!(settings.tooltip.radius, default_tooltip_radius());

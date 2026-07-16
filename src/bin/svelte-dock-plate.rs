@@ -33,6 +33,7 @@ enum Msg {
     Margin(i32),
     Shape(shape::Shape),
     Style(PlateStyle),
+    Outline(PlateOutline),
     Quit,
 }
 
@@ -63,6 +64,57 @@ impl PlateStyle {
         self.opacity = self.opacity.clamp(0.0, 1.0);
         self
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PlateOutlineStyle {
+    Dual,
+    Glass,
+}
+
+impl PlateOutlineStyle {
+    fn from_name(value: &str) -> Self {
+        match value {
+            "glass" => Self::Glass,
+            _ => Self::Dual,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PlateOutline {
+    style: PlateOutlineStyle,
+    outer: (f64, f64, f64),
+    inner: (f64, f64, f64),
+}
+
+impl Default for PlateOutline {
+    fn default() -> Self {
+        Self {
+            style: PlateOutlineStyle::Dual,
+            outer: (0x12 as f64 / 255.0, 0x12 as f64 / 255.0, 0x12 as f64 / 255.0),
+            inner: (1.0, 1.0, 1.0),
+        }
+    }
+}
+
+impl PlateOutline {
+    fn normalized(mut self) -> Self {
+        self.outer = normalized_rgb(self.outer);
+        self.inner = normalized_rgb(self.inner);
+        self
+    }
+}
+
+fn normalized_rgb((red, green, blue): (f64, f64, f64)) -> (f64, f64, f64) {
+    fn channel(value: f64) -> f64 {
+        if value.is_finite() {
+            value.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+    (channel(red), channel(green), channel(blue))
 }
 
 struct PlateMask {
@@ -119,6 +171,156 @@ fn applied_zone(zone: i32, docked: bool, shape: &shape::Shape, floating_margin: 
     zone + floating_margin - resting_margin(docked, shape, floating_margin)
 }
 
+fn draw_dual_outline(
+    cr: &gtk4::cairo::Context,
+    width: f64,
+    height: f64,
+    shape: &shape::Shape,
+    outline: &PlateOutline,
+) {
+    shape::append_path(cr, width, height, 0.5, shape);
+    cr.set_source_rgb(outline.outer.0, outline.outer.1, outline.outer.2);
+    cr.set_line_width(1.0);
+    let _ = cr.stroke();
+
+    shape::append_path(cr, width, height, 1.5, shape);
+    cr.set_source_rgba(outline.inner.0, outline.inner.1, outline.inner.2, 0.2);
+    cr.set_line_width(1.0);
+    let _ = cr.stroke();
+}
+
+// Single eyeballing knob for the glass treatment: scales both the depth and
+// the added light of each inset-shadow pair. 1.0 = Figma-spec values.
+const GLASS_TUNE: f64 = 1.6;
+
+// Emulates Figma/Apple plus-lighter for the glass inset-shadow pairs. The
+// compositor blends us src-over: screen = plate_premul + backdrop·(1−alpha).
+// Adding light to the COLOR channels while leaving alpha untouched therefore
+// lands as `screen + light` — true additive light against the real backdrop.
+// Cairo sources can't express premultiplied pixels with color > alpha, so the
+// light map is rendered to a scratch surface whose alpha bytes are then
+// zeroed ("superluminant" premultiplied data), and ADD-composited: cairo ADD
+// is aR = min(1, aA+aB), xaR = xaA + xaB, so with aA = 0 the plate's alpha is
+// preserved and only color accumulates.
+fn paint_plus_lighter_pairs(
+    cr: &gtk4::cairo::Context,
+    width: f64,
+    height: f64,
+    shape: &shape::Shape,
+    pairs: &[(f64, f64)],
+) {
+    let w = width.ceil() as i32;
+    let h = height.ceil() as i32;
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let Ok(light) = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, w, h) else {
+        return;
+    };
+    {
+        let Ok(lcr) = gtk4::cairo::Context::new(&light) else {
+            return;
+        };
+        for &(depth, amount) in pairs {
+            let _ = lcr.save();
+            let _ = lcr.push_group();
+            // Contour rings: an inset glow measured from the squircle edge,
+            // so the falloff hugs the rounded corners instead of being a
+            // straight vertical ramp clipped by the shape.
+            let steps = depth.ceil().max(1.0) as usize;
+            let step = depth / steps as f64;
+            for i in 0..steps {
+                let inset = 0.5 + i as f64 * step;
+                let alpha = amount * (1.0 - i as f64 / steps as f64);
+                shape::append_path(&lcr, width, height, inset, shape);
+                lcr.set_source_rgba(1.0, 1.0, 1.0, alpha);
+                lcr.set_line_width(step + 0.5);
+                let _ = lcr.stroke();
+            }
+            // The Figma shadows are top/bottom only (negative spread pulls
+            // them off the sides). Taper from the very edge like a gradient
+            // stroke: full at y=0, gone just past the corner arc — holding
+            // strength through the arc reads as a constant stroke that dies
+            // abruptly, because the arc spans nearly the whole plate side.
+            let fade = ((shape.radius + depth) / height).clamp(0.0, 0.5);
+            let mask = gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, height);
+            mask.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 1.0);
+            mask.add_color_stop_rgba(fade, 1.0, 1.0, 1.0, 0.0);
+            mask.add_color_stop_rgba(1.0 - fade, 1.0, 1.0, 1.0, 0.0);
+            mask.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 1.0);
+            lcr.set_operator(gtk4::cairo::Operator::DestIn);
+            let _ = lcr.set_source(&mask);
+            let _ = lcr.paint();
+            let _ = lcr.pop_group_to_source();
+            lcr.set_operator(gtk4::cairo::Operator::Add);
+            let _ = lcr.paint();
+            let _ = lcr.restore();
+        }
+    }
+    let mut light = light;
+    if let Ok(mut data) = light.data() {
+        for px in data.chunks_exact_mut(4) {
+            // ARgb32 is one native-endian u32 per pixel; clear the alpha byte.
+            let v = u32::from_ne_bytes([px[0], px[1], px[2], px[3]]) & 0x00FF_FFFF;
+            px.copy_from_slice(&v.to_ne_bytes());
+        }
+    }
+
+    let _ = cr.save();
+    shape::append_path(cr, width, height, 0.5, shape);
+    cr.clip();
+    cr.set_operator(gtk4::cairo::Operator::Add);
+    let _ = cr.set_source_surface(&light, 0.0, 0.0);
+    let _ = cr.paint();
+    let _ = cr.restore();
+}
+
+fn draw_glass_outline(
+    cr: &gtk4::cairo::Context,
+    width: f64,
+    height: f64,
+    shape: &shape::Shape,
+) {
+    // Figma "Glass Effect" layer (node 4355:7962), two opposing inset-shadow
+    // pairs, all four PLUS LIGHTER (confirmed in the effects panel; copy-as-
+    // CSS drops blend modes). Nothing here darkens: the layer is purely added
+    // light — a soft #161616 bloom and a crisp #808080 rim, top and bottom.
+    // In each shadow, offset and negative spread cancel, so the shadow edge
+    // sits exactly on the border with the blur fading inward — a Gaussian is
+    // at half strength on its edge, so the added light at the edge is
+    // shadow_color · 0.5. Negative spread also pulls the shadow off the
+    // left/right sides, so there is no side component to draw.
+    //
+    // (depth px, added light at edge):
+    //   inset 0 ±16px 16px -16px #161616  → (16.0, 0x16/255 · 0.5)
+    //   inset 0 ±2.5px 1.5px -2.5px #808080 → (1.5, 0x80/255 · 0.5)
+    paint_plus_lighter_pairs(
+        cr,
+        width,
+        height,
+        shape,
+        // Figma spec × GLASS_TUNE (eyeballing headroom; 1.0 = spec-faithful),
+        // each pair's light trimmed to 95% (user tuning, 2026-07-16).
+        &[
+            (16.0 * GLASS_TUNE, 0x16 as f64 / 255.0 * 0.5 * GLASS_TUNE * 0.95),
+            (1.5 * GLASS_TUNE, 0x80 as f64 / 255.0 * 0.5 * GLASS_TUNE * 0.95),
+        ],
+    );
+
+    // Figma "Fill + Shadow" layer ring, spec 0 0 0 0.5px rgba(0, 0, 0, 0.25);
+    // drawn at double the spec width (user tuning, 2026-07-16). In Figma the
+    // ring sits outside the shape; our surface ends at the shape edge, so
+    // Source-replace the band instead — raw ring color, no blending with the
+    // plate fill or the glass light underneath.
+    let _ = cr.save();
+    cr.set_operator(gtk4::cairo::Operator::Source);
+    shape::append_path(cr, width, height, 1.0, shape);
+    cr.set_source_rgba(0.0, 0.0, 0.0, 0.5);
+    cr.set_line_width(1.0);
+    let _ = cr.stroke();
+    let _ = cr.restore();
+}
+
 fn main() -> glib::ExitCode {
     let app = Application::builder().application_id(APP_ID).build();
     app.connect_activate(build);
@@ -128,6 +330,7 @@ fn main() -> glib::ExitCode {
 fn build(app: &Application) {
     let plate_shape = Rc::new(RefCell::new(shape::Shape::default()));
     let plate_style = Rc::new(RefCell::new(PlateStyle::default()));
+    let plate_outline = Rc::new(RefCell::new(PlateOutline::default()));
     let provider = gtk4::CssProvider::new();
     provider.load_from_data(
         "window, window.background, window.csd, window.solid-csd { \
@@ -170,26 +373,29 @@ fn build(app: &Application) {
     {
         let plate_shape = plate_shape.clone();
         let plate_style = plate_style.clone();
+        let plate_outline = plate_outline.clone();
         plate_canvas.set_draw_func(move |_, cr, width, height| {
             cr.set_antialias(gtk4::cairo::Antialias::Best);
             let shape = plate_shape.borrow();
             let style = plate_style.borrow();
+            let outline = plate_outline.borrow();
 
             shape::append_path(cr, width as f64, height as f64, 0.5, &shape);
             cr.set_source_rgba(style.red, style.green, style.blue, style.opacity);
-            let _ = cr.fill_preserve();
-            cr.set_source_rgb(
-                0x12 as f64 / 255.0,
-                0x12 as f64 / 255.0,
-                0x12 as f64 / 255.0,
-            );
-            cr.set_line_width(1.0);
-            let _ = cr.stroke();
+            let _ = cr.fill();
 
-            shape::append_path(cr, width as f64, height as f64, 1.5, &shape);
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.2);
-            cr.set_line_width(1.0);
-            let _ = cr.stroke();
+            match outline.style {
+                PlateOutlineStyle::Dual => draw_dual_outline(
+                    cr,
+                    width as f64,
+                    height as f64,
+                    &shape,
+                    &outline,
+                ),
+                PlateOutlineStyle::Glass => {
+                    draw_glass_outline(cr, width as f64, height as f64, &shape)
+                }
+            }
         });
     }
     window.set_child(Some(&plate_canvas));
@@ -307,6 +513,41 @@ fn build(app: &Application) {
                                 green,
                                 blue,
                                 opacity,
+                            }
+                            .normalized(),
+                        ));
+                    }
+                }
+                Some("outline") => {
+                    let style = it.next().map(PlateOutlineStyle::from_name);
+                    let outer_red = it.next().and_then(|s| s.parse().ok());
+                    let outer_green = it.next().and_then(|s| s.parse().ok());
+                    let outer_blue = it.next().and_then(|s| s.parse().ok());
+                    let inner_red = it.next().and_then(|s| s.parse().ok());
+                    let inner_green = it.next().and_then(|s| s.parse().ok());
+                    let inner_blue = it.next().and_then(|s| s.parse().ok());
+                    if let (
+                        Some(style),
+                        Some(outer_red),
+                        Some(outer_green),
+                        Some(outer_blue),
+                        Some(inner_red),
+                        Some(inner_green),
+                        Some(inner_blue),
+                    ) = (
+                        style,
+                        outer_red,
+                        outer_green,
+                        outer_blue,
+                        inner_red,
+                        inner_green,
+                        inner_blue,
+                    ) {
+                        let _ = tx.send_blocking(Msg::Outline(
+                            PlateOutline {
+                                style,
+                                outer: (outer_red, outer_green, outer_blue),
+                                inner: (inner_red, inner_green, inner_blue),
                             }
                             .normalized(),
                         ));
@@ -477,6 +718,10 @@ fn build(app: &Application) {
                     *plate_style.borrow_mut() = next_style;
                     plate_canvas.queue_draw();
                 }
+                Msg::Outline(next_outline) => {
+                    *plate_outline.borrow_mut() = next_outline;
+                    plate_canvas.queue_draw();
+                }
                 Msg::Quit => {
                     app.quit();
                     break;
@@ -497,5 +742,19 @@ mod layout_tests {
         assert_eq!(applied_zone(100, false, &shape, 18), 100);
         assert_eq!(resting_margin(true, &shape, 18), -28);
         assert_eq!(applied_zone(100, true, &shape, 18), 146);
+    }
+
+    #[test]
+    fn outline_style_and_colors_are_normalized_at_the_helper_boundary() {
+        assert_eq!(PlateOutlineStyle::from_name("glass"), PlateOutlineStyle::Glass);
+        assert_eq!(PlateOutlineStyle::from_name("unknown"), PlateOutlineStyle::Dual);
+        let outline = PlateOutline {
+            style: PlateOutlineStyle::Dual,
+            outer: (-1.0, 0.5, 2.0),
+            inner: (f64::NAN, 0.25, 0.75),
+        }
+        .normalized();
+        assert_eq!(outline.outer, (0.0, 0.5, 1.0));
+        assert_eq!(outline.inner, (0.0, 0.25, 0.75));
     }
 }

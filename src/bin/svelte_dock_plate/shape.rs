@@ -113,8 +113,11 @@ pub fn region_spans(width: i32, height: i32, shape: &Shape) -> Vec<SpanRect> {
         let (Some(left), Some(right)) = (intersections.first(), intersections.last()) else {
             continue;
         };
-        let x = left.floor().max(0.0) as i32;
-        let end = right.ceil().min(width as f64) as i32;
+        // Round conservatively (inward): these spans drive the blur region,
+        // and any pixel granted past the anti-aliased shape edge shows as a
+        // blur fringe peeking out from behind the outline.
+        let x = left.ceil().max(0.0) as i32;
+        let end = right.floor().min(width as f64) as i32;
         if end > x {
             rows.push(SpanRect {
                 x,

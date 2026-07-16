@@ -2,6 +2,7 @@
   import SliderRow from './SliderRow.svelte';
   import ToggleRow from './ToggleRow.svelte';
   import ColorRow from './ColorRow.svelte';
+  import OutlineStyleRow from './OutlineStyleRow.svelte';
   import { tip } from './tooltip.js';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 
@@ -28,6 +29,11 @@
     <section class="group" aria-label="Dock plate surface">
       <ColorRow label="Background color" hint="Tint of the frosted plate" value={plate.background_color} changed={plate.background_color !== baselinePlate.background_color} onpreview={(v) => channel.preview('plate', 'background_color', v)} oncommit={(v) => channel.commit('plate', 'background_color', v)} />
       <SliderRow label="Background opacity" hint="Strength of the plate tint" value={plate.background_opacity} min={0} max={1} step={0.01} changed={plate.background_opacity !== baselinePlate.background_opacity} onpreview={(v) => channel.preview('plate', 'background_opacity', v)} oncommit={(v) => channel.commit('plate', 'background_opacity', v)} />
+      <OutlineStyleRow value={plate.outline_style} changed={plate.outline_style !== baselinePlate.outline_style} onchange={(v) => channel.commit('plate', 'outline_style', v)} />
+      {#if plate.outline_style === 'dual'}
+        <ColorRow label="Outer outline" hint="Dark edge around the plate" value={plate.outer_outline_color} changed={plate.outer_outline_color !== baselinePlate.outer_outline_color} onpreview={(v) => channel.preview('plate', 'outer_outline_color', v)} oncommit={(v) => channel.commit('plate', 'outer_outline_color', v)} />
+        <ColorRow label="Inner outline" hint="Light inset edge inside the plate" value={plate.inner_outline_color} changed={plate.inner_outline_color !== baselinePlate.inner_outline_color} onpreview={(v) => channel.preview('plate', 'inner_outline_color', v)} oncommit={(v) => channel.commit('plate', 'inner_outline_color', v)} />
+      {/if}
       <SliderRow label="Corner radius" hint="Rounding of the plate" value={plate.radius} min={1} max={64} step={0.5} unit="px" changed={plate.radius !== baselinePlate.radius} onpreview={(v) => channel.preview('plate', 'radius', v)} oncommit={(v) => channel.commit('plate', 'radius', v)} />
       <SliderRow label="Blur radius" hint="Compositor edge compensation" value={plate.blur_radius} min={1} max={64} step={0.5} unit="px" changed={plate.blur_radius !== baselinePlate.blur_radius} onpreview={(v) => channel.preview('plate', 'blur_radius', v)} oncommit={(v) => channel.commit('plate', 'blur_radius', v)} />
       <SliderRow label="Squircle character" hint="Cubic corner handle K" value={plate.k} min={0.5523} max={0.95} step={0.005} changed={plate.k !== baselinePlate.k} onpreview={(v) => channel.preview('plate', 'k', v)} oncommit={(v) => channel.commit('plate', 'k', v)} />

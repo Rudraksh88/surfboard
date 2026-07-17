@@ -1,0 +1,223 @@
+//! Canonical validation and insertion for external pin requests.
+//!
+//! Drag-and-drop and the D-Bus control endpoint both accept command-line style
+//! local paths or `file://` URIs.  Keep every filesystem, desktop-entry, and
+//! duplicate check here so those entry points cannot drift apart.
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use gtk4::gio;
+use gtk4::gio::prelude::{AppInfoExt, FileExt};
+
+use crate::pins::{self, Pin};
+
+const MAX_TARGET_CHARS: usize = 16 * 1024;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PinBatch {
+    /// Stable ids of pins created by this operation (used by the drop animation).
+    pub added_pin_ids: Vec<String>,
+    /// Canonical app ids created by this operation (used by CLI feedback).
+    pub added_app_ids: Vec<String>,
+    /// Canonical app ids which already had a default app pin.
+    pub already_app_ids: Vec<String>,
+}
+
+impl PinBatch {
+    pub fn changed(&self) -> bool {
+        !self.added_pin_ids.is_empty()
+    }
+}
+
+/// Validate all external targets, remove aliases/repeats within the request,
+/// insert any missing app pins, and persist once. Validation is atomic: an
+/// invalid target leaves the pin list untouched.
+pub fn pin_targets(
+    targets: &[String],
+    current: &mut Vec<Pin>,
+    at: Option<usize>,
+) -> Result<PinBatch, String> {
+    if targets.is_empty() {
+        return Err("No desktop files were provided".to_string());
+    }
+
+    let mut seen = HashSet::new();
+    let mut app_ids = Vec::new();
+    for target in targets {
+        let app_id = app_id_from_target(target)
+            .map_err(|error| format!("{}: {error}", quoted_target(target)))?;
+        if seen.insert(app_id.clone()) {
+            app_ids.push(app_id);
+        }
+    }
+
+    let result = insert_app_ids(app_ids, current, at);
+    if result.changed() {
+        pins::save(current);
+    }
+    Ok(result)
+}
+
+fn insert_app_ids(app_ids: Vec<String>, current: &mut Vec<Pin>, at: Option<usize>) -> PinBatch {
+    let mut result = PinBatch::default();
+    let mut position = at.map(|index| index.min(current.len()));
+
+    for app_id in app_ids {
+        if current
+            .iter()
+            .any(|pin| pins::is_default_app_pin_for(pin, &app_id))
+        {
+            result.already_app_ids.push(app_id);
+            continue;
+        }
+
+        let pin = pins::app_pin(&app_id);
+        result.added_pin_ids.push(pin.id.clone());
+        result.added_app_ids.push(app_id);
+        match position {
+            Some(index) => {
+                let index = index.min(current.len());
+                current.insert(index, pin);
+                position = Some(index + 1);
+            }
+            None => current.push(pin),
+        }
+    }
+
+    result
+}
+
+fn app_id_from_target(target: &str) -> Result<String, String> {
+    if target.trim().is_empty() {
+        return Err("target is empty".to_string());
+    }
+    if target.chars().count() > MAX_TARGET_CHARS {
+        return Err("target is too long".to_string());
+    }
+    if target.contains('\0') {
+        return Err("target contains a NUL byte".to_string());
+    }
+
+    // `for_commandline_arg` deliberately accepts both the `%U` values supplied
+    // by Dolphin and ordinary paths passed to `--pin` by a shell.
+    let file = gio::File::for_commandline_arg(target);
+    let path = file
+        .path()
+        .ok_or_else(|| "only local paths and file:// URIs are supported".to_string())?;
+    desktop_app_id(&path)
+}
+
+fn desktop_app_id(path: &Path) -> Result<String, String> {
+    let metadata = std::fs::metadata(path)
+        .map_err(|error| format!("desktop file cannot be read ({error})"))?;
+    if !metadata.is_file() {
+        return Err("target is not a file".to_string());
+    }
+
+    let desktop_id = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_suffix(".desktop"))
+        .filter(|id| !id.is_empty())
+        .map(|id| format!("{id}.desktop"))
+        .ok_or_else(|| "target is not a .desktop file".to_string())?;
+
+    // Parse the selected file as well as resolving its id. A renamed text file
+    // cannot impersonate an installed launcher, while copies/symlinks of a real
+    // launcher (for example on the Desktop) remain useful.
+    gio::DesktopAppInfo::from_filename(path)
+        .ok_or_else(|| "target is not a valid application launcher".to_string())?;
+    let installed = gio::DesktopAppInfo::new(&desktop_id)
+        .ok_or_else(|| format!("{desktop_id} is not installed"))?;
+    let canonical_id = installed
+        .id()
+        .map(|id| id.to_string())
+        .unwrap_or(desktop_id);
+    canonical_id
+        .strip_suffix(".desktop")
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "installed launcher has an invalid desktop id".to_string())
+}
+
+fn quoted_target(target: &str) -> String {
+    let mut short: String = target.chars().take(160).collect();
+    if target.chars().count() > 160 {
+        short.push('…');
+    }
+    format!("{short:?}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pin(id: &str, app_id: &str) -> Pin {
+        let mut pin = pins::app_pin(app_id);
+        pin.id = id.to_string();
+        pin
+    }
+
+    #[test]
+    fn insertion_deduplicates_existing_pins_and_preserves_batch_order() {
+        let mut current = vec![pin("first", "org.example.First")];
+        let result = insert_app_ids(
+            vec![
+                "org.example.New".to_string(),
+                "org.example.First".to_string(),
+                "org.example.Last".to_string(),
+            ],
+            &mut current,
+            Some(0),
+        );
+
+        assert_eq!(
+            current
+                .iter()
+                .filter_map(|pin| pin.app_id())
+                .collect::<Vec<_>>(),
+            vec!["org.example.New", "org.example.Last", "org.example.First"]
+        );
+        assert_eq!(
+            result.added_app_ids,
+            vec!["org.example.New", "org.example.Last"]
+        );
+        assert_eq!(result.already_app_ids, vec!["org.example.First"]);
+    }
+
+    #[test]
+    fn custom_match_pin_does_not_hide_the_default_launcher_slot() {
+        let mut custom = pin("custom", "org.example.App");
+        custom.match_spec = Some(crate::pins::MatchSpec {
+            rules: vec![crate::pins::MatchRule {
+                field: crate::pins::MatchField::Title,
+                op: crate::pins::MatchOp::Contains,
+                value: "Editor".to_string(),
+            }],
+            mode: crate::pins::MatchMode::Any,
+            priority: 0,
+            launch_timeout_ms: crate::pins::DEFAULT_LAUNCH_TIMEOUT_MS,
+        });
+        let mut current = vec![custom];
+
+        let result = insert_app_ids(vec!["org.example.App".to_string()], &mut current, None);
+
+        assert_eq!(result.added_app_ids, vec!["org.example.App"]);
+        assert_eq!(current.len(), 2);
+    }
+
+    #[test]
+    fn quoted_target_is_bounded() {
+        let target = "x".repeat(300);
+        assert!(quoted_target(&target).chars().count() < 170);
+    }
+
+    #[test]
+    fn directories_are_rejected_before_desktop_lookup() {
+        assert_eq!(
+            desktop_app_id(Path::new("/tmp")).unwrap_err(),
+            "target is not a file"
+        );
+    }
+}

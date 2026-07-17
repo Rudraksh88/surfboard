@@ -1,8 +1,10 @@
 mod apps;
 mod bridge;
 mod config;
+mod control;
 mod monitor_shim;
 mod mpris;
+mod pinning;
 mod pins;
 mod places;
 mod process;
@@ -188,6 +190,31 @@ unsafe extern "C" {
 
 fn main() -> glib::ExitCode {
     let args: Vec<String> = std::env::args().collect();
+
+    // Headless client used by Dolphin's service menu and shell integrations.
+    // The running dock owns validation and persistence through its D-Bus endpoint.
+    if let Some(pos) = args.iter().position(|arg| arg == "--pin") {
+        let targets = &args[pos + 1..];
+        if targets.is_empty() {
+            eprintln!("usage: svelte-dock --pin <path-or-uri>...");
+            return glib::ExitCode::FAILURE;
+        }
+        return match control::pin(targets) {
+            Ok(result) => {
+                for app_id in result.added_app_ids {
+                    println!("pinned {app_id}");
+                }
+                for app_id in result.already_app_ids {
+                    println!("already pinned {app_id}");
+                }
+                glib::ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("pin failed: {error}");
+                glib::ExitCode::FAILURE
+            }
+        };
+    }
 
     // Headless icon-resolution probe: `--resolve <app_id>...`
     if let Some(pos) = args.iter().position(|a| a == "--resolve") {
@@ -511,6 +538,36 @@ fn build_dock(app: &Application) {
     let sent_meta: Rc<RefCell<HashSet<String>>> = Rc::new(RefCell::new(HashSet::new()));
     let resolver = Rc::new(RefCell::new(apps::Resolver::new()));
     let pins: Rc<RefCell<Vec<Pin>>> = Rc::new(RefCell::new(pins::load()));
+    // D-Bus methods run off-thread, but pin storage and WebKit state stay on the
+    // GTK thread. Requests cross this channel and receive a synchronous reply.
+    let (control_tx, control_rx) = async_channel::unbounded::<control::PinRequest>();
+    {
+        let webview = webview.clone();
+        let resolver = resolver.clone();
+        let pins = pins.clone();
+        let last_tasks = last_tasks.clone();
+        let last_json = last_json.clone();
+        glib::spawn_future_local(async move {
+            while let Ok(request) = control_rx.recv().await {
+                let result = {
+                    let mut current = pins.borrow_mut();
+                    pinning::pin_targets(&request.targets, &mut current, None)
+                };
+                if result.as_ref().is_ok_and(pinning::PinBatch::changed) {
+                    send_pin_state(
+                        &webview,
+                        &mut resolver.borrow_mut(),
+                        &pins.borrow(),
+                        &last_tasks.borrow(),
+                        &last_json,
+                        false,
+                    );
+                }
+                request.respond(result);
+            }
+        });
+    }
+    control::serve(control_tx);
     // the currently-open native menu helper (only one at a time) + a generation
     // so a superseded/killed menu's result can't act on the newer menu.
     let menu_child: Rc<RefCell<Option<std::process::Child>>> = Rc::new(RefCell::new(None));
@@ -1040,52 +1097,33 @@ fn build_dock(app: &Application) {
                     }
                 }
                 bridge::Command::PinDrop { uris, at } => {
-                    let mut added_pin_ids: Vec<String> = Vec::new();
-                    let mut already: Vec<String> = Vec::new();
-                    {
+                    let result = {
                         let mut p = pins.borrow_mut();
-                        // insert at the drop position (advancing for multiple drops);
-                        // None -> append.
-                        let mut pos = at.map(|a| a.min(p.len()));
-                        for uri in uris {
-                            // only pin .desktop files that resolve to an installed
-                            // application (validates it's a real desktop entry)
-                            let Some(id) = desktop_id_from_uri(uri) else {
-                                continue;
-                            };
-                            if gio::DesktopAppInfo::new(&format!("{id}.desktop")).is_none() {
-                                continue;
+                        pinning::pin_targets(uris, &mut p, *at)
+                    };
+                    match result {
+                        Ok(result) => {
+                            if result.changed() {
+                                send_pin_state(
+                                    &webview,
+                                    &mut resolver.borrow_mut(),
+                                    &pins.borrow(),
+                                    &last_tasks.borrow(),
+                                    &last_json,
+                                    false,
+                                );
                             }
-                            if p.iter().any(|pin| pins::is_default_app_pin_for(pin, &id)) {
-                                already.push(id); // already pinned -> flash it, don't add
-                                continue;
-                            }
-                            let pin = pins::app_pin(&id);
-                            added_pin_ids.push(pin.id.clone());
-                            match pos {
-                                Some(i) => {
-                                    let i = i.min(p.len());
-                                    p.insert(i, pin);
-                                    pos = Some(i + 1);
-                                }
-                                None => p.push(pin),
-                            }
+                            send_drop_result(
+                                &webview,
+                                &result.added_pin_ids,
+                                &result.already_app_ids,
+                            );
                         }
-                        if !added_pin_ids.is_empty() {
-                            pins::save(&p);
+                        Err(error) => {
+                            eprintln!("[pin-drop] {error}");
+                            send_drop_result(&webview, &[], &[]);
                         }
                     }
-                    if !added_pin_ids.is_empty() {
-                        send_pin_state(
-                            &webview,
-                            &mut resolver.borrow_mut(),
-                            &pins.borrow(),
-                            &last_tasks.borrow(),
-                            &last_json,
-                            false,
-                        );
-                    }
-                    send_drop_result(&webview, &added_pin_ids, &already);
                 }
                 bridge::Command::MinGeom { rects } => {
                     {
@@ -2777,13 +2815,6 @@ fn send_match_result(webview: &WebView, id: &str, error: Option<&str>) {
     let script =
         format!("window.__dock && window.__dock.matchResult && window.__dock.matchResult({json});");
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
-}
-
-/// `file:///path/App.desktop` -> `Some("App")` if the URI names a .desktop file.
-/// gio::File handles uri parsing + percent-decoding.
-fn desktop_id_from_uri(uri: &str) -> Option<String> {
-    let name = gio::File::for_uri(uri).basename()?;
-    name.to_str()?.strip_suffix(".desktop").map(str::to_string)
 }
 
 /// WebKitGTK clamps page rendering updates (rAF, CSS animations, compositing) to

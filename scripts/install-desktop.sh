@@ -10,12 +10,15 @@
 #   - svelte-dock-thumbnailer -> zkde_screencast_unstable_v1 (live window
 #                               thumbnails; without it the hover popup silently
 #                               disables itself and the dock runs as before)
+# It also installs Dolphin's local-file service menu for pinning .desktop
+# launchers through the running dock's control endpoint.
 # Re-run after switching between debug/release builds (the paths change).
 
 set -euo pipefail
 
 profile="${1:-debug}"
 apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+service_menus="${XDG_DATA_HOME:-$HOME/.local/share}/kio/servicemenus"
 mkdir -p "$apps"
 
 install_entry() { # name, interfaces, required(0/1)
@@ -44,6 +47,27 @@ EOF
 
 install_entry svelte-dock org_kde_plasma_window_management 1
 install_entry svelte-dock-thumbnailer zkde_screencast_unstable_v1 0
+
+# Current KDE service menus live under GenericDataLocation/kio/servicemenus.
+# Keep this action top-level and local-file-only: the host deliberately accepts
+# desktop launcher paths/file URIs, not arbitrary remote KIO URLs.
+dock_bin="$(readlink -f "$(dirname "$0")/../target/${profile}/svelte-dock")"
+mkdir -p "$service_menus"
+cat > "$service_menus/svelte-dock-add.desktop" <<EOF
+[Desktop Entry]
+Type=Service
+MimeType=application/x-desktop;
+Actions=addToDock;
+X-KDE-Priority=TopLevel
+X-KDE-Protocols=file
+
+[Desktop Action addToDock]
+Name=Add to Dock
+Icon=list-add
+Exec=$dock_bin --pin %U
+EOF
+chmod +x "$service_menus/svelte-dock-add.desktop"
+echo "installed $service_menus/svelte-dock-add.desktop -> Exec=$dock_bin --pin %U"
 
 kbuildsycoca6 >/dev/null 2>&1 || true
 echo "refreshed KService cache"

@@ -27,6 +27,23 @@ The same script also grants `zkde_screencast_unstable_v1` to
 [docs/thumbnail-popup.md](docs/thumbnail-popup.md)). That grant is optional:
 without it the popup silently disables itself and everything else works.
 
+The installer also adds Dolphin's top-level **Add to Dock** service-menu action
+for `.desktop` launchers. With the dock running, the same path is available from
+a shell:
+
+```
+./target/debug/svelte-dock --pin /usr/share/applications/org.kde.dolphin.desktop
+./target/debug/svelte-dock --pin file:///usr/share/applications/org.kde.kate.desktop
+```
+
+`--pin` is a headless client for the dock's session D-Bus control endpoint. The
+running dock validates that every input is a local, parseable, installed desktop
+launcher and deduplicates the complete batch before updating `pins.json`.
+Direct clients can call `Pin(as) -> (as, as)` on
+`org.dock.svelte.Control`, object `/org/dock/svelte/Control`, interface
+`org.dock.svelte.Control`; the returned arrays are newly pinned and
+already-pinned application IDs, respectively.
+
 ## Run (dev)
 
 Terminal A — Svelte dev server:

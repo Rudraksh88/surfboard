@@ -102,8 +102,8 @@ pub enum Command {
     DockMode {
         mode: String,
     },
-    /// URIs dropped onto the dock from another app; pin any that resolve to a
-    /// valid installed .desktop application.
+    /// Local paths or file URIs dropped onto the dock from another app. The host
+    /// validates them through the same pipeline as its D-Bus control endpoint.
     PinDrop {
         uris: Vec<String>,
         /// insert position among the pinned apps (from the drop x); None = append.

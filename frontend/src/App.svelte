@@ -3117,7 +3117,7 @@
      resting icon height. Drawn by us for now; a user SVG variant comes later. */
   .sep-line {
     width: 2px;
-    height: calc(var(--base) * 0.62);
+    height: calc(var(--base) * 0.8);
     border-radius: 2px;
     background: rgba(255, 255, 255, 0.22);
     pointer-events: none;

@@ -2843,13 +2843,6 @@
       <div class="presentation-notice">{presentationNotice}</div>
     </div>
   {/if}
-  {#if dropActive}
-    <div
-      class="drop-ring"
-      style={`width: ${dropRingW - 3}px; height: ${PLATE_H - 3}px;`}
-      aria-hidden="true"
-    ></div>
-  {/if}
   {#if debug}
     <!-- ZPR-10 debug: red = last input region (captured pixels); blue = the strip
          where a pointer routes to the icon column above it. -->
@@ -2941,21 +2934,7 @@
   .row.handoff .icon {
     transition: none;
   }
-  /* an external .desktop is hovering the dock — a ring matching the plate
-     footprint invites the drop-to-pin (sized to the resting plate width) */
-  .drop-ring {
-    position: fixed;
-    left: 50%;
-    /* realign with the floating plate now that the viewport bottom is the screen edge */
-    bottom: var(--bottom-fill, 0px);
-    transform: translateX(-50%);
-    z-index: 0;
-    pointer-events: none;
-    border-radius: 9px;
-    box-shadow:
-      0 0 0 1px rgba(130, 180, 255, 0.6),
-      0 0 22px 6px rgba(130, 180, 255, 0.3);
-  }
+
   .tooltip-track {
     position: absolute;
     z-index: 2;
@@ -3160,8 +3139,8 @@
     height: 100%;
     box-sizing: border-box;
     border-radius: 12px;
-    border: 2px dashed rgba(130, 180, 255, 0.7);
-    background: rgba(130, 180, 255, 0.12);
+    border: 2px solid rgba(255,255,255,0.1);
+    background: rgba(255,255,255,0.06);
   }
   .icon {
     position: relative;

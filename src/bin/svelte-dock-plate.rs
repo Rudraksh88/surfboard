@@ -297,7 +297,7 @@ fn paint_plus_lighter_pairs(
             // stroke: full at y=0, gone just past the corner arc — holding
             // strength through the arc reads as a constant stroke that dies
             // abruptly, because the arc spans nearly the whole plate side.
-            let fade = ((inner_edge + shape.radius + depth) / height).clamp(0.0, 0.5);
+            let fade = ((inner_edge + (shape.radius * 0.5) + depth) / height).clamp(0.0, 0.5);
             let mask = gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, height);
             mask.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 1.0);
             mask.add_color_stop_rgba(fade, 1.0, 1.0, 1.0, 0.0);

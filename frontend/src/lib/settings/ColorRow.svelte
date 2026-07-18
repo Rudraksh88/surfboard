@@ -6,6 +6,7 @@
     hint = '',
     value = '#000000',
     changed = false,
+    baseline = undefined,
     onpreview = () => {},
     oncommit = () => {},
   } = $props();
@@ -15,7 +16,7 @@
   <div class="row-copy">
     <span class="label-line">
       <span class="row-label">{label}</span>
-      <ChangedDot {changed} />
+      <ChangedDot {changed} from={baseline} to={value} onrestore={baseline === undefined ? null : (v) => oncommit(v)} />
     </span>
     {#if hint}<small>{hint}</small>{/if}
   </div>

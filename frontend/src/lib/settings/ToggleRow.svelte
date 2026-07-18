@@ -3,7 +3,7 @@
   // macOS form row with the kit's regular Toggle: 54x24 pill track,
   // 32x20 white capsule knob inset 2px, 20px travel; off track =
   // labels/primary at 6% (dark: white at 10%).
-  let { label, hint = '', checked = false, changed = false, disabled = false, onchange = () => {} } = $props();
+  let { label, hint = '', checked = false, changed = false, disabled = false, baseline = undefined, onchange = () => {} } = $props();
 </script>
 
 <button
@@ -17,7 +17,7 @@
   <span class="row-copy">
     <span class="label-line">
       <strong>{label}</strong>
-      <ChangedDot {changed} />
+      <ChangedDot {changed} from={baseline} to={checked} format={(v) => (v ? 'On' : 'Off')} onrestore={baseline === undefined ? null : (v) => onchange(v)} />
     </span>
     {#if hint}<small>{hint}</small>{/if}
   </span>

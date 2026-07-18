@@ -321,6 +321,17 @@ fn main() -> glib::ExitCode {
     }
 
     // Headless Places probe: parsed xbel entries + live mounts, grouped.
+    if args.iter().any(|a| a == "--dump-settings-snapshot") {
+        // Headless settings-page debugging: emit the exact snapshot payload
+        // the host would push, from the real on-disk config.
+        let config = config::load();
+        println!(
+            "{}",
+            settings_snapshot_json(1, &config, &AdvancedRuntimeStatus::new())
+        );
+        return glib::ExitCode::SUCCESS;
+    }
+
     if args.iter().any(|a| a == "--check-places") {
         // gio::VolumeMonitor needs a main context; a bare glib init suffices
         let places = places::snapshot();
@@ -2499,6 +2510,20 @@ fn push_settings_snapshot(
     config: &config::Config,
     runtime: &AdvancedRuntimeStatus,
 ) {
+    let json = settings_snapshot_json(revision, config, runtime);
+    let script = format!(
+        "window.__settings && window.__settings.applySnapshot && window.__settings.applySnapshot({json});"
+    );
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+/// The full settings-page snapshot payload. Factored out of the push so
+/// `--dump-settings-snapshot` can feed a headless browser the real shape.
+fn settings_snapshot_json(
+    revision: u64,
+    config: &config::Config,
+    runtime: &AdvancedRuntimeStatus,
+) -> String {
     let plate = &config.surfaces.plate;
     let tooltip = &config.surfaces.tooltip;
     let baseline = config.baseline_settings();
@@ -2541,11 +2566,7 @@ fn push_settings_snapshot(
             },
         },
     });
-    let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
-    let script = format!(
-        "window.__settings && window.__settings.applySnapshot && window.__settings.applySnapshot({json});"
-    );
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into())
 }
 
 fn push_advanced_status(webview: &WebView, runtime: &AdvancedRuntimeStatus) {

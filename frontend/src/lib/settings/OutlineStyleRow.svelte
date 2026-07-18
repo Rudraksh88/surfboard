@@ -6,6 +6,7 @@
   let {
     value = 'dual',
     changed = false,
+    baseline = undefined,
     onchange = () => {},
   } = $props();
 
@@ -33,7 +34,7 @@
   <div class="row-copy">
     <span class="label-line">
       <span class="row-label">Outline style</span>
-      <ChangedDot {changed} />
+      <ChangedDot {changed} from={baseline} to={value} format={(v) => OPTIONS.find((o) => o.value === v)?.label ?? String(v)} onrestore={baseline === undefined ? null : (v) => onchange(v)} />
     </span>
     <small>Outline drawn around the dock plate</small>
   </div>

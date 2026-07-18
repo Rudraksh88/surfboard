@@ -13,6 +13,7 @@
     step = 1,
     unit = '',
     changed = false,
+    baseline = undefined,
     onpreview = () => {},
     oncommit = () => {},
   } = $props();
@@ -120,7 +121,7 @@
   <div class="row-copy">
     <span class="label-line">
       <label for={`row-${label.replaceAll(' ', '-').toLowerCase()}`}>{label}</label>
-      <ChangedDot {changed} />
+      <ChangedDot {changed} from={baseline} to={value} format={(v) => `${v}${unit}`} onrestore={baseline === undefined ? null : (v) => oncommit(v)} />
     </span>
     {#if hint}<small>{hint}</small>{/if}
   </div>

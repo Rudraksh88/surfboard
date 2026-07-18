@@ -8,6 +8,11 @@
 
   let { recentFiles, menus, baselineRecentFiles, baselineMenus, applicationCatalog, onrecentoverride, channel } = $props();
 
+  const sectionChanged = $derived(
+    JSON.stringify(recentFiles) !== JSON.stringify(baselineRecentFiles) ||
+      JSON.stringify(menus) !== JSON.stringify(baselineMenus),
+  );
+
   let appSearch = $state('');
   let customAppId = $state('');
 
@@ -63,7 +68,7 @@
   <div class="group-block">
     <header class="group-head">
       <div class="group-title"><h2>Recent files</h2></div>
-      <button class="ghost-button" onclick={() => channel.reset()} use:tip={'Restore files and menu baseline'} aria-label="Restore files and menu baseline">
+      <button class="ghost-button" disabled={!sectionChanged} onclick={() => channel.reset()} use:tip={sectionChanged ? 'Restore files and menu baseline' : 'Files and menus match the preset baseline'} aria-label="Restore files and menu baseline">
         <RotateCcw aria-hidden="true" />
       </button>
     </header>
@@ -72,10 +77,10 @@
         label="Show Recent Files"
         hint="App-specific document history in dock menus"
         checked={recentFiles.enabled !== false}
-        changed={recentFiles.enabled !== baselineRecentFiles.enabled}
+        changed={recentFiles.enabled !== baselineRecentFiles.enabled} baseline={baselineRecentFiles.enabled}
         onchange={() => channel.commit('recent_enabled', recentFiles.enabled === false)}
       />
-      <SliderRow label="Items per application" hint="Maximum entries in the Recents submenu" value={recentFiles.limit} min={1} max={10} step={1} changed={recentFiles.limit !== baselineRecentFiles.limit} onpreview={(v) => channel.preview('recent_limit', v)} oncommit={(v) => channel.commit('recent_limit', v)} />
+      <SliderRow label="Items per application" hint="Maximum entries in the Recents submenu" value={recentFiles.limit} min={1} max={10} step={1} changed={recentFiles.limit !== baselineRecentFiles.limit} baseline={baselineRecentFiles.limit} onpreview={(v) => channel.preview('recent_limit', v)} oncommit={(v) => channel.commit('recent_limit', v)} />
     </section>
     <p class="group-footnote">History stays app-scoped and private; disabled apps contribute no menu work.</p>
   </div>
@@ -89,14 +94,14 @@
         label="Media controls"
         hint="MPRIS playback actions when an app is playing"
         checked={menus.media_controls !== false}
-        changed={menus.media_controls !== baselineMenus.media_controls}
+        changed={menus.media_controls !== baselineMenus.media_controls} baseline={baselineMenus.media_controls}
         onchange={() => channel.commit('media_controls', menus.media_controls === false)}
       />
       <ToggleRow
         label="Places and devices"
         hint="File-manager locations and mounted drives"
         checked={menus.places_and_devices !== false}
-        changed={menus.places_and_devices !== baselineMenus.places_and_devices}
+        changed={menus.places_and_devices !== baselineMenus.places_and_devices} baseline={baselineMenus.places_and_devices}
         onchange={() => channel.commit('places_and_devices', menus.places_and_devices === false)}
       />
     </section>
@@ -127,7 +132,7 @@
           <span class="row-copy">
             <span class="app-label">
               <strong>{application.name}</strong>
-              <ChangedDot changed={recentOverride(application.app_id) !== baselineOverride(application.app_id)} />
+              <ChangedDot changed={recentOverride(application.app_id) !== baselineOverride(application.app_id)} baseline={baselineOverride(application.app_id)} />
             </span>
             <small>{application.app_id}</small>
           </span>

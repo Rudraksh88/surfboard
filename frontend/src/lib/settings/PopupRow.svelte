@@ -3,14 +3,16 @@
   import PopupButton from './PopupButton.svelte';
   import ChangedDot from './ChangedDot.svelte';
 
-  let { label, hint = '', value, options = [], changed = false, onchange = () => {} } = $props();
+  let { label, hint = '', value, options = [], changed = false, baseline = undefined, onchange = () => {} } = $props();
+
+  const optionLabel = (v) => options.find((option) => option.value === v)?.label ?? String(v);
 </script>
 
 <div class="popup-row">
   <div class="row-copy">
     <span class="label-line">
       <span class="row-label">{label}</span>
-      <ChangedDot {changed} />
+      <ChangedDot {changed} from={baseline} to={value} format={optionLabel} onrestore={baseline === undefined ? null : (v) => onchange(v)} />
     </span>
     {#if hint}<small>{hint}</small>{/if}
   </div>

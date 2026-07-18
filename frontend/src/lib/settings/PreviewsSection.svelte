@@ -5,13 +5,17 @@
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 
   let { windowPreviews, baseline, previewSingleWindow, baselineSingleWindow, onsetsingle, onnavigate, channel } = $props();
+
+  const sectionChanged = $derived(
+    JSON.stringify(windowPreviews) !== JSON.stringify(baseline) || previewSingleWindow !== baselineSingleWindow,
+  );
 </script>
 
 <div class="section-column">
   <div class="group-block">
     <header class="group-head">
       <div class="group-title"><h2>Window previews</h2></div>
-      <button class="ghost-button" onclick={() => channel.reset()} use:tip={'Restore window preview baseline'} aria-label="Restore window preview baseline">
+      <button class="ghost-button" disabled={!sectionChanged} onclick={() => channel.reset()} use:tip={sectionChanged ? 'Restore window preview baseline' : 'Previews match the preset baseline'} aria-label="Restore window preview baseline">
         <RotateCcw aria-hidden="true" />
       </button>
     </header>
@@ -20,7 +24,7 @@
         label="Single-window previews"
         hint="Show a popup even when an app has one window"
         checked={previewSingleWindow}
-        changed={previewSingleWindow !== baselineSingleWindow}
+        changed={previewSingleWindow !== baselineSingleWindow} baseline={baselineSingleWindow}
         onchange={onsetsingle}
       />
     </section>
@@ -31,10 +35,10 @@
       <div class="group-title"><h2>Popup size</h2></div>
     </header>
     <section class="group" aria-label="Popup geometry">
-      <SliderRow label="Thumbnail width" hint="Width of each captured window" value={windowPreviews.thumbnail_width} min={180} max={420} step={1} unit="px" changed={windowPreviews.thumbnail_width !== baseline.thumbnail_width} onpreview={(v) => channel.preview('thumbnail_width', v)} oncommit={(v) => channel.commit('thumbnail_width', v)} />
-      <SliderRow label="Thumbnail height" hint="Height of each captured window" value={windowPreviews.thumbnail_height} min={100} max={280} step={1} unit="px" changed={windowPreviews.thumbnail_height !== baseline.thumbnail_height} onpreview={(v) => channel.preview('thumbnail_height', v)} oncommit={(v) => channel.commit('thumbnail_height', v)} />
-      <SliderRow label="Tile spacing" hint="Gap between window previews" value={windowPreviews.tile_gap} min={0} max={40} step={1} unit="px" changed={windowPreviews.tile_gap !== baseline.tile_gap} onpreview={(v) => channel.preview('tile_gap', v)} oncommit={(v) => channel.commit('tile_gap', v)} />
-      <SliderRow label="Panel padding" hint="Clearance around the popup content" value={windowPreviews.panel_padding} min={4} max={32} step={1} unit="px" changed={windowPreviews.panel_padding !== baseline.panel_padding} onpreview={(v) => channel.preview('panel_padding', v)} oncommit={(v) => channel.commit('panel_padding', v)} />
+      <SliderRow label="Thumbnail width" hint="Width of each captured window" value={windowPreviews.thumbnail_width} min={180} max={420} step={1} unit="px" changed={windowPreviews.thumbnail_width !== baseline.thumbnail_width} baseline={baseline.thumbnail_width} onpreview={(v) => channel.preview('thumbnail_width', v)} oncommit={(v) => channel.commit('thumbnail_width', v)} />
+      <SliderRow label="Thumbnail height" hint="Height of each captured window" value={windowPreviews.thumbnail_height} min={100} max={280} step={1} unit="px" changed={windowPreviews.thumbnail_height !== baseline.thumbnail_height} baseline={baseline.thumbnail_height} onpreview={(v) => channel.preview('thumbnail_height', v)} oncommit={(v) => channel.commit('thumbnail_height', v)} />
+      <SliderRow label="Tile spacing" hint="Gap between window previews" value={windowPreviews.tile_gap} min={0} max={40} step={1} unit="px" changed={windowPreviews.tile_gap !== baseline.tile_gap} baseline={baseline.tile_gap} onpreview={(v) => channel.preview('tile_gap', v)} oncommit={(v) => channel.commit('tile_gap', v)} />
+      <SliderRow label="Panel padding" hint="Clearance around the popup content" value={windowPreviews.panel_padding} min={4} max={32} step={1} unit="px" changed={windowPreviews.panel_padding !== baseline.panel_padding} baseline={baseline.panel_padding} onpreview={(v) => channel.preview('panel_padding', v)} oncommit={(v) => channel.commit('panel_padding', v)} />
       <button class="link-row" onclick={() => onnavigate('behavior')}>
         <span class="row-copy">
           <strong>Popup timing…</strong>

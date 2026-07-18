@@ -367,6 +367,8 @@ nav button:disabled { opacity: .58; }
 }
 .ghost-button:hover { color: var(--ink); border-color: rgba(255,255,255,.1); background: rgba(255,255,255,.05); }
 .ghost-button:active { transform: scale(.94); }
+/* nothing differs from the baseline: the reset is a no-op, say so visually */
+.ghost-button:disabled { opacity: .3; pointer-events: none; }
 .ghost-button svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 @media (prefers-reduced-motion: reduce) {

@@ -2,12 +2,19 @@
 // theme, which the page can't restyle — so we drop `title` and drive our own
 // bubble (styled as .app-tooltip in settings.css, per the macOS 27 kit).
 //
-// Svelte action: `use:tip={'Some label'}`. Keep aria-label on the element for
-// accessibility; this is purely the visual hover hint.
+// Svelte action: `use:tip={'Some label'}` or `use:tip={{ text, above: true }}`
+// to open above the target (used by the changed-dot's diff bubble). Keep
+// aria-label on the element for accessibility; this is purely the visual hint.
 const DELAY = 500;
 
-export function tip(node, text) {
-  let label = text;
+function normalize(param) {
+  return typeof param === 'object' && param !== null
+    ? { label: param.text ?? '', above: Boolean(param.above) }
+    : { label: param, above: false };
+}
+
+export function tip(node, param) {
+  let { label, above } = normalize(param);
   let bubble = null;
   let timer = null;
 
@@ -20,9 +27,11 @@ export function tip(node, text) {
     const bw = bubble.offsetWidth;
     const bh = bubble.offsetHeight;
     let left = r.left + r.width / 2 - bw / 2;
-    let top = r.bottom + 6;
-    // flip above the target if it would spill past the shell's bottom edge
-    if (top + bh > host.bottom - 6) top = r.top - bh - 6;
+    // `above` keeps an extra 2px of clearance so the bubble never crowds the
+    // small target it describes; either mode flips when it would spill.
+    let top = above ? r.top - bh - 8 : r.bottom + 6;
+    if (!above && top + bh > host.bottom - 6) top = r.top - bh - 6;
+    if (above && top < host.top + 6) top = r.bottom + 6;
     left = Math.max(host.left + 6, Math.min(left, host.right - bw - 6));
     bubble.style.left = `${Math.round(left)}px`;
     bubble.style.top = `${Math.round(top)}px`;
@@ -55,9 +64,9 @@ export function tip(node, text) {
 
   return {
     update(next) {
-      label = next;
+      ({ label, above } = normalize(next));
       if (bubble) {
-        bubble.textContent = next;
+        bubble.textContent = label;
         place();
       }
     },

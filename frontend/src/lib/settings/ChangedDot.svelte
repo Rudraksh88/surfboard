@@ -36,8 +36,9 @@
 {#if changed}
   <i
     class="changed-dot"
+    class:restorable
     role={restorable ? 'button' : undefined}
-    use:tip={detail}
+    use:tip={{ text: detail, above: true }}
     aria-label={restorable ? `Restore ${format(from)}` : label}
     onclick={restorable ? restore : undefined}
     onpointerdown={restorable ? (e) => e.stopPropagation() : undefined}
@@ -45,3 +46,17 @@
     out:fade={{ duration: 200 }}
   ></i>
 {/if}
+
+<style>
+  /* The visible dot is 6px; a pseudo-element widens the click/hover target
+     without touching the dot's box (its glow box-shadow hugs the border-box,
+     so padding tricks would re-draw the halo around a bigger box). */
+  .changed-dot.restorable {
+    position: relative;
+  }
+  .changed-dot.restorable::after {
+    content: '';
+    position: absolute;
+    inset: -7px;
+  }
+</style>

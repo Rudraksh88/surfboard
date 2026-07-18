@@ -265,6 +265,13 @@
         dismissThumbs();
       }
     },
+    // Host-forwarded pointer coords from the GTK enter event: an edge reveal
+    // can finish under a stationary pointer, where the compositor replays
+    // enter but the page sees no mousemove — magnification would wait for a
+    // wiggle. Runs the same path as a real move (hover intent included).
+    seedPointer: (x, y) => {
+      magnify({ clientX: Number(x) || 0, clientY: Number(y) || 0 });
+    },
     getBehaviorSettings: () => JSON.parse(JSON.stringify(behaviorSettings)),
     updateBehaviorSettings: (patch = {}) => {
       const next = { ...behaviorSettings, ...patch };

@@ -634,7 +634,7 @@ fn build_dock(app: &Application) {
     {
         let manager = visibility_manager.clone();
         let motion = gtk4::EventControllerMotion::new();
-        motion.connect_enter(move |_, _, _| manager.pointer_enter());
+        motion.connect_enter(move |_, x, y| manager.pointer_enter(x, y));
         let manager = visibility_manager.clone();
         motion.connect_leave(move |_| manager.pointer_leave());
         webview.add_controller(motion);
@@ -3591,7 +3591,7 @@ impl DockVisibilityManager {
         }
     }
 
-    fn pointer_enter(&self) {
+    fn pointer_enter(&self, x: f64, y: f64) {
         self.0.pointer_inside.set(true);
         Self::cancel_timer(&self.0.hide_timer);
         Self::cancel_timer(&self.0.reveal_timer);
@@ -3601,6 +3601,15 @@ impl DockVisibilityManager {
         if self.0.edge_revealed.replace(false) {
             self.sync_edge_input();
         }
+        // A reveal can finish under a stationary pointer: the compositor
+        // replays enter but the page never sees a mousemove, so
+        // magnification would wait for a wiggle. Seed it with these coords.
+        let script = format!(
+            "window.__dock && window.__dock.seedPointer && window.__dock.seedPointer({x}, {y});"
+        );
+        self.0
+            .webview
+            .evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
     }
 
     fn pointer_leave(&self) {
@@ -3675,10 +3684,13 @@ impl DockVisibilityManager {
             -(config.layout.floating_margin.round() as i32)
         };
         // The frontend's own tooltip gap is small and the helper's arrow
-        // projects back toward the icon, so a fixed host-side baseline
-        // provides the designed clearance; the user offset is relative to it.
-        const TOOLTIP_BASELINE_PX: i32 = 10;
-        let zone = base - (TOOLTIP_BASELINE_PX + config.behavior.tooltip_offset_px);
+        // projects back toward the icon, so a host-side baseline provides the
+        // designed clearance; the user offset is relative to it. The frontend
+        // anchors the tooltip to the max-zoom envelope, so with magnification
+        // the envelope headroom already contributes distance (5px reads
+        // right), while a flat dock needs the full 10px from us.
+        let baseline = if config.layout.max_zoom > 1.0 { 5 } else { 10 };
+        let zone = base - (baseline + config.behavior.tooltip_offset_px);
         surface_send(&self.0.tooltip, &format!("zone {zone}"));
     }
 

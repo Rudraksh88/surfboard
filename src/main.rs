@@ -3527,6 +3527,20 @@ impl DockVisibilityManager {
         if self.0.hidden.replace(hidden) == hidden {
             return;
         }
+        if std::env::var_os("SVELTE_DOCK_VIS_DEBUG").is_some() {
+            let ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() % 100_000)
+                .unwrap_or(0);
+            eprintln!(
+                "[vis {ms}] set_hidden({hidden}) obstructed={} settled={} pointer={} edge={} plate={:?}",
+                self.0.obstructed.get(),
+                self.0.geometry_settled.get(),
+                self.0.pointer_inside.get(),
+                self.0.edge_inside.get(),
+                self.0.plate_size.get(),
+            );
+        }
         if hidden {
             self.0.edge_revealed.set(false);
             self.0.hidden_at.set(Some(std::time::Instant::now()));
@@ -3564,9 +3578,17 @@ impl DockVisibilityManager {
         }
         match self.0.config.borrow().behavior.visibility.mode.as_str() {
             "auto_hide" => true,
-            "dodge_windows" => self.0.obstructed.get() || !self.0.geometry_settled.get(),
+            "dodge_windows" => self.0.obstructed.get() || !self.dodge_ready(),
             _ => false,
         }
+    }
+
+    /// Dodge can only judge obstruction once BOTH sides of the intersection
+    /// are real: window geometry from the first snapshot AND the dock's own
+    /// footprint from the frontend's first plate size. Until then a
+    /// maximized window is invisible to a 0-size dock rect.
+    fn dodge_ready(&self) -> bool {
+        self.0.geometry_settled.get() && self.0.plate_size.get().0 > 0
     }
 
     fn schedule_hide(&self) {
@@ -3829,12 +3851,18 @@ impl DockVisibilityManager {
 
     fn set_plate_size(&self, width: i32, height: i32) {
         let next = (width.max(1), height.max(1));
-        let changed = self.0.plate_size.replace(next) != next;
-        if changed && self.0.config.borrow().behavior.visibility.edge_span_dynamic {
+        let previous = self.0.plate_size.replace(next);
+        if previous != next && self.0.config.borrow().behavior.visibility.edge_span_dynamic {
             self.sync_edge_geometry();
         }
         self.sync_edge_input_if_lingering();
         self.refresh_obstruction();
+        if previous.0 == 0 {
+            // First real footprint completes dodge readiness; refresh alone
+            // only reconciles on an obstruction FLIP, which "still false" or
+            // "was already assumed" isn't.
+            self.reconcile();
+        }
     }
 
     fn refresh_obstruction(&self) {

@@ -10,6 +10,16 @@ use std::io::BufRead;
 use std::rc::Rc;
 use std::time::Duration;
 
+fn vis_debug(msg: &str) {
+    if std::env::var_os("SVELTE_DOCK_VIS_DEBUG").is_some() {
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() % 100_000)
+            .unwrap_or(0);
+        eprintln!("[plate {ms}] {msg}");
+    }
+}
+
 use gtk4::prelude::*;
 use gtk4::{gdk, glib, Application, ApplicationWindow};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
@@ -555,6 +565,10 @@ fn build(app: &Application) {
             }
             let next_bottom = s.bottom_current.round() as i32;
             if next_bottom != s.bottom_applied {
+                vis_debug(&format!(
+                    "margin {} -> {next_bottom} (target {})",
+                    s.bottom_applied, s.bottom_target
+                ));
                 window.set_margin(Edge::Bottom, next_bottom);
                 s.bottom_applied = next_bottom;
             }
@@ -758,6 +772,10 @@ fn build(app: &Application) {
                         window.set_size_request((next.0 + EDGE_BLEED * 2).max(1), next.1.max(1));
                         plate_canvas.queue_draw();
                         window.set_margin(Edge::Bottom, start_margin);
+                        vis_debug(&format!(
+                            "present start_margin={start_margin} hidden={hidden} h={}",
+                            next.1
+                        ));
                         window.present();
                         plate_presented = true;
                         // Tell the host our surface is up so it can re-raise
@@ -866,6 +884,9 @@ fn build(app: &Application) {
                     ));
                 }
                 Msg::Hidden(next_hidden) => {
+                    vis_debug(&format!(
+                        "msg hidden={next_hidden} presented={plate_presented}"
+                    ));
                     hidden = next_hidden;
                     if plate_presented {
                         let mut s = size.borrow_mut();

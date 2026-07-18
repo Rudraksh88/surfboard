@@ -252,6 +252,9 @@ pub struct DockVisibilitySettings {
     /// Width of the centred bottom-edge activation strip.
     #[serde(default = "default_edge_span_px")]
     pub edge_span_px: u32,
+    /// Ignore `edge_span_px` and track the dock plate's current width.
+    #[serde(default)]
+    pub edge_span_dynamic: bool,
     /// Height of the activation strip measured upward from the screen edge.
     #[serde(default = "default_edge_sensitivity_px")]
     pub edge_sensitivity_px: u32,
@@ -277,6 +280,8 @@ pub struct DockVisibilitySettingsPatch {
     pub mode: Option<String>,
     #[serde(default)]
     pub edge_span_px: Option<u32>,
+    #[serde(default)]
+    pub edge_span_dynamic: Option<bool>,
     #[serde(default)]
     pub edge_sensitivity_px: Option<u32>,
     #[serde(default)]
@@ -796,6 +801,9 @@ impl DockVisibilitySettings {
         if let Some(value) = patch.edge_span_px {
             self.edge_span_px = value;
         }
+        if let Some(value) = patch.edge_span_dynamic {
+            self.edge_span_dynamic = value;
+        }
         if let Some(value) = patch.edge_sensitivity_px {
             self.edge_sensitivity_px = value;
         }
@@ -983,6 +991,7 @@ impl Default for DockVisibilitySettings {
         Self {
             mode: default_visibility_mode(),
             edge_span_px: default_edge_span_px(),
+            edge_span_dynamic: false,
             edge_sensitivity_px: default_edge_sensitivity_px(),
             reveal_delay_ms: default_reveal_delay_ms(),
             hide_delay_ms: default_hide_delay_ms(),
@@ -1718,6 +1727,7 @@ mod tests {
         settings.apply_patch(&DockVisibilitySettingsPatch {
             mode: Some("dodge_windows".into()),
             edge_span_px: Some(2),
+            edge_span_dynamic: Some(true),
             edge_sensitivity_px: Some(500),
             reveal_delay_ms: Some(9_000),
             hide_delay_ms: Some(8_000),
@@ -1727,6 +1737,7 @@ mod tests {
         });
         assert_eq!(settings.mode, "dodge_windows");
         assert_eq!(settings.edge_span_px, 64);
+        assert!(settings.edge_span_dynamic);
         assert_eq!(settings.edge_sensitivity_px, 64);
         assert_eq!(settings.reveal_delay_ms, 2_000);
         assert_eq!(settings.hide_delay_ms, 5_000);

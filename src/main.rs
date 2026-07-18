@@ -3363,7 +3363,7 @@ struct DockVisibilityInner {
     // While the user drags the span/sensitivity sliders the otherwise
     // invisible strip paints itself so the geometry being tuned is visible.
     edge_hint_until: Cell<Option<std::time::Instant>>,
-    edge_hint_geometry: Cell<(u32, u32)>,
+    edge_hint_geometry: Cell<(u32, u32, bool)>,
     // Current hint opacity (0..=1) and whether a frame-clock ticker is
     // animating it toward the state-derived target.
     edge_hint_alpha: Cell<f64>,
@@ -3397,7 +3397,11 @@ impl DockVisibilityManager {
     ) -> Self {
         let initial_geometry = {
             let visibility = &config.borrow().behavior.visibility;
-            (visibility.edge_span_px, visibility.edge_sensitivity_px)
+            (
+                visibility.edge_span_px,
+                visibility.edge_sensitivity_px,
+                visibility.edge_span_dynamic,
+            )
         };
         Self(Rc::new(DockVisibilityInner {
             config,
@@ -3793,7 +3797,11 @@ impl DockVisibilityManager {
     }
 
     fn set_plate_size(&self, width: i32, height: i32) {
-        self.0.plate_size.set((width.max(1), height.max(1)));
+        let next = (width.max(1), height.max(1));
+        let changed = self.0.plate_size.replace(next) != next;
+        if changed && self.0.config.borrow().behavior.visibility.edge_span_dynamic {
+            self.sync_edge_geometry();
+        }
         self.sync_edge_input_if_lingering();
         self.refresh_obstruction();
     }
@@ -3828,20 +3836,35 @@ impl DockVisibilityManager {
         }
     }
 
-    fn apply_settings(&self) {
+    /// Resize the strip window to the effective span: the configured width,
+    /// or the live plate width when the span is dynamic.
+    fn sync_edge_geometry(&self) {
         let settings = self.0.config.borrow().behavior.visibility.clone();
+        let plate_width = self.0.plate_size.get().0;
+        let span = if settings.edge_span_dynamic && plate_width > 1 {
+            plate_width
+        } else {
+            settings.edge_span_px as i32
+        };
         // size_request alone only raises the minimum — a narrower span would
         // never shrink the mapped window. Move the default size with it so the
         // layer surface renegotiates in both directions.
-        self.0.edge_window.set_size_request(
-            settings.edge_span_px as i32,
-            settings.edge_sensitivity_px as i32,
+        self.0
+            .edge_window
+            .set_size_request(span, settings.edge_sensitivity_px as i32);
+        self.0
+            .edge_window
+            .set_default_size(span, settings.edge_sensitivity_px as i32);
+    }
+
+    fn apply_settings(&self) {
+        let settings = self.0.config.borrow().behavior.visibility.clone();
+        self.sync_edge_geometry();
+        let geometry = (
+            settings.edge_span_px,
+            settings.edge_sensitivity_px,
+            settings.edge_span_dynamic,
         );
-        self.0.edge_window.set_default_size(
-            settings.edge_span_px as i32,
-            settings.edge_sensitivity_px as i32,
-        );
-        let geometry = (settings.edge_span_px, settings.edge_sensitivity_px);
         if self.0.edge_hint_geometry.replace(geometry) != geometry {
             self.flash_edge_hint();
         }

@@ -39,7 +39,10 @@
         changed={visibility.mode !== baselineVisibility.mode}
       />
       {#if hides}
-        <SliderRow label="Edge span" hint="Width of the centered reveal target" value={visibility.edge_span_px} min={64} max={3840} step={16} unit="px" changed={visibility.edge_span_px !== baselineVisibility.edge_span_px} onpreview={(v) => visibilityPreview('edge_span_px', v)} oncommit={(v) => visibilityCommit('edge_span_px', v)} />
+        <ToggleRow label="Match dock width" hint="Reveal target follows the dock's current width" checked={visibility.edge_span_dynamic} changed={visibility.edge_span_dynamic !== baselineVisibility.edge_span_dynamic} onchange={(v) => visibilityCommit('edge_span_dynamic', v)} />
+        {#if !visibility.edge_span_dynamic}
+          <SliderRow label="Edge span" hint="Width of the centered reveal target" value={visibility.edge_span_px} min={64} max={3840} step={16} unit="px" changed={visibility.edge_span_px !== baselineVisibility.edge_span_px} onpreview={(v) => visibilityPreview('edge_span_px', v)} oncommit={(v) => visibilityCommit('edge_span_px', v)} />
+        {/if}
         <SliderRow label="Edge sensitivity" hint="Reveal target depth above the screen edge" value={visibility.edge_sensitivity_px} min={1} max={64} step={1} unit="px" changed={visibility.edge_sensitivity_px !== baselineVisibility.edge_sensitivity_px} onpreview={(v) => visibilityPreview('edge_sensitivity_px', v)} oncommit={(v) => visibilityCommit('edge_sensitivity_px', v)} />
         <SliderRow label="Reveal delay" hint="Time held at the edge before showing" value={visibility.reveal_delay_ms} min={0} max={2000} step={25} unit="ms" changed={visibility.reveal_delay_ms !== baselineVisibility.reveal_delay_ms} onpreview={(v) => visibilityPreview('reveal_delay_ms', v)} oncommit={(v) => visibilityCommit('reveal_delay_ms', v)} />
         <SliderRow label="Hide delay" hint="Grace period after leaving the dock" value={visibility.hide_delay_ms} min={0} max={5000} step={25} unit="ms" changed={visibility.hide_delay_ms !== baselineVisibility.hide_delay_ms} onpreview={(v) => visibilityPreview('hide_delay_ms', v)} oncommit={(v) => visibilityCommit('hide_delay_ms', v)} />

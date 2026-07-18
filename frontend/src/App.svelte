@@ -113,6 +113,7 @@
     visibility: {
       mode: 'always_visible',
       edge_span_px: 640,
+      edge_span_dynamic: false,
       edge_sensitivity_px: 3,
       reveal_delay_ms: 120,
       hide_delay_ms: 650,

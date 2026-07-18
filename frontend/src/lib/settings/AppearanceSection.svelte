@@ -15,7 +15,23 @@
   const baselineTooltip = $derived(baseline.tooltip);
   const baselineIconShadow = $derived(baseline.icon_shadow);
   const plateChanged = $derived(JSON.stringify(plate) !== JSON.stringify(baselinePlate));
-  const tooltipChanged = $derived(JSON.stringify(tooltip) !== JSON.stringify(baselineTooltip));
+  const tooltipChanged = $derived(
+    JSON.stringify(tooltip) !== JSON.stringify(baselineTooltip) ||
+      behavior.tooltip_enabled !== behaviorBaseline.tooltip_enabled ||
+      behavior.tooltip_offset_px !== behaviorBaseline.tooltip_offset_px,
+  );
+  function restoreTooltipGroup() {
+    channel.reset({ target: 'tooltip' });
+    if (
+      behavior.tooltip_enabled !== behaviorBaseline.tooltip_enabled ||
+      behavior.tooltip_offset_px !== behaviorBaseline.tooltip_offset_px
+    ) {
+      behaviorChannel.commitPatch({
+        tooltip_enabled: behaviorBaseline.tooltip_enabled,
+        tooltip_offset_px: behaviorBaseline.tooltip_offset_px,
+      });
+    }
+  }
   const iconShadowChanged = $derived(JSON.stringify(iconShadow) !== JSON.stringify(baselineIconShadow));
 </script>
 
@@ -75,7 +91,7 @@
       <div class="group-title">
         <h2>Tooltip</h2>
       </div>
-      <button class="ghost-button" disabled={!tooltipChanged} onclick={() => channel.reset({ target: 'tooltip' })} use:tip={tooltipChanged ? 'Restore tooltip surface baseline' : 'Tooltip surface matches the preset baseline'} aria-label="Restore tooltip baseline">
+      <button class="ghost-button" disabled={!tooltipChanged} onclick={restoreTooltipGroup} use:tip={tooltipChanged ? 'Restore tooltip baseline' : 'Tooltip matches the preset baseline'} aria-label="Restore tooltip baseline">
         <RotateCcw aria-hidden="true" />
       </button>
     </header>

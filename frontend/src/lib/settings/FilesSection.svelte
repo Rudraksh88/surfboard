@@ -8,9 +8,12 @@
 
   let { recentFiles, menus, baselineRecentFiles, baselineMenus, applicationCatalog, onrecentoverride, channel } = $props();
 
-  const sectionChanged = $derived(
-    JSON.stringify(recentFiles) !== JSON.stringify(baselineRecentFiles) ||
-      JSON.stringify(menus) !== JSON.stringify(baselineMenus),
+  const recentsChanged = $derived(
+    recentFiles.enabled !== baselineRecentFiles.enabled || recentFiles.limit !== baselineRecentFiles.limit,
+  );
+  const menusChanged = $derived(
+    menus.media_controls !== baselineMenus.media_controls ||
+      menus.places_and_devices !== baselineMenus.places_and_devices,
   );
 
   let appSearch = $state('');
@@ -68,7 +71,7 @@
   <div class="group-block">
     <header class="group-head">
       <div class="group-title"><h2>Recent files</h2></div>
-      <button class="ghost-button" disabled={!sectionChanged} onclick={() => channel.reset()} use:tip={sectionChanged ? 'Restore files and menu baseline' : 'Files and menus match the preset baseline'} aria-label="Restore files and menu baseline">
+      <button class="ghost-button" disabled={!recentsChanged} onclick={() => channel.commitPatch({ recent_enabled: baselineRecentFiles.enabled !== false, recent_limit: baselineRecentFiles.limit })} use:tip={recentsChanged ? 'Restore recent files baseline' : 'Recent files match the preset baseline'} aria-label="Restore recent files baseline">
         <RotateCcw aria-hidden="true" />
       </button>
     </header>
@@ -88,6 +91,9 @@
   <div class="group-block">
     <header class="group-head">
       <div class="group-title"><h2>Menu sections</h2></div>
+      <button class="ghost-button" disabled={!menusChanged} onclick={() => channel.commitPatch({ media_controls: baselineMenus.media_controls !== false, places_and_devices: baselineMenus.places_and_devices !== false })} use:tip={menusChanged ? 'Restore menu baseline' : 'Menus match the preset baseline'} aria-label="Restore menu baseline">
+        <RotateCcw aria-hidden="true" />
+      </button>
     </header>
     <section class="group" aria-label="Optional menu sections">
       <ToggleRow

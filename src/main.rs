@@ -1869,7 +1869,10 @@ fn settings_drag_handle(x: f64, y: f64, width: i32) -> bool {
     // 10 puts the first 15px dot at x≈24; three dots + two 9px gaps end at
     // x≈87, vertical band y≈23–38. Pad to a 96×52 keep-out so the right edge
     // of the green (zoom) dot no longer falls inside the drag region.
-    const HEADER_BOTTOM: f64 = 94.0;
+    // Must match .topbar height exactly: the section scroller starts at 76px
+    // and its first group header carries a reset button — a padded band
+    // (formerly 94) sat over it and claimed its clicks for begin_move.
+    const HEADER_BOTTOM: f64 = 76.0;
     const LIGHTS_RIGHT: f64 = 96.0;
     const LIGHTS_BOTTOM: f64 = 52.0;
     const SCROLLBAR_LANE: f64 = 20.0;
@@ -4353,6 +4356,9 @@ svelte-dock-plate\t30\t\t\t\tsquircle"
         assert!(!settings_drag_handle(86.0, 30.0, 900));
         assert!(!settings_drag_handle(890.0, 40.0, 900));
         assert!(!settings_drag_handle(300.0, 120.0, 900));
+        // the first group header (scroller starts at 76) holds a reset button;
+        // its clicks must reach the page, not begin_move
+        assert!(!settings_drag_handle(300.0, 80.0, 900));
     }
 
     #[test]

@@ -1,10 +1,11 @@
 <script>
   // The blue "changed from baseline" indicator. Kept in one place so its
   // fade in-and-out is identical everywhere it appears. When the host row
-  // supplies its baseline, the dot becomes the per-setting restore: hover
-  // shows "old → new", click commits the baseline value back. Rendered as a
-  // role=button <i> (not <button>) because some rows nest it inside their
-  // own button element (ToggleRow).
+  // supplies its baseline, the dot doubles as the per-setting restore:
+  // hover shows "old → new", click commits the baseline value back. One
+  // plain <i> in both cases — the visual is exactly the classic dot, and
+  // some rows nest it inside their own button element (ToggleRow), so a
+  // real <button> is off the table anyway.
   import { fade } from 'svelte/transition';
   import { tip } from './tooltip.js';
 
@@ -25,8 +26,7 @@
   );
 
   function restore(event) {
-    // Rows like ToggleRow wrap the dot in their own control; a restore
-    // click must not also flip that control.
+    // A restore click must not also activate the row control wrapping us.
     event.stopPropagation();
     event.preventDefault();
     if (restorable) onrestore(from);
@@ -34,41 +34,14 @@
 </script>
 
 {#if changed}
-  {#if restorable}
-    <i
-      class="changed-dot restorable"
-      role="button"
-      tabindex="-1"
-      use:tip={detail}
-      aria-label={`Restore ${format(from)}`}
-      onclick={restore}
-      onpointerdown={(e) => e.stopPropagation()}
-      in:fade={{ duration: 150 }}
-      out:fade={{ duration: 200 }}
-    ></i>
-  {:else}
-    <i
-      class="changed-dot"
-      use:tip={detail}
-      aria-label={label}
-      in:fade={{ duration: 150 }}
-      out:fade={{ duration: 200 }}
-    ></i>
-  {/if}
+  <i
+    class="changed-dot"
+    role={restorable ? 'button' : undefined}
+    use:tip={detail}
+    aria-label={restorable ? `Restore ${format(from)}` : label}
+    onclick={restorable ? restore : undefined}
+    onpointerdown={restorable ? (e) => e.stopPropagation() : undefined}
+    in:fade={{ duration: 150 }}
+    out:fade={{ duration: 200 }}
+  ></i>
 {/if}
-
-<style>
-  /* Base .changed-dot look lives in settings.css; only the restore
-     affordance is component-local. The padding box widens the hit target
-     without moving the visual dot. */
-  .changed-dot.restorable {
-    box-sizing: content-box;
-    padding: 5px;
-    margin: -5px;
-    background-clip: content-box;
-    cursor: default;
-  }
-  .changed-dot.restorable:hover {
-    transform: scale(1.35);
-  }
-</style>

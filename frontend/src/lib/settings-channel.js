@@ -49,11 +49,19 @@ export function createPatchChannel(send, options) {
     send({ type: commitType, patch });
   }
 
+  // Commit a prebuilt multi-field patch in one message (per-group restore:
+  // the fields of one settings group snapped back to their baseline values).
+  function commitPatch(patch) {
+    cancelPending();
+    queued = null;
+    send({ type: commitType, patch });
+  }
+
   function reset(extra = {}) {
     cancelPending();
     queued = null;
     if (resetType) send({ type: resetType, ...extra });
   }
 
-  return { preview, commit, reset };
+  return { preview, commit, commitPatch, reset };
 }

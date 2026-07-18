@@ -5,14 +5,21 @@
 
   let { layout, baseline, channel } = $props();
 
-  const sectionChanged = $derived(JSON.stringify(layout) !== JSON.stringify(baseline));
+  const GROUPS = {
+    icons: ['icon_size', 'max_zoom', 'tile_gap'],
+    padding: ['side_padding', 'top_padding', 'bottom_padding', 'indicator_offset'],
+    placement: ['floating_margin', 'reserved_top_clearance'],
+  };
+  const groupChanged = (fields) => fields.some((f) => layout[f] !== baseline[f]);
+  const restoreGroup = (fields) =>
+    channel.commitPatch(Object.fromEntries(fields.map((f) => [f, baseline[f]])));
 </script>
 
 <div class="section-column">
   <div class="group-block">
     <header class="group-head">
       <div class="group-title"><h2>Icons</h2></div>
-      <button class="ghost-button" disabled={!sectionChanged} onclick={() => channel.reset()} use:tip={sectionChanged ? 'Restore layout baseline' : 'Layout matches the preset baseline'} aria-label="Restore layout baseline">
+      <button class="ghost-button" disabled={!groupChanged(GROUPS.icons)} onclick={() => restoreGroup(GROUPS.icons)} use:tip={groupChanged(GROUPS.icons) ? 'Restore icon baseline' : 'Icons match the preset baseline'} aria-label="Restore icon baseline">
         <RotateCcw aria-hidden="true" />
       </button>
     </header>
@@ -26,6 +33,9 @@
   <div class="group-block">
     <header class="group-head">
       <div class="group-title"><h2>Plate padding</h2></div>
+      <button class="ghost-button" disabled={!groupChanged(GROUPS.padding)} onclick={() => restoreGroup(GROUPS.padding)} use:tip={groupChanged(GROUPS.padding) ? 'Restore padding baseline' : 'Padding matches the preset baseline'} aria-label="Restore padding baseline">
+        <RotateCcw aria-hidden="true" />
+      </button>
     </header>
     <section class="group" aria-label="Plate padding">
       <SliderRow label="Sides" hint="Clearance beside the icon row" value={layout.side_padding} min={0} max={64} step={1} unit="px" changed={layout.side_padding !== baseline.side_padding} baseline={baseline.side_padding} onpreview={(v) => channel.preview('side_padding', v)} oncommit={(v) => channel.commit('side_padding', v)} />
@@ -39,6 +49,9 @@
   <div class="group-block">
     <header class="group-head">
       <div class="group-title"><h2>Screen placement</h2></div>
+      <button class="ghost-button" disabled={!groupChanged(GROUPS.placement)} onclick={() => restoreGroup(GROUPS.placement)} use:tip={groupChanged(GROUPS.placement) ? 'Restore placement baseline' : 'Placement matches the preset baseline'} aria-label="Restore placement baseline">
+        <RotateCcw aria-hidden="true" />
+      </button>
     </header>
     <section class="group" aria-label="Screen placement">
       <SliderRow label="Floating margin" hint="Gap between plate and screen edge" value={layout.floating_margin} min={0} max={48} step={1} unit="px" changed={layout.floating_margin !== baseline.floating_margin} baseline={baseline.floating_margin} onpreview={(v) => channel.preview('floating_margin', v)} oncommit={(v) => channel.commit('floating_margin', v)} />

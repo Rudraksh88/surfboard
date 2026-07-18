@@ -14,16 +14,25 @@
     channel.preview('visibility', { ...visibility, [field]: value });
   const visibilityCommit = (field, value) =>
     channel.commit('visibility', { ...visibility, [field]: value });
-  const sectionChanged = $derived(
-    JSON.stringify(behavior) !== JSON.stringify(baseline) || dockMode !== baselineDockMode,
+  const visibilityChanged = $derived(JSON.stringify(visibility) !== JSON.stringify(baselineVisibility));
+  const dockChanged = $derived(
+    behavior.launch_animation !== baseline.launch_animation || dockMode !== baselineDockMode,
   );
+  const TIMING_FIELDS = ['hover_delay_ms', 'thumbnail_dwell_ms', 'thumbnail_grace_ms'];
+  const timingChanged = $derived(TIMING_FIELDS.some((f) => behavior[f] !== baseline[f]));
+  function restoreDockGroup() {
+    if (behavior.launch_animation !== baseline.launch_animation) {
+      channel.commitPatch({ launch_animation: baseline.launch_animation });
+    }
+    if (dockMode !== baselineDockMode) ondockmode(baselineDockMode);
+  }
 </script>
 
 <div class="section-column">
   <div class="group-block">
     <header class="group-head">
       <div class="group-title"><h2>Visibility</h2></div>
-      <button class="ghost-button" disabled={!sectionChanged} onclick={() => channel.reset()} use:tip={sectionChanged ? 'Restore behavior baseline' : 'Behavior matches the preset baseline'} aria-label="Restore behavior baseline">
+      <button class="ghost-button" disabled={!visibilityChanged} onclick={() => channel.commitPatch({ visibility: { ...baselineVisibility } })} use:tip={visibilityChanged ? 'Restore visibility baseline' : 'Visibility matches the preset baseline'} aria-label="Restore visibility baseline">
         <RotateCcw aria-hidden="true" />
       </button>
     </header>
@@ -62,6 +71,9 @@
   <div class="group-block">
     <header class="group-head">
       <div class="group-title"><h2>Dock</h2></div>
+      <button class="ghost-button" disabled={!dockChanged} onclick={restoreDockGroup} use:tip={dockChanged ? 'Restore dock baseline' : 'Dock matches the preset baseline'} aria-label="Restore dock baseline">
+        <RotateCcw aria-hidden="true" />
+      </button>
     </header>
     <section class="group" aria-label="Dock style and launch feedback">
       <PopupRow
@@ -93,6 +105,9 @@
   <div class="group-block">
     <header class="group-head">
       <div class="group-title"><h2>Timing</h2></div>
+      <button class="ghost-button" disabled={!timingChanged} onclick={() => channel.commitPatch(Object.fromEntries(TIMING_FIELDS.map((f) => [f, baseline[f]])))} use:tip={timingChanged ? 'Restore timing baseline' : 'Timing matches the preset baseline'} aria-label="Restore timing baseline">
+        <RotateCcw aria-hidden="true" />
+      </button>
     </header>
     <section class="group" aria-label="Hover and popup timing">
       <SliderRow label="Hover intent" hint="Delay before magnification begins" value={behavior.hover_delay_ms} min={0} max={500} step={10} unit="ms" changed={behavior.hover_delay_ms !== baseline.hover_delay_ms} baseline={baseline.hover_delay_ms} onpreview={(v) => channel.preview('hover_delay_ms', v)} oncommit={(v) => channel.commit('hover_delay_ms', v)} />

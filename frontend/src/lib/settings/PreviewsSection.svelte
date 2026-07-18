@@ -6,16 +6,16 @@
 
   let { windowPreviews, baseline, previewSingleWindow, baselineSingleWindow, onsetsingle, onnavigate, channel } = $props();
 
-  const sectionChanged = $derived(
-    JSON.stringify(windowPreviews) !== JSON.stringify(baseline) || previewSingleWindow !== baselineSingleWindow,
-  );
+  const SIZE_FIELDS = ['thumbnail_width', 'thumbnail_height', 'tile_gap', 'panel_padding'];
+  const eligibilityChanged = $derived(previewSingleWindow !== baselineSingleWindow);
+  const sizeChanged = $derived(SIZE_FIELDS.some((f) => windowPreviews[f] !== baseline[f]));
 </script>
 
 <div class="section-column">
   <div class="group-block">
     <header class="group-head">
       <div class="group-title"><h2>Window previews</h2></div>
-      <button class="ghost-button" disabled={!sectionChanged} onclick={() => channel.reset()} use:tip={sectionChanged ? 'Restore window preview baseline' : 'Previews match the preset baseline'} aria-label="Restore window preview baseline">
+      <button class="ghost-button" disabled={!eligibilityChanged} onclick={() => onsetsingle(baselineSingleWindow)} use:tip={eligibilityChanged ? 'Restore eligibility baseline' : 'Eligibility matches the preset baseline'} aria-label="Restore eligibility baseline">
         <RotateCcw aria-hidden="true" />
       </button>
     </header>
@@ -33,6 +33,9 @@
   <div class="group-block">
     <header class="group-head">
       <div class="group-title"><h2>Popup size</h2></div>
+      <button class="ghost-button" disabled={!sizeChanged} onclick={() => channel.commitPatch(Object.fromEntries(SIZE_FIELDS.map((f) => [f, baseline[f]])))} use:tip={sizeChanged ? 'Restore popup size baseline' : 'Popup size matches the preset baseline'} aria-label="Restore popup size baseline">
+        <RotateCcw aria-hidden="true" />
+      </button>
     </header>
     <section class="group" aria-label="Popup geometry">
       <SliderRow label="Thumbnail width" hint="Width of each captured window" value={windowPreviews.thumbnail_width} min={180} max={420} step={1} unit="px" changed={windowPreviews.thumbnail_width !== baseline.thumbnail_width} baseline={baseline.thumbnail_width} onpreview={(v) => channel.preview('thumbnail_width', v)} oncommit={(v) => channel.commit('thumbnail_width', v)} />

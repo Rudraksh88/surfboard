@@ -214,6 +214,10 @@ pub struct BehaviorSettings {
     pub thumbnail_dwell_ms: u32,
     #[serde(default = "default_thumbnail_grace_ms")]
     pub thumbnail_grace_ms: u32,
+    /// Window-management visibility policy. This is independent from
+    /// `dock_mode`, which only controls floating versus flush presentation.
+    #[serde(default)]
+    pub visibility: DockVisibilitySettings,
 }
 
 #[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
@@ -227,6 +231,54 @@ pub struct BehaviorSettingsPatch {
     pub thumbnail_dwell_ms: Option<u32>,
     #[serde(default)]
     pub thumbnail_grace_ms: Option<u32>,
+    #[serde(default)]
+    pub visibility: Option<DockVisibilitySettingsPatch>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+pub struct DockVisibilitySettings {
+    #[serde(default = "default_visibility_mode")]
+    pub mode: String,
+    /// Width of the centred bottom-edge activation strip.
+    #[serde(default = "default_edge_span_px")]
+    pub edge_span_px: u32,
+    /// Height of the activation strip measured upward from the screen edge.
+    #[serde(default = "default_edge_sensitivity_px")]
+    pub edge_sensitivity_px: u32,
+    #[serde(default = "default_reveal_delay_ms")]
+    pub reveal_delay_ms: u32,
+    #[serde(default = "default_hide_delay_ms")]
+    pub hide_delay_ms: u32,
+    /// Extra clearance around the dock used for obstruction detection.
+    #[serde(default = "default_dodge_gap_px")]
+    pub dodge_gap_px: u32,
+    #[serde(default = "default_visibility_animation_ms")]
+    pub animation_ms: u32,
+    /// Keep the dock revealed while the settings window is open so it acts as
+    /// the live preview for the sliders.
+    #[serde(default = "default_settings_reveal")]
+    pub settings_reveal: bool,
+}
+
+#[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DockVisibilitySettingsPatch {
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub edge_span_px: Option<u32>,
+    #[serde(default)]
+    pub edge_sensitivity_px: Option<u32>,
+    #[serde(default)]
+    pub reveal_delay_ms: Option<u32>,
+    #[serde(default)]
+    pub hide_delay_ms: Option<u32>,
+    #[serde(default)]
+    pub dodge_gap_px: Option<u32>,
+    #[serde(default)]
+    pub animation_ms: Option<u32>,
+    #[serde(default)]
+    pub settings_reveal: Option<bool>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
@@ -509,11 +561,8 @@ impl PlateShapeSettings {
             finite_or(self.glass_rim_light, default_glass_rim_light()).clamp(0.0, 1.0);
         self.glass_outer_width =
             finite_or(self.glass_outer_width, default_glass_outer_width()).clamp(0.25, 3.0);
-        self.glass_outer_opacity = finite_or(
-            self.glass_outer_opacity,
-            default_glass_outer_opacity(),
-        )
-        .clamp(0.0, 1.0);
+        self.glass_outer_opacity =
+            finite_or(self.glass_outer_opacity, default_glass_outer_opacity()).clamp(0.0, 1.0);
     }
 
     /// Superellipse exponent whose midpoint matches the configured cubic.
@@ -689,6 +738,7 @@ impl BehaviorSettings {
         self.hover_delay_ms = self.hover_delay_ms.min(500);
         self.thumbnail_dwell_ms = self.thumbnail_dwell_ms.min(1_500);
         self.thumbnail_grace_ms = self.thumbnail_grace_ms.min(1_000);
+        self.visibility.normalize();
     }
 
     pub fn apply_patch(&mut self, patch: &BehaviorSettingsPatch) {
@@ -704,7 +754,58 @@ impl BehaviorSettings {
         if let Some(value) = patch.thumbnail_grace_ms {
             self.thumbnail_grace_ms = value;
         }
+        if let Some(visibility) = &patch.visibility {
+            self.visibility.apply_patch(visibility);
+        }
         self.normalize();
+    }
+}
+
+impl DockVisibilitySettings {
+    pub fn normalize(&mut self) {
+        self.mode = normalized_visibility_mode(&self.mode);
+        self.edge_span_px = self.edge_span_px.clamp(64, 8_192);
+        self.edge_sensitivity_px = self.edge_sensitivity_px.clamp(1, 64);
+        self.reveal_delay_ms = self.reveal_delay_ms.min(2_000);
+        self.hide_delay_ms = self.hide_delay_ms.min(5_000);
+        self.dodge_gap_px = self.dodge_gap_px.min(64);
+        self.animation_ms = self.animation_ms.min(1_000);
+    }
+
+    pub fn apply_patch(&mut self, patch: &DockVisibilitySettingsPatch) {
+        if let Some(value) = &patch.mode {
+            self.mode = value.clone();
+        }
+        if let Some(value) = patch.edge_span_px {
+            self.edge_span_px = value;
+        }
+        if let Some(value) = patch.edge_sensitivity_px {
+            self.edge_sensitivity_px = value;
+        }
+        if let Some(value) = patch.reveal_delay_ms {
+            self.reveal_delay_ms = value;
+        }
+        if let Some(value) = patch.hide_delay_ms {
+            self.hide_delay_ms = value;
+        }
+        if let Some(value) = patch.dodge_gap_px {
+            self.dodge_gap_px = value;
+        }
+        if let Some(value) = patch.animation_ms {
+            self.animation_ms = value;
+        }
+        if let Some(value) = patch.settings_reveal {
+            self.settings_reveal = value;
+        }
+        self.normalize();
+    }
+
+    pub fn reserves_space(&self) -> bool {
+        self.mode == "always_visible"
+    }
+
+    pub fn can_hide(&self) -> bool {
+        matches!(self.mode.as_str(), "auto_hide" | "dodge_windows")
     }
 }
 
@@ -723,12 +824,8 @@ impl WindowPreviewSettings {
             280.0,
         );
         self.tile_gap = pixel_metric(self.tile_gap, default_thumbnail_gap(), 0.0, 40.0);
-        self.panel_padding = pixel_metric(
-            self.panel_padding,
-            default_thumbnail_padding(),
-            4.0,
-            32.0,
-        );
+        self.panel_padding =
+            pixel_metric(self.panel_padding, default_thumbnail_padding(), 4.0, 32.0);
     }
 
     pub fn apply_patch(&mut self, patch: &WindowPreviewSettingsPatch) {
@@ -857,6 +954,22 @@ impl Default for BehaviorSettings {
             hover_delay_ms: default_hover_delay_ms(),
             thumbnail_dwell_ms: default_thumbnail_dwell_ms(),
             thumbnail_grace_ms: default_thumbnail_grace_ms(),
+            visibility: DockVisibilitySettings::default(),
+        }
+    }
+}
+
+impl Default for DockVisibilitySettings {
+    fn default() -> Self {
+        Self {
+            mode: default_visibility_mode(),
+            edge_span_px: default_edge_span_px(),
+            edge_sensitivity_px: default_edge_sensitivity_px(),
+            reveal_delay_ms: default_reveal_delay_ms(),
+            hide_delay_ms: default_hide_delay_ms(),
+            dodge_gap_px: default_dodge_gap_px(),
+            animation_ms: default_visibility_animation_ms(),
+            settings_reveal: default_settings_reveal(),
         }
     }
 }
@@ -1156,6 +1269,38 @@ fn default_thumbnail_dwell_ms() -> u32 {
 }
 fn default_thumbnail_grace_ms() -> u32 {
     250
+}
+
+fn default_visibility_mode() -> String {
+    "always_visible".to_string()
+}
+fn default_edge_span_px() -> u32 {
+    640
+}
+fn default_edge_sensitivity_px() -> u32 {
+    3
+}
+fn default_reveal_delay_ms() -> u32 {
+    120
+}
+fn default_hide_delay_ms() -> u32 {
+    650
+}
+fn default_dodge_gap_px() -> u32 {
+    8
+}
+fn default_visibility_animation_ms() -> u32 {
+    220
+}
+fn default_settings_reveal() -> bool {
+    true
+}
+
+pub fn normalized_visibility_mode(mode: &str) -> String {
+    match mode {
+        "always_visible" | "on_top" | "auto_hide" | "dodge_windows" => mode.to_string(),
+        _ => default_visibility_mode(),
+    }
 }
 
 fn default_thumbnail_width() -> f64 {
@@ -1541,7 +1686,37 @@ mod tests {
         assert_eq!(settings.launch_animation, "a");
         assert_eq!(settings.hover_delay_ms, 500);
         assert_eq!(settings.thumbnail_dwell_ms, 350);
+        assert_eq!(settings.visibility, DockVisibilitySettings::default());
         assert_eq!(normalized_dock_mode("unknown"), "floating");
+    }
+
+    #[test]
+    fn visibility_patch_is_sparse_and_normalized() {
+        let mut settings = DockVisibilitySettings::default();
+        settings.apply_patch(&DockVisibilitySettingsPatch {
+            mode: Some("dodge_windows".into()),
+            edge_span_px: Some(2),
+            edge_sensitivity_px: Some(500),
+            reveal_delay_ms: Some(9_000),
+            hide_delay_ms: Some(8_000),
+            dodge_gap_px: Some(100),
+            animation_ms: Some(4_000),
+            settings_reveal: Some(false),
+        });
+        assert_eq!(settings.mode, "dodge_windows");
+        assert_eq!(settings.edge_span_px, 64);
+        assert_eq!(settings.edge_sensitivity_px, 64);
+        assert_eq!(settings.reveal_delay_ms, 2_000);
+        assert_eq!(settings.hide_delay_ms, 5_000);
+        assert_eq!(settings.dodge_gap_px, 64);
+        assert_eq!(settings.animation_ms, 1_000);
+        assert!(!settings.settings_reveal);
+
+        settings.mode = "unknown".into();
+        settings.normalize();
+        assert_eq!(settings.mode, "always_visible");
+        assert!(settings.reserves_space());
+        assert!(!settings.can_hide());
     }
 
     #[test]

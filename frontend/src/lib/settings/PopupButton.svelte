@@ -91,6 +91,13 @@
     (document.querySelector('main.settings-shell') ?? document.body).appendChild(node);
     return { destroy: () => node.remove() };
   }
+
+  // The menu is as wide as its widest item, which can exceed the button;
+  // keep it on-screen once real geometry exists (runs after portal, pre-paint).
+  function clampX(node) {
+    const left = Math.min(parseFloat(node.style.left), window.innerWidth - node.offsetWidth - 8);
+    node.style.left = `${Math.max(8, left)}px`;
+  }
 </script>
 
 <svelte:window
@@ -117,7 +124,7 @@
 </button>
 
 {#if open}
-  <div bind:this={menu} use:portal class="popup-menu" style={menuStyle} role="listbox" aria-label={label}>
+  <div bind:this={menu} use:portal use:clampX class="popup-menu" style={menuStyle} role="listbox" aria-label={label}>
     {#each options as option (option.value)}
       <button
         class="menu-item"

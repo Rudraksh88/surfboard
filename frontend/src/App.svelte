@@ -108,7 +108,18 @@
     hover_delay_ms: 0,
     thumbnail_dwell_ms: 350,
     thumbnail_grace_ms: 250,
+    visibility: {
+      mode: 'always_visible',
+      edge_span_px: 640,
+      edge_sensitivity_px: 3,
+      reveal_delay_ms: 120,
+      hide_delay_ms: 650,
+      dodge_gap_px: 8,
+      animation_ms: 220,
+      settings_reveal: true,
+    },
   });
+  let dockHidden = $state(false);
   let windowPreviewSettings = $state({
     thumbnail_width: 280,
     thumbnail_height: 160,
@@ -244,6 +255,13 @@
     setBehaviorSettings: (settings) => {
       if (!settings || typeof settings !== 'object') return;
       behaviorSettings = settings;
+    },
+    setVisibilityState: (hidden) => {
+      dockHidden = Boolean(hidden);
+      if (dockHidden) {
+        resetZoomState();
+        dismissThumbs();
+      }
     },
     getBehaviorSettings: () => JSON.parse(JSON.stringify(behaviorSettings)),
     updateBehaviorSettings: (patch = {}) => {
@@ -2697,8 +2715,9 @@
   class={`dock b-${bounceVariant}`}
   class:startup-done={startupDone}
   class:startup-reveal={startupReveal}
+  class:visibility-hidden={dockHidden}
   class:debug
-  style={`--base: ${BASE}px; --face-max: ${FACE_MAX}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-bottom: ${PAD_BOTTOM}px; --indicator-size: ${GEOMETRY.indicatorSize}px; --indicator-bottom: ${GEOMETRY.indicatorBottom}px; --tooltip-bottom: ${TOOLTIP_BOTTOM + bottomFill}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --ico-shadow-filter: ${iconShadowFilterMag}; --drag-follower-lift-filter: ${dragFollowerLiftFilter}; --bottom-fill: ${bottomFill}px; --sep-w: ${SEP_W}px;`}
+  style={`--base: ${BASE}px; --face-max: ${FACE_MAX}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-bottom: ${PAD_BOTTOM}px; --indicator-size: ${GEOMETRY.indicatorSize}px; --indicator-bottom: ${GEOMETRY.indicatorBottom}px; --tooltip-bottom: ${TOOLTIP_BOTTOM + bottomFill}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --ico-shadow-filter: ${iconShadowFilterMag}; --drag-follower-lift-filter: ${dragFollowerLiftFilter}; --bottom-fill: ${bottomFill}px; --sep-w: ${SEP_W}px; --visibility-duration: ${behaviorSettings.visibility?.animation_ms ?? 220}ms;`}
   use:dockPointer
 >
   <div
@@ -2879,6 +2898,17 @@
     -webkit-user-select: none;
     user-select: none;
     -webkit-user-drag: none;
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    transition:
+      transform var(--visibility-duration) cubic-bezier(0.4, 0, 0.2, 1),
+      opacity var(--visibility-duration) ease-out;
+    will-change: transform, opacity;
+  }
+  .dock.visibility-hidden {
+    opacity: 0;
+    pointer-events: none;
+    transform: translate3d(0, calc(100% + 12px), 0);
   }
   /* ZPR-10 debug overlays (window.__dockDebug(true)) */
   .dbg {

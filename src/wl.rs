@@ -101,6 +101,16 @@ pub struct Task {
     pub state: u32,
     /// Virtual-desktop ids the window is on (protocol: empty = all desktops).
     pub desktops: Vec<String>,
+    /// Decoration-inclusive compositor geometry in global logical pixels.
+    pub geometry: WindowGeometry,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WindowGeometry {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
 }
 
 /// A virtual desktop (org_kde_plasma_virtual_desktop_management), for the
@@ -129,6 +139,7 @@ struct WinEntry {
     process: crate::process::Identity,
     state: u32,
     desktops: Vec<String>,
+    geometry: WindowGeometry,
     // AppIdChanged can arrive before StateChanged. Until the state is known, a
     // skip-taskbar helper/portal can briefly look like a normal task and make
     // the dock grow for a window that should never get a tile.
@@ -280,6 +291,7 @@ fn snapshot(state: &AppData) -> Snapshot {
                     minimized: e.state & STATE_MINIMIZED != 0,
                     state: e.state,
                     desktops: e.desktops.clone(),
+                    geometry: e.geometry,
                 },
                 e.proxy.clone(),
             ))
@@ -397,6 +409,7 @@ impl Dispatch<OrgKdePlasmaWindowManagement, ()> for AppData {
                     process: crate::process::Identity::default(),
                     state: 0,
                     desktops: Vec::new(),
+                    geometry: WindowGeometry::default(),
                     state_known: false,
                 },
             );
@@ -456,6 +469,21 @@ impl Dispatch<OrgKdePlasmaWindow, WinUData> for AppData {
             Event::VirtualDesktopLeft { is } => {
                 if let Some(e) = state.map.get_mut(&data.uuid) {
                     e.desktops.retain(|d| d != &is);
+                }
+            }
+            Event::Geometry {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                if let Some(e) = state.map.get_mut(&data.uuid) {
+                    e.geometry = WindowGeometry {
+                        x,
+                        y,
+                        width: width.min(i32::MAX as u32) as i32,
+                        height: height.min(i32::MAX as u32) as i32,
+                    };
                 }
             }
             Event::Unmapped => {

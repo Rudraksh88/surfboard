@@ -201,8 +201,8 @@ impl<'a> TaskDto<'a> {
     pub fn new(task: &'a Task, matcher: &'a PinMatcher) -> Self {
         use crate::wl::{
             STATE_CLOSEABLE, STATE_FULLSCREEN, STATE_FULLSCREENABLE, STATE_KEEP_ABOVE,
-            STATE_KEEP_BELOW, STATE_MAXIMIZABLE, STATE_MAXIMIZED, STATE_MINIMIZABLE,
-            STATE_MOVABLE, STATE_ON_ALL_DESKTOPS, STATE_RESIZABLE, STATE_VD_CHANGEABLE,
+            STATE_KEEP_BELOW, STATE_MAXIMIZABLE, STATE_MAXIMIZED, STATE_MINIMIZABLE, STATE_MOVABLE,
+            STATE_ON_ALL_DESKTOPS, STATE_RESIZABLE, STATE_VD_CHANGEABLE,
         };
         let has = |bit: u32| task.state & bit != 0;
         Self {
@@ -551,6 +551,7 @@ mod tests {
             minimized: false,
             state: 0,
             desktops: Vec::new(),
+            geometry: crate::wl::WindowGeometry::default(),
         }
     }
 

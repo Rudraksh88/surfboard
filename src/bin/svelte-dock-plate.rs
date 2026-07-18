@@ -5,7 +5,7 @@
 //! It draws a translucent squircle and takes size, zone, and mode commands on
 //! stdin from the main process. Exits on stdin EOF (parent gone).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io::BufRead;
 use std::rc::Rc;
 use std::time::Duration;
@@ -31,6 +31,9 @@ enum Msg {
     /// Dock float mode (ZPR-9): true = docked (flush, bottom pushed off-screen).
     Mode(bool),
     Margin(i32),
+    Reserve(bool),
+    Hidden(bool),
+    Animation(u32),
     Shape(shape::Shape),
     Style(PlateStyle),
     Outline(PlateOutline),
@@ -98,7 +101,11 @@ impl Default for PlateOutline {
     fn default() -> Self {
         Self {
             style: PlateOutlineStyle::Dual,
-            outer: (0x12 as f64 / 255.0, 0x12 as f64 / 255.0, 0x12 as f64 / 255.0),
+            outer: (
+                0x12 as f64 / 255.0,
+                0x12 as f64 / 255.0,
+                0x12 as f64 / 255.0,
+            ),
             inner: (1.0, 1.0, 1.0),
             glass_deep_depth: 25.6,
             glass_deep_light: 0.065_568_627_450_980_39,
@@ -115,19 +122,11 @@ impl PlateOutline {
         self.outer = normalized_rgb(self.outer);
         self.inner = normalized_rgb(self.inner);
         self.glass_deep_depth = finite_clamped(self.glass_deep_depth, 25.6, 0.0, 64.0);
-        self.glass_deep_light = finite_clamped(
-            self.glass_deep_light,
-            0.065_568_627_450_980_39,
-            0.0,
-            1.0,
-        );
+        self.glass_deep_light =
+            finite_clamped(self.glass_deep_light, 0.065_568_627_450_980_39, 0.0, 1.0);
         self.glass_rim_depth = finite_clamped(self.glass_rim_depth, 2.4, 0.0, 12.0);
-        self.glass_rim_light = finite_clamped(
-            self.glass_rim_light,
-            0.381_490_196_078_431_35,
-            0.0,
-            1.0,
-        );
+        self.glass_rim_light =
+            finite_clamped(self.glass_rim_light, 0.381_490_196_078_431_35, 0.0, 1.0);
         self.glass_outer_width = finite_clamped(self.glass_outer_width, 1.0, 0.25, 3.0);
         self.glass_outer_opacity = finite_clamped(self.glass_outer_opacity, 0.5, 0.0, 1.0);
         self
@@ -173,13 +172,7 @@ impl PlateMask {
         })
     }
 
-    fn apply(
-        &self,
-        width: i32,
-        height: i32,
-        shape: &shape::Shape,
-        blur_inset: f64,
-    ) {
+    fn apply(&self, width: i32, height: i32, shape: &shape::Shape, blur_inset: f64) {
         let input_spans = shape::region_spans(width, height, shape);
         let rectangles: Vec<_> = input_spans
             .iter()
@@ -187,12 +180,8 @@ impl PlateMask {
             .collect();
         self.gdk_surface
             .set_input_region(&gtk4::cairo::Region::create_rectangles(&rectangles));
-        self.effect.apply(&shape::region_spans_inset(
-            width,
-            height,
-            shape,
-            blur_inset,
-        ));
+        self.effect
+            .apply(&shape::region_spans_inset(width, height, shape, blur_inset));
     }
 }
 
@@ -204,6 +193,10 @@ struct SizeAnim {
     bottom_target: f64,
     bottom_applied: i32,
     startup_slide_started: bool,
+    /// The in-flight bottom motion is a hide/reveal slide, which eases on the
+    /// user-configured visibility duration; every other bottom motion (startup
+    /// slide) keeps the fixed startup easing.
+    visibility_motion: bool,
 }
 
 fn shape_radius_px(shape: &shape::Shape) -> i32 {
@@ -224,6 +217,34 @@ fn applied_height(height: i32, docked: bool, shape: &shape::Shape) -> i32 {
 
 fn applied_zone(zone: i32, docked: bool, shape: &shape::Shape, floating_margin: i32) -> i32 {
     zone + floating_margin - resting_margin(docked, shape, floating_margin)
+}
+
+fn visibility_margin(
+    hidden: bool,
+    height: i32,
+    docked: bool,
+    shape: &shape::Shape,
+    floating_margin: i32,
+) -> i32 {
+    if hidden {
+        -applied_height(height, docked, shape) - 2
+    } else {
+        resting_margin(docked, shape, floating_margin)
+    }
+}
+
+fn effective_zone(
+    reserve_space: bool,
+    zone: i32,
+    docked: bool,
+    shape: &shape::Shape,
+    floating_margin: i32,
+) -> i32 {
+    if reserve_space {
+        applied_zone(zone, docked, shape, floating_margin)
+    } else {
+        0
+    }
 }
 
 fn draw_dual_outline(
@@ -359,14 +380,8 @@ fn draw_glass_outline(
         shape,
         inner_edge,
         &[
-            (
-                outline.glass_deep_depth,
-                outline.glass_deep_light,
-            ),
-            (
-                outline.glass_rim_depth,
-                outline.glass_rim_light,
-            ),
+            (outline.glass_deep_depth, outline.glass_deep_light),
+            (outline.glass_rim_depth, outline.glass_rim_light),
         ],
     );
 
@@ -455,13 +470,9 @@ fn build(app: &Application) {
             let _ = cr.fill();
 
             match outline.style {
-                PlateOutlineStyle::Dual => draw_dual_outline(
-                    cr,
-                    width as f64,
-                    height as f64,
-                    &shape,
-                    &outline,
-                ),
+                PlateOutlineStyle::Dual => {
+                    draw_dual_outline(cr, width as f64, height as f64, &shape, &outline)
+                }
                 PlateOutlineStyle::Glass => {
                     draw_glass_outline(cr, width as f64, height as f64, &shape, &outline)
                 }
@@ -481,7 +492,9 @@ fn build(app: &Application) {
         bottom_target: (DEFAULT_WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET) as f64,
         bottom_applied: DEFAULT_WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET,
         startup_slide_started: false,
+        visibility_motion: false,
     }));
+    let visibility_animation_ms = Rc::new(Cell::new(220u32));
     {
         let window = window.clone();
         let plate_canvas = plate_canvas.clone();
@@ -489,12 +502,22 @@ fn build(app: &Application) {
         let size = size.clone();
         let plate_shape = plate_shape.clone();
         let plate_outline = plate_outline.clone();
+        let visibility_animation_ms = visibility_animation_ms.clone();
         glib::timeout_add_local(Duration::from_millis(16), move || {
             const EASE: f64 = 0.42;
             const Y_EASE: f64 = 0.22;
             const SNAP: f64 = 0.7;
 
             let mut s = size.borrow_mut();
+            // Exponential decay reaching ~99% of the way in `duration` ms.
+            let y_ease = if !s.visibility_motion {
+                Y_EASE
+            } else {
+                match visibility_animation_ms.get() {
+                    0 => 1.0,
+                    duration => 1.0 - 0.01f64.powf(16.0 / duration as f64),
+                }
+            };
             let dx = s.target.0 - s.current.0;
             if dx.abs() < SNAP {
                 s.current.0 = s.target.0;
@@ -508,7 +531,7 @@ fn build(app: &Application) {
             if dy.abs() < SNAP {
                 s.bottom_current = s.bottom_target;
             } else {
-                s.bottom_current += dy * Y_EASE;
+                s.bottom_current += dy * y_ease;
             }
 
             let next = (s.current.0.round() as i32, s.current.1.round() as i32);
@@ -561,6 +584,17 @@ fn build(app: &Application) {
                 Some("margin") => {
                     if let Some(margin) = it.next().and_then(|s| s.parse().ok()) {
                         let _ = tx.send_blocking(Msg::Margin(margin));
+                    }
+                }
+                Some("reserve") => {
+                    let _ = tx.send_blocking(Msg::Reserve(it.next() != Some("0")));
+                }
+                Some("hidden") => {
+                    let _ = tx.send_blocking(Msg::Hidden(it.next() != Some("0")));
+                }
+                Some("animation") => {
+                    if let Some(duration) = it.next().and_then(|s| s.parse().ok()) {
+                        let _ = tx.send_blocking(Msg::Animation(duration));
                     }
                 }
                 Some("shape") => {
@@ -666,6 +700,8 @@ fn build(app: &Application) {
         let mut docked = false;
         let mut floating_margin = DEFAULT_WINDOW_MARGIN_BOTTOM;
         let mut last_h = UNMAPPED_SIZE;
+        let mut reserve_space = true;
+        let mut hidden = false;
         // KWin's reserved strut (and where it pushes the zero-zone tooltip surface above
         // the plate) is `exclusive_zone + bottom_margin`. Docked mode's negative margin
         // (-r, the off-screen-corner trick) would shrink both by r — letting windows
@@ -691,9 +727,13 @@ fn build(app: &Application) {
                             s.target = s.current;
                             s.applied = next;
                             s.bottom_current = start_margin as f64;
-                            s.bottom_target =
-                                resting_margin(docked, &plate_shape.borrow(), floating_margin)
-                                    as f64;
+                            s.bottom_target = visibility_margin(
+                                hidden,
+                                last_h,
+                                docked,
+                                &plate_shape.borrow(),
+                                floating_margin,
+                            ) as f64;
                             s.bottom_applied = start_margin;
                             s.startup_slide_started = true;
                         }
@@ -737,7 +777,8 @@ fn build(app: &Application) {
                     // keep current_zone as the RAW frontend value (the tooltip's
                     // placement subtracts it); apply the margin-compensated zone.
                     current_zone = z;
-                    window.set_exclusive_zone(applied_zone(
+                    window.set_exclusive_zone(effective_zone(
+                        reserve_space,
                         z,
                         docked,
                         &plate_shape.borrow(),
@@ -747,7 +788,8 @@ fn build(app: &Application) {
                 Msg::Mode(d) => {
                     docked = d;
                     // the compensation depends on the (now-changed) margin, so reapply
-                    window.set_exclusive_zone(applied_zone(
+                    window.set_exclusive_zone(effective_zone(
+                        reserve_space,
                         current_zone,
                         docked,
                         &plate_shape.borrow(),
@@ -761,22 +803,33 @@ fn build(app: &Application) {
                         let mut s = size.borrow_mut();
                         s.target.1 = applied_height(last_h, docked, &plate_shape.borrow()) as f64;
                         s.current.1 = s.target.1;
-                        s.bottom_target =
-                            resting_margin(docked, &plate_shape.borrow(), floating_margin) as f64;
+                        s.bottom_target = visibility_margin(
+                            hidden,
+                            last_h,
+                            docked,
+                            &plate_shape.borrow(),
+                            floating_margin,
+                        ) as f64;
                         s.bottom_current = s.bottom_target;
                     }
                 }
                 Msg::Margin(margin) => {
                     floating_margin = margin.clamp(0, 48);
-                    window.set_exclusive_zone(applied_zone(
+                    window.set_exclusive_zone(effective_zone(
+                        reserve_space,
                         current_zone,
                         docked,
                         &plate_shape.borrow(),
                         floating_margin,
                     ));
                     if plate_presented {
-                        let next_margin =
-                            resting_margin(docked, &plate_shape.borrow(), floating_margin) as f64;
+                        let next_margin = visibility_margin(
+                            hidden,
+                            last_h,
+                            docked,
+                            &plate_shape.borrow(),
+                            floating_margin,
+                        ) as f64;
                         let mut s = size.borrow_mut();
                         // The icon row moves on the same canonical update. Snap the
                         // native glass with it so the two surfaces never drift.
@@ -784,9 +837,37 @@ fn build(app: &Application) {
                         s.bottom_current = next_margin;
                     }
                 }
+                Msg::Reserve(reserve) => {
+                    reserve_space = reserve;
+                    window.set_exclusive_zone(effective_zone(
+                        reserve_space,
+                        current_zone,
+                        docked,
+                        &plate_shape.borrow(),
+                        floating_margin,
+                    ));
+                }
+                Msg::Hidden(next_hidden) => {
+                    hidden = next_hidden;
+                    if plate_presented {
+                        let mut s = size.borrow_mut();
+                        s.visibility_motion = true;
+                        s.bottom_target = visibility_margin(
+                            hidden,
+                            last_h,
+                            docked,
+                            &plate_shape.borrow(),
+                            floating_margin,
+                        ) as f64;
+                    }
+                }
+                Msg::Animation(duration) => {
+                    visibility_animation_ms.set(duration.min(1_000));
+                }
                 Msg::Shape(next_shape) => {
                     *plate_shape.borrow_mut() = next_shape;
-                    window.set_exclusive_zone(applied_zone(
+                    window.set_exclusive_zone(effective_zone(
+                        reserve_space,
                         current_zone,
                         docked,
                         &plate_shape.borrow(),
@@ -795,8 +876,13 @@ fn build(app: &Application) {
                     if plate_presented {
                         let next_height =
                             applied_height(last_h, docked, &plate_shape.borrow()) as f64;
-                        let next_margin =
-                            resting_margin(docked, &plate_shape.borrow(), floating_margin) as f64;
+                        let next_margin = visibility_margin(
+                            hidden,
+                            last_h,
+                            docked,
+                            &plate_shape.borrow(),
+                            floating_margin,
+                        ) as f64;
                         let mut s = size.borrow_mut();
                         s.target.1 = next_height;
                         s.current.1 = next_height;
@@ -855,9 +941,25 @@ mod layout_tests {
     }
 
     #[test]
+    fn visibility_controls_reservation_and_moves_the_plate_offscreen() {
+        let shape = shape::Shape::default();
+        assert_eq!(effective_zone(true, 100, false, &shape, 8), 100);
+        assert_eq!(effective_zone(false, 100, false, &shape, 8), 0);
+        assert_eq!(visibility_margin(false, 70, false, &shape, 8), 8);
+        assert_eq!(visibility_margin(true, 70, false, &shape, 8), -72);
+        assert_eq!(visibility_margin(true, 70, true, &shape, 8), -100);
+    }
+
+    #[test]
     fn outline_style_and_colors_are_normalized_at_the_helper_boundary() {
-        assert_eq!(PlateOutlineStyle::from_name("glass"), PlateOutlineStyle::Glass);
-        assert_eq!(PlateOutlineStyle::from_name("unknown"), PlateOutlineStyle::Dual);
+        assert_eq!(
+            PlateOutlineStyle::from_name("glass"),
+            PlateOutlineStyle::Glass
+        );
+        assert_eq!(
+            PlateOutlineStyle::from_name("unknown"),
+            PlateOutlineStyle::Dual
+        );
         let outline = PlateOutline {
             style: PlateOutlineStyle::Dual,
             outer: (-1.0, 0.5, 2.0),

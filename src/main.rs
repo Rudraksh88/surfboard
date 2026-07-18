@@ -10,6 +10,7 @@ mod places;
 mod process;
 mod recents;
 mod settings_surface;
+mod visibility;
 mod wl;
 
 #[allow(dead_code)]
@@ -231,6 +232,7 @@ fn main() -> glib::ExitCode {
                 minimized: false,
                 state: 0,
                 desktops: Vec::new(),
+                geometry: wl::WindowGeometry::default(),
             };
             let u = r.enrich(&t);
             let icon = u
@@ -293,7 +295,14 @@ fn main() -> glib::ExitCode {
                 .iter()
                 .map(|p| format!("{} [{}] pid={:?}", p.bus_name, p.status, p.pid))
                 .collect();
-            println!("snapshot: {}", if line.is_empty() { "(none)".into() } else { line.join(" | ") });
+            println!(
+                "snapshot: {}",
+                if line.is_empty() {
+                    "(none)".into()
+                } else {
+                    line.join(" | ")
+                }
+            );
         }
         return glib::ExitCode::SUCCESS;
     }
@@ -315,9 +324,16 @@ fn main() -> glib::ExitCode {
     if args.iter().any(|a| a == "--check-places") {
         // gio::VolumeMonitor needs a main context; a bare glib init suffices
         let places = places::snapshot();
-        println!("OK: {} place(s) from {:?} + mounts", places.len(), places::xbel_path());
+        println!(
+            "OK: {} place(s) from {:?} + mounts",
+            places.len(),
+            places::xbel_path()
+        );
         for p in &places {
-            println!("  [{}] {:?} icon={:?} uri={}", p.group, p.label, p.icon, p.uri);
+            println!(
+                "  [{}] {:?} icon={:?} uri={}",
+                p.group, p.label, p.icon, p.uri
+            );
         }
         return glib::ExitCode::SUCCESS;
     }
@@ -354,11 +370,19 @@ fn main() -> glib::ExitCode {
                 println!("OK: {} MPRIS player(s)", players.len());
                 for p in players {
                     println!("  {}", p.bus_name);
-                    println!("    identity={:?} desktop_entry={:?} pid={:?}", p.identity, p.desktop_entry, p.pid);
+                    println!(
+                        "    identity={:?} desktop_entry={:?} pid={:?}",
+                        p.identity, p.desktop_entry, p.pid
+                    );
                     println!(
                         "    status={:?} control={} play={} pause={} stop={} prev={} next={}",
-                        p.status, p.can_control, p.can_play, p.can_pause, p.can_stop,
-                        p.can_go_previous, p.can_go_next
+                        p.status,
+                        p.can_control,
+                        p.can_play,
+                        p.can_pause,
+                        p.can_stop,
+                        p.can_go_previous,
+                        p.can_go_next
                     );
                 }
                 return glib::ExitCode::SUCCESS;
@@ -423,8 +447,7 @@ fn build_dock(app: &Application) {
     // KConfig and D-Bus process launches must never stall GTK while a settings
     // slider is moving. One worker drains queued snapshots before every write,
     // preserving order while naturally coalescing bursts to the newest shape.
-    let (surface_status_tx, surface_status_rx) =
-        async_channel::unbounded::<SurfaceStatusEvent>();
+    let (surface_status_tx, surface_status_rx) = async_channel::unbounded::<SurfaceStatusEvent>();
     let (surface_sync_tx, surface_sync_rx) = async_channel::unbounded::<config::SurfaceSettings>();
     {
         let surface_status_tx = surface_status_tx.clone();
@@ -517,10 +540,8 @@ fn build_dock(app: &Application) {
     let last_places_json: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
     // Recent Files (slice 5): unlike global providers, this is queried lazily
     // for the app whose menu is opening. A worker owns D-Bus/SQLite/cache state.
-    let (recent_request_tx, recent_request_rx) =
-        async_channel::unbounded::<recents::Request>();
-    let (recent_response_tx, recent_response_rx) =
-        async_channel::unbounded::<recents::Response>();
+    let (recent_request_tx, recent_request_rx) = async_channel::unbounded::<recents::Request>();
+    let (recent_response_tx, recent_response_rx) = async_channel::unbounded::<recents::Response>();
     recents::spawn(recent_request_rx, recent_response_tx);
     {
         let webview = webview.clone();
@@ -592,6 +613,63 @@ fn build_dock(app: &Application) {
     // The settings page is a lazy related WebView. Keeping only this slot means
     // close drops the page/DOM/window buffers instead of parking them resident.
     let settings_session: SettingsSlot = Rc::new(RefCell::new(None));
+    let visibility_settings = config.borrow().behavior.visibility.clone();
+    let (edge_window, edge_target) = create_edge_trigger(app, &visibility_settings);
+    let visibility_manager = DockVisibilityManager::new(
+        config.clone(),
+        window.clone(),
+        webview.clone(),
+        edge_window.clone(),
+        plate.clone(),
+        tooltip.clone(),
+        last_tasks.clone(),
+        icon_size.clone(),
+        last_input.clone(),
+        menu_child.clone(),
+        thumb_session.clone(),
+        edit_focus_active.clone(),
+        settings_session.clone(),
+    );
+    {
+        let manager = visibility_manager.clone();
+        let motion = gtk4::EventControllerMotion::new();
+        motion.connect_enter(move |_, _, _| manager.pointer_enter());
+        let manager = visibility_manager.clone();
+        motion.connect_leave(move |_| manager.pointer_leave());
+        webview.add_controller(motion);
+    }
+    {
+        let manager = visibility_manager.clone();
+        let motion = gtk4::EventControllerMotion::new();
+        motion.connect_enter(move |_, _, _| manager.edge_enter());
+        let manager = visibility_manager.clone();
+        motion.connect_leave(move |_| manager.edge_leave());
+        edge_target.add_controller(motion);
+    }
+    {
+        let manager = visibility_manager.clone();
+        edge_target.connect_resize(move |_, _, _| manager.set_edge_active(manager.hidden()));
+    }
+    {
+        // Normally invisible; paints itself while span/sensitivity are being
+        // tuned in settings so the user can see the geometry they are editing.
+        let manager = visibility_manager.clone();
+        edge_target.set_draw_func(move |_, cr, width, height| {
+            if manager.edge_hint_active() {
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.4);
+                cr.rectangle(0.0, 0.0, width as f64, height as f64);
+                let _ = cr.fill();
+            }
+        });
+    }
+    {
+        let manager = visibility_manager.clone();
+        edge_window.add_tick_callback(move |_, _| {
+            manager.set_edge_active(manager.hidden());
+            glib::ControlFlow::Break
+        });
+    }
+    visibility_manager.apply_settings();
     {
         let advanced_status = advanced_status.clone();
         let settings_session = settings_session.clone();
@@ -642,6 +720,7 @@ fn build_dock(app: &Application) {
         let last_players_json = last_players_json.clone();
         let last_places_json = last_places_json.clone();
         let recent_request_tx = recent_request_tx.clone();
+        let visibility_manager = visibility_manager.clone();
         ucm.connect_script_message_received(Some("dock"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(cmd) = bridge::parse(&raw) else {
@@ -675,6 +754,7 @@ fn build_dock(app: &Application) {
                     push_surface_settings(&webview, &config.borrow().surfaces);
                     push_layout_settings(&webview, &config.borrow().layout);
                     push_behavior_settings(&webview, &config.borrow().behavior);
+                    visibility_manager.sync_frontend();
                     let desktops_json = last_desktops_json.borrow();
                     if !desktops_json.is_empty() {
                         push_desktops(&webview, &desktops_json);
@@ -760,6 +840,7 @@ fn build_dock(app: &Application) {
                         &webview,
                         &settings_session,
                         &settings_revision,
+                        &visibility_manager,
                     );
                     persist_layout_settings(&config);
                 }
@@ -770,6 +851,7 @@ fn build_dock(app: &Application) {
                         &webview,
                         &settings_session,
                         &settings_revision,
+                        &visibility_manager,
                     );
                     persist_behavior_settings(&config);
                 }
@@ -797,15 +879,18 @@ fn build_dock(app: &Application) {
                     surface_send(&plate, &format!("margin {}", margin.round() as i32));
                     let zone = *zone as i32;
                     surface_send(&plate, &format!("zone {zone}"));
-                    surface_send(&tooltip, &format!("zone {zone}"));
+                    visibility_manager.set_raw_zone(zone);
                 }
                 bridge::Command::Plate { w, h } => {
                     surface_send(&plate, &format!("size {} {}", *w as i32, *h as i32));
+                    visibility_manager.set_plate_size(*w as i32, *h as i32);
                 }
                 bridge::Command::Input { w, h } => {
                     let (iw, ih) = (*w as i32, *h as i32);
                     last_input.set((iw, ih));
-                    apply_input_region(&win, iw, ih, icon_size.get());
+                    if !visibility_manager.hidden() {
+                        apply_input_region(&win, iw, ih, icon_size.get());
+                    }
                 }
                 bridge::Command::Tooltip {
                     visible,
@@ -820,7 +905,7 @@ fn build_dock(app: &Application) {
                         &tooltip,
                         &format!(
                             "tooltip {} {} {} {} {} {}",
-                            if *visible { 1 } else { 0 },
+                            if *visible && !visibility_manager.hidden() { 1 } else { 0 },
                             cx.round() as i32,
                             w.round().max(1.0) as i32,
                             h.round().max(1.0) as i32,
@@ -864,6 +949,7 @@ fn build_dock(app: &Application) {
                         &pins,
                         &last_ids,
                         &advanced_status,
+                        &visibility_manager,
                     );
                 }
                 bridge::Command::DockMode { mode } => {
@@ -872,6 +958,7 @@ fn build_dock(app: &Application) {
                     config::save(&config.borrow());
                     surface_send(&plate, &format!("mode {mode}"));
                     send_dock_mode(&webview, &mode);
+                    visibility_manager.refresh_obstruction();
                     settings_changed(&settings_session, &settings_revision, &config.borrow());
                 }
                 bridge::Command::Launch { app_id } => {
@@ -1236,6 +1323,7 @@ fn build_dock(app: &Application) {
         let last_tasks = last_tasks.clone();
         let last_json = last_json.clone();
         let last_desktops_json = last_desktops_json.clone();
+        let visibility_manager = visibility_manager.clone();
         let conn = conn_apply;
         glib::spawn_future_local(async move {
             while let Ok(mut snapshot) = rx.recv().await {
@@ -1290,6 +1378,7 @@ fn build_dock(app: &Application) {
                 );
                 *last_ids.borrow_mut() = ids;
                 *last_tasks.borrow_mut() = tasks;
+                visibility_manager.update_desktops(&snapshot.desktops);
                 push_matched_tasks(
                     &webview,
                     &last_tasks.borrow(),
@@ -1325,6 +1414,7 @@ fn build_dock(app: &Application) {
             &pins,
             &last_ids,
             &advanced_status,
+            &visibility_manager,
         );
     }
 
@@ -1349,6 +1439,7 @@ fn build_dock(app: &Application) {
         let window = window.clone();
         let icon_size = icon_size.clone();
         let last_input = last_input.clone();
+        let visibility_manager = visibility_manager.clone();
         glib::spawn_future_local(async move {
             if mrx.recv().await.is_err() {
                 return;
@@ -1367,10 +1458,13 @@ fn build_dock(app: &Application) {
                 // realised — a fixed timer could fire before it exists and silently
                 // no-op in apply_input_region.
                 let win = window.clone();
+                let visibility_manager = visibility_manager.clone();
                 window.add_tick_callback(move |_, _| {
                     let (iw, ih) = last_input.get();
-                    if iw > 0 && ih > 0 {
+                    if iw > 0 && ih > 0 && !visibility_manager.hidden() {
                         apply_input_region(&win, iw, ih, icon_size.get());
+                    } else if visibility_manager.hidden() {
+                        visibility_manager.set_icon_input_active(false);
                     }
                     glib::ControlFlow::Break
                 });
@@ -1761,6 +1855,7 @@ fn open_settings(
     pins: &Rc<RefCell<Vec<Pin>>>,
     last_ids: &Rc<RefCell<Vec<String>>>,
     advanced_status: &Rc<RefCell<AdvancedRuntimeStatus>>,
+    visibility_manager: &DockVisibilityManager,
 ) {
     if let Some(session) = slot.borrow().as_ref() {
         session.window.present();
@@ -1789,10 +1884,7 @@ fn open_settings(
         .decorated(false)
         .resizable(true)
         .build();
-    settings_webview.set_size_request(
-        settings_surface::MIN_WIDTH,
-        settings_surface::MIN_HEIGHT,
-    );
+    settings_webview.set_size_request(settings_surface::MIN_WIDTH, settings_surface::MIN_HEIGHT);
     settings_window.set_child(Some(&settings_webview));
 
     // Settings must be a real xdg-toplevel: unlike a layer-shell Overlay it can
@@ -1810,8 +1902,7 @@ fn open_settings(
     // cover KWin zoom/tile operations, whose geometry must never replace the
     // restore size. The timer below only coalesces disk writes; it is not part
     // of rendering or compositor synchronization.
-    let size_save_source: Rc<RefCell<Option<glib::SourceId>>> =
-        Rc::new(RefCell::new(None));
+    let size_save_source: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
     let user_resize = Rc::new(Cell::new(false));
     if let Some(surface) = settings_window.surface() {
         {
@@ -1940,6 +2031,7 @@ fn open_settings(
         let advanced_status = advanced_status.clone();
         let user_resize = user_resize.clone();
         let settings_overlay_open = settings_overlay_open.clone();
+        let visibility_manager = visibility_manager.clone();
         content.connect_script_message_received(Some("settings"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(command) = bridge::parse_settings(&raw) else {
@@ -2033,13 +2125,27 @@ fn open_settings(
                 bridge::SettingsCommand::LayoutPreview { patch } => {
                     let mut next = config.borrow().layout.clone();
                     next.apply_patch(&patch);
-                    apply_layout_settings(next, &config, &dock_webview, &slot, &revision);
+                    apply_layout_settings(
+                        next,
+                        &config,
+                        &dock_webview,
+                        &slot,
+                        &revision,
+                        &visibility_manager,
+                    );
                     layout_preview_dirty.set(true);
                 }
                 bridge::SettingsCommand::LayoutCommit { patch } => {
                     let mut next = config.borrow().layout.clone();
                     next.apply_patch(&patch);
-                    apply_layout_settings(next, &config, &dock_webview, &slot, &revision);
+                    apply_layout_settings(
+                        next,
+                        &config,
+                        &dock_webview,
+                        &slot,
+                        &revision,
+                        &visibility_manager,
+                    );
                     persist_layout_settings(&config);
                     layout_preview_dirty.set(false);
                 }
@@ -2051,6 +2157,7 @@ fn open_settings(
                         &dock_webview,
                         &slot,
                         &revision,
+                        &visibility_manager,
                     );
                     persist_layout_settings(&config);
                     layout_preview_dirty.set(false);
@@ -2060,19 +2167,34 @@ fn open_settings(
                     config.borrow_mut().dock_mode = mode.clone();
                     send_dock_mode(&dock_webview, &mode);
                     surface_send(&plate, &format!("mode {mode}"));
+                    visibility_manager.refresh_obstruction();
                     config::save(&config.borrow());
                     settings_changed(&slot, &revision, &config.borrow());
                 }
                 bridge::SettingsCommand::BehaviorPreview { patch } => {
                     let mut next = config.borrow().behavior.clone();
                     next.apply_patch(&patch);
-                    apply_behavior_settings(next, &config, &dock_webview, &slot, &revision);
+                    apply_behavior_settings(
+                        next,
+                        &config,
+                        &dock_webview,
+                        &slot,
+                        &revision,
+                        &visibility_manager,
+                    );
                     behavior_preview_dirty.set(true);
                 }
                 bridge::SettingsCommand::BehaviorCommit { patch } => {
                     let mut next = config.borrow().behavior.clone();
                     next.apply_patch(&patch);
-                    apply_behavior_settings(next, &config, &dock_webview, &slot, &revision);
+                    apply_behavior_settings(
+                        next,
+                        &config,
+                        &dock_webview,
+                        &slot,
+                        &revision,
+                        &visibility_manager,
+                    );
                     persist_behavior_settings(&config);
                     behavior_preview_dirty.set(false);
                 }
@@ -2086,6 +2208,7 @@ fn open_settings(
                         &dock_webview,
                         &slot,
                         &revision,
+                        &visibility_manager,
                     );
                     send_dock_mode(&dock_webview, &mode);
                     surface_send(&plate, &format!("mode {mode}"));
@@ -2095,25 +2218,13 @@ fn open_settings(
                 bridge::SettingsCommand::PreviewSettingsPreview { patch } => {
                     let mut next = config.borrow().window_previews.clone();
                     next.apply_patch(&patch);
-                    apply_window_preview_settings(
-                        next,
-                        &config,
-                        &dock_webview,
-                        &slot,
-                        &revision,
-                    );
+                    apply_window_preview_settings(next, &config, &dock_webview, &slot, &revision);
                     window_preview_dirty.set(true);
                 }
                 bridge::SettingsCommand::PreviewSettingsCommit { patch } => {
                     let mut next = config.borrow().window_previews.clone();
                     next.apply_patch(&patch);
-                    apply_window_preview_settings(
-                        next,
-                        &config,
-                        &dock_webview,
-                        &slot,
-                        &revision,
-                    );
+                    apply_window_preview_settings(next, &config, &dock_webview, &slot, &revision);
                     persist_window_preview_settings(&config);
                     window_preview_dirty.set(false);
                 }
@@ -2137,23 +2248,11 @@ fn open_settings(
                     window_preview_dirty.set(false);
                 }
                 bridge::SettingsCommand::FilesMenuPreview { patch } => {
-                    apply_files_menu_settings(
-                        &patch,
-                        &config,
-                        &dock_webview,
-                        &slot,
-                        &revision,
-                    );
+                    apply_files_menu_settings(&patch, &config, &dock_webview, &slot, &revision);
                     files_menu_dirty.set(true);
                 }
                 bridge::SettingsCommand::FilesMenuCommit { patch } => {
-                    apply_files_menu_settings(
-                        &patch,
-                        &config,
-                        &dock_webview,
-                        &slot,
-                        &revision,
-                    );
+                    apply_files_menu_settings(&patch, &config, &dock_webview, &slot, &revision);
                     persist_files_menu_settings(&config);
                     files_menu_dirty.set(false);
                 }
@@ -2215,6 +2314,7 @@ fn open_settings(
                             &surface_sync_tx,
                             &slot,
                             &revision,
+                            &visibility_manager,
                         );
                         surface_preview_dirty.set(false);
                         layout_preview_dirty.set(false);
@@ -2241,6 +2341,7 @@ fn open_settings(
                         &surface_sync_tx,
                         &slot,
                         &revision,
+                        &visibility_manager,
                     );
                     surface_preview_dirty.set(false);
                     layout_preview_dirty.set(false);
@@ -2291,7 +2392,9 @@ fn open_settings(
         let window = settings_window.clone();
         let size_save_source = size_save_source.clone();
         let user_resize = user_resize.clone();
+        let visibility_manager = visibility_manager.clone();
         settings_window.connect_close_request(move |_| {
+            visibility_manager.clear_edge_hint();
             // A pointer can leave the window before its final pointer-up. The
             // in-memory canonical preview is still authoritative; flush it so
             // closing Settings never silently rolls a visible change back.
@@ -2438,7 +2541,10 @@ fn settings_application_catalog(
 ) -> Vec<SettingsApplication> {
     let mut app_ids = BTreeSet::new();
     app_ids.extend(last_ids.iter().cloned());
-    app_ids.extend(pins.iter().filter_map(|pin| pin.app_id().map(str::to_string)));
+    app_ids.extend(
+        pins.iter()
+            .filter_map(|pin| pin.app_id().map(str::to_string)),
+    );
     app_ids.extend(recent_files.app_overrides.keys().cloned());
     app_ids
         .into_iter()
@@ -2482,6 +2588,7 @@ fn apply_complete_dock_settings(
     surface_sync_tx: &async_channel::Sender<config::SurfaceSettings>,
     settings_slot: &SettingsSlot,
     revision: &Cell<u64>,
+    visibility_manager: &DockVisibilityManager,
 ) {
     settings.normalize();
     {
@@ -2503,6 +2610,7 @@ fn apply_complete_dock_settings(
     push_recent_files_config(dock_webview, &current.recent_files);
     push_menu_settings(dock_webview, &current.menus);
     send_dock_mode(dock_webview, &current.dock_mode);
+    visibility_manager.apply_settings();
     config::save(&current);
     settings_changed(settings_slot, revision, &current);
 }
@@ -2542,10 +2650,12 @@ fn apply_layout_settings(
     dock_webview: &WebView,
     settings_slot: &SettingsSlot,
     revision: &Cell<u64>,
+    visibility_manager: &DockVisibilityManager,
 ) -> config::LayoutSettings {
     next.normalize();
     config.borrow_mut().layout = next.clone();
     push_layout_settings(dock_webview, &next);
+    visibility_manager.refresh_obstruction();
     settings_changed(settings_slot, revision, &config.borrow());
     next
 }
@@ -2560,10 +2670,12 @@ fn apply_behavior_settings(
     dock_webview: &WebView,
     settings_slot: &SettingsSlot,
     revision: &Cell<u64>,
+    visibility_manager: &DockVisibilityManager,
 ) {
     next.normalize();
     config.borrow_mut().behavior = next.clone();
     push_behavior_settings(dock_webview, &next);
+    visibility_manager.apply_settings();
     settings_changed(settings_slot, revision, &config.borrow());
 }
 
@@ -2608,10 +2720,8 @@ fn persist_files_menu_settings(config: &Rc<RefCell<config::Config>>) {
 
 fn normalized_override_app_id(app_id: &str) -> Option<String> {
     let app_id = app_id.trim();
-    (!app_id.is_empty()
-        && app_id.len() <= 255
-        && !app_id.chars().any(char::is_control))
-    .then(|| app_id.to_string())
+    (!app_id.is_empty() && app_id.len() <= 255 && !app_id.chars().any(char::is_control))
+        .then(|| app_id.to_string())
 }
 
 /// Open a provider-supplied URI with the app's own desktop entry.
@@ -2948,8 +3058,7 @@ fn show_native_menu(
                 let _ = c.wait(); // helper already exited; reap it
             }
             let id_json = serde_json::to_string(&id).unwrap_or_else(|_| "\"\"".into());
-            let token_json =
-                serde_json::to_string(&menu_token).unwrap_or_else(|_| "\"\"".into());
+            let token_json = serde_json::to_string(&menu_token).unwrap_or_else(|_| "\"\"".into());
             let js = format!(
                 "window.__dock && window.__dock.menuResult && window.__dock.menuResult({id_json}, {token_json});"
             );
@@ -3190,6 +3299,435 @@ fn kill_thumbs_child(session: &ThumbSession) {
 
 type SurfaceChild = Rc<RefCell<Option<std::process::Child>>>;
 
+#[derive(Clone)]
+struct DockVisibilityManager(Rc<DockVisibilityInner>);
+
+struct DockVisibilityInner {
+    config: Rc<RefCell<config::Config>>,
+    window: ApplicationWindow,
+    webview: WebView,
+    edge_window: ApplicationWindow,
+    plate: SurfaceChild,
+    tooltip: SurfaceChild,
+    tasks: Rc<RefCell<Vec<wl::Task>>>,
+    current_desktops: RefCell<HashSet<String>>,
+    plate_size: Cell<(i32, i32)>,
+    icon_size: Rc<Cell<(i32, i32)>>,
+    last_input: Rc<Cell<(i32, i32)>>,
+    menu_child: Rc<RefCell<Option<std::process::Child>>>,
+    thumb_session: ThumbSession,
+    edit_focus_active: Rc<Cell<bool>>,
+    settings_session: SettingsSlot,
+    hidden: Cell<bool>,
+    pointer_inside: Cell<bool>,
+    obstructed: Cell<bool>,
+    // Dock is up because the user dwelled at the screen edge, but the pointer
+    // has not reached the icons yet. Floors the re-hide grace so a zero hide
+    // delay cannot drop the dock mid-travel.
+    edge_revealed: Cell<bool>,
+    // Every hide re-arms the strip; if the pointer happens to sit inside it
+    // the compositor replays `enter` immediately and the dock would bob
+    // show/hide forever (reachable via edge reveals AND dodge obstruction
+    // flicker). Strip enters within a beat of the hide are that replay, not a
+    // human approach — swallow them.
+    hidden_at: Cell<Option<std::time::Instant>>,
+    // While the user drags the span/sensitivity sliders the otherwise
+    // invisible strip paints itself so the geometry being tuned is visible.
+    edge_hint_until: Cell<Option<std::time::Instant>>,
+    edge_hint_geometry: Cell<(u32, u32)>,
+    // Raw exclusive zone as the frontend computed it. The tooltip helper
+    // subtracts its zone from the frontend's bottom offset because a zone-0
+    // surface rides on top of the plate's strut — which only exists while the
+    // plate reserves space, so non-reserving modes must see zone 0.
+    raw_zone: Cell<i32>,
+    hide_timer: RefCell<Option<glib::SourceId>>,
+    reveal_timer: RefCell<Option<glib::SourceId>>,
+}
+
+impl DockVisibilityManager {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        config: Rc<RefCell<config::Config>>,
+        window: ApplicationWindow,
+        webview: WebView,
+        edge_window: ApplicationWindow,
+        plate: SurfaceChild,
+        tooltip: SurfaceChild,
+        tasks: Rc<RefCell<Vec<wl::Task>>>,
+        icon_size: Rc<Cell<(i32, i32)>>,
+        last_input: Rc<Cell<(i32, i32)>>,
+        menu_child: Rc<RefCell<Option<std::process::Child>>>,
+        thumb_session: ThumbSession,
+        edit_focus_active: Rc<Cell<bool>>,
+        settings_session: SettingsSlot,
+    ) -> Self {
+        let initial_geometry = {
+            let visibility = &config.borrow().behavior.visibility;
+            (visibility.edge_span_px, visibility.edge_sensitivity_px)
+        };
+        Self(Rc::new(DockVisibilityInner {
+            config,
+            window,
+            webview,
+            edge_window,
+            plate,
+            tooltip,
+            tasks,
+            current_desktops: RefCell::new(HashSet::new()),
+            plate_size: Cell::new((0, 0)),
+            icon_size,
+            last_input,
+            menu_child,
+            thumb_session,
+            edit_focus_active,
+            settings_session,
+            hidden: Cell::new(false),
+            pointer_inside: Cell::new(false),
+            obstructed: Cell::new(false),
+            edge_revealed: Cell::new(false),
+            hidden_at: Cell::new(None),
+            edge_hint_until: Cell::new(None),
+            edge_hint_geometry: Cell::new(initial_geometry),
+            raw_zone: Cell::new(0),
+            hide_timer: RefCell::new(None),
+            reveal_timer: RefCell::new(None),
+        }))
+    }
+
+    fn hidden(&self) -> bool {
+        self.0.hidden.get()
+    }
+
+    fn cancel_timer(slot: &RefCell<Option<glib::SourceId>>) {
+        if let Some(source) = slot.borrow_mut().take() {
+            source.remove();
+        }
+    }
+
+    fn set_edge_active(&self, active: bool) {
+        let Some(surface) = self.0.edge_window.surface() else {
+            return;
+        };
+        let region = gtk4::cairo::Region::create();
+        if active {
+            let width = self.0.edge_window.width().max(1);
+            let height = self.0.edge_window.height().max(1);
+            let _ = region.union_rectangle(&gtk4::cairo::RectangleInt::new(0, 0, width, height));
+        }
+        surface.set_input_region(&region);
+        // GDK only hands the staged input region to the compositor on the next
+        // surface commit, and this window never repaints on its own — force a
+        // frame or the strip toggles silently no-op.
+        self.0.edge_window.queue_draw();
+    }
+
+    fn set_icon_input_active(&self, active: bool) {
+        if active {
+            let (width, height) = self.0.last_input.get();
+            apply_input_region(&self.0.window, width, height, self.0.icon_size.get());
+        } else if let Some(surface) = self.0.window.surface() {
+            surface.set_input_region(&gtk4::cairo::Region::create());
+        }
+    }
+
+    fn sync_frontend(&self) {
+        let hidden = self.hidden();
+        let script = format!(
+            "window.__dock && window.__dock.setVisibilityState && window.__dock.setVisibilityState({hidden});"
+        );
+        self.0
+            .webview
+            .evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    }
+
+    fn set_hidden(&self, hidden: bool) {
+        if self.0.hidden.replace(hidden) == hidden {
+            return;
+        }
+        if hidden {
+            self.0.edge_revealed.set(false);
+            self.0.hidden_at.set(Some(std::time::Instant::now()));
+        }
+        surface_send(&self.0.plate, &format!("hidden {}", u8::from(hidden)));
+        self.set_icon_input_active(!hidden);
+        self.set_edge_active(hidden);
+        if hidden {
+            surface_send(&self.0.tooltip, "tooltip 0 0 1 1 0 _");
+        }
+        self.sync_frontend();
+    }
+
+    fn held_open(&self) -> bool {
+        // While the settings window is up the dock is the live preview for
+        // every slider — unless the user opts out to watch the real hide
+        // behavior while tuning it.
+        let held_for_settings =
+            self.settings_open() && self.0.config.borrow().behavior.visibility.settings_reveal;
+        held_for_settings
+            || self.0.menu_child.borrow().is_some()
+            || self.0.thumb_session.borrow().is_some()
+            || self.0.edit_focus_active.get()
+    }
+
+    fn wants_hidden(&self) -> bool {
+        if self.0.pointer_inside.get() {
+            return false;
+        }
+        match self.0.config.borrow().behavior.visibility.mode.as_str() {
+            "auto_hide" => true,
+            "dodge_windows" => self.0.obstructed.get(),
+            _ => false,
+        }
+    }
+
+    fn schedule_hide(&self) {
+        Self::cancel_timer(&self.0.hide_timer);
+        if !self.wants_hidden() {
+            self.set_hidden(false);
+            return;
+        }
+        let mut delay = self.0.config.borrow().behavior.visibility.hide_delay_ms;
+        if self.0.edge_revealed.get() {
+            // The dock just rose off an edge dwell and the pointer is still
+            // travelling toward it; a user-configured zero grace must not
+            // re-hide it in the same breath.
+            delay = delay.max(250);
+        }
+        if self.held_open() {
+            delay = delay.max(50);
+        }
+        let manager = self.clone();
+        *self.0.hide_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+            std::time::Duration::from_millis(delay.into()),
+            move || {
+                manager.0.hide_timer.borrow_mut().take();
+                if !manager.wants_hidden() {
+                    manager.set_hidden(false);
+                } else if manager.held_open() {
+                    manager.schedule_hide();
+                } else {
+                    manager.set_hidden(true);
+                }
+            },
+        ));
+    }
+
+    fn reconcile(&self) {
+        Self::cancel_timer(&self.0.reveal_timer);
+        if self.wants_hidden() {
+            self.schedule_hide();
+        } else {
+            // The dock is staying up on its own merits; any pending
+            // edge-reveal bookkeeping is obsolete.
+            self.0.edge_revealed.set(false);
+            Self::cancel_timer(&self.0.hide_timer);
+            self.set_hidden(false);
+        }
+    }
+
+    fn pointer_enter(&self) {
+        self.0.pointer_inside.set(true);
+        self.0.edge_revealed.set(false);
+        Self::cancel_timer(&self.0.hide_timer);
+        Self::cancel_timer(&self.0.reveal_timer);
+        self.set_hidden(false);
+    }
+
+    fn pointer_leave(&self) {
+        self.0.pointer_inside.set(false);
+        self.reconcile();
+    }
+
+    fn edge_enter(&self) {
+        // The strip re-arms one commit after the hide; an enter that fast is
+        // the compositor replaying focus for a pointer already parked there.
+        // A deliberate leave clears the stamp so an instant retry still works.
+        if self
+            .0
+            .hidden_at
+            .get()
+            .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(150))
+        {
+            return;
+        }
+        if !self.hidden() || !self.0.config.borrow().behavior.visibility.can_hide() {
+            return;
+        }
+        Self::cancel_timer(&self.0.reveal_timer);
+        let delay = self.0.config.borrow().behavior.visibility.reveal_delay_ms;
+        let manager = self.clone();
+        *self.0.reveal_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+            std::time::Duration::from_millis(delay.into()),
+            move || {
+                manager.0.reveal_timer.borrow_mut().take();
+                if manager.hidden() {
+                    manager.0.edge_revealed.set(true);
+                    manager.set_hidden(false);
+                    manager.schedule_hide();
+                }
+            },
+        ));
+    }
+
+    fn edge_leave(&self) {
+        self.0.hidden_at.set(None);
+        Self::cancel_timer(&self.0.reveal_timer);
+    }
+
+    fn set_raw_zone(&self, zone: i32) {
+        self.0.raw_zone.set(zone);
+        self.push_tooltip_zone();
+    }
+
+    fn push_tooltip_zone(&self) {
+        let zone = if self.0.config.borrow().behavior.visibility.reserves_space() {
+            self.0.raw_zone.get()
+        } else {
+            0
+        };
+        surface_send(&self.0.tooltip, &format!("zone {zone}"));
+    }
+
+    fn settings_open(&self) -> bool {
+        // Conservative on borrow contention: mid-mutation means the settings
+        // machinery is live, treat as open.
+        self.0
+            .settings_session
+            .try_borrow()
+            .map(|session| session.is_some())
+            .unwrap_or(true)
+    }
+
+    fn edge_hint_active(&self) -> bool {
+        self.0.edge_hint_until.get().is_some()
+    }
+
+    fn flash_edge_hint(&self) {
+        // The hint only makes sense while the user is tuning; a preset applied
+        // from the dock menu must not paint a band on screen.
+        if !self.settings_open() {
+            return;
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(900);
+        self.0.edge_hint_until.set(Some(deadline));
+        self.0.edge_window.queue_draw();
+        // Every flash arms its own expiry and only the one matching the newest
+        // deadline clears — no repoll chain that can die and strand the paint.
+        let manager = self.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(950), move || {
+            if manager.0.edge_hint_until.get() == Some(deadline) {
+                manager.clear_edge_hint();
+            }
+        });
+    }
+
+    fn clear_edge_hint(&self) {
+        if self.0.edge_hint_until.replace(None).is_some() {
+            self.0.edge_window.queue_draw();
+        }
+    }
+
+    fn update_desktops(&self, desktops: &[wl::Desktop]) {
+        *self.0.current_desktops.borrow_mut() = desktops
+            .iter()
+            .filter(|desktop| desktop.current)
+            .map(|desktop| desktop.id.clone())
+            .collect();
+        self.refresh_obstruction();
+    }
+
+    fn set_plate_size(&self, width: i32, height: i32) {
+        self.0.plate_size.set((width.max(1), height.max(1)));
+        self.refresh_obstruction();
+    }
+
+    fn refresh_obstruction(&self) {
+        let obstructed = (|| {
+            let surface = self.0.window.surface()?;
+            let monitor = surface.display().monitor_at_surface(&surface)?;
+            let geometry = monitor.geometry();
+            let config = self.0.config.borrow();
+            let dock = visibility::dock_rect(
+                visibility::Rect {
+                    x: geometry.x(),
+                    y: geometry.y(),
+                    width: geometry.width(),
+                    height: geometry.height(),
+                },
+                self.0.plate_size.get(),
+                config.layout.floating_margin.round() as i32,
+                config.dock_mode == "docked",
+            );
+            Some(visibility::is_obstructed(
+                &self.0.tasks.borrow(),
+                &self.0.current_desktops.borrow(),
+                dock,
+                config.behavior.visibility.dodge_gap_px as i32,
+            ))
+        })()
+        .unwrap_or(false);
+        if self.0.obstructed.replace(obstructed) != obstructed {
+            self.reconcile();
+        }
+    }
+
+    fn apply_settings(&self) {
+        let settings = self.0.config.borrow().behavior.visibility.clone();
+        // size_request alone only raises the minimum — a narrower span would
+        // never shrink the mapped window. Move the default size with it so the
+        // layer surface renegotiates in both directions.
+        self.0.edge_window.set_size_request(
+            settings.edge_span_px as i32,
+            settings.edge_sensitivity_px as i32,
+        );
+        self.0.edge_window.set_default_size(
+            settings.edge_span_px as i32,
+            settings.edge_sensitivity_px as i32,
+        );
+        let geometry = (settings.edge_span_px, settings.edge_sensitivity_px);
+        if self.0.edge_hint_geometry.replace(geometry) != geometry {
+            self.flash_edge_hint();
+        }
+        surface_send(
+            &self.0.plate,
+            &format!("reserve {}", u8::from(settings.reserves_space())),
+        );
+        surface_send(
+            &self.0.plate,
+            &format!("animation {}", settings.animation_ms),
+        );
+        self.push_tooltip_zone();
+        self.refresh_obstruction();
+        self.reconcile();
+        if !self.hidden() {
+            self.set_edge_active(false);
+        }
+    }
+}
+
+fn create_edge_trigger(
+    app: &Application,
+    settings: &config::DockVisibilitySettings,
+) -> (ApplicationWindow, gtk4::DrawingArea) {
+    let window = ApplicationWindow::builder()
+        .application(app)
+        .default_width(settings.edge_span_px as i32)
+        .default_height(settings.edge_sensitivity_px as i32)
+        .build();
+    window.init_layer_shell();
+    window.set_layer(Layer::Overlay);
+    window.set_anchor(Edge::Bottom, true);
+    window.set_exclusive_zone(-1);
+    window.set_keyboard_mode(KeyboardMode::None);
+    window.set_namespace(Some("svelte-dock-edge-trigger"));
+    let target = gtk4::DrawingArea::new();
+    target.set_hexpand(true);
+    target.set_vexpand(true);
+    window.set_child(Some(&target));
+    window.present();
+    (window, target)
+}
+
 /// Spawn a native dock surface with its own executable name/KWin class.
 fn spawn_surface_helper(name: &str, capture_stdout: bool) -> SurfaceChild {
     let path = std::env::current_exe()
@@ -3200,11 +3738,13 @@ fn spawn_surface_helper(name: &str, capture_stdout: bool) -> SurfaceChild {
         return Rc::new(RefCell::new(None));
     };
     let mut command = std::process::Command::new(&path);
-    command.stdin(std::process::Stdio::piped()).stdout(if capture_stdout {
-        std::process::Stdio::piped()
-    } else {
-        std::process::Stdio::null()
-    });
+    command
+        .stdin(std::process::Stdio::piped())
+        .stdout(if capture_stdout {
+            std::process::Stdio::piped()
+        } else {
+            std::process::Stdio::null()
+        });
     match command.spawn() {
         Ok(child) => Rc::new(RefCell::new(Some(child))),
         Err(e) => {
@@ -3403,8 +3943,7 @@ fn run_better_blur_preview_worker(
                 let _ = status_tx.send_blocking(SurfaceStatusEvent {
                     channel: SurfaceStatusChannel::LivePreview,
                     result: Ok(
-                        "The loaded Better Blur effect accepted the live dock SDF contract."
-                            .into(),
+                        "The loaded Better Blur effect accepted the live dock SDF contract.".into(),
                     ),
                 });
             }
@@ -3462,10 +4001,7 @@ fn update_dock_blur_overrides(current: &str, radius: f64) -> String {
         })
         .collect();
     if !plate_found {
-        lines.push(format!(
-            "svelte-dock-plate\t{}\t\t\t\tsquircle",
-            radius
-        ));
+        lines.push(format!("svelte-dock-plate\t{}\t\t\t\tsquircle", radius));
     }
     if !settings_found {
         lines.push(format!(

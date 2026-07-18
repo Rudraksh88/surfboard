@@ -900,6 +900,8 @@ fn build_dock(app: &Application) {
                     last_input.set((iw, ih));
                     if !visibility_manager.hidden() {
                         apply_input_region(&win, iw, ih, icon_size.get());
+                        // The lingering strip's hole tracks this width.
+                        visibility_manager.sync_edge_input_if_lingering();
                     }
                 }
                 bridge::Command::Tooltip {
@@ -3457,10 +3459,17 @@ impl DockVisibilityManager {
             let _ = region.union_rectangle(&gtk4::cairo::RectangleInt::new(0, 0, width, height));
         } else if self.0.edge_revealed.get() {
             let _ = region.union_rectangle(&gtk4::cairo::RectangleInt::new(0, 0, width, height));
-            // The hole must match the VISIBLE dock (the plate), not the icon
-            // window — that is the max-zoom envelope and can swallow the whole
-            // strip, which would end the lingering hold the moment it starts.
-            let (dock_width, _) = self.0.plate_size.get();
+            // The hole matches the dock's interactive row — NOT the icon
+            // window (max-zoom envelope, wide enough to swallow the strip)
+            // and not the plate (its side padding would leave a dead margin
+            // between strip and icons, forcing a long grace on every leave).
+            // Fall back to the plate before the first Input arrives.
+            let (input_width, _) = self.0.last_input.get();
+            let dock_width = if input_width > 0 {
+                input_width
+            } else {
+                self.0.plate_size.get().0
+            };
             if dock_width > 0 {
                 let hole = gtk4::cairo::RectangleInt::new(
                     (width - dock_width) / 2,
@@ -3551,10 +3560,12 @@ impl DockVisibilityManager {
         }
         let mut delay = self.0.config.borrow().behavior.visibility.hide_delay_ms;
         if self.0.edge_revealed.get() {
-            // The dock just rose off an edge dwell and the pointer is still
-            // travelling toward it; a user-configured zero grace must not
-            // re-hide it in the same breath.
-            delay = delay.max(250);
+            // The dock just rose off an edge dwell. The strip hole borders
+            // the icon input region directly, so strip-leave and dock-enter
+            // arrive in the same focus recompute — this floor only covers
+            // event-ordering slack, small enough that leaving away from the
+            // dock at zero grace still feels immediate.
+            delay = delay.max(100);
         }
         if self.held_open() {
             delay = delay.max(50);
@@ -3775,12 +3786,15 @@ impl DockVisibilityManager {
         self.refresh_obstruction();
     }
 
-    fn set_plate_size(&self, width: i32, height: i32) {
-        self.0.plate_size.set((width.max(1), height.max(1)));
+    fn sync_edge_input_if_lingering(&self) {
         if self.0.edge_revealed.get() {
-            // The hole in the lingering strip tracks the visible plate.
             self.sync_edge_input();
         }
+    }
+
+    fn set_plate_size(&self, width: i32, height: i32) {
+        self.0.plate_size.set((width.max(1), height.max(1)));
+        self.sync_edge_input_if_lingering();
         self.refresh_obstruction();
     }
 

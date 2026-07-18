@@ -51,7 +51,7 @@ frontend assembles per tile. Nothing here changes pins, matching, or storage.
   `pinSection`, `bulkSection`, …) return item lists, `appMenuItems` stitches
   the non-empty ones with separators — new contributors (slices 2–5) are new
   section functions fed by provider data on the tile, NOT more code in
-  App.svelte. `dockMenuItems`/`separatorMenuItems` live there too; unit tests
+  App.svelte. The context-aware `dockMenuItems` lives there too; unit tests
   in `menu-spec.test.js` (plain `node --test`). Dispatch of the picked id
   stays in `App.svelte` `runMenuAction(id)`; ids are namespaced strings
   (`activate:<uuid>`, `desktopaction:<id>`, `pin:*`, `dock:*`).
@@ -113,8 +113,9 @@ fast, and its empty result is forwarded before the frontend's
 `closemenu`/spec messages bump the host generation; meanwhile `openMenu(B)`
 is awaiting the recents worker (recents default-on), so the stale
 `menuResult('')` runs `closeMenu()` mid-await, bumps `menuOpenGeneration`,
-and openMenu's stale-guard cancels B's spec. Final fix: every app, dock, and
-separator menu carries a session-scoped token. The host captures it from the
+and openMenu's stale-guard cancels B's spec. Final fix: every app and dock menu
+(including dock menus opened from a separator) carries a session-scoped token.
+The host captures it from the
 spec and echoes it with `menuResult(id, token)`; `runMenuAction` rejects any
 result that does not name the exact menu still represented by frontend state.
 This closes the already-forwarded-result window for all menu types while the

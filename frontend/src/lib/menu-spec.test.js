@@ -5,7 +5,6 @@ import {
   appMenuItems,
   dockMenuItems,
   playerForTile,
-  separatorMenuItems,
 } from './menu-spec.js';
 
 const group = (over = {}) => ({
@@ -441,6 +440,22 @@ test('dock menu reflects mode/debug/bounce/recents/thumbnail state', () => {
   assert.equal(items.find((i) => i.id === 'dock:settings').disabled, undefined);
 });
 
-test('separator menu is the single remove entry', () => {
-  assert.deepEqual(separatorMenuItems(), [{ id: 'sep:remove', label: 'Remove separator' }]);
+test('dock menu keeps separator actions in one flat context-aware group', () => {
+  const menu = (removableSeparator) => dockMenuItems({
+    dockMode: 'floating',
+    debug: false,
+    bounceVariant: 'a',
+    removableSeparator,
+  });
+
+  const ordinary = menu(false);
+  const addAt = ordinary.findIndex((item) => item.id === 'dock:addseparator');
+  const removeAt = ordinary.findIndex((item) => item.id === 'sep:remove');
+  assert.equal(removeAt, addAt + 1);
+  assert.equal(ordinary[addAt - 1].type, 'sep');
+  assert.equal(ordinary[removeAt + 1].type, 'sep');
+  assert.equal(ordinary[addAt].items, undefined);
+  assert.equal(ordinary[removeAt].items, undefined);
+  assert.equal(ordinary[removeAt].disabled, true);
+  assert.equal(menu(true)[removeAt].disabled, false);
 });

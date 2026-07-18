@@ -3,7 +3,7 @@
   import { flip } from 'svelte/animate';
   import { dockExclusiveZone, dockGeometry } from './lib/dock-geometry.js';
   import { buildTaskGroups } from './lib/task-groups.js';
-  import { appMenuItems, dockMenuItems, separatorMenuItems } from './lib/menu-spec.js';
+  import { appMenuItems, dockMenuItems } from './lib/menu-spec.js';
   import {
     createMenuTokenSource,
     isCurrentMenuResult,
@@ -1639,11 +1639,12 @@
     dockMode = m;
     lastInputKey = '';
   }
-  function openDockMenu(e) {
+  function openDockMenu(e, separator = null) {
     e.preventDefault();
     if (!startupDone || dragKey != null || dropActive) return;
+    const sepId = separator?.id ?? null;
     const token = nextMenuToken();
-    menu = { dock: true, at: dropIndex(e.clientX), token }; // where a new separator would land
+    menu = { dock: true, at: dropIndex(e.clientX), sepId, token }; // add at cursor; remove the clicked separator
     toRust({
       type: 'menu',
       spec: {
@@ -1656,6 +1657,7 @@
           bounceVariant,
           recentFilesEnabled: recentFilesConfig.enabled,
           thumbSingleWindow,
+          removableSeparator: Boolean(sepId),
         }),
       },
     });
@@ -1671,25 +1673,6 @@
     } else {
       dismissThumbs(); // no popup: still clear any pending dwell
     }
-  }
-
-  // ZPR-26: right-click a separator -> a minimal native menu to remove it.
-  function openSeparatorMenu(g, e) {
-    e.preventDefault();
-    if (!startupDone || dragKey != null || dropActive) return;
-    const idx = displayTiles.findIndex((t) => keyOf(t) === keyOf(g));
-    if (idx < 0) return;
-    const token = nextMenuToken();
-    menu = { sepId: g.id, token };
-    toRust({
-      type: 'menu',
-      spec: {
-        token,
-        offsetX: restRow(displayTiles).centers[idx] ?? 0,
-        bottom: bottomFill + ENVELOPE_H + 8,
-        items: separatorMenuItems(),
-      },
-    });
   }
 
   // ZPR-10: which icon column a screen-x falls in, using the CURRENT magnified widths
@@ -1724,34 +1707,32 @@
   // bottom padding + the floating gap down to the screen edge) isn't on any icon
   // button, so resolve which icon it belongs to. Returns the icon directly above the
   // cursor, or null when off an icon column, up on the plate, or on a real icon
-  // (which handles its own events) — so click / scroll / right-click all behave there
-  // exactly as they do on the icon itself.
+  // (which handles its own events). Callers decide whether separator columns apply.
   function edgeStripTarget(e) {
     if (!startupDone || dragKey != null || dropActive) return null;
     if (e.target.closest('.icon')) return null; // the icon handles its own events
     if (e.clientY < window.innerHeight - (PAD_BOTTOM + bottomFill)) return null; // strip only
     const hit = iconColumnAt(e.clientX);
-    if (!hit || !hit.onColumn || isSeparator(hit.g)) return null; // separators: no-op
-    return hit.g;
+    return hit?.onColumn ? hit : null;
   }
   function onDockClick(e) {
     if (e.button != null && e.button !== 0) return;
-    const g = edgeStripTarget(e);
-    if (g) onIconClick(g);
+    const hit = edgeStripTarget(e);
+    if (hit && !isSeparator(hit.g)) onIconClick(hit.g);
   }
   function onDockWheel(e) {
-    const g = edgeStripTarget(e);
-    if (g) cycleWindows(g, e);
+    const hit = edgeStripTarget(e);
+    if (hit && !isSeparator(hit.g)) cycleWindows(hit.g, e);
   }
   function onDockContextMenu(e) {
     if (!startupDone || dragKey != null || dropActive) return;
     if (e.target.closest('.icon')) return; // the icon's own oncontextmenu handles it
-    const g = edgeStripTarget(e); // an icon directly above the bottom edge strip
-    if (g) {
-      openMenu(g, e);
+    const hit = edgeStripTarget(e);
+    if (hit && !isSeparator(hit.g)) {
+      openMenu(hit.g, e);
       return;
     }
-    openDockMenu(e); // ZPR-11: right-click on empty dock area
+    openDockMenu(e, hit && isSeparator(hit.g) ? hit.g : null);
   }
 
   // Dispatch only results from the exact helper still represented by `menu`.
@@ -1766,7 +1747,7 @@
     const currentWindow = resolveOriginalWindow(openedMenu, g);
     const currentPinG = snapshotG?.id && g?.id === snapshotG.id ? g : null;
     const sepAt = openedMenu.at; // dock menu: where a new separator lands
-    const sepId = openedMenu.sepId; // separator menu: which one to remove
+    const sepId = openedMenu.sepId; // separator-origin dock menu: which one to remove
     closeMenu();
     if (!id) return; // dismissed
     // dock / dev actions (no icon group needed) — ZPR-11 / ZPR-26
@@ -1775,7 +1756,9 @@
         toRust({ type: 'addseparator', at: sepAt ?? null });
         return;
       case 'sep:remove':
-        if (sepId) toRust({ type: 'removepin', id: sepId });
+        if (sepId && displayTiles.some((tile) => tile.id === sepId && isSeparator(tile))) {
+          toRust({ type: 'removepin', id: sepId });
+        }
         return;
       case 'dev:inspector':
         toRust({ type: 'inspector' });
@@ -2780,7 +2763,7 @@
             class:dragging={dragKey === keyOf(g)}
             aria-label="Separator"
             style={iconStyle(i, g)}
-            oncontextmenu={(e) => openSeparatorMenu(g, e)}
+            oncontextmenu={(e) => openDockMenu(e, g)}
             onpointerdown={(e) => onIconPointerDown(g, e)}
           >
             <span class="icon-enter startup-reveal-icon">

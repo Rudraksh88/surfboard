@@ -235,13 +235,23 @@ export function appMenuItems(g, ctx = {}) {
   return items;
 }
 
-// ZPR-11: right-click on empty dock area — dock identity, Settings, and
-// quick-access dev toggles.
-export function dockMenuItems({ dockMode, debug, bounceVariant, recentFilesEnabled = true, thumbSingleWindow = false }) {
+// ZPR-11 / ZPR-26: global dock actions. Right-clicking a separator opens this
+// same menu with removal enabled; elsewhere the flat separator section stays
+// visible but safely disables that context-only action.
+export function dockMenuItems({
+  dockMode,
+  debug,
+  bounceVariant,
+  recentFilesEnabled = true,
+  thumbSingleWindow = false,
+  removableSeparator = false,
+}) {
   return [
     { type: 'header', label: 'svelte-dock' },
     { type: 'sep' },
-    { id: 'dock:addseparator', label: 'Add separator' }, // ZPR-26
+    { id: 'dock:addseparator', label: 'Add separator' },
+    { id: 'sep:remove', label: 'Remove separator', disabled: !removableSeparator },
+    { type: 'sep' },
     { id: 'dock:recents', label: 'Show Recent Files', checkable: true, checked: recentFilesEnabled },
     { id: 'dock:thumbsingle', label: 'Window previews for single windows', checkable: true, checked: thumbSingleWindow },
     { id: 'dock:settings', label: 'Settings…' },
@@ -255,9 +265,4 @@ export function dockMenuItems({ dockMode, debug, bounceVariant, recentFilesEnabl
     { id: 'dev:bounce:a', label: 'Launch bounce: double-hop', radio: 'bounce', checked: bounceVariant === 'a' },
     { id: 'dev:bounce:c', label: 'Launch bounce: squash & stretch', radio: 'bounce', checked: bounceVariant === 'c' },
   ];
-}
-
-// ZPR-26: right-click a separator pin.
-export function separatorMenuItems() {
-  return [{ id: 'sep:remove', label: 'Remove separator' }];
 }

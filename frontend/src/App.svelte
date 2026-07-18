@@ -1321,8 +1321,14 @@
     signalStartupLayout();
     // While the host keeps the dock hidden (dodge/auto-hide cold start),
     // hold the choreography — this effect re-runs when dockHidden flips, so
-    // the icon dance plays on screen right after the reveal slide.
-    if (dockHidden) return;
+    // the icon dance plays on screen right after the reveal slide. Ship the
+    // plate's resting geometry now though: without it the host would reveal
+    // the padding-only early width and snap-expand on screen (regular plate
+    // sends stay gated behind startupPlateShown).
+    if (dockHidden) {
+      showStartupPlate();
+      return;
+    }
     scheduleStartupReveal();
   });
 

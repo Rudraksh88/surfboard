@@ -807,6 +807,11 @@ fn build(app: &Application) {
                     } else {
                         let mut s = size.borrow_mut();
                         s.target = (next.0 as f64, next.1 as f64);
+                        if hidden {
+                            // Off-screen, the width ease only delays the next
+                            // reveal's settled look; land instantly.
+                            s.current = s.target;
+                        }
                     }
                 }
                 Msg::Zone(z) => {

@@ -649,7 +649,7 @@ fn build_dock(app: &Application) {
     }
     {
         let manager = visibility_manager.clone();
-        edge_target.connect_resize(move |_, _, _| manager.set_edge_active(manager.hidden()));
+        edge_target.connect_resize(move |_, _, _| manager.sync_edge_input());
     }
     {
         // Normally invisible; paints itself while span/sensitivity are being
@@ -657,8 +657,16 @@ fn build_dock(app: &Application) {
         let manager = visibility_manager.clone();
         edge_target.set_draw_func(move |_, cr, width, height| {
             if manager.edge_hint_active() {
+                use std::f64::consts::{FRAC_PI_2, PI};
+                let (w, h) = (width as f64, height as f64);
+                let r = (h / 2.0).min(4.0);
+                cr.new_sub_path();
+                cr.arc(w - r, r, r, -FRAC_PI_2, 0.0);
+                cr.arc(w - r, h - r, r, 0.0, FRAC_PI_2);
+                cr.arc(r, h - r, r, FRAC_PI_2, PI);
+                cr.arc(r, r, r, PI, PI + FRAC_PI_2);
+                cr.close_path();
                 cr.set_source_rgba(1.0, 1.0, 1.0, 0.4);
-                cr.rectangle(0.0, 0.0, width as f64, height as f64);
                 let _ = cr.fill();
             }
         });
@@ -666,7 +674,7 @@ fn build_dock(app: &Application) {
     {
         let manager = visibility_manager.clone();
         edge_window.add_tick_callback(move |_, _| {
-            manager.set_edge_active(manager.hidden());
+            manager.sync_edge_input();
             glib::ControlFlow::Break
         });
     }
@@ -906,7 +914,14 @@ fn build_dock(app: &Application) {
                         &tooltip,
                         &format!(
                             "tooltip {} {} {} {} {} {}",
-                            if *visible && !visibility_manager.hidden() { 1 } else { 0 },
+                            if *visible
+                                && !visibility_manager.hidden()
+                                && config.borrow().behavior.tooltip_enabled
+                            {
+                                1
+                            } else {
+                                0
+                            },
                             cx.round() as i32,
                             w.round().max(1.0) as i32,
                             h.round().max(1.0) as i32,
@@ -2657,6 +2672,8 @@ fn apply_layout_settings(
     config.borrow_mut().layout = next.clone();
     push_layout_settings(dock_webview, &next);
     visibility_manager.refresh_obstruction();
+    // The floating margin participates in the non-reserving tooltip offset.
+    visibility_manager.push_tooltip_zone();
     settings_changed(settings_slot, revision, &config.borrow());
     next
 }
@@ -3327,9 +3344,13 @@ struct DockVisibilityInner {
     pointer_inside: Cell<bool>,
     obstructed: Cell<bool>,
     // Dock is up because the user dwelled at the screen edge, but the pointer
-    // has not reached the icons yet. Floors the re-hide grace so a zero hide
-    // delay cannot drop the dock mid-travel.
+    // has not reached the icons yet. Keeps the strip live (so lingering at
+    // the edge holds the dock open) and floors the re-hide grace so a zero
+    // hide delay cannot drop the dock mid-travel.
     edge_revealed: Cell<bool>,
+    // Pointer is currently inside the trigger strip. Only meaningful while
+    // the strip has an input region (hidden, or edge-revealed hole mode).
+    edge_inside: Cell<bool>,
     // Every hide re-arms the strip; if the pointer happens to sit inside it
     // the compositor replays `enter` immediately and the dock would bob
     // show/hide forever (reachable via edge reveals AND dodge obstruction
@@ -3392,6 +3413,7 @@ impl DockVisibilityManager {
             pointer_inside: Cell::new(false),
             obstructed: Cell::new(false),
             edge_revealed: Cell::new(false),
+            edge_inside: Cell::new(false),
             hidden_at: Cell::new(None),
             edge_hint_until: Cell::new(None),
             edge_hint_geometry: Cell::new(initial_geometry),
@@ -3411,15 +3433,33 @@ impl DockVisibilityManager {
         }
     }
 
-    fn set_edge_active(&self, active: bool) {
+    /// Derive the strip's input region from the current visibility state.
+    /// Hidden: the full strip is the reveal trigger. Edge-revealed (dock up
+    /// but the pointer never reached it): the strip stays live so lingering
+    /// at the screen edge holds the dock open — with a hole cut over the
+    /// dock's own window so icon clicks at the very edge pass through.
+    /// Otherwise: inert.
+    fn sync_edge_input(&self) {
         let Some(surface) = self.0.edge_window.surface() else {
             return;
         };
         let region = gtk4::cairo::Region::create();
-        if active {
-            let width = self.0.edge_window.width().max(1);
-            let height = self.0.edge_window.height().max(1);
+        let width = self.0.edge_window.width().max(1);
+        let height = self.0.edge_window.height().max(1);
+        if self.hidden() {
             let _ = region.union_rectangle(&gtk4::cairo::RectangleInt::new(0, 0, width, height));
+        } else if self.0.edge_revealed.get() {
+            let _ = region.union_rectangle(&gtk4::cairo::RectangleInt::new(0, 0, width, height));
+            let (dock_width, _) = self.0.icon_size.get();
+            if dock_width > 0 {
+                let hole = gtk4::cairo::RectangleInt::new(
+                    (width - dock_width) / 2,
+                    0,
+                    dock_width.min(width),
+                    height,
+                );
+                let _ = region.subtract_rectangle(&hole);
+            }
         }
         surface.set_input_region(&region);
         // GDK only hands the staged input region to the compositor on the next
@@ -3457,7 +3497,7 @@ impl DockVisibilityManager {
         }
         surface_send(&self.0.plate, &format!("hidden {}", u8::from(hidden)));
         self.set_icon_input_active(!hidden);
-        self.set_edge_active(hidden);
+        self.sync_edge_input();
         if hidden {
             surface_send(&self.0.tooltip, "tooltip 0 0 1 1 0 _");
         }
@@ -3478,6 +3518,12 @@ impl DockVisibilityManager {
 
     fn wants_hidden(&self) -> bool {
         if self.0.pointer_inside.get() {
+            return false;
+        }
+        // Lingering in the strip beside a revealed dock counts as using it.
+        // Gated on !hidden so a parked pointer never blocks hiding logic from
+        // settling, and never reveals without the edge-dwell timer.
+        if self.0.edge_inside.get() && !self.hidden() {
             return false;
         }
         match self.0.config.borrow().behavior.visibility.mode.as_str() {
@@ -3524,20 +3570,27 @@ impl DockVisibilityManager {
         if self.wants_hidden() {
             self.schedule_hide();
         } else {
-            // The dock is staying up on its own merits; any pending
-            // edge-reveal bookkeeping is obsolete.
-            self.0.edge_revealed.set(false);
             Self::cancel_timer(&self.0.hide_timer);
             self.set_hidden(false);
+            // The dock is staying up on its own merits; retire the
+            // edge-reveal bookkeeping (and its hole-mode strip) — unless the
+            // pointer is still lingering in the strip, which IS the merit.
+            if !self.0.edge_inside.get() && self.0.edge_revealed.replace(false) {
+                self.sync_edge_input();
+            }
         }
     }
 
     fn pointer_enter(&self) {
         self.0.pointer_inside.set(true);
-        self.0.edge_revealed.set(false);
         Self::cancel_timer(&self.0.hide_timer);
         Self::cancel_timer(&self.0.reveal_timer);
         self.set_hidden(false);
+        // The pointer reached the dock proper; retire the edge-reveal state
+        // and its hole-mode strip so normal hover semantics take over.
+        if self.0.edge_revealed.replace(false) {
+            self.sync_edge_input();
+        }
     }
 
     fn pointer_leave(&self) {
@@ -3546,6 +3599,13 @@ impl DockVisibilityManager {
     }
 
     fn edge_enter(&self) {
+        self.0.edge_inside.set(true);
+        if !self.hidden() {
+            // Hole-mode strip: the pointer is lingering at the edge beside the
+            // revealed dock — hold the reveal open like a dock hover would.
+            Self::cancel_timer(&self.0.hide_timer);
+            return;
+        }
         // The strip re-arms one commit after the hide; an enter that fast is
         // the compositor replaying focus for a pointer already parked there.
         // A deliberate leave clears the stamp so an instant retry still works.
@@ -3557,7 +3617,7 @@ impl DockVisibilityManager {
         {
             return;
         }
-        if !self.hidden() || !self.0.config.borrow().behavior.visibility.can_hide() {
+        if !self.0.config.borrow().behavior.visibility.can_hide() {
             return;
         }
         Self::cancel_timer(&self.0.reveal_timer);
@@ -3577,8 +3637,14 @@ impl DockVisibilityManager {
     }
 
     fn edge_leave(&self) {
+        self.0.edge_inside.set(false);
         self.0.hidden_at.set(None);
         Self::cancel_timer(&self.0.reveal_timer);
+        if !self.hidden() {
+            // Leaving the hole-mode strip ends the edge dwell; fall back to
+            // the normal grace-then-hide path.
+            self.reconcile();
+        }
     }
 
     fn set_raw_zone(&self, zone: i32) {
@@ -3587,11 +3653,18 @@ impl DockVisibilityManager {
     }
 
     fn push_tooltip_zone(&self) {
-        let zone = if self.0.config.borrow().behavior.visibility.reserves_space() {
+        let config = self.0.config.borrow();
+        // KWin stacks the zone-0 tooltip surface on the plate's strut, whose
+        // top always sits floating_margin above the raw zone (the plate's
+        // docked-mode compensation keeps that invariant). Without a strut the
+        // surface starts at the screen edge, so bake the same margin in as a
+        // negative zone — the helper computes margin as `bottom - zone`.
+        let base = if config.behavior.visibility.reserves_space() {
             self.0.raw_zone.get()
         } else {
-            0
+            -(config.layout.floating_margin.round() as i32)
         };
+        let zone = base - config.behavior.tooltip_offset_px;
         surface_send(&self.0.tooltip, &format!("zone {zone}"));
     }
 
@@ -3706,9 +3779,7 @@ impl DockVisibilityManager {
         self.push_tooltip_zone();
         self.refresh_obstruction();
         self.reconcile();
-        if !self.hidden() {
-            self.set_edge_active(false);
-        }
+        self.sync_edge_input();
     }
 }
 

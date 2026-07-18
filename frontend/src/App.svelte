@@ -108,6 +108,8 @@
     hover_delay_ms: 0,
     thumbnail_dwell_ms: 350,
     thumbnail_grace_ms: 250,
+    tooltip_enabled: true,
+    tooltip_offset_px: 0,
     visibility: {
       mode: 'always_visible',
       edge_span_px: 640,

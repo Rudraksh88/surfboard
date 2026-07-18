@@ -214,6 +214,12 @@ pub struct BehaviorSettings {
     pub thumbnail_dwell_ms: u32,
     #[serde(default = "default_thumbnail_grace_ms")]
     pub thumbnail_grace_ms: u32,
+    #[serde(default = "default_tooltip_enabled")]
+    pub tooltip_enabled: bool,
+    /// Extra vertical distance between the icons and the tooltip, on top of
+    /// the mode-independent baseline. Positive moves the tooltip up.
+    #[serde(default)]
+    pub tooltip_offset_px: i32,
     /// Window-management visibility policy. This is independent from
     /// `dock_mode`, which only controls floating versus flush presentation.
     #[serde(default)]
@@ -231,6 +237,10 @@ pub struct BehaviorSettingsPatch {
     pub thumbnail_dwell_ms: Option<u32>,
     #[serde(default)]
     pub thumbnail_grace_ms: Option<u32>,
+    #[serde(default)]
+    pub tooltip_enabled: Option<bool>,
+    #[serde(default)]
+    pub tooltip_offset_px: Option<i32>,
     #[serde(default)]
     pub visibility: Option<DockVisibilitySettingsPatch>,
 }
@@ -738,6 +748,7 @@ impl BehaviorSettings {
         self.hover_delay_ms = self.hover_delay_ms.min(500);
         self.thumbnail_dwell_ms = self.thumbnail_dwell_ms.min(1_500);
         self.thumbnail_grace_ms = self.thumbnail_grace_ms.min(1_000);
+        self.tooltip_offset_px = self.tooltip_offset_px.clamp(-16, 48);
         self.visibility.normalize();
     }
 
@@ -753,6 +764,12 @@ impl BehaviorSettings {
         }
         if let Some(value) = patch.thumbnail_grace_ms {
             self.thumbnail_grace_ms = value;
+        }
+        if let Some(value) = patch.tooltip_enabled {
+            self.tooltip_enabled = value;
+        }
+        if let Some(value) = patch.tooltip_offset_px {
+            self.tooltip_offset_px = value;
         }
         if let Some(visibility) = &patch.visibility {
             self.visibility.apply_patch(visibility);
@@ -954,6 +971,8 @@ impl Default for BehaviorSettings {
             hover_delay_ms: default_hover_delay_ms(),
             thumbnail_dwell_ms: default_thumbnail_dwell_ms(),
             thumbnail_grace_ms: default_thumbnail_grace_ms(),
+            tooltip_enabled: default_tooltip_enabled(),
+            tooltip_offset_px: 0,
             visibility: DockVisibilitySettings::default(),
         }
     }
@@ -1293,6 +1312,9 @@ fn default_visibility_animation_ms() -> u32 {
     220
 }
 fn default_settings_reveal() -> bool {
+    true
+}
+fn default_tooltip_enabled() -> bool {
     true
 }
 

@@ -680,6 +680,14 @@ fn build_dock(app: &Application) {
         });
     }
     visibility_manager.apply_settings();
+    // Hideable modes cold-start hidden: dodge has no window geometry yet (a
+    // maximized window would flash the dock's top edge before the first
+    // snapshot verdict), and auto-hide's resting state is hidden anyway. The
+    // first snapshot — or the settle fallback — reconciles to the true state.
+    if config.borrow().behavior.visibility.can_hide() {
+        visibility_manager.set_hidden(true);
+        visibility_manager.arm_settle_fallback();
+    }
     {
         let advanced_status = advanced_status.clone();
         let settings_session = settings_session.clone();
@@ -3354,6 +3362,10 @@ struct DockVisibilityInner {
     // Pointer is currently inside the trigger strip. Only meaningful while
     // the strip has an input region (hidden, or edge-revealed hole mode).
     edge_inside: Cell<bool>,
+    // False until the first window snapshot delivers real geometry. Dodge
+    // treats the unsettled state as obstructed so a cold start under a
+    // maximized window never flashes the dock's top edge.
+    geometry_settled: Cell<bool>,
     // Every hide re-arms the strip; if the pointer happens to sit inside it
     // the compositor replays `enter` immediately and the dock would bob
     // show/hide forever (reachable via edge reveals AND dodge obstruction
@@ -3425,6 +3437,7 @@ impl DockVisibilityManager {
             obstructed: Cell::new(false),
             edge_revealed: Cell::new(false),
             edge_inside: Cell::new(false),
+            geometry_settled: Cell::new(false),
             hidden_at: Cell::new(None),
             edge_hint_until: Cell::new(None),
             edge_hint_geometry: Cell::new(initial_geometry),
@@ -3551,7 +3564,7 @@ impl DockVisibilityManager {
         }
         match self.0.config.borrow().behavior.visibility.mode.as_str() {
             "auto_hide" => true,
-            "dodge_windows" => self.0.obstructed.get(),
+            "dodge_windows" => self.0.obstructed.get() || !self.0.geometry_settled.get(),
             _ => false,
         }
     }
@@ -3787,7 +3800,25 @@ impl DockVisibilityManager {
             .filter(|desktop| desktop.current)
             .map(|desktop| desktop.id.clone())
             .collect();
+        let first_snapshot = !self.0.geometry_settled.replace(true);
         self.refresh_obstruction();
+        if first_snapshot {
+            // The unsettled state counted as obstructed; now that geometry is
+            // real, decide the true resting state (refresh only reconciles on
+            // an obstruction FLIP, which a still-false verdict isn't).
+            self.reconcile();
+        }
+    }
+
+    /// A dodge dock that never hears from the window protocol must not stay
+    /// hidden forever; after a grace window, treat geometry as settled.
+    fn arm_settle_fallback(&self) {
+        let manager = self.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_secs(2), move || {
+            if !manager.0.geometry_settled.replace(true) {
+                manager.reconcile();
+            }
+        });
     }
 
     fn sync_edge_input_if_lingering(&self) {

@@ -745,6 +745,9 @@ fn build_dock(app: &Application) {
                 return;
             };
             match &cmd {
+                bridge::Command::StartupDone => {
+                    visibility_manager.set_startup_settled();
+                }
                 bridge::Command::Ready => {
                     // frontend (re)loaded -> it has forgotten all meta; reship it.
                     // It has also forgotten any open thumbnail popup: reap it so a
@@ -3366,6 +3369,10 @@ struct DockVisibilityInner {
     // treats the unsettled state as obstructed so a cold start under a
     // maximized window never flashes the dock's top edge.
     geometry_settled: Cell<bool>,
+    // False until the frontend reports its startup reveal finished. Early
+    // plate sizes are mid-layout (tasks still arriving); revealing on them
+    // shows a collapsed dock that snap-expands on screen.
+    startup_settled: Cell<bool>,
     // Every hide re-arms the strip; if the pointer happens to sit inside it
     // the compositor replays `enter` immediately and the dock would bob
     // show/hide forever (reachable via edge reveals AND dodge obstruction
@@ -3438,6 +3445,7 @@ impl DockVisibilityManager {
             edge_revealed: Cell::new(false),
             edge_inside: Cell::new(false),
             geometry_settled: Cell::new(false),
+            startup_settled: Cell::new(false),
             hidden_at: Cell::new(None),
             edge_hint_until: Cell::new(None),
             edge_hint_geometry: Cell::new(initial_geometry),
@@ -3586,9 +3594,19 @@ impl DockVisibilityManager {
     /// Dodge can only judge obstruction once BOTH sides of the intersection
     /// are real: window geometry from the first snapshot AND the dock's own
     /// footprint from the frontend's first plate size. Until then a
-    /// maximized window is invisible to a 0-size dock rect.
+    /// maximized window is invisible to a 0-size dock rect. The startup
+    /// reveal must also be over — earlier plate sizes are mid-layout, and
+    /// revealing on one shows a collapsed dock snap-expanding on screen.
     fn dodge_ready(&self) -> bool {
-        self.0.geometry_settled.get() && self.0.plate_size.get().0 > 0
+        self.0.geometry_settled.get()
+            && self.0.startup_settled.get()
+            && self.0.plate_size.get().0 > 0
+    }
+
+    fn set_startup_settled(&self) {
+        if !self.0.startup_settled.replace(true) {
+            self.reconcile();
+        }
     }
 
     fn schedule_hide(&self) {
@@ -3840,6 +3858,13 @@ impl DockVisibilityManager {
             if !manager.0.geometry_settled.replace(true) {
                 manager.reconcile();
             }
+        });
+        // The startup signal has a real sender (the frontend); this only
+        // covers a dead/ancient frontend, so it can afford to outwait a slow
+        // webview load rather than racing a normal startup.
+        let manager = self.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_secs(6), move || {
+            manager.set_startup_settled();
         });
     }
 

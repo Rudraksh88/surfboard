@@ -419,6 +419,15 @@
   let stabilizeTimer = 0;
   let startupReveal = $state(false);
   let startupDone = $state(false);
+  // Tell the host once the reveal choreography ends: a hidden-mode cold
+  // start must not reveal on mid-layout plate sizes (collapsed-width flash).
+  let startupDoneSent = false;
+  $effect(() => {
+    if (startupDone && !startupDoneSent) {
+      startupDoneSent = true;
+      toRust({ type: 'startupdone' });
+    }
+  });
   let startupPlateShown = false;
   let startupRevealPending = false;
   let startupRevealTimer = 0;

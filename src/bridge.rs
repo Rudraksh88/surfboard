@@ -15,6 +15,8 @@ use crate::wl::{
 pub enum Command {
     /// Frontend finished loading; resend the current task + pin lists.
     Ready,
+    /// The startup reveal choreography finished; the row width is real.
+    StartupDone,
     /// Launch an app by desktop id (used for pinned, not-running apps).
     Launch {
         app_id: String,
@@ -578,10 +580,10 @@ mod tests {
             Some(SettingsCommand::RecentOverride { app_id, enabled: None })
                 if app_id == "org.example.Editor"
         ));
-        assert!(parse_settings(
-            r#"{"type":"filesmenucommit","patch":{"unknown_provider":true}}"#
-        )
-        .is_none());
+        assert!(
+            parse_settings(r#"{"type":"filesmenucommit","patch":{"unknown_provider":true}}"#)
+                .is_none()
+        );
         assert!(matches!(
             parse_settings(r#"{"type":"resyncbetterblur"}"#),
             Some(SettingsCommand::ResyncBetterBlur)

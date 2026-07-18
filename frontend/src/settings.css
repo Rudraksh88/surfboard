@@ -295,13 +295,13 @@ nav button:disabled { opacity: .58; }
   margin-top: -6px;
   /* the custom OverlayScrollbar owns fade/expand; hide the native bar */
   scrollbar-width: none;
-  animation: column-in 220ms ease-out;
+  /* animation: column-in 220ms ease-out; */
 }
 .section-column::-webkit-scrollbar { display: none; }
-@keyframes column-in {
+/* @keyframes column-in {
   from { opacity: 0; }
   to { opacity: 1; }
-}
+} */
 
 .group-block { display: grid; gap: 7px; }
 .group-head {
@@ -310,7 +310,7 @@ nav button:disabled { opacity: .58; }
   justify-content: space-between;
   gap: 12px;
   padding: 0 3px;
-  min-height: 26px;
+  min-height: 28px;
 }
 .group-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .group-title h2 {

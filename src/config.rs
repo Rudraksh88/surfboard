@@ -216,9 +216,9 @@ pub struct BehaviorSettings {
     pub thumbnail_grace_ms: u32,
     #[serde(default = "default_tooltip_enabled")]
     pub tooltip_enabled: bool,
-    /// Extra vertical distance between the icons and the tooltip, on top of
-    /// the mode-independent baseline. Positive moves the tooltip up.
-    #[serde(default = "default_tooltip_offset_px")]
+    /// Extra vertical distance between the icons and the tooltip, relative
+    /// to the host's fixed 10px baseline. Positive moves the tooltip up.
+    #[serde(default)]
     pub tooltip_offset_px: i32,
     /// Window-management visibility policy. This is independent from
     /// `dock_mode`, which only controls floating versus flush presentation.
@@ -972,7 +972,7 @@ impl Default for BehaviorSettings {
             thumbnail_dwell_ms: default_thumbnail_dwell_ms(),
             thumbnail_grace_ms: default_thumbnail_grace_ms(),
             tooltip_enabled: default_tooltip_enabled(),
-            tooltip_offset_px: default_tooltip_offset_px(),
+            tooltip_offset_px: 0,
             visibility: DockVisibilitySettings::default(),
         }
     }
@@ -1316,9 +1316,6 @@ fn default_settings_reveal() -> bool {
 }
 fn default_tooltip_enabled() -> bool {
     true
-}
-fn default_tooltip_offset_px() -> i32 {
-    10
 }
 
 pub fn normalized_visibility_mode(mode: &str) -> String {

@@ -507,15 +507,20 @@ fn build(app: &Application) {
             const EASE: f64 = 0.42;
             const Y_EASE: f64 = 0.22;
             const SNAP: f64 = 0.7;
+            // The bottom margin is integer-quantized; a sub-pixel tail only
+            // shows up as a single late 1px hop after the visible settle.
+            const Y_SNAP: f64 = 1.0;
 
             let mut s = size.borrow_mut();
-            // Exponential decay reaching ~99% of the way in `duration` ms.
+            // Exponential decay reaching ~99.9% of the way in `duration` ms —
+            // tight enough that the last pixel lands inside the animation
+            // window instead of trailing it.
             let y_ease = if !s.visibility_motion {
                 Y_EASE
             } else {
                 match visibility_animation_ms.get() {
                     0 => 1.0,
-                    duration => 1.0 - 0.01f64.powf(16.0 / duration as f64),
+                    duration => 1.0 - 0.001f64.powf(16.0 / duration as f64),
                 }
             };
             let dx = s.target.0 - s.current.0;
@@ -528,7 +533,7 @@ fn build(app: &Application) {
             // resize animation horizontal so startup is a clean width reveal.
             s.current.1 = s.target.1;
             let dy = s.bottom_target - s.bottom_current;
-            if dy.abs() < SNAP {
+            if dy.abs() < Y_SNAP {
                 s.bottom_current = s.bottom_target;
             } else {
                 s.bottom_current += dy * y_ease;

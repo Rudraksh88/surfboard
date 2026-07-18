@@ -3674,7 +3674,11 @@ impl DockVisibilityManager {
         } else {
             -(config.layout.floating_margin.round() as i32)
         };
-        let zone = base - config.behavior.tooltip_offset_px;
+        // The frontend's own tooltip gap is small and the helper's arrow
+        // projects back toward the icon, so a fixed host-side baseline
+        // provides the designed clearance; the user offset is relative to it.
+        const TOOLTIP_BASELINE_PX: i32 = 10;
+        let zone = base - (TOOLTIP_BASELINE_PX + config.behavior.tooltip_offset_px);
         surface_send(&self.0.tooltip, &format!("zone {zone}"));
     }
 
@@ -3700,7 +3704,7 @@ impl DockVisibilityManager {
         }
         let manager = self.clone();
         self.0.edge_target.add_tick_callback(move |target, _| {
-            const STEP: f64 = 0.12; // full fade in ~140ms of 60Hz frames
+            const STEP: f64 = 0.055; // full fade in ~300ms of 60Hz frames
             let goal = if manager.0.edge_hint_until.get().is_some() {
                 1.0
             } else {

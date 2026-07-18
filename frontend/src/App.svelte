@@ -419,15 +419,17 @@
   let stabilizeTimer = 0;
   let startupReveal = $state(false);
   let startupDone = $state(false);
-  // Tell the host once the reveal choreography ends: a hidden-mode cold
-  // start must not reveal on mid-layout plate sizes (collapsed-width flash).
-  let startupDoneSent = false;
-  $effect(() => {
-    if (startupDone && !startupDoneSent) {
-      startupDoneSent = true;
-      toRust({ type: 'startupdone' });
-    }
-  });
+  // Tell the host once the startup LAYOUT is settled (row at resting width,
+  // choreography not yet started): a hidden-mode cold start must not reveal
+  // on mid-layout plate sizes (collapsed-width flash), but should reveal
+  // before the icon dance so the dance plays on screen. One rAF so this
+  // flush's layout/plate pushes reach the host first.
+  let startupLayoutSignaled = false;
+  function signalStartupLayout() {
+    if (startupLayoutSignaled) return;
+    startupLayoutSignaled = true;
+    requestAnimationFrame(() => toRust({ type: 'startupdone' }));
+  }
   let startupPlateShown = false;
   let startupRevealPending = false;
   let startupRevealTimer = 0;
@@ -1313,8 +1315,14 @@
     if (!displayTilesReady || !slideReady) return;
     if (displayTiles.length === 0) {
       startupDone = true;
+      signalStartupLayout();
       return;
     }
+    signalStartupLayout();
+    // While the host keeps the dock hidden (dodge/auto-hide cold start),
+    // hold the choreography — this effect re-runs when dockHidden flips, so
+    // the icon dance plays on screen right after the reveal slide.
+    if (dockHidden) return;
     scheduleStartupReveal();
   });
 

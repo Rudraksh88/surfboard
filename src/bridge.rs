@@ -15,7 +15,8 @@ use crate::wl::{
 pub enum Command {
     /// Frontend finished loading; resend the current task + pin lists.
     Ready,
-    /// The startup reveal choreography finished; the row width is real.
+    /// The startup layout settled (row at resting width; the icon reveal
+    /// choreography itself waits for visibility).
     StartupDone,
     /// Launch an app by desktop id (used for pinned, not-running apps).
     Launch {

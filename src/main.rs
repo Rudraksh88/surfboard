@@ -3369,9 +3369,10 @@ struct DockVisibilityInner {
     // treats the unsettled state as obstructed so a cold start under a
     // maximized window never flashes the dock's top edge.
     geometry_settled: Cell<bool>,
-    // False until the frontend reports its startup reveal finished. Early
-    // plate sizes are mid-layout (tasks still arriving); revealing on them
-    // shows a collapsed dock that snap-expands on screen.
+    // False until the frontend reports its startup layout settled (row at
+    // resting width). Earlier plate sizes are mid-layout (tasks still
+    // arriving); revealing on them shows a collapsed dock that snap-expands
+    // on screen. The icon choreography plays after the reveal, on screen.
     startup_settled: Cell<bool>,
     // Every hide re-arms the strip; if the pointer happens to sit inside it
     // the compositor replays `enter` immediately and the dock would bob

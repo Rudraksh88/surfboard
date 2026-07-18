@@ -533,6 +533,19 @@ fn build_dock(app: &Application) {
     // bottom-anchored surface). The frontend owns every right-click: icon menu, or the
     // dock menu on empty area — both drawn by the native Qt helper.
     webview.connect_context_menu(|_, _, _| true);
+    // WebKitGTK treats trackpad pinches as native page-zoom gestures. Consume just
+    // that GDK event before WebKit's bubble-phase GtkGestureZoom sees it; ordinary
+    // wheel/trackpad scrolling must still reach the dock's window-cycling handlers.
+    let pinch_guard = gtk4::EventControllerLegacy::new();
+    pinch_guard.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    pinch_guard.connect_event(|_, event| {
+        if event.event_type() == gdk::EventType::TouchpadPinch {
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    webview.add_controller(pinch_guard);
 
     // one Wayland connection, shared: dispatched on the wl thread, requests
     // (activate/close) sent from this thread. None if not on Wayland.

@@ -6,7 +6,7 @@
   import { tip } from './tooltip.js';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 
-  let { surface, baseline, channel } = $props();
+  let { surface, baseline, channel, behavior, behaviorBaseline, behaviorChannel } = $props();
 
   const plate = $derived(surface.plate);
   const tooltip = $derived(surface.tooltip);
@@ -77,6 +77,10 @@
       </button>
     </header>
     <section class="group" aria-label="Tooltip surface">
+      <ToggleRow label="Show tooltips" hint="Name labels above hovered icons" checked={behavior.tooltip_enabled} changed={behavior.tooltip_enabled !== behaviorBaseline.tooltip_enabled} onchange={(v) => behaviorChannel.commit('tooltip_enabled', v)} />
+      {#if behavior.tooltip_enabled}
+        <SliderRow label="Vertical offset" hint="Distance above the icons" value={behavior.tooltip_offset_px} min={-16} max={48} step={1} unit="px" changed={behavior.tooltip_offset_px !== behaviorBaseline.tooltip_offset_px} onpreview={(v) => behaviorChannel.preview('tooltip_offset_px', v)} oncommit={(v) => behaviorChannel.commit('tooltip_offset_px', v)} />
+      {/if}
       <SliderRow label="Horizontal padding" hint="Space beside the tooltip label" value={tooltip.padding_x} min={0} max={48} step={1} unit="px" changed={tooltip.padding_x !== baselineTooltip.padding_x} onpreview={(v) => channel.preview('tooltip', 'padding_x', v)} oncommit={(v) => channel.commit('tooltip', 'padding_x', v)} />
       <SliderRow label="Vertical padding" hint="Space above and below the label" value={tooltip.padding_y} min={0} max={24} step={1} unit="px" changed={tooltip.padding_y !== baselineTooltip.padding_y} onpreview={(v) => channel.preview('tooltip', 'padding_y', v)} oncommit={(v) => channel.commit('tooltip', 'padding_y', v)} />
       <SliderRow label="Body radius" hint="Rounded label body" value={tooltip.radius} min={0.5} max={32} step={0.5} unit="px" changed={tooltip.radius !== baselineTooltip.radius} onpreview={(v) => channel.preview('tooltip', 'radius', v)} oncommit={(v) => channel.commit('tooltip', 'radius', v)} />

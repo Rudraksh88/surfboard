@@ -95,16 +95,4 @@
     </section>
     <p class="group-footnote">Timing changes apply immediately, without restarting the dock.</p>
   </div>
-
-  <div class="group-block">
-    <header class="group-head">
-      <div class="group-title"><h2>Tooltips</h2></div>
-    </header>
-    <section class="group" aria-label="Icon tooltips">
-      <ToggleRow label="Show tooltips" hint="Name labels above hovered icons" checked={behavior.tooltip_enabled} changed={behavior.tooltip_enabled !== baseline.tooltip_enabled} onchange={(v) => channel.commit('tooltip_enabled', v)} />
-      {#if behavior.tooltip_enabled}
-        <SliderRow label="Vertical offset" hint="Distance above the icons" value={behavior.tooltip_offset_px} min={-16} max={48} step={1} unit="px" changed={behavior.tooltip_offset_px !== baseline.tooltip_offset_px} onpreview={(v) => channel.preview('tooltip_offset_px', v)} oncommit={(v) => channel.commit('tooltip_offset_px', v)} />
-      {/if}
-    </section>
-  </div>
 </div>

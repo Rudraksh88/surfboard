@@ -231,7 +231,14 @@
     {#if !config || !baseline}
       <div class="connecting-state">Waiting for the dock host…</div>
     {:else if selectedSection === 'appearance'}
-      <AppearanceSection surface={config.surfaces} baseline={baseline.surfaces} channel={surfaceChannel} />
+      <AppearanceSection
+        surface={config.surfaces}
+        baseline={baseline.surfaces}
+        channel={surfaceChannel}
+        behavior={config.behavior}
+        behaviorBaseline={baseline.behavior}
+        {behaviorChannel}
+      />
     {:else if selectedSection === 'layout'}
       <LayoutSection layout={config.layout} baseline={baseline.layout} channel={layoutChannel} />
     {:else if selectedSection === 'behavior'}

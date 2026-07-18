@@ -656,7 +656,8 @@ fn build_dock(app: &Application) {
         // tuned in settings so the user can see the geometry they are editing.
         let manager = visibility_manager.clone();
         edge_target.set_draw_func(move |_, cr, width, height| {
-            if manager.edge_hint_active() {
+            let alpha = 0.4 * manager.edge_hint_alpha();
+            if alpha > 0.0 {
                 use std::f64::consts::{FRAC_PI_2, PI};
                 let (w, h) = (width as f64, height as f64);
                 let r = (h / 2.0).min(4.0);
@@ -666,7 +667,7 @@ fn build_dock(app: &Application) {
                 cr.arc(r, h - r, r, FRAC_PI_2, PI);
                 cr.arc(r, r, r, PI, PI + FRAC_PI_2);
                 cr.close_path();
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.4);
+                cr.set_source_rgba(1.0, 1.0, 1.0, alpha);
                 let _ = cr.fill();
             }
         });
@@ -3361,6 +3362,10 @@ struct DockVisibilityInner {
     // invisible strip paints itself so the geometry being tuned is visible.
     edge_hint_until: Cell<Option<std::time::Instant>>,
     edge_hint_geometry: Cell<(u32, u32)>,
+    // Current hint opacity (0..=1) and whether a frame-clock ticker is
+    // animating it toward the state-derived target.
+    edge_hint_alpha: Cell<f64>,
+    edge_hint_ticking: Cell<bool>,
     // Raw exclusive zone as the frontend computed it. The tooltip helper
     // subtracts its zone from the frontend's bottom offset because a zone-0
     // surface rides on top of the plate's strut — which only exists while the
@@ -3417,6 +3422,8 @@ impl DockVisibilityManager {
             hidden_at: Cell::new(None),
             edge_hint_until: Cell::new(None),
             edge_hint_geometry: Cell::new(initial_geometry),
+            edge_hint_alpha: Cell::new(0.0),
+            edge_hint_ticking: Cell::new(false),
             raw_zone: Cell::new(0),
             hide_timer: RefCell::new(None),
             reveal_timer: RefCell::new(None),
@@ -3450,7 +3457,10 @@ impl DockVisibilityManager {
             let _ = region.union_rectangle(&gtk4::cairo::RectangleInt::new(0, 0, width, height));
         } else if self.0.edge_revealed.get() {
             let _ = region.union_rectangle(&gtk4::cairo::RectangleInt::new(0, 0, width, height));
-            let (dock_width, _) = self.0.icon_size.get();
+            // The hole must match the VISIBLE dock (the plate), not the icon
+            // window — that is the max-zoom envelope and can swallow the whole
+            // strip, which would end the lingering hold the moment it starts.
+            let (dock_width, _) = self.0.plate_size.get();
             if dock_width > 0 {
                 let hole = gtk4::cairo::RectangleInt::new(
                     (width - dock_width) / 2,
@@ -3678,8 +3688,41 @@ impl DockVisibilityManager {
             .unwrap_or(true)
     }
 
-    fn edge_hint_active(&self) -> bool {
-        self.0.edge_hint_until.get().is_some()
+    fn edge_hint_alpha(&self) -> f64 {
+        self.0.edge_hint_alpha.get()
+    }
+
+    /// Ease the hint opacity toward its state-derived target (visible while a
+    /// deadline is set), repainting each frame; parks itself when settled.
+    fn ensure_hint_ticker(&self) {
+        if self.0.edge_hint_ticking.replace(true) {
+            return;
+        }
+        let manager = self.clone();
+        self.0.edge_target.add_tick_callback(move |target, _| {
+            const STEP: f64 = 0.12; // full fade in ~140ms of 60Hz frames
+            let goal = if manager.0.edge_hint_until.get().is_some() {
+                1.0
+            } else {
+                0.0
+            };
+            let current = manager.0.edge_hint_alpha.get();
+            let next = if (goal - current).abs() <= STEP {
+                goal
+            } else if goal > current {
+                current + STEP
+            } else {
+                current - STEP
+            };
+            manager.0.edge_hint_alpha.set(next);
+            target.queue_draw();
+            if next == goal {
+                manager.0.edge_hint_ticking.set(false);
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
     }
 
     fn flash_edge_hint(&self) {
@@ -3690,7 +3733,7 @@ impl DockVisibilityManager {
         }
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(900);
         self.0.edge_hint_until.set(Some(deadline));
-        self.0.edge_target.queue_draw();
+        self.ensure_hint_ticker();
         // Every flash arms its own expiry and only the one matching the newest
         // deadline clears — no repoll chain that can die and strand the paint.
         let manager = self.clone();
@@ -3703,7 +3746,7 @@ impl DockVisibilityManager {
 
     fn clear_edge_hint(&self) {
         if self.0.edge_hint_until.replace(None).is_some() {
-            self.0.edge_target.queue_draw();
+            self.ensure_hint_ticker();
         }
     }
 
@@ -3718,6 +3761,10 @@ impl DockVisibilityManager {
 
     fn set_plate_size(&self, width: i32, height: i32) {
         self.0.plate_size.set((width.max(1), height.max(1)));
+        if self.0.edge_revealed.get() {
+            // The hole in the lingering strip tracks the visible plate.
+            self.sync_edge_input();
+        }
         self.refresh_obstruction();
     }
 

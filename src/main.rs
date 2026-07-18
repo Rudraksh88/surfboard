@@ -620,6 +620,7 @@ fn build_dock(app: &Application) {
         window.clone(),
         webview.clone(),
         edge_window.clone(),
+        edge_target.clone(),
         plate.clone(),
         tooltip.clone(),
         last_tasks.clone(),
@@ -3307,6 +3308,10 @@ struct DockVisibilityInner {
     window: ApplicationWindow,
     webview: WebView,
     edge_window: ApplicationWindow,
+    // The strip's child. GTK caches render nodes per widget, so invalidating
+    // the window alone reuses the child's cached paint — every redraw that
+    // must re-run the hint draw func has to queue on the DrawingArea itself.
+    edge_target: gtk4::DrawingArea,
     plate: SurfaceChild,
     tooltip: SurfaceChild,
     tasks: Rc<RefCell<Vec<wl::Task>>>,
@@ -3351,6 +3356,7 @@ impl DockVisibilityManager {
         window: ApplicationWindow,
         webview: WebView,
         edge_window: ApplicationWindow,
+        edge_target: gtk4::DrawingArea,
         plate: SurfaceChild,
         tooltip: SurfaceChild,
         tasks: Rc<RefCell<Vec<wl::Task>>>,
@@ -3370,6 +3376,7 @@ impl DockVisibilityManager {
             window,
             webview,
             edge_window,
+            edge_target,
             plate,
             tooltip,
             tasks,
@@ -3418,7 +3425,7 @@ impl DockVisibilityManager {
         // GDK only hands the staged input region to the compositor on the next
         // surface commit, and this window never repaints on its own — force a
         // frame or the strip toggles silently no-op.
-        self.0.edge_window.queue_draw();
+        self.0.edge_target.queue_draw();
     }
 
     fn set_icon_input_active(&self, active: bool) {
@@ -3610,7 +3617,7 @@ impl DockVisibilityManager {
         }
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(900);
         self.0.edge_hint_until.set(Some(deadline));
-        self.0.edge_window.queue_draw();
+        self.0.edge_target.queue_draw();
         // Every flash arms its own expiry and only the one matching the newest
         // deadline clears — no repoll chain that can die and strand the paint.
         let manager = self.clone();
@@ -3623,7 +3630,7 @@ impl DockVisibilityManager {
 
     fn clear_edge_hint(&self) {
         if self.0.edge_hint_until.replace(None).is_some() {
-            self.0.edge_window.queue_draw();
+            self.0.edge_target.queue_draw();
         }
     }
 

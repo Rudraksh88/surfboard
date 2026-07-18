@@ -2932,16 +2932,19 @@
     user-select: none;
     -webkit-user-drag: none;
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    /* Keep the shown dock at transform:none. A transformed ancestor rebases
+       position:fixed descendants, while the drag follower and its spring
+       keyframes deliberately use viewport clientX/clientY coordinates. */
     transition:
       transform var(--visibility-duration) cubic-bezier(0.4, 0, 0.2, 1),
       opacity var(--visibility-duration) ease-out;
-    will-change: transform, opacity;
+    will-change: opacity;
   }
   .dock.visibility-hidden {
     opacity: 0;
     pointer-events: none;
     transform: translate3d(0, calc(100% + 12px), 0);
+    will-change: transform, opacity;
   }
   /* ZPR-10 debug overlays (window.__dockDebug(true)) */
   .dbg {

@@ -723,9 +723,22 @@ fn build(app: &Application) {
                         applied_height(last_h, docked, &plate_shape.borrow()),
                     );
                     if !plate_presented {
-                        let start_margin =
+                        // A hidden cold start (dodge under a maximized window,
+                        // auto-hide) must map directly off-screen — presenting
+                        // at the startup-slide position and animating down
+                        // would flash the plate's top edge.
+                        let start_margin = if hidden {
+                            visibility_margin(
+                                hidden,
+                                last_h,
+                                docked,
+                                &plate_shape.borrow(),
+                                floating_margin,
+                            )
+                        } else {
                             resting_margin(docked, &plate_shape.borrow(), floating_margin)
-                                - STARTUP_PLATE_Y_OFFSET;
+                                - STARTUP_PLATE_Y_OFFSET
+                        };
                         {
                             let mut s = size.borrow_mut();
                             s.current = (next.0 as f64, next.1 as f64);

@@ -67,9 +67,14 @@ fn build_helper(subdir: &str, bin: &str) {
         println!("cargo:warning={bin}: could not locate target dir; helper not copied");
         return;
     };
+    // Stage + rename instead of copying onto the destination: a running dock
+    // keeps helpers executing from target/, and overwriting a busy binary
+    // fails with ETXTBSY while rename just swaps the directory entry.
     let src_bin = build_dir.join(bin);
+    let staged = target_dir.join(format!(".{bin}.staged"));
     let dst_bin = target_dir.join(bin);
-    if let Err(e) = std::fs::copy(&src_bin, &dst_bin) {
-        println!("cargo:warning={bin}: copy {src_bin:?} -> {dst_bin:?} failed: {e}");
+    let result = std::fs::copy(&src_bin, &staged).and_then(|_| std::fs::rename(&staged, &dst_bin));
+    if let Err(e) = result {
+        println!("cargo:warning={bin}: install {src_bin:?} -> {dst_bin:?} failed: {e}");
     }
 }

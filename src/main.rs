@@ -2,6 +2,7 @@ mod apps;
 mod bridge;
 mod config;
 mod control;
+mod launcher;
 mod monitor_shim;
 mod mpris;
 mod pinning;
@@ -191,6 +192,26 @@ unsafe extern "C" {
 
 fn main() -> glib::ExitCode {
     let args: Vec<String> = std::env::args().collect();
+
+    // Missing-companion fallback for Exec-based desktop actions. The parent
+    // starts this process in its own process group before any GTK setup occurs.
+    if args
+        .get(1)
+        .is_some_and(|arg| arg == launcher::DETACHED_ACTION_ARG)
+    {
+        let [_, _, app_id, action] = args.as_slice() else {
+            eprintln!(
+                "usage: svelte-dock {} <app-id> <action>",
+                launcher::DETACHED_ACTION_ARG
+            );
+            return glib::ExitCode::FAILURE;
+        };
+        return if launcher::run_detached_action(app_id, action) {
+            glib::ExitCode::SUCCESS
+        } else {
+            glib::ExitCode::FAILURE
+        };
+    }
 
     // Headless client used by Dolphin's service menu and shell integrations.
     // The running dock owns validation and persistence through its D-Bus endpoint.
@@ -819,7 +840,7 @@ fn build_dock(app: &Application) {
                 }
                 bridge::Command::OpenUri { app_id, uri } => {
                     dismiss_native_menu(&menu_child, &menu_gen);
-                    open_uri(app_id, uri);
+                    launcher::open_uri(app_id, uri);
                 }
                 bridge::Command::RecentFiles {
                     request_id,
@@ -1017,11 +1038,11 @@ fn build_dock(app: &Application) {
                 }
                 bridge::Command::Launch { app_id } => {
                     dismiss_native_menu(&menu_child, &menu_gen);
-                    launch_app(app_id);
+                    launcher::launch_app(app_id);
                 }
                 bridge::Command::LaunchAction { app_id, action } => {
                     dismiss_native_menu(&menu_child, &menu_gen);
-                    launch_app_action(app_id, action);
+                    launcher::launch_action(app_id, action);
                 }
                 bridge::Command::Pin { app_id } => {
                     {
@@ -2793,19 +2814,6 @@ fn normalized_override_app_id(app_id: &str) -> Option<String> {
         .then(|| app_id.to_string())
 }
 
-/// Open a provider-supplied URI with the app's own desktop entry.
-fn open_uri(app_id: &str, uri: &str) {
-    let desktop_id = format!("{app_id}.desktop");
-    match gio::DesktopAppInfo::new(&desktop_id) {
-        Some(info) => {
-            if let Err(e) = info.launch_uris(&[uri], None::<&gio::AppLaunchContext>) {
-                eprintln!("[open] {desktop_id} open {uri}: {e}");
-            }
-        }
-        None => eprintln!("[open] no desktop entry for {app_id}"),
-    }
-}
-
 fn push_matched_tasks(
     webview: &WebView,
     tasks: &[wl::Task],
@@ -3025,33 +3033,6 @@ fn unlock_high_refresh(settings: &webkit6::Settings) {
     }
     if !disabled {
         eprintln!("[refresh] no 60fps-clamp feature found; nothing to unlock");
-    }
-}
-
-/// Launch an app by desktop id (handles Exec field codes / DBus activation).
-fn launch_app(app_id: &str) {
-    let desktop_id = format!("{app_id}.desktop");
-    match gio::DesktopAppInfo::new(&desktop_id) {
-        Some(info) => {
-            if let Err(e) = info.launch(&[], None::<&gio::AppLaunchContext>) {
-                eprintln!("[launch] {desktop_id}: {e}");
-            }
-        }
-        None => eprintln!("[launch] no desktop entry for {app_id}"),
-    }
-}
-
-fn launch_app_action(app_id: &str, action: &str) {
-    let desktop_id = format!("{app_id}.desktop");
-    match gio::DesktopAppInfo::new(&desktop_id) {
-        Some(info) => {
-            if info.list_actions().iter().any(|id| id.as_str() == action) {
-                info.launch_action(action, None::<&gio::AppLaunchContext>);
-            } else {
-                eprintln!("[launch] {desktop_id}: no desktop action {action:?}");
-            }
-        }
-        None => eprintln!("[launch] no desktop entry for {app_id}"),
     }
 }
 

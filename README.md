@@ -27,6 +27,13 @@ The same script also grants `zkde_screencast_unstable_v1` to
 [docs/thumbnail-popup.md](docs/thumbnail-popup.md)). That grant is optional:
 without it the popup silently disables itself and everything else works.
 
+`cargo build` also produces `svelte-dock-launcher`, a small GIO-only companion
+used for Exec-based desktop actions. Keep it beside `svelte-dock` when packaging
+or copying the binaries. Normal application launches, URI opens, and D-Bus
+desktop actions remain in the dock process and do not use this helper. If the
+companion is missing, the dock executable provides a slower isolated fallback,
+so actions continue to work safely.
+
 The installer also adds Dolphin's top-level **Add to Dock** service-menu action
 for `.desktop` launchers. With the dock running, the same path is available from
 a shell:

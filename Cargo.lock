@@ -1440,6 +1440,8 @@ dependencies = [
  "base64",
  "freedesktop-desktop-entry",
  "freedesktop-icons",
+ "gio",
+ "glib",
  "gtk4",
  "gtk4-layer-shell",
  "quick-xml 0.41.0",

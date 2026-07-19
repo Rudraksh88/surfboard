@@ -622,10 +622,14 @@ fn build_dock(app: &Application) {
         });
     }
     control::serve(control_tx);
-    // the currently-open native menu helper (only one at a time) + a generation
-    // so a superseded/killed menu's result can't act on the newer menu.
-    let menu_child: Rc<RefCell<Option<std::process::Child>>> = Rc::new(RefCell::new(None));
-    let menu_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    // The RESIDENT context-menu helper (Qt/Kvantum init is ~600ms, paid once at
+    // startup; each right-click is then a pipe write) + the token of the menu
+    // currently on screen, cleared when the helper reports that menu's result.
+    // Stale reports from superseded menus carry old tokens, so they neither
+    // clear this nor act in the frontend (its own token guard drops them).
+    let menu_helper: Rc<RefCell<Option<std::process::Child>>> = Rc::new(RefCell::new(None));
+    let menu_open: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    ensure_menu_helper(&webview, &menu_helper, &menu_open);
     // the currently-open thumbnail popup helper (docs/thumbnail-popup.md): same
     // one-at-a-time + generation scheme as the menu, but the session keeps the
     // child's stdin open (replacement specs) and streams NDJSON events back.
@@ -659,7 +663,7 @@ fn build_dock(app: &Application) {
         last_tasks.clone(),
         icon_size.clone(),
         last_input.clone(),
-        menu_child.clone(),
+        menu_open.clone(),
         thumb_session.clone(),
         edit_focus_active.clone(),
         settings_session.clone(),
@@ -752,8 +756,8 @@ fn build_dock(app: &Application) {
         let win = window.clone();
         let plate = plate.clone();
         let tooltip = tooltip.clone();
-        let menu_child = menu_child.clone();
-        let menu_gen = menu_gen.clone();
+        let menu_helper = menu_helper.clone();
+        let menu_open = menu_open.clone();
         let thumb_session = thumb_session.clone();
         let thumb_gen = thumb_gen.clone();
         let anchor = anchor.clone();
@@ -823,11 +827,11 @@ fn build_dock(app: &Application) {
                     }
                 }
                 bridge::Command::Mpris { player, verb } => {
-                    dismiss_native_menu(&menu_child, &menu_gen);
+                    dismiss_native_menu(&menu_helper);
                     mpris::dispatch(mpris_conn.as_ref(), player, verb);
                 }
                 bridge::Command::OpenUri { app_id, uri } => {
-                    dismiss_native_menu(&menu_child, &menu_gen);
+                    dismiss_native_menu(&menu_helper);
                     launcher::open_uri(app_id, uri);
                 }
                 bridge::Command::RecentFiles {
@@ -978,10 +982,10 @@ fn build_dock(app: &Application) {
                     );
                 }
                 bridge::Command::Menu { spec } => {
-                    show_native_menu(&webview, spec, &menu_child, &menu_gen)
+                    show_native_menu(&webview, spec, &menu_helper, &menu_open)
                 }
                 bridge::Command::CloseMenu => {
-                    dismiss_native_menu(&menu_child, &menu_gen);
+                    dismiss_native_menu(&menu_helper);
                 }
                 bridge::Command::Thumbs { spec } => {
                     show_thumbs(&webview, &win, spec, &thumb_session, &thumb_gen)
@@ -1025,11 +1029,11 @@ fn build_dock(app: &Application) {
                     settings_changed(&settings_session, &settings_revision, &config.borrow());
                 }
                 bridge::Command::Launch { app_id } => {
-                    dismiss_native_menu(&menu_child, &menu_gen);
+                    dismiss_native_menu(&menu_helper);
                     launcher::launch_app(app_id);
                 }
                 bridge::Command::LaunchAction { app_id, action } => {
-                    dismiss_native_menu(&menu_child, &menu_gen);
+                    dismiss_native_menu(&menu_helper);
                     launcher::launch_action(app_id, action);
                 }
                 bridge::Command::Pin { app_id } => {
@@ -1301,7 +1305,7 @@ fn build_dock(app: &Application) {
                 | bridge::Command::WindowDesktop { .. }
                 | bridge::Command::WindowAllDesktops { .. }
                 | bridge::Command::WindowNewDesktop { .. } => {
-                    dismiss_native_menu(&menu_child, &menu_gen);
+                    dismiss_native_menu(&menu_helper);
                     if let Some(conn) = &conn {
                         bridge::control(&cmd, &proxies.borrow(), conn);
                     }
@@ -3019,101 +3023,151 @@ fn unlock_high_refresh(settings: &webkit6::Settings) {
     }
 }
 
-/// Spawn the native Qt/Kvantum context-menu helper for one right-click. Forwards
-/// the frontend's menu spec on stdin, then reads the chosen action id back on a
-/// worker thread and hands it plus the frontend's opaque menu token to
-/// window.__dock.menuResult (empty id = dismissed).
-///
-/// Only one menu is up at a time: opening a new one kills the previous helper and
-/// bumps a generation, so the killed helper's (empty) result is dropped instead
-/// of dismissing the menu that just replaced it.
-fn show_native_menu(
+/// True when a live resident menu helper (existing or freshly spawned) holds
+/// the slot. Each spawn gets a reader thread that forwards the helper's
+/// one-line-per-closed-menu reports ({"token","id"}) to
+/// window.__dock.menuResult(id, token); the frontend's token guard drops
+/// reports from superseded menus, and a report whose token matches the menu
+/// currently on screen clears `menu_open` (the visibility manager's
+/// keep-revealed signal).
+fn ensure_menu_helper(
     webview: &WebView,
-    spec: &serde_json::Value,
-    menu_child: &Rc<RefCell<Option<std::process::Child>>>,
-    menu_gen: &Rc<Cell<u64>>,
-) {
-    use std::io::{Read, Write};
+    menu_helper: &Rc<RefCell<Option<std::process::Child>>>,
+    menu_open: &Rc<RefCell<Option<String>>>,
+) -> bool {
     use std::process::Stdio;
 
+    {
+        let mut slot = menu_helper.borrow_mut();
+        if let Some(child) = slot.as_mut() {
+            match child.try_wait() {
+                Ok(None) => return true,
+                Ok(Some(status)) => {
+                    eprintln!("[menu] helper exited with {status}; respawning");
+                    *slot = None;
+                }
+                Err(error) => {
+                    eprintln!("[menu] helper state check failed: {error}; respawning");
+                    if let Some(mut child) = slot.take() {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    }
+                }
+            }
+        }
+    }
     let Some(path) = menu_bin_path() else {
         eprintln!("[menu] could not locate svelte-dock-menu binary");
-        return;
+        return false;
     };
-    let spec_line = serde_json::to_string(spec).unwrap_or_else(|_| "{}".into());
-    let menu_token = spec
-        .get("token")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-
-    // supersede any menu that's still open
-    let gen = menu_gen.get().wrapping_add(1);
-    menu_gen.set(gen);
-    kill_native_menu_child(menu_child);
-
     let mut child = match std::process::Command::new(&path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
     {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("[menu] spawn {path:?} failed: {e}");
-            return;
+        Ok(child) => child,
+        Err(error) => {
+            eprintln!("[menu] spawn {path:?} failed: {error}");
+            return false;
         }
     };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = writeln!(stdin, "{spec_line}");
-    }
+
     let stdout = child.stdout.take();
-    *menu_child.borrow_mut() = Some(child);
-
-    let (tx, rx) = async_channel::bounded::<String>(1);
+    let (tx, rx) = async_channel::unbounded::<String>();
     std::thread::spawn(move || {
-        let mut out = String::new();
-        if let Some(mut so) = stdout {
-            let _ = so.read_to_string(&mut out);
-        }
-        let _ = tx.send_blocking(out.lines().next().unwrap_or("").trim().to_string());
-    });
-
-    let webview = webview.clone();
-    let menu_child = menu_child.clone();
-    let menu_gen = menu_gen.clone();
-    glib::spawn_future_local(async move {
-        if let Ok(id) = rx.recv().await {
-            // ignore results from a menu that's since been superseded/killed
-            if menu_gen.get() != gen {
-                return;
+        use std::io::{BufRead, BufReader};
+        if let Some(stdout) = stdout {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if tx.send_blocking(line).is_err() {
+                    break;
+                }
             }
-            if let Some(mut c) = menu_child.borrow_mut().take() {
-                let _ = c.wait(); // helper already exited; reap it
-            }
-            let id_json = serde_json::to_string(&id).unwrap_or_else(|_| "\"\"".into());
-            let token_json = serde_json::to_string(&menu_token).unwrap_or_else(|_| "\"\"".into());
-            let js = format!(
-                "window.__dock && window.__dock.menuResult && window.__dock.menuResult({id_json}, {token_json});"
-            );
-            webview.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
         }
     });
+    {
+        let webview = webview.clone();
+        let menu_open = menu_open.clone();
+        glib::spawn_future_local(async move {
+            while let Ok(line) = rx.recv().await {
+                let Ok(report) = serde_json::from_str::<serde_json::Value>(&line) else {
+                    eprintln!("[menu] unparseable helper report: {line}");
+                    continue;
+                };
+                let id = report.get("id").and_then(|v| v.as_str()).unwrap_or_default();
+                let token = report
+                    .get("token")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                {
+                    let mut open = menu_open.borrow_mut();
+                    if open.as_deref() == Some(token) {
+                        *open = None;
+                    }
+                }
+                let id_json = serde_json::to_string(id).unwrap_or_else(|_| "\"\"".into());
+                let token_json = serde_json::to_string(token).unwrap_or_else(|_| "\"\"".into());
+                let js = format!(
+                    "window.__dock && window.__dock.menuResult && window.__dock.menuResult({id_json}, {token_json});"
+                );
+                webview.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+            }
+            // helper gone (EOF): whatever menu it showed died with it
+            *menu_open.borrow_mut() = None;
+        });
+    }
+    *menu_helper.borrow_mut() = Some(child);
+    true
 }
 
-/// Dismiss the open native menu, if any, and invalidate the helper thread's
-/// eventual result so it cannot close or act on a later menu.
-fn dismiss_native_menu(
-    menu_child: &Rc<RefCell<Option<std::process::Child>>>,
-    menu_gen: &Rc<Cell<u64>>,
+/// Show one right-click menu: a spec line to the resident helper (respawned on
+/// demand if it died). The helper supersedes any menu it already has open.
+fn show_native_menu(
+    webview: &WebView,
+    spec: &serde_json::Value,
+    menu_helper: &Rc<RefCell<Option<std::process::Child>>>,
+    menu_open: &Rc<RefCell<Option<String>>>,
 ) {
-    menu_gen.set(menu_gen.get().wrapping_add(1));
-    kill_native_menu_child(menu_child);
+    use std::io::Write;
+    let spec_line = serde_json::to_string(spec).unwrap_or_else(|_| "{}".into());
+    let token = spec
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    // A write failure means the helper died since we last checked: drop the
+    // dead handle and retry once on a fresh spawn.
+    for _ in 0..2 {
+        if !ensure_menu_helper(webview, menu_helper, menu_open) {
+            return; // spawn failure already reported
+        }
+        let delivered = menu_helper
+            .borrow_mut()
+            .as_mut()
+            .and_then(|child| child.stdin.as_mut())
+            .map(|stdin| writeln!(stdin, "{spec_line}").and_then(|_| stdin.flush()).is_ok())
+            .unwrap_or(false);
+        if delivered {
+            *menu_open.borrow_mut() = Some(token);
+            return;
+        }
+        if let Some(mut child) = menu_helper.borrow_mut().take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+    eprintln!("[menu] helper is unreachable; menu dropped");
 }
 
-fn kill_native_menu_child(menu_child: &Rc<RefCell<Option<std::process::Child>>>) {
-    if let Some(mut child) = menu_child.borrow_mut().take() {
-        let _ = child.kill();
-        let _ = child.wait(); // reap it (dropping a Child would leave a zombie)
+/// Ask the resident helper to close the open menu, if any. The helper answers
+/// with an empty-id report, which clears `menu_open` and (token permitting)
+/// closes the frontend's menu state; with no menu open it is a no-op.
+fn dismiss_native_menu(menu_helper: &Rc<RefCell<Option<std::process::Child>>>) {
+    use std::io::Write;
+    if let Some(child) = menu_helper.borrow_mut().as_mut() {
+        if let Some(stdin) = child.stdin.as_mut() {
+            let _ = writeln!(stdin, "{}", r#"{"op":"dismiss"}"#).and_then(|_| stdin.flush());
+        }
     }
 }
 
@@ -3351,7 +3405,7 @@ struct DockVisibilityInner {
     plate_size: Cell<(i32, i32)>,
     icon_size: Rc<Cell<(i32, i32)>>,
     last_input: Rc<Cell<(i32, i32)>>,
-    menu_child: Rc<RefCell<Option<std::process::Child>>>,
+    menu_open: Rc<RefCell<Option<String>>>,
     thumb_session: ThumbSession,
     edit_focus_active: Rc<Cell<bool>>,
     settings_session: SettingsSlot,
@@ -3411,7 +3465,7 @@ impl DockVisibilityManager {
         tasks: Rc<RefCell<Vec<wl::Task>>>,
         icon_size: Rc<Cell<(i32, i32)>>,
         last_input: Rc<Cell<(i32, i32)>>,
-        menu_child: Rc<RefCell<Option<std::process::Child>>>,
+        menu_open: Rc<RefCell<Option<String>>>,
         thumb_session: ThumbSession,
         edit_focus_active: Rc<Cell<bool>>,
         settings_session: SettingsSlot,
@@ -3437,7 +3491,7 @@ impl DockVisibilityManager {
             plate_size: Cell::new((0, 0)),
             icon_size,
             last_input,
-            menu_child,
+            menu_open,
             thumb_session,
             edit_focus_active,
             settings_session,
@@ -3571,7 +3625,7 @@ impl DockVisibilityManager {
         let held_for_settings =
             self.settings_open() && self.0.config.borrow().behavior.visibility.settings_reveal;
         held_for_settings
-            || self.0.menu_child.borrow().is_some()
+            || self.0.menu_open.borrow().is_some()
             || self.0.thumb_session.borrow().is_some()
             || self.0.edit_focus_active.get()
     }

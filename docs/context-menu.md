@@ -12,8 +12,14 @@ frontend assembles per tile. Nothing here changes pins, matching, or storage.
 
 ## Already shipped (for orientation)
 
-- Native Qt/Kvantum menu helper (`menu/`, spawned per right-click; spec JSON on
-  stdin, picked action id on stdout → `window.__dock.menuResult`).
+- Native Qt/Kvantum menu helper (`menu/`, RESIDENT since the pre-release pass:
+  spawned once at dock startup so a right-click skips the ~600ms Qt/Kvantum
+  init; NDJSON specs on stdin — a spec opens/supersedes, `{"op":"dismiss"}`
+  closes — one `{"token","id"}` report line per closed menu on stdout →
+  `window.__dock.menuResult(id, token)`; empty id = dismissed; stdin EOF ends
+  it with the dock; the host respawns it on demand and keeps a `menu_open`
+  token so the visibility manager holds the dock revealed only while a menu is
+  actually on screen).
 - Spec item types today: `header`, `sep`, plain items, `disabled`,
   `checkable`/`checked`, named exclusive `radio` groups. **Flat only.**
 - Contributors so far: window activate list, New Window, `.desktop` Actions
@@ -395,7 +401,7 @@ joined `sameDisplayTile` so a late meta arrival can't strand a stale tile.
   glyph layers inside a hard-clipped 175px region aligned 16px from the right
   edge (Kvantum's native shortcut column can overflow constrained menus). The
   glyph treatment reproduces the dock's macOS-style white-label vibrancy recipe
-  in software and caches each row's image for the one-shot menu process. Elision
+  in software and caches each row's image for the menu instance's lifetime. Elision
   preserves a complete final component while middle-eliding its prefix,
   retaining both root/host and parent context. A final component over 28
   characters (or wider than the detail budget) falls back to middle-eliding the

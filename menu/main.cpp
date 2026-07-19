@@ -1,11 +1,16 @@
 // svelte-dock-menu — the dock's native right-click context menu.
 //
 // The dock proper is a transparent GTK layer-shell overlay; a DOM menu drawn
-// inside its webview clips at the plate boundary. This tiny Qt helper renders a
+// inside its webview clips at the plate boundary. This Qt helper renders a
 // real QMenu instead, so it (a) picks up the user's QStyle/Kvantum theme and
-// (b) can extend past the dock surface. It is spawned per right-click by the
-// Rust host, reads a JSON spec on stdin, and prints the chosen action id on
-// stdout (empty line if dismissed), then exits.
+// (b) can extend past the dock surface.
+//
+// The process is RESIDENT: spawned once at dock startup so a right-click pays
+// only menu construction, not QApplication/Wayland/Kvantum init (~600ms). It
+// reads newline-delimited JSON on stdin — a menu spec opens a menu (replacing
+// any open one), {"op":"dismiss"} closes the open menu — and reports one line
+// of JSON per closed menu on stdout: {"token":"<spec token>","id":"<picked>"}
+// with an empty id when dismissed. Stdin EOF means the dock is gone; exit.
 //
 // Positioning on Wayland: a client can't place a bare popup at absolute screen
 // coords, and a QMenu shown as an xdg-popup needs a parent surface that has
@@ -44,7 +49,13 @@
 #include <QJsonObject>
 #include <QJsonArray>
 
+#include <QSocketNotifier>
+
 #include <LayerShellQt/Window>
+
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cmath>
@@ -201,7 +212,7 @@ protected:
             const QRect detailRect(row.right() - kMenuDetailRightInset - kMenuDetailMaxWidth,
                                    row.top(), kMenuDetailMaxWidth, row.height());
 
-            // glyph layers are static for this one-shot menu process; cache
+            // glyph layers are static for this menu instance; cache
             auto it = m_glyphCache.find(action);
             if (it == m_glyphCache.end()) {
                 it = m_glyphCache.insert(
@@ -480,23 +491,35 @@ static void buildItems(QMenu *menu, const QJsonArray &items, MenuBuild &b)
     }
 }
 
-int main(int argc, char **argv)
+// One open menu. Sessions are per-request; the current one is superseded by a
+// new spec (its report line still goes out, with its own token, and the dock's
+// frontend drops it as stale) or closed by {"op":"dismiss"}.
+struct MenuSession
 {
-    // Prefer Wayland + the user's Kvantum QStyle (KDE usually sets this via the
-    // platform theme, but force it so a bare QApplication still matches).
-    qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("wayland"));
-    if (qEnvironmentVariableIsEmpty("QT_STYLE_OVERRIDE"))
-        qputenv("QT_STYLE_OVERRIDE", QByteArrayLiteral("kvantum"));
+    DockMenu *menu = nullptr;
+    QString chosen;
+    QString token;
+};
+static MenuSession *g_session = nullptr;
 
-    QApplication app(argc, argv);
-    app.setQuitOnLastWindowClosed(false);
-    g_noFocusDismiss = qEnvironmentVariableIntValue("SDM_NO_FOCUS_DISMISS") != 0;
+// Print the session's result line and destroy it. Queued from aboutToHide (so
+// the pick path's triggered handler has set `chosen` by the time we run).
+static void reportAndDestroy(MenuSession *s)
+{
+    if (g_session == s)
+        g_session = nullptr;
+    const QJsonObject out{{QStringLiteral("token"), s->token},
+                          {QStringLiteral("id"), s->chosen}};
+    std::cout << QJsonDocument(out).toJson(QJsonDocument::Compact).toStdString() << std::endl;
+    std::cout.flush();
+    s->menu->deleteLater();
+    delete s;
+}
 
-    // Spec arrives as a single JSON line on stdin.
-    std::string in;
-    std::getline(std::cin, in);
-    const QJsonObject spec =
-        QJsonDocument::fromJson(QByteArray::fromStdString(in)).object();
+static void showMenu(const QJsonObject &spec)
+{
+    if (g_session)
+        g_session->menu->hide(); // supersede: its report fires from aboutToHide
 
     const double offsetX = spec.value(QStringLiteral("offsetX")).toDouble();
     const double bottom = spec.value(QStringLiteral("bottom")).toDouble();
@@ -504,7 +527,13 @@ int main(int argc, char **argv)
 
     const QRect sr = QGuiApplication::primaryScreen()->geometry();
 
-    DockMenu menu;
+    auto *s = new MenuSession;
+    g_session = s;
+    s->token = spec.value(QStringLiteral("token")).toString();
+    s->menu = new DockMenu;
+    DockMenu &menu = *s->menu;
+    g_childPopupDone = false; // no stale compositor-dismiss flag across menus
+
     menu.setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
     menu.setMinimumWidth(kMenuMinWidth);
     menu.setMaximumWidth(kMenuMaxWidth);
@@ -512,15 +541,14 @@ int main(int argc, char **argv)
     // frosts any translucent surface, giving the native look. (The dock excludes
     // this class from blur *inversion* lists so it IS blurred.)
     menu.setAttribute(Qt::WA_TranslucentBackground);
-    QActionGroup activeWindowIndicatorGroup(&menu);
-    activeWindowIndicatorGroup.setExclusive(true);
+    auto *activeWindowIndicatorGroup = new QActionGroup(&menu);
+    activeWindowIndicatorGroup->setExclusive(true);
     // Named exclusive groups (spec `radio: "<group>"`) live in MenuBuild: an
     // exclusive QActionGroup makes the menu draw a radio indicator, which
     // Kvantum styles as a boxless checkmark (macOS-like) — right for mutually-
     // exclusive options like the launch bounce variant, vs a checkbox for
     // independent toggles.
-    QString chosen;
-    MenuBuild build{&menu, &app, &chosen, &activeWindowIndicatorGroup, {}};
+    MenuBuild build{&menu, qApp, &s->chosen, activeWindowIndicatorGroup, {}};
     buildItems(&menu, items, build);
 
     // Size the menu, then anchor bottom-left with margins so its bottom edge sits
@@ -543,15 +571,64 @@ int main(int argc, char **argv)
         ls->setScope(QStringLiteral("svelte-dock-menu"));
     }
 
-    // Any hide (item pick / Escape / focus-out) ends the process. The queued quit
-    // runs after the triggered handler, so `chosen` is set by then.
-    QObject::connect(&menu, &QMenu::aboutToHide, &app,
-                     []() { QTimer::singleShot(0, qApp, &QApplication::quit); });
+    // Any hide (item pick / Escape / focus-out / dismiss op) reports + frees
+    // the session; the queued call runs after the triggered handler, so
+    // `chosen` is set by then.
+    QObject::connect(&menu, &QMenu::aboutToHide, &menu,
+                     [s]() { QTimer::singleShot(0, qApp, [s]() { reportAndDestroy(s); }); });
 
     menu.show(); // blur is kicked from DockMenu::paintEvent (first real frame)
+}
 
-    const int rc = app.exec();
-    std::cout << chosen.toStdString() << std::endl;
-    std::cout.flush();
-    return rc;
+static void handleRequest(const QByteArray &line)
+{
+    const QJsonObject request = QJsonDocument::fromJson(line).object();
+    if (request.value(QStringLiteral("op")).toString() == QLatin1String("dismiss")) {
+        if (g_session)
+            g_session->menu->hide();
+        return;
+    }
+    showMenu(request);
+}
+
+int main(int argc, char **argv)
+{
+    // Prefer Wayland + the user's Kvantum QStyle (KDE usually sets this via the
+    // platform theme, but force it so a bare QApplication still matches).
+    qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("wayland"));
+    if (qEnvironmentVariableIsEmpty("QT_STYLE_OVERRIDE"))
+        qputenv("QT_STYLE_OVERRIDE", QByteArrayLiteral("kvantum"));
+
+    QApplication app(argc, argv);
+    app.setQuitOnLastWindowClosed(false);
+    g_noFocusDismiss = qEnvironmentVariableIntValue("SDM_NO_FOCUS_DISMISS") != 0;
+
+    fcntl(STDIN_FILENO, F_SETFL, fcntl(STDIN_FILENO, F_GETFL) | O_NONBLOCK);
+    static std::string buffer;
+    QSocketNotifier notifier(STDIN_FILENO, QSocketNotifier::Read);
+    QObject::connect(&notifier, &QSocketNotifier::activated, &app, [&app] {
+        char chunk[4096];
+        for (;;) {
+            const ssize_t n = read(STDIN_FILENO, chunk, sizeof chunk);
+            if (n > 0) {
+                buffer.append(chunk, static_cast<size_t>(n));
+                continue;
+            }
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+                break;
+            if (n < 0 && errno == EINTR)
+                continue;
+            app.quit(); // EOF or hard error: the dock is gone
+            return;
+        }
+        size_t start = 0;
+        for (size_t nl; (nl = buffer.find('\n', start)) != std::string::npos; start = nl + 1) {
+            const QByteArray line(buffer.data() + start, static_cast<int>(nl - start));
+            if (!line.trimmed().isEmpty())
+                handleRequest(line);
+        }
+        buffer.erase(0, start);
+    });
+
+    return app.exec();
 }

@@ -193,26 +193,6 @@ unsafe extern "C" {
 fn main() -> glib::ExitCode {
     let args: Vec<String> = std::env::args().collect();
 
-    // Missing-companion fallback for Exec-based desktop actions. The parent
-    // starts this process in its own process group before any GTK setup occurs.
-    if args
-        .get(1)
-        .is_some_and(|arg| arg == launcher::DETACHED_ACTION_ARG)
-    {
-        let [_, _, app_id, action] = args.as_slice() else {
-            eprintln!(
-                "usage: svelte-dock {} <app-id> <action>",
-                launcher::DETACHED_ACTION_ARG
-            );
-            return glib::ExitCode::FAILURE;
-        };
-        return if launcher::run_detached_action(app_id, action) {
-            glib::ExitCode::SUCCESS
-        } else {
-            glib::ExitCode::FAILURE
-        };
-    }
-
     // Headless client used by Dolphin's service menu and shell integrations.
     // The running dock owns validation and persistence through its D-Bus endpoint.
     if let Some(pos) = args.iter().position(|arg| arg == "--pin") {
@@ -464,6 +444,10 @@ fn build_dock(app: &Application) {
     // Tooltips live in their own process/class so compositor blur policy and
     // per-window color/radius overrides are independent from the dock plate.
     let tooltip = spawn_surface_helper("svelte-dock-tooltip", false);
+    // App/URI/action launches go through the KIO companion so systemd owns the
+    // launched processes (never dock children); warm it so the first launch is
+    // a pipe write, not a spawn.
+    launcher::warm_up();
     // The plate emits "PLATE_MAPPED" on stdout once its surface is really on
     // screen; read below to re-raise the icon window above it (ZPR-25).
     let plate_stdout = plate.borrow_mut().as_mut().and_then(|c| c.stdout.take());

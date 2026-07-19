@@ -27,6 +27,7 @@ fn main() {
 
     build_helper("menu", "svelte-dock-menu");
     build_helper("thumbnailer", "svelte-dock-thumbnailer");
+    build_helper("klauncher", "svelte-dock-klauncher");
 }
 
 /// CMake-build `<subdir>/` and copy its `<bin>` next to the cargo binaries.

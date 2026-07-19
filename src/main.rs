@@ -11,6 +11,7 @@ mod places;
 mod process;
 mod recents;
 mod settings_surface;
+mod webhost;
 mod visibility;
 mod wl;
 
@@ -526,7 +527,10 @@ fn build_dock(app: &Application) {
     let ucm = UserContentManager::new();
     ucm.register_script_message_handler("dock", None);
 
-    let webview = WebView::builder().user_content_manager(&ucm).build();
+    let webview = WebView::builder()
+        .user_content_manager(&ucm)
+        .web_context(&webhost::web_context())
+        .build();
     webview.set_background_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
     // dev tools stay enabled, but the inspector is now reached via the dock menu's
     // Dev section (ZPR-11), not WebKit's built-in context menu.
@@ -1449,10 +1453,7 @@ fn build_dock(app: &Application) {
         });
     }
 
-    // 127.0.0.1 (not localhost) so we always hit the same vite server rather than
-    // whichever IP stack `localhost` happens to resolve to.
-    let url = std::env::var("DOCK_URL").unwrap_or_else(|_| "http://127.0.0.1:5173".into());
-    webview.load_uri(&url);
+    webview.load_uri(&webhost::page_url("index.html"));
     window.set_child(Some(&webview));
     window.present();
 
@@ -2498,9 +2499,7 @@ fn open_settings(
         });
     }
 
-    let base = std::env::var("DOCK_URL").unwrap_or_else(|_| "http://127.0.0.1:5173".into());
-    let settings_url = format!("{}/settings.html", base.trim_end_matches('/'));
-    settings_webview.load_uri(&settings_url);
+    settings_webview.load_uri(&webhost::page_url("settings.html"));
     *slot.borrow_mut() = Some(SettingsSession {
         window: settings_window.clone(),
         webview: settings_webview,

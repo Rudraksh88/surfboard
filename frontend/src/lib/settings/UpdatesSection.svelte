@@ -3,6 +3,7 @@
   import Check from '@lucide/svelte/icons/check';
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
   import ToggleRow from './ToggleRow.svelte';
+  import Wordmark from './Wordmark.svelte';
   import wallUrl from '../../assets/outline-wall.webp';
 
   let { onopenurl = () => {} } = $props();
@@ -82,7 +83,7 @@
         </g>
       </svg>
     </span>
-    <span class="app-name">blade</span>
+    <span class="app-name"><Wordmark height={15} /></span>
     <!-- <small class="app-version">Version {VERSION} <span class="tag">Pre-release</span></small> -->
     <small class="app-version">Version {VERSION} <span class="tag">Stable</span></small>
   </div>
@@ -95,7 +96,7 @@
       <div class="update-row">
         <span class="row-copy">
           <strong>You're up to date</strong>
-          <small>blade {VERSION} · built from source</small>
+          <small>Surfboard {VERSION} · built from source</small>
         </span>
         <button class="push-button" disabled>Check for Updates</button>
       </div>
@@ -123,7 +124,7 @@
     <header class="group-head">
       <div class="group-title"><h2>About</h2></div>
     </header>
-    <section class="group" aria-label="About blade">
+    <section class="group" aria-label="About Surfboard">
       <div class="update-row">
         <span class="row-copy">
           <strong>Rudraksh Tripathi</strong>
@@ -184,20 +185,7 @@
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
     pointer-events: none;
   }
-  /* sidebar wordmark treatment, hero-sized */
-  .app-name {
-    display: inline-block;
-    color: transparent;
-    background: linear-gradient(to bottom, #fff 0%, rgba(255, 255, 255, 0.2) 100%);
-    background-clip: text;
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    font-family: var(--font-display);
-    font-size: 21px;
-    font-weight: 600;
-    line-height: 1.2;
-    letter-spacing: -0.038em;
-  }
+  .app-name { display: flex; margin: 5px 0; }
   .app-version {
     display: flex;
     align-items: center;

@@ -21,6 +21,7 @@
   import AdvancedSection from './lib/settings/AdvancedSection.svelte';
   import PresetsSection from './lib/settings/PresetsSection.svelte';
   import UpdatesSection from './lib/settings/UpdatesSection.svelte';
+  import Wordmark from './lib/settings/Wordmark.svelte';
 
   const send = (message) =>
     window.webkit?.messageHandlers?.settings?.postMessage(JSON.stringify(message));
@@ -179,6 +180,7 @@
     <span class="resize-se"></span><span class="resize-sw"></span>
   </div>
   <aside class="sidebar bg-black/20">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="window-chrome"
       class:is-hovered={chromeHovered}
@@ -198,7 +200,7 @@
     </div>
 
     <div class="brand">
-      <span class="brand-wordmark px-1">blade</span>
+      <Wordmark height={19} />
     </div>
 
     <nav aria-label="Settings sections">

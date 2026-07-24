@@ -192,7 +192,6 @@
     color: var(--ink-lo);
     font-size: 12px;
     font-weight: 510;
-    line-height: 13px;
     transition: color 140ms ease;
   }
   .option.selected .caption { color: var(--ink-hi); }

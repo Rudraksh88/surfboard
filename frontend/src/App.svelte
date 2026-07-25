@@ -12,6 +12,7 @@
     resolveOriginalWindows,
   } from './lib/menu-session.js';
   import { createRecentRequestGate, recentsEnabledFor } from './lib/recent-requests.js';
+  import { cellZoomFalloff, continuousZoomMass, zoomRuns } from './lib/zoom-envelope.js';
   import {
     buildThumbnailWindows,
     isThumbnailEligible,
@@ -376,7 +377,6 @@
   // The context menu is now a separate native (Qt) surface, so the icon window
   // no longer needs extra upward headroom to host a DOM menu.
   const MENU_HEADROOM = 0;
-  const PLATE_TARGET_EPS = 3; // px: ignore 1px plate flutter without step-bucketing
   let HOVER_INTENT_MS = $derived(behaviorSettings.hover_delay_ms); // ignore fast pass-through events
   // Thumbnail hover popup (docs/thumbnail-popup.md): its own dwell — the name
   // tooltip is instant (HOVER_INTENT_MS 0), the popup is deliberate.
@@ -527,7 +527,7 @@
   function showStartupPlate() {
     if (startupPlateShown) return;
     startupPlateShown = true;
-    sendPlateW(restingPlateW, true);
+    sendPlateW(restingPlateW);
     sendInput(restingPlateW, INPUT_REST_H);
   }
 
@@ -590,6 +590,8 @@
   };
   // The plate itself breathes with hover magnification. Send rounded pixel targets
   // only when they actually change; the native plate process eases between them.
+  // The target is the CONTINUOUS zoom envelope (see lib/zoom-envelope.js), so a
+  // sliding cursor no longer makes it ripple — no deadband needed here.
   let restingPlateW = 0;
   let lastPlateW = -1;
   let lastPlateH = -1;
@@ -723,13 +725,12 @@
     // pointer left the dock: the popup (if any) survives on the corridor grace
     // timer — the helper's hover events keep it alive if the pointer lands on it
     noteThumbHover(null);
-    sendPlateW(restingPlateW, true);
+    sendPlateW(restingPlateW);
     sendInput(restingPlateW, INPUT_REST_H);
   }
-  function sendPlateW(w, force = false) {
+  function sendPlateW(w) {
     const iw = Math.max(1, Math.round(w));
     const ih = Math.max(1, Math.round(PLATE_H));
-    if (!force && lastPlateH === ih && lastPlateW > 0 && Math.abs(iw - lastPlateW) < PLATE_TARGET_EPS) return;
     if (iw === lastPlateW && ih === lastPlateH) return;
     lastPlateW = iw;
     lastPlateH = ih;
@@ -794,11 +795,25 @@
     }
 
     const { bw, centers: restCenters, total: rest } = layout;
+    const zoomable = Array.from({ length: n }, (_, i) => !isSeparator(nextTiles[i]));
     const s = Array.from({ length: n }, (_, i) =>
-      isSeparator(nextTiles[i]) ? 1 : hoverScaleForRestCenter(restCenters[i]),
+      zoomable[i] ? hoverScaleForRestCenter(restCenters[i]) : 1,
     );
     const widths = s.map((scale, i) => bw[i] * scale);
     const total = widths.reduce((a, v) => a + v, 0) + Math.max(0, n - 1) * GAP;
+    // Surfaces (plate + input region) track the row's continuous envelope. With the
+    // cell-averaged zoom factor this is `total` exactly — the sum of the icons' own
+    // widths and gaps — reached without summing over the lattice, so it is smooth in
+    // the cursor (lib/zoom-envelope.js). The Math.max only bites where a run's mass
+    // hits its icon-count cap (1-2 tile docks), keeping the icons inside the plate.
+    const pitch = BASE + GAP;
+    const smoothMass = continuousZoomMass(
+      zoomRuns(restCenters, zoomable, pitch),
+      cursorX - center,
+      RADIUS,
+      pitch,
+    );
+    const envelope = Math.max(rest + BASE * BUMP * smoothMass + 2 * PADX, total);
     const dockLeft = center - (rest + 2 * PADX) / 2;
     let nearest = -1;
     let nearestDistance = Infinity;
@@ -819,15 +834,18 @@
     scales = s;
     setTooltipForTiles(nextTiles, nearest, nearestX);
     noteThumbHover(nearest >= 0 ? nextTiles[nearest] : null);
-    sendPlateW(total + 2 * PADX);
-    sendInput(total + 2 * PADX, INPUT_HOVER_H); // zoom envelope while hovering, to the edge
+    sendPlateW(envelope);
+    sendInput(envelope, INPUT_HOVER_H); // zoom envelope while hovering, to the edge
   }
+  // ZPR-29: the zoom factor is the falloff kernel averaged over the icon's pitch-wide
+  // cell, not sampled at its centre. Cells tile the row, so every cumulative width sum
+  // below (icon positions, row total, plate width) telescopes into one integral and is
+  // smooth in the cursor. Point-sampling made those sums ripple ~5px per icon at the
+  // tile pitch — the icon jitter and the plate pumping were the same defect. The cell
+  // average is renormalized, so an icon under the cursor still reaches max_zoom.
   function hoverScaleForRestCenter(rowCenter) {
     const restingCenter = window.innerWidth / 2 + rowCenter;
-    const distance = Math.abs(cursorX - restingCenter);
-    const d = distance / RADIUS;
-    const f = d < 1 ? 1 - d * d : 0;
-    return 1 + BUMP * f;
+    return 1 + BUMP * cellZoomFalloff(cursorX - restingCenter, RADIUS, BASE + GAP);
   }
   function setTooltip(index, x = 0) {
     setTooltipForTiles(displayTiles, index, x);
@@ -1209,6 +1227,9 @@
   // Derive each icon's translateX (spread) from the scales. Button layout boxes
   // stay fixed while the inner icon face renders at its current visual size, so
   // SVG icons stay sharp instead of being enlarged as a composited texture.
+  // Gaps stay rigid and the row stays centred on its magnified total; both partial
+  // sums here are smooth because the scales are cell averages (see
+  // hoverScaleForRestCenter), which is what stopped the icons jittering.
   let view = $derived.by(() => {
     const n = displayTiles.length;
     const { bw, centers: restCenters } = rowLayout;
@@ -1252,7 +1273,7 @@
       // are still magnified; recompute against the current cursor instead.
       scheduleRecompute();
     } else {
-      if (startupDone || startupPlateShown) sendPlateW(restingPlateW, true);
+      if (startupDone || startupPlateShown) sendPlateW(restingPlateW);
       sendInput(restingPlateW, INPUT_REST_H);
     }
 
@@ -2128,7 +2149,7 @@
     tooltipVisible = false;
     scales = [];
     if (raf) cancelAnimationFrame(raf), (raf = 0);
-    sendPlateW(restingPlateW, true);
+    sendPlateW(restingPlateW);
     // full-window input so the drag survives lifting the icon off the pill
     lastInputKey = '';
     sendInput(winW, winH);
@@ -2301,7 +2322,7 @@
     if (hoverIntentTimer) clearTimeout(hoverIntentTimer), (hoverIntentTimer = 0);
     tooltipVisible = false;
     scales = [];
-    sendPlateW(restingPlateW, true);
+    sendPlateW(restingPlateW);
     sendInput(restingPlateW, INPUT_REST_H);
   }
 
@@ -2909,7 +2930,17 @@
     position: relative;
     display: flex;
     align-items: flex-end;
-    justify-content: center;
+    /* ZPR-29: full-window box, deliberately. This element owns the hover
+       mousemove/mouseleave, so its box IS the magnification keep-zone. As a
+       content-sized flex item it was left-anchored (#app is flex-start) while the
+       row is transform-centred, so the keep-zone covered everything LEFT of the
+       pill but ended at the outermost icon on the right: zoom survived out to the
+       plate edge on the left and collapsed early on the right. Full width makes the
+       only leave the compositor's own (the pointer leaving the input region, i.e.
+       the plate), which is symmetric. Placement is still the row's transform alone,
+       so this must not centre its children. */
+    width: 100%;
+    justify-content: flex-start;
     overflow: visible;
     -webkit-user-select: none;
     user-select: none;

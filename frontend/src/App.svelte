@@ -378,6 +378,15 @@
   // no longer needs extra upward headroom to host a DOM menu.
   const MENU_HEADROOM = 0;
   let HOVER_INTENT_MS = $derived(behaviorSettings.hover_delay_ms); // ignore fast pass-through events
+  // Magnification ease-in / ease-out (ms), the whole row and plate together. Kept
+  // short because the icons' 110ms CSS transition eases on top of this: the felt
+  // response is roughly the sum, so a ramp that reads right in isolation drags here.
+  // Their job is only to take the step out of the start; the CSS tail does the rest.
+  // Calibrated by eye (2026-07-25) via window.__zoomRamp({ in, out }), which still
+  // works for re-dialling: 220/320 read as sluggish, 70/90 as slightly heavy. The exit
+  // carries the extra 20ms because that direction is where the snap used to be.
+  let ZOOM_IN_MS = 50;
+  let ZOOM_OUT_MS = 70;
   // Thumbnail hover popup (docs/thumbnail-popup.md): its own dwell — the name
   // tooltip is instant (HOVER_INTENT_MS 0), the popup is deliberate.
   let THUMB_DWELL_MS = $derived(behaviorSettings.thumbnail_dwell_ms);
@@ -673,6 +682,48 @@
   let debug = $state(false);
   let dbgInputW = $state(0);
   let dbgInputH = $state(0);
+  // Magnification envelope: a 0..1 factor on BUMP that eases in when the pointer
+  // arrives and out after it leaves, so the row doesn't snap between rest and full
+  // zoom. Cursor tracking WITHIN the dock stays 1:1 (only the envelope is timed), and
+  // because the factor is linear in the zoom the plate keeps matching the icons
+  // exactly — one curve moves both, instead of the icons' CSS transition racing
+  // the native plate's own faster ease.
+  let zoomAmount = 0; // current envelope value
+  let zoomTarget = 0; // 1 while hovering, 0 once the pointer is gone
+  let zoomFrom = 0; // envelope when the current ramp started
+  let zoomStart = 0; // performance.now() of that moment
+  // Quadratic, not cubic, on the way in: cubic's long tail plus the CSS transition's
+  // own tail reads as the zoom creeping to a stop.
+  const easeOutQuad = (t) => 1 - (1 - t) ** 2;
+  const smoothstep = (t) => t * t * (3 - 2 * t);
+  function setZoomTarget(target) {
+    if (zoomTarget === target) return;
+    zoomFrom = zoomAmount;
+    zoomStart = performance.now();
+    zoomTarget = target;
+    scheduleRecompute();
+  }
+  // Advance the envelope on the frame clock (not per-frame steps) so it lands in the
+  // same wall time on a 60Hz and a 120Hz panel. Ease-out on the way in keeps the
+  // response immediate; smoothstep on the way out leaves no visible stop.
+  function advanceZoom() {
+    if (zoomAmount === zoomTarget) return;
+    const rising = zoomTarget > zoomFrom;
+    const duration = rising ? ZOOM_IN_MS : ZOOM_OUT_MS;
+    const t = duration > 0 ? Math.min(1, (performance.now() - zoomStart) / duration) : 1;
+    zoomAmount = t >= 1 ? zoomTarget : zoomFrom + (zoomTarget - zoomFrom) * (rising ? easeOutQuad(t) : smoothstep(t));
+  }
+  function cancelZoomRamp() {
+    zoomAmount = 0;
+    zoomTarget = 0;
+    zoomFrom = 0;
+  }
+  // dev: dial the ramp by eye, e.g. __zoomRamp({ out: 400 }). Milliseconds.
+  window.__zoomRamp = (patch = {}) => {
+    if (Number.isFinite(Number(patch.in))) ZOOM_IN_MS = Math.max(0, Math.round(Number(patch.in)));
+    if (Number.isFinite(Number(patch.out))) ZOOM_OUT_MS = Math.max(0, Math.round(Number(patch.out)));
+    return { in: ZOOM_IN_MS, out: ZOOM_OUT_MS };
+  };
   function suppressStartupHover(e = null) {
     if (e) cursorX = e.clientX;
     if (hoverIntentTimer) {
@@ -684,6 +735,7 @@
     if (raf) cancelAnimationFrame(raf), (raf = 0);
     tooltipVisible = false;
     scales = [];
+    cancelZoomRamp();
     noteThumbHover(null);
   }
   function magnify(e) {
@@ -698,6 +750,7 @@
       scheduleHoverIntent();
       return;
     }
+    setZoomTarget(1); // re-entering mid-ramp-out reverses it from where it got to
     scheduleRecompute();
   }
   function scheduleHoverIntent() {
@@ -706,12 +759,15 @@
       hoverIntentTimer = 0;
       if (!startupDone || !hoverInside || dragKey != null || dropActive || dropSettling || editing || displayTiles.length === 0) return;
       hoverActive = true;
+      setZoomTarget(1);
       scheduleRecompute();
     }, HOVER_INTENT_MS);
   }
   function scheduleRecompute() {
     if (!raf) raf = requestAnimationFrame(recompute);
   }
+  // Immediate teardown, no ramp: drag/edit/hide paths that must freeze the row now,
+  // and the tail of an eased leave (where the envelope is already 0).
   function resetZoomState() {
     if (hoverIntentTimer) {
       clearTimeout(hoverIntentTimer);
@@ -722,6 +778,7 @@
     if (raf) cancelAnimationFrame(raf), (raf = 0);
     tooltipVisible = false;
     scales = [];
+    cancelZoomRamp();
     // pointer left the dock: the popup (if any) survives on the corridor grace
     // timer — the helper's hover events keep it alive if the pointer lands on it
     noteThumbHover(null);
@@ -779,9 +836,16 @@
     if (dragKey != null || dragFalling || dragCommitting || dropActive || dropSettling || editing) {
       tooltipVisible = false;
       scales = [];
+      cancelZoomRamp();
       return;
     }
+    advanceZoom();
     applyHoverForTiles(displayTiles, rowLayout);
+    if (zoomAmount !== zoomTarget) {
+      scheduleRecompute(); // the envelope keeps moving without pointer input
+    } else if (zoomTarget === 0 && !hoverInside) {
+      resetZoomState(); // ramp reached rest: hand the row back to its resting state
+    }
   }
   function applyHoverForTiles(nextTiles, layout = restRow(nextTiles)) {
     const center = window.innerWidth / 2;
@@ -813,7 +877,9 @@
       RADIUS,
       pitch,
     );
-    const envelope = Math.max(rest + BASE * BUMP * smoothMass + 2 * PADX, total);
+    // × zoomAmount: the same envelope factor the scales carry, so the plate rides the
+    // ease-in/ease-out with the icons instead of arriving before them.
+    const envelope = Math.max(rest + BASE * BUMP * zoomAmount * smoothMass + 2 * PADX, total);
     const dockLeft = center - (rest + 2 * PADX) / 2;
     let nearest = -1;
     let nearestDistance = Infinity;
@@ -845,14 +911,17 @@
   // average is renormalized, so an icon under the cursor still reaches max_zoom.
   function hoverScaleForRestCenter(rowCenter) {
     const restingCenter = window.innerWidth / 2 + rowCenter;
-    return 1 + BUMP * cellZoomFalloff(cursorX - restingCenter, RADIUS, BASE + GAP);
+    return 1 + BUMP * zoomAmount * cellZoomFalloff(cursorX - restingCenter, RADIUS, BASE + GAP);
   }
   function setTooltip(index, x = 0) {
     setTooltipForTiles(displayTiles, index, x);
   }
   function setTooltipForTiles(nextTiles, index, x = 0) {
-    // the popup carries per-window titles; the name tooltip stays out of its way
-    if (thumbs || !startupDone || index < 0 || !nextTiles[index]) {
+    // the popup carries per-window titles; the name tooltip stays out of its way.
+    // !hoverInside covers the ease-out: the pointer is already gone but the hover math
+    // still runs a few frames to shrink the row, and it must not re-show the tooltip
+    // resetZoom just hid (that flickered the native surface hide/show/hide).
+    if (thumbs || !startupDone || !hoverInside || index < 0 || !nextTiles[index]) {
       tooltipVisible = false;
       return;
     }
@@ -862,8 +931,23 @@
     tooltipX = x;
     tooltipVisible = Boolean(tooltipName);
   }
+  // The pointer left the dock surface (the compositor's leave, since .dock's box is
+  // the whole window). Ease the magnification out and let recompute do the teardown at
+  // the end; hoverActive stays on meanwhile so a quick re-entry reverses the ramp from
+  // where it got to rather than snapping back up from rest.
   function resetZoom() {
-    resetZoomState(); // shrink hit area back to the resting pill
+    if (hoverIntentTimer) {
+      clearTimeout(hoverIntentTimer);
+      hoverIntentTimer = 0;
+    }
+    hoverInside = false;
+    tooltipVisible = false;
+    noteThumbHover(null); // popup lives on its corridor grace timer, as before
+    if (!hoverActive || zoomAmount === 0 || ZOOM_OUT_MS <= 0) {
+      resetZoomState(); // nothing to ease away
+      return;
+    }
+    setZoomTarget(0);
   }
 
   // --- dev: magnification frame profiler --------------------------------------
@@ -2148,6 +2232,7 @@
     hoverActive = false;
     tooltipVisible = false;
     scales = [];
+    cancelZoomRamp();
     if (raf) cancelAnimationFrame(raf), (raf = 0);
     sendPlateW(restingPlateW);
     // full-window input so the drag survives lifting the icon off the pill
@@ -2322,6 +2407,7 @@
     if (hoverIntentTimer) clearTimeout(hoverIntentTimer), (hoverIntentTimer = 0);
     tooltipVisible = false;
     scales = [];
+    cancelZoomRamp();
     sendPlateW(restingPlateW);
     sendInput(restingPlateW, INPUT_REST_H);
   }
@@ -2519,6 +2605,7 @@
   function freezeForDrop() {
     tooltipVisible = false;
     scales = []; // no cursor magnification during an external drag
+    cancelZoomRamp();
     if (raf) cancelAnimationFrame(raf), (raf = 0);
   }
 
@@ -2551,6 +2638,7 @@
     pendingDropHoverX = null;
     hoverInside = true;
     hoverActive = true;
+    setZoomTarget(1); // the drop zeroed the envelope; ease it back in under the cursor
     applyHoverForTiles(nextTiles);
   }
 
@@ -2641,6 +2729,7 @@
     hoverActive = false;
     tooltipVisible = false;
     scales = [];
+    cancelZoomRamp();
     if (raf) cancelAnimationFrame(raf), (raf = 0);
     const dt = e.dataTransfer;
     if (!dt) {
@@ -3237,7 +3326,10 @@
     overflow: visible;
     transform: translate3d(calc(var(--tx, 0px) + var(--drag-shift, 0px)), 0, 0);
     transform-origin: center bottom;
-    transition: transform 140ms ease-out;
+    /* Frame-to-frame smoothing only — the magnification's shape is the JS envelope
+       (ZOOM_IN_MS/ZOOM_OUT_MS). The two ease in series, so a long duration here
+       stretches every zoom in and out well past its ramp. */
+    transition: transform 110ms ease-out;
     will-change: transform;
     -webkit-user-select: none;
     user-select: none;
@@ -3296,8 +3388,8 @@
     transform: translateX(-50%);
     transform-origin: center bottom;
     transition:
-      width 140ms ease-out,
-      height 140ms ease-out;
+      width 110ms ease-out,
+      height 110ms ease-out;
     will-change: width, height;
   }
   .icon-enter,
@@ -3374,7 +3466,7 @@
     object-fit: contain;
     transform: translateX(-50%) scale(var(--ico-scale, 1));
     transform-origin: center bottom;
-    transition: transform 140ms ease-out;
+    transition: transform 110ms ease-out;
     will-change: transform;
     -webkit-user-select: none;
     user-select: none;

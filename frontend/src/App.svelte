@@ -261,6 +261,7 @@
       behaviorSettings = settings;
     },
     setVisibilityState: (hidden) => {
+      hlog(`host visibility hidden=${Boolean(hidden)} — ${hoverState()}`);
       dockHidden = Boolean(hidden);
       if (dockHidden) {
         resetZoomState();
@@ -272,7 +273,25 @@
     // enter but the page sees no mousemove — magnification would wait for a
     // wiggle. Runs the same path as a real move (hover intent included).
     seedPointer: (x, y) => {
+      hostPointerInside = true;
       magnify({ clientX: Number(x) || 0, clientY: Number(y) || 0 });
+    },
+    // The pointer left the icon surface, straight from the host's GDK crossing.
+    // WebKit can sit on the equivalent DOM mouseleave for SECONDS: traced under
+    // crossing churn (ZPR-29), eight GDK crossings in 850ms reached the page as one
+    // leave 2.6s later, when the next enter finally flushed it — the row stayed
+    // magnified the whole time. GDK sees every crossing immediately, so this is the
+    // trigger that matters and the DOM one is a fallback.
+    pointerLeft: () => {
+      hostPointerInside = false;
+      resetZoom();
+    },
+    // SVELTE_DOCK_HOVER_DEBUG=1 host-side: trace the hover/ease-out path (ZPR-29)
+    setHoverDebug: (on) => {
+      if (hoverDebug || !on) return;
+      hoverDebug = true;
+      startHoverDebug();
+      hlog(`tracing armed — ${hoverState()}`);
     },
     getBehaviorSettings: () => JSON.parse(JSON.stringify(behaviorSettings)),
     updateBehaviorSettings: (patch = {}) => {
@@ -698,9 +717,12 @@
   const smoothstep = (t) => t * t * (3 - 2 * t);
   function setZoomTarget(target) {
     if (zoomTarget === target) return;
+    hlog(`ramp ${zoomAmount.toFixed(3)} -> ${target}`);
     zoomFrom = zoomAmount;
     zoomStart = performance.now();
     zoomTarget = target;
+    if (target === 0) armZoomWatchdog();
+    else if (zoomWatchdog) clearTimeout(zoomWatchdog), (zoomWatchdog = 0);
     scheduleRecompute();
   }
   // Advance the envelope on the frame clock (not per-frame steps) so it lands in the
@@ -717,6 +739,55 @@
     zoomAmount = 0;
     zoomTarget = 0;
     zoomFrom = 0;
+    if (zoomWatchdog) clearTimeout(zoomWatchdog), (zoomWatchdog = 0);
+  }
+  // The ease-out is driven by rAF, and a surface the compositor isn't presenting gets
+  // no frames at all (measured: 0 rAF ticks while unmapped, timers still firing). The
+  // teardown runs at the END of that ramp, so without a timer the row could sit
+  // half-magnified with the plate and input region stuck mid-ease. Timers survive, so
+  // this closes the gap; it is insurance, not the ZPR-29 bug (frames were healthy there).
+  let zoomWatchdog = 0;
+  function armZoomWatchdog() {
+    if (zoomWatchdog) clearTimeout(zoomWatchdog);
+    zoomWatchdog = window.setTimeout(() => {
+      zoomWatchdog = 0;
+      if (zoomTarget === 0 && zoomAmount !== 0 && !hoverInside) {
+        hlog(`watchdog finished a starved ease-out at ${zoomAmount.toFixed(3)}`);
+        resetZoomState();
+      }
+    }, ZOOM_OUT_MS + 250);
+  }
+  // ZPR-29 diagnosis: armed by the host when SVELTE_DOCK_HOVER_DEBUG=1 (it also routes
+  // console output to its stdout), so these lines interleave with the GTK crossings it
+  // logs itself. Answers the three questions in one stream: did the DOM see the leave
+  // GDK saw, did the ease-out get frames, and where did the envelope stop.
+  let hoverDebug = false;
+  let hoverDebugFrames = 0;
+  const hlog = (message) => {
+    if (hoverDebug) console.log(`[hover js] ${message}`);
+  };
+  const hoverState = () =>
+    `amount=${zoomAmount.toFixed(3)} target=${zoomTarget} inside=${hoverInside} active=${hoverActive} tip=${tooltipVisible}`;
+  function startHoverDebug() {
+    // An independent frame counter: it cannot force presentation, so a run of zeroes
+    // here IS the compositor withholding frame callbacks (rAF starvation).
+    const tick = () => {
+      hoverDebugFrames++;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    let seen = 0;
+    let stalled = 0;
+    window.setInterval(() => {
+      const frames = hoverDebugFrames - seen;
+      seen = hoverDebugFrames;
+      if (zoomAmount === 0 && zoomTarget === 0) {
+        stalled = 0;
+        return; // at rest: nothing to watch
+      }
+      stalled = frames === 0 ? stalled + 1 : 0;
+      hlog(`${hoverState()} frames/250ms=${frames}${stalled ? ` STALLED x${stalled}` : ''}`);
+    }, 250);
   }
   // dev: dial the ramp by eye, e.g. __zoomRamp({ out: 400 }). Milliseconds.
   window.__zoomRamp = (patch = {}) => {
@@ -769,6 +840,7 @@
   // Immediate teardown, no ramp: drag/edit/hide paths that must freeze the row now,
   // and the tail of an eased leave (where the envelope is already 0).
   function resetZoomState() {
+    hlog(`teardown — ${hoverState()}`);
     if (hoverIntentTimer) {
       clearTimeout(hoverIntentTimer);
       hoverIntentTimer = 0;
@@ -935,7 +1007,21 @@
   // the whole window). Ease the magnification out and let recompute do the teardown at
   // the end; hoverActive stays on meanwhile so a quick re-entry reverses the ramp from
   // where it got to rather than snapping back up from rest.
+  // What the HOST last said about the pointer (its GDK crossings). Starts false so a
+  // host that never reports leaves the DOM path fully in charge.
+  let hostPointerInside = false;
+  // The DOM leave, kept as a fallback but no longer trusted over the host: it can be
+  // delivered so late that the pointer is already back on the dock, which used to
+  // ease the row out and straight back in (a visible hiccup on re-entry).
+  function onDockMouseLeave() {
+    if (hostPointerInside) {
+      hlog(`dom mouseleave ignored, host says inside — ${hoverState()}`);
+      return;
+    }
+    resetZoom();
+  }
   function resetZoom() {
+    hlog(`leave — ${hoverState()}`);
     if (hoverIntentTimer) {
       clearTimeout(hoverIntentTimer);
       hoverIntentTimer = 0;
@@ -2789,7 +2875,7 @@
 
   function dockPointer(node) {
     node.addEventListener('mousemove', magnify, { passive: true });
-    node.addEventListener('mouseleave', resetZoom);
+    node.addEventListener('mouseleave', onDockMouseLeave);
     node.addEventListener('pointerdown', onDockPointerDown);
     node.addEventListener('click', onDockClick);
     node.addEventListener('wheel', onDockWheel, { passive: false });
@@ -2799,7 +2885,7 @@
     return {
       destroy() {
         node.removeEventListener('mousemove', magnify);
-        node.removeEventListener('mouseleave', resetZoom);
+        node.removeEventListener('mouseleave', onDockMouseLeave);
         node.removeEventListener('pointerdown', onDockPointerDown);
         node.removeEventListener('click', onDockClick);
         node.removeEventListener('wheel', onDockWheel);

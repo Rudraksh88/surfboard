@@ -537,6 +537,10 @@ fn build_dock(app: &Application) {
     if let Some(settings) = webkit6::prelude::WebViewExt::settings(&webview) {
         settings.set_enable_developer_extras(true);
         unlock_high_refresh(&settings);
+        if hover_debug_enabled() {
+            // the frontend's [hover js] lines, into this process's stdout
+            settings.set_enable_write_console_messages_to_stdout(true);
+        }
     }
     // Suppress WebKit's own right-click menu (it renders GTK-styled and clips off the
     // bottom-anchored surface). The frontend owns every right-click: icon menu, or the
@@ -813,6 +817,12 @@ fn build_dock(app: &Application) {
                     push_layout_settings(&webview, &config.borrow().layout);
                     push_behavior_settings(&webview, &config.borrow().behavior);
                     visibility_manager.sync_frontend();
+                    if hover_debug_enabled() {
+                        webview.evaluate_javascript(
+                            "window.__dock && window.__dock.setHoverDebug && window.__dock.setHoverDebug(true);",
+                            None, None, None::<&gio::Cancellable>, |_| {},
+                        );
+                    }
                     let desktops_json = last_desktops_json.borrow();
                     if !desktops_json.is_empty() {
                         push_desktops(&webview, &desktops_json);
@@ -1535,6 +1545,26 @@ fn build_dock(app: &Application) {
             });
         });
     }
+}
+
+/// Hover-path tracing for the stuck-magnification hunt (ZPR-29). With
+/// SVELTE_DOCK_HOVER_DEBUG=1 the host logs the GTK pointer crossings it sees and routes
+/// the frontend's own console output to stdout, so both halves of the path — GDK
+/// crossing vs DOM mouseleave vs the ease-out's frame supply — land in one stream.
+fn hover_debug_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("SVELTE_DOCK_HOVER_DEBUG").is_some())
+}
+
+fn hover_debug(message: &str) {
+    if !hover_debug_enabled() {
+        return;
+    }
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() % 100_000)
+        .unwrap_or(0);
+    eprintln!("[hover gtk {ms}] {message}");
 }
 
 /// Restrict the icon window's input to the dock silhouette (given width x height,
@@ -3591,6 +3621,11 @@ impl DockVisibilityManager {
         if self.0.hidden.replace(hidden) == hidden {
             return;
         }
+        hover_debug(&format!(
+            "set_hidden({hidden}) obstructed={} pointer_inside={}",
+            self.0.obstructed.get(),
+            self.0.pointer_inside.get()
+        ));
         if std::env::var_os("SVELTE_DOCK_VIS_DEBUG").is_some() {
             let ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -3716,6 +3751,11 @@ impl DockVisibilityManager {
     }
 
     fn pointer_enter(&self, x: f64, y: f64) {
+        hover_debug(&format!(
+            "enter {x:.0},{y:.0} hidden={} edge_inside={}",
+            self.hidden(),
+            self.0.edge_inside.get()
+        ));
         self.0.pointer_inside.set(true);
         Self::cancel_timer(&self.0.hide_timer);
         Self::cancel_timer(&self.0.reveal_timer);
@@ -3737,7 +3777,23 @@ impl DockVisibilityManager {
     }
 
     fn pointer_leave(&self) {
+        hover_debug(&format!(
+            "leave hidden={} edge_inside={}",
+            self.hidden(),
+            self.0.edge_inside.get()
+        ));
         self.0.pointer_inside.set(false);
+        // Hand the frontend the crossing directly. Its own DOM mouseleave is the same
+        // event two hops later, and WebKit can hold that one for seconds under
+        // crossing churn (ZPR-29), leaving the row magnified with the pointer long
+        // gone. This is the enter path's mirror image (see pointer_enter/seedPointer).
+        self.0.webview.evaluate_javascript(
+            "window.__dock && window.__dock.pointerLeft && window.__dock.pointerLeft();",
+            None,
+            None,
+            None::<&gio::Cancellable>,
+            |_| {},
+        );
         self.reconcile();
     }
 

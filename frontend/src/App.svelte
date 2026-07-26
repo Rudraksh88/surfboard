@@ -410,7 +410,14 @@
   // padding 64 + floating margin 48 = 208. The absolute screen target remains
   // unchanged because y is derived from this bottom-anchored surface height.
   const ANCHOR_H = 256;
-  const INPUT_STEP = 4; // px: quantize the input-region rect to avoid churn
+  // The input-region width used to be quantized to 4px against per-frame churn.
+  // Measured with __magProfile (2026-07-26): 87 region pushes over a 237-frame sweep
+  // at a 4px quantum vs 89 at 1px — 0.37 per frame either way, frame times identical.
+  // There was no churn to suppress: with the cell-averaged kernel (e95bcdd) the total
+  // zoom mass is CONSTANT while the falloff window sits fully inside the row, so the
+  // envelope only moves near the ends, where it moves faster than any quantum. The
+  // region is sent exactly now, which matters because that edge bounds clicks on the
+  // plate and is the keep-zone edge the host tests motion against.
   const EDITOR_INPUT_W = 420;
   const EDITOR_INPUT_H = 88;
   // The context menu is now a separate native (Qt) surface, so the icon window
@@ -645,6 +652,7 @@
   let lastPlateH = -1;
   let lastLayoutKey = '';
   let lastInputKey = '';
+  let inputSends = 0; // input-region pushes, counted so __magProfile can price the step
   let winW = 0; // current icon-window size (from the layout effect), for the menu
   let winH = 0;
   let tooltipName = $state('');
@@ -913,16 +921,15 @@
   // Restrict the icon window's clickable region to the dock silhouette so the
   // transparent margins fall through. Quantized + deduped to avoid churn.
   function sendInput(w, h) {
-    const iw = Math.max(INPUT_STEP, Math.round(w / INPUT_STEP) * INPUT_STEP);
-    // Width is quantized because it tracks the zoom envelope and would otherwise
-    // churn every frame; height takes one of a handful of fixed values, so it is sent
-    // exactly — rounding it to INPUT_STEP put back up to 2px of the strip above the
-    // icons that HOVER_TOP_GAP exists to remove.
+    // Ceil, never round: the region must not sit inside the visible pill, or it clips
+    // a column of clickable plate and a strip of magnification off each edge.
+    const iw = Math.max(1, Math.ceil(w));
     const ih = Math.max(1, Math.round(h));
     if (debug) ((dbgInputW = iw), (dbgInputH = ih));
     const key = `${iw}:${ih}`;
     if (key === lastInputKey) return;
     lastInputKey = key;
+    inputSends++;
     toRust({ type: 'input', w: iw, h: ih });
   }
   // Tell the host each window's RESTING dock-icon rect (anchor-surface coords: x ==
@@ -1111,7 +1118,9 @@
   //   __magProfile()                 full path (IPC on)
   //   __magProfile({ ipc:false })    webview render only (plate/input/tooltip muted)
   //   __iconShadow(false)            drop the drop-shadow filter, then re-run
-  // Run from the icon-webview inspector console (right-click a gap -> Inspect).
+  // Run from the icon-webview inspector console (right-click a gap -> Inspect). The
+  // console has no top-level await, so chain it: __magProfile().then(console.log) —
+  // `await __magProfile(...)` there parses `await` as an identifier and throws.
   // Returns a Promise that resolves with the stats object once the 2s sweep finishes.
   function magProfile({ durationMs = 2000, passes = 4, ipc = true, label = '' } = {}) {
     return new Promise((resolve) => {
@@ -1126,10 +1135,20 @@
       const prev = { hoverActive, hoverInside };
       hoverInside = true;
       hoverActive = true;
+      // Pin the envelope at full zoom for the sweep. The scale is
+      // 1 + BUMP * zoomAmount * falloff, and advanceZoom() is a no-op once amount ==
+      // target — so a profile that only set hoverInside/hoverActive swept at zero
+      // magnification: scales all 1, plate width constant, nothing but the tooltip
+      // moving. Equal values also keep the ramp out of the measurement, which is the
+      // point: this profiles the magnified steady state, not the ease.
+      zoomFrom = 1;
+      zoomAmount = 1;
+      zoomTarget = 1;
       bridgeMuted = !ipc;
 
       const dts = [];
       const rcs = [];
+      const sendsBefore = inputSends;
       let start = null;
       let last = null;
 
@@ -1156,14 +1175,21 @@
           hoverActive = prev.hoverActive;
           hoverInside = prev.hoverInside;
           resetZoomState();
-          resolve(magProfileReport(label || (ipc ? 'full' : 'render-only'), dts, rcs));
+          resolve(
+            magProfileReport(
+              label || (ipc ? 'full' : 'render-only'),
+              dts,
+              rcs,
+              inputSends - sendsBefore,
+            ),
+          );
         }
       };
       requestAnimationFrame(step);
     });
   }
 
-  function magProfileReport(label, dts, rcs) {
+  function magProfileReport(label, dts, rcs, sends = 0) {
     const f = dts.slice(1); // drop the warmup interval
     if (!f.length) return null;
     const sorted = [...f].sort((a, b) => a - b);
@@ -1183,6 +1209,10 @@
       rcP50: +pct(rcSorted, 0.5).toFixed(3),
       rcMax: +rcSorted[rcSorted.length - 1].toFixed(3),
       shadow: iconShadow.enabled,
+      // Region pushes over the sweep and the share of frames that shipped one. Kept
+      // after the quantization measurement so real churn would show up here.
+      inputSends: sends,
+      'inputSends/frame': +(sends / f.length).toFixed(2),
     };
     console.log(`%c[magprofile] ${label}`, 'font-weight:bold', stats);
     return stats;

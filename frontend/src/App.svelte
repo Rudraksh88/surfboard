@@ -382,7 +382,22 @@
   let dockMode = $state('floating'); // 'floating' | 'docked'
   const bottomFill = $derived(dockMode === 'docked' ? 0 : MARGIN_BOTTOM);
   const INPUT_REST_H = $derived(PLATE_H + bottomFill); // rest input reaches the screen edge
-  const INPUT_HOVER_H = $derived(ENVELOPE_H + bottomFill); // hover input reaches the screen edge
+  // Gap between the top of the tallest magnified icon and the top of the hover input
+  // region. The region is the magnification keep-zone (main.rs pointer_motion tests
+  // motion against it), so anything above the icons that it still covers is an
+  // invisible strip that holds the zoom on with the pointer visibly off the row.
+  const HOVER_TOP_GAP = 3;
+  // Keyed to where the icons actually ARE at full zoom, not to the plate envelope:
+  // ENVELOPE_H is PLATE_H + the zoom rise, which overshoots the tallest icon by
+  // padTop (13px at the shipped defaults). Floored at the rest height so a config
+  // with no zoom and deep top padding can't make the hover region SHORTER than the
+  // resting one, which would drop the pointer the moment the zoom started.
+  const INPUT_HOVER_H = $derived(
+    Math.max(
+      INPUT_REST_H,
+      bottomFill + PAD_BOTTOM + Math.ceil(BASE * (1 + BUMP)) + HOVER_TOP_GAP,
+    ),
+  );
   // Fixed pixel size the icon image + its drop-shadow are rasterized at (the max-zoom
   // size). Magnification then GPU-scales the icon DOWN from this (factor always <= 1, so
   // it stays crisp) instead of resizing width/height each frame — which re-rasterizes the
@@ -899,7 +914,11 @@
   // transparent margins fall through. Quantized + deduped to avoid churn.
   function sendInput(w, h) {
     const iw = Math.max(INPUT_STEP, Math.round(w / INPUT_STEP) * INPUT_STEP);
-    const ih = Math.max(INPUT_STEP, Math.round(h / INPUT_STEP) * INPUT_STEP);
+    // Width is quantized because it tracks the zoom envelope and would otherwise
+    // churn every frame; height takes one of a handful of fixed values, so it is sent
+    // exactly — rounding it to INPUT_STEP put back up to 2px of the strip above the
+    // icons that HOVER_TOP_GAP exists to remove.
+    const ih = Math.max(1, Math.round(h));
     if (debug) ((dbgInputW = iw), (dbgInputH = ih));
     const key = `${iw}:${ih}`;
     if (key === lastInputKey) return;

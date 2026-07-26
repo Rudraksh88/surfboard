@@ -22,8 +22,15 @@
 
   // Svelte -> Rust bridge (host injects window.webkit.messageHandlers.dock)
   let bridgeMuted = false; // profiler mutes host IPC to isolate webview render cost
+  let profiling = false; // a sweep owns cursorX + the envelope; real pointer events stand down
+  // Pushes that actually went out, per message type. Counted here rather than at the
+  // call sites so muted sweeps don't inflate the tally, and so every channel is
+  // covered for free — __magProfile reports the deltas, which is how "which stream
+  // churns per frame" gets answered without adding knobs.
+  const pushCounts = {};
   const toRust = (msg) => {
     if (bridgeMuted) return;
+    pushCounts[msg.type] = (pushCounts[msg.type] ?? 0) + 1;
     return window.webkit?.messageHandlers?.dock?.postMessage(JSON.stringify(msg));
   };
   const recentRequests = createRecentRequestGate(toRust);
@@ -652,7 +659,6 @@
   let lastPlateH = -1;
   let lastLayoutKey = '';
   let lastInputKey = '';
-  let inputSends = 0; // input-region pushes, counted so __magProfile can price the step
   let winW = 0; // current icon-window size (from the layout effect), for the menu
   let winH = 0;
   let tooltipName = $state('');
@@ -847,6 +853,7 @@
     noteThumbHover(null);
   }
   function magnify(e) {
+    if (profiling) return; // __magProfile owns cursorX for the length of a sweep
     if (!startupDone) {
       suppressStartupHover(e);
       return;
@@ -929,7 +936,6 @@
     const key = `${iw}:${ih}`;
     if (key === lastInputKey) return;
     lastInputKey = key;
-    inputSends++;
     toRust({ type: 'input', w: iw, h: ih });
   }
   // Tell the host each window's RESTING dock-icon rect (anchor-surface coords: x ==
@@ -1092,6 +1098,7 @@
     resetZoom();
   }
   function resetZoom() {
+    if (profiling) return; // a leave mid-sweep would retarget the pinned envelope
     hlog(`leave — ${hoverState()}`);
     if (hoverIntentTimer) {
       clearTimeout(hoverIntentTimer);
@@ -1133,6 +1140,10 @@
       const center = window.innerWidth / 2;
       const span = Math.max(2 * RADIUS, restingPlateW * 0.92);
       const prev = { hoverActive, hoverInside };
+      // Real pointer traffic has to stay out of the sweep: a stray mousemove would
+      // overwrite the synthetic cursorX, and a leave (host or DOM) would retarget the
+      // envelope to 0 mid-measurement. Both paths check this flag.
+      profiling = true;
       hoverInside = true;
       hoverActive = true;
       // Pin the envelope at full zoom for the sweep. The scale is
@@ -1148,7 +1159,7 @@
 
       const dts = [];
       const rcs = [];
-      const sendsBefore = inputSends;
+      const pushesBefore = { ...pushCounts };
       let start = null;
       let last = null;
 
@@ -1172,6 +1183,7 @@
           requestAnimationFrame(step);
         } else {
           bridgeMuted = false;
+          profiling = false;
           hoverActive = prev.hoverActive;
           hoverInside = prev.hoverInside;
           resetZoomState();
@@ -1180,7 +1192,7 @@
               label || (ipc ? 'full' : 'render-only'),
               dts,
               rcs,
-              inputSends - sendsBefore,
+              pushesBefore,
             ),
           );
         }
@@ -1189,7 +1201,7 @@
     });
   }
 
-  function magProfileReport(label, dts, rcs, sends = 0) {
+  function magProfileReport(label, dts, rcs, before = {}) {
     const f = dts.slice(1); // drop the warmup interval
     if (!f.length) return null;
     const sorted = [...f].sort((a, b) => a - b);
@@ -1197,6 +1209,11 @@
     const pct = (arr, p) => arr[Math.min(arr.length - 1, Math.floor(p * arr.length))];
     const mean = (arr) => arr.reduce((a, b) => a + b, 0) / arr.length;
     const dropped = f.filter((d) => d > 12.5).length; // missed a 120Hz slot
+    const pushes = {};
+    for (const [type, count] of Object.entries(pushCounts)) {
+      const delta = count - (before[type] ?? 0);
+      if (delta > 0) pushes[type] = delta;
+    }
     const stats = {
       label,
       frames: f.length,
@@ -1209,15 +1226,93 @@
       rcP50: +pct(rcSorted, 0.5).toFixed(3),
       rcMax: +rcSorted[rcSorted.length - 1].toFixed(3),
       shadow: iconShadow.enabled,
-      // Region pushes over the sweep and the share of frames that shipped one. Kept
-      // after the quantization measurement so real churn would show up here.
-      inputSends: sends,
-      'inputSends/frame': +(sends / f.length).toFixed(2),
+      // Host pushes over the sweep, per channel and per frame: which surface stream
+      // is actually churning, without having to mute them one at a time. The plate and
+      // input widths are flat through the row interior (the cell-averaged envelope is
+      // constant there), so anything near 1.0/frame stands out.
+      platePush: pushes.plate ?? 0,
+      inputPush: pushes.input ?? 0,
+      tooltipPush: pushes.tooltip ?? 0,
+      'tooltipPush/frame': +((pushes.tooltip ?? 0) / f.length).toFixed(2),
     };
     console.log(`%c[magprofile] ${label}`, 'font-weight:bold', stats);
     return stats;
   }
   window.__magProfile = magProfile;
+
+  // dev: the magnify path's cost breakdown, run as a matrix instead of by hand.
+  // IPC off mutes the plate/input/tooltip pushes (webview render only); shadow off
+  // drops the icons' drop-shadow filter. Comparing the four corners separates the
+  // per-frame surface traffic from the raster/composite cost.
+  //
+  // Two things this handles that hand-running does not. Sweeps contaminate the next
+  // one — a profile started right after another reports inflated p99/max — so each
+  // gets a quiet gap. And run order shows up in the numbers, so the conditions rotate
+  // between repeats and the summary is a MEDIAN across them: drift lands on every
+  // condition instead of on whichever went last.
+  //   __magMatrix().then(console.table)     // ~6.5min at the defaults
+  //   __magMatrix({ repeats: 1, cooldownMs: 15000 })  // a quick look, noisier
+  // Leave the pointer off the dock for the duration; the sweep ignores real pointer
+  // events (see `profiling`), but the dock still reacts to enter/leave around them.
+  async function magMatrix({ repeats = 3, cooldownMs = 30000, durationMs = 2000 } = {}) {
+    const conditions = [
+      { key: 'full', ipc: true, shadow: true },
+      { key: 'no-ipc', ipc: false, shadow: true },
+      { key: 'no-shadow', ipc: true, shadow: false },
+      { key: 'neither', ipc: false, shadow: false },
+    ];
+    const restoreShadow = iconShadow.enabled;
+    const runs = [];
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const total = repeats * conditions.length;
+    const eta = Math.round((total * (durationMs + cooldownMs)) / 1000);
+    console.log(`[magmatrix] ${total} sweeps, ~${eta}s. Keep the pointer off the dock.`);
+
+    let done = 0;
+    for (let r = 0; r < repeats; r++) {
+      // rotate the order each repeat so no condition always follows the same one
+      const order = conditions.slice(r % conditions.length).concat(conditions.slice(0, r % conditions.length));
+      for (const c of order) {
+        window.__iconShadow(c.shadow);
+        await tick();
+        await sleep(500); // the shadow toggle round-trips through the host settings
+        const stats = await magProfile({ durationMs, ipc: c.ipc, label: `${c.key}#${r + 1}` });
+        if (stats) runs.push({ ...stats, key: c.key });
+        done++;
+        if (done < total) {
+          console.log(`[magmatrix] ${done}/${total} done, cooling down ${cooldownMs}ms`);
+          await sleep(cooldownMs);
+        }
+      }
+    }
+
+    window.__iconShadow(restoreShadow);
+    const median = (values) => {
+      const s = [...values].sort((a, b) => a - b);
+      return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+    };
+    const summary = conditions.map((c) => {
+      const rs = runs.filter((run) => run.key === c.key);
+      const pick = (field) => (rs.length ? +median(rs.map((run) => run[field])).toFixed(2) : null);
+      return {
+        condition: c.key,
+        runs: rs.length,
+        avgFps: pick('avgFps'),
+        p50: pick('p50'),
+        p95: pick('p95'),
+        p99: pick('p99'),
+        max: pick('max'),
+        'dropped%': pick('dropped%'),
+        rcP50: pick('rcP50'),
+        platePush: pick('platePush'),
+        inputPush: pick('inputPush'),
+        tooltipPush: pick('tooltipPush'),
+      };
+    });
+    console.table(summary);
+    return { summary, runs };
+  }
+  window.__magMatrix = magMatrix;
 
   function sendTooltipPlateHidden() {
     if (lastTooltipPlateKey === '0') return;

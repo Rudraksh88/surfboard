@@ -103,6 +103,7 @@
   let layoutSettings = $state({
     icon_size: 50,
     max_zoom: 1.8,
+    falloff_radius: 120,
     tile_gap: 20,
     side_padding: 16,
     top_padding: 16,
@@ -341,6 +342,7 @@
   let GEOMETRY = $derived(dockGeometry({
     iconSize: layoutSettings.icon_size,
     maxZoom: layoutSettings.max_zoom,
+    falloffRadius: layoutSettings.falloff_radius,
     tileGap: layoutSettings.tile_gap,
     padX: layoutSettings.side_padding,
     padTop: layoutSettings.top_padding,

@@ -6,7 +6,7 @@
   let { layout, baseline, channel } = $props();
 
   const GROUPS = {
-    icons: ['icon_size', 'max_zoom', 'tile_gap'],
+    icons: ['icon_size', 'max_zoom', 'falloff_radius', 'tile_gap'],
     padding: ['side_padding', 'top_padding', 'bottom_padding', 'indicator_offset'],
     placement: ['floating_margin', 'reserved_top_clearance'],
   };
@@ -26,6 +26,7 @@
     <section class="group" aria-label="Icon geometry">
       <SliderRow label="Icon size" hint="Resting tile and minimize target" value={layout.icon_size} min={24} max={96} step={1} unit="px" changed={layout.icon_size !== baseline.icon_size} baseline={baseline.icon_size} onpreview={(v) => channel.preview('icon_size', v)} oncommit={(v) => channel.commit('icon_size', v)} />
       <SliderRow label="Magnification" hint="Peak hover zoom" value={layout.max_zoom} min={1} max={2.5} step={0.05} unit="×" changed={layout.max_zoom !== baseline.max_zoom} baseline={baseline.max_zoom} onpreview={(v) => channel.preview('max_zoom', v)} oncommit={(v) => channel.commit('max_zoom', v)} />
+      <SliderRow label="Zoom spread" hint="How far the zoom reaches from the cursor" value={layout.falloff_radius} min={40} max={400} step={5} unit="px" changed={layout.falloff_radius !== baseline.falloff_radius} baseline={baseline.falloff_radius} onpreview={(v) => channel.preview('falloff_radius', v)} oncommit={(v) => channel.commit('falloff_radius', v)} />
       <SliderRow label="Icon spacing" hint="Gap between resting tiles" value={layout.tile_gap} min={0} max={48} step={1} unit="px" changed={layout.tile_gap !== baseline.tile_gap} baseline={baseline.tile_gap} onpreview={(v) => channel.preview('tile_gap', v)} oncommit={(v) => channel.commit('tile_gap', v)} />
     </section>
   </div>

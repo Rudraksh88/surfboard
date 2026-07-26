@@ -34,7 +34,10 @@ export function dockGeometry(options = {}) {
     padBottom,
     marginBottom: metric('marginBottom', 8, 0, 48),
     reservedTopClearance: metric('reservedTopClearance', 0, 0, 48),
-    falloffRadius: metric('falloffRadius', 120, 1),
+    // Bounds mirror the host's normalize(): below ~40px the kernel is narrower than
+    // one tile and only the hovered icon moves; past ~400 it spans most of a row and
+    // the falloff stops reading as a curve.
+    falloffRadius: metric('falloffRadius', 120, 40, 400),
     tooltipGap: metric('tooltipGap', 6),
     indicatorSize,
     indicatorBottomOffset,

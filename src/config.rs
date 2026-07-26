@@ -165,6 +165,11 @@ pub struct LayoutSettings {
     pub icon_size: f64,
     #[serde(default = "default_max_zoom")]
     pub max_zoom: f64,
+    /// How far from the cursor the parabolic falloff still lifts an icon. Wider
+    /// than the row's pitch by design — it is a distance in px, not a tile count,
+    /// so it holds its feel as icon size and spacing change.
+    #[serde(default = "default_falloff_radius")]
+    pub falloff_radius: f64,
     #[serde(default = "default_tile_gap")]
     pub tile_gap: f64,
     #[serde(default = "default_side_padding")]
@@ -188,6 +193,8 @@ pub struct LayoutSettingsPatch {
     pub icon_size: Option<f64>,
     #[serde(default)]
     pub max_zoom: Option<f64>,
+    #[serde(default)]
+    pub falloff_radius: Option<f64>,
     #[serde(default)]
     pub tile_gap: Option<f64>,
     #[serde(default)]
@@ -692,6 +699,8 @@ impl LayoutSettings {
     pub fn normalize(&mut self) {
         self.icon_size = pixel_metric(self.icon_size, default_icon_size(), 24.0, 96.0);
         self.max_zoom = finite_or(self.max_zoom, default_max_zoom()).clamp(1.0, 2.5);
+        self.falloff_radius =
+            pixel_metric(self.falloff_radius, default_falloff_radius(), 40.0, 400.0);
         self.tile_gap = pixel_metric(self.tile_gap, default_tile_gap(), 0.0, 48.0);
         self.side_padding = pixel_metric(self.side_padding, default_side_padding(), 0.0, 64.0);
         self.top_padding = pixel_metric(self.top_padding, default_top_padding(), 0.0, 64.0);
@@ -719,6 +728,9 @@ impl LayoutSettings {
         }
         if let Some(value) = patch.max_zoom {
             self.max_zoom = value;
+        }
+        if let Some(value) = patch.falloff_radius {
+            self.falloff_radius = value;
         }
         if let Some(value) = patch.tile_gap {
             self.tile_gap = value;
@@ -961,6 +973,7 @@ impl Default for LayoutSettings {
         Self {
             icon_size: default_icon_size(),
             max_zoom: default_max_zoom(),
+            falloff_radius: default_falloff_radius(),
             tile_gap: default_tile_gap(),
             side_padding: default_side_padding(),
             top_padding: default_top_padding(),
@@ -1263,6 +1276,9 @@ fn default_icon_size() -> f64 {
 }
 fn default_max_zoom() -> f64 {
     1.8
+}
+fn default_falloff_radius() -> f64 {
+    120.0
 }
 fn default_tile_gap() -> f64 {
     20.0
@@ -1704,6 +1720,29 @@ mod tests {
         assert_eq!(settings.indicator_offset, 5.0);
         assert_eq!(settings.tile_gap, default_tile_gap());
         assert_eq!(settings.max_zoom, default_max_zoom());
+        assert_eq!(settings.falloff_radius, default_falloff_radius());
+    }
+
+    #[test]
+    fn falloff_radius_is_clamped_to_a_usable_span() {
+        let mut settings = LayoutSettings::default();
+        settings.apply_patch(&LayoutSettingsPatch {
+            falloff_radius: Some(4.0), // narrower than a tile: only the hovered icon moves
+            ..Default::default()
+        });
+        assert_eq!(settings.falloff_radius, 40.0);
+
+        settings.apply_patch(&LayoutSettingsPatch {
+            falloff_radius: Some(9000.0),
+            ..Default::default()
+        });
+        assert_eq!(settings.falloff_radius, 400.0);
+
+        settings.apply_patch(&LayoutSettingsPatch {
+            falloff_radius: Some(f64::NAN),
+            ..Default::default()
+        });
+        assert_eq!(settings.falloff_radius, default_falloff_radius());
     }
 
     #[test]

@@ -75,6 +75,7 @@ test('host-equivalent bounds keep dependent geometry physically valid', () => {
     indicatorBottomOffset: 20,
     marginBottom: 80,
     reservedTopClearance: 80,
+    falloffRadius: 4,
   });
   assert.equal(geometry.base, 96);
   assert.equal(geometry.maxZoom, 2.5);
@@ -83,6 +84,7 @@ test('host-equivalent bounds keep dependent geometry physically valid', () => {
   assert.equal(geometry.indicatorGap, 0);
   assert.equal(geometry.marginBottom, 48);
   assert.equal(geometry.reservedTopClearance, 48);
+  assert.equal(geometry.falloffRadius, 40);
 });
 
 test('invalid future settings fall back to finite geometry', () => {

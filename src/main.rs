@@ -678,7 +678,42 @@ fn build_dock(app: &Application) {
         motion.connect_enter(move |_, x, y| manager.pointer_enter(x, y));
         let manager = visibility_manager.clone();
         motion.connect_leave(move |_| manager.pointer_leave());
+        let manager = visibility_manager.clone();
+        motion.connect_motion(move |_, x, y| manager.pointer_motion(x, y));
         webview.add_controller(motion);
+        // Tracing only: a pointer grab is what keeps motion coming here after the
+        // pointer has left (see pointer_motion), and the button press that opens a
+        // menu is the obvious candidate for holding one — so log the raw buttons and
+        // a throttled motion pulse, which together say who owns the pointer when.
+        if hover_debug_enabled() {
+            let legacy = gtk4::EventControllerLegacy::new();
+            legacy.set_propagation_phase(gtk4::PropagationPhase::Capture);
+            let last_motion = Cell::new(std::time::Instant::now());
+            legacy.connect_event(move |_, event| {
+                match event.event_type() {
+                    gdk::EventType::ButtonPress | gdk::EventType::ButtonRelease => {
+                        let button = event
+                            .downcast_ref::<gdk::ButtonEvent>()
+                            .map_or(0, gdk::ButtonEvent::button);
+                        hover_debug(&format!("{:?} button={button}", event.event_type()));
+                    }
+                    gdk::EventType::MotionNotify => {
+                        if last_motion.get().elapsed().as_millis() >= 250 {
+                            last_motion.set(std::time::Instant::now());
+                            let (x, y) = event.position().unwrap_or((f64::NAN, f64::NAN));
+                            // The button mask the compositor stamps on the event: whether
+                            // it still believes a button is down is exactly the question
+                            // when the pointer cannot reach the menu.
+                            let held = event.modifier_state();
+                            hover_debug(&format!("still fed motion {x:.0},{y:.0} buttons={held:?}"));
+                        }
+                    }
+                    _ => {}
+                }
+                glib::Propagation::Proceed
+            });
+            webview.add_controller(legacy);
+        }
     }
     {
         let manager = visibility_manager.clone();
@@ -3129,6 +3164,7 @@ fn ensure_menu_helper(
                     .get("token")
                     .and_then(|v| v.as_str())
                     .unwrap_or_default();
+                hover_debug(&format!("menu report id={id:?} token={token}"));
                 {
                     let mut open = menu_open.borrow_mut();
                     if open.as_deref() == Some(token) {
@@ -3178,6 +3214,7 @@ fn show_native_menu(
             .map(|stdin| writeln!(stdin, "{spec_line}").and_then(|_| stdin.flush()).is_ok())
             .unwrap_or(false);
         if delivered {
+            hover_debug(&format!("menu spec delivered token={token}"));
             *menu_open.borrow_mut() = Some(token);
             return;
         }
@@ -3441,6 +3478,12 @@ struct DockVisibilityInner {
     settings_session: SettingsSlot,
     hidden: Cell<bool>,
     pointer_inside: Cell<bool>,
+    // What the FRONTEND has been told about the pointer, which is not the same
+    // question as `pointer_inside`: that one tracks the compositor's crossings
+    // (and so auto-hide), this one tracks the dock silhouette the magnification
+    // lives in. They diverge whenever a grab keeps pointer focus here after the
+    // pointer has physically left — see `pointer_motion`.
+    hover_outside: Cell<bool>,
     obstructed: Cell<bool>,
     // Dock is up because the user dwelled at the screen edge, but the pointer
     // has not reached the icons yet. Keeps the strip live (so lingering at
@@ -3527,6 +3570,7 @@ impl DockVisibilityManager {
             settings_session,
             hidden: Cell::new(false),
             pointer_inside: Cell::new(false),
+            hover_outside: Cell::new(true),
             obstructed: Cell::new(false),
             edge_revealed: Cell::new(false),
             edge_inside: Cell::new(false),
@@ -3768,12 +3812,73 @@ impl DockVisibilityManager {
         // A reveal can finish under a stationary pointer: the compositor
         // replays enter but the page never sees a mousemove, so
         // magnification would wait for a wiggle. Seed it with these coords.
+        self.send_pointer_seed(x, y);
+    }
+
+    /// Every motion event the surface receives, which is not the same set as "the
+    /// pointer is on the dock": while anything holds a pointer grab on us the
+    /// compositor keeps routing motion here after the pointer has physically left,
+    /// coordinates and all, and withholds the crossing until the grab ends. Measured
+    /// with a context menu open (a separate LayerShellQt surface, so the grab is the
+    /// button press that opened it): motion arrived at y = -181 while GDK's leave was
+    /// still 0.4-3.0s away, and the magnification stayed on for that whole time.
+    ///
+    /// So the silhouette test happens here instead of waiting: the input region is
+    /// exactly the area the compositor keeps pointer focus over when nothing is
+    /// grabbing, so motion outside it means the pointer left. Edge-triggered, and
+    /// deliberately hover-only — `pointer_inside`, and with it auto-hide, still
+    /// follows the real crossings.
+    fn pointer_motion(&self, x: f64, y: f64) {
+        let outside = !self.inside_silhouette(x, y);
+        if self.0.hover_outside.replace(outside) == outside {
+            return;
+        }
+        hover_debug(&format!(
+            "motion {x:.0},{y:.0} crossed silhouette, outside={outside}"
+        ));
+        if outside {
+            self.send_pointer_left();
+        } else {
+            self.send_pointer_seed(x, y);
+        }
+    }
+
+    /// Is this motion coordinate inside the dock's own shape? Mirrors
+    /// `apply_input_region`: the frontend's last requested w x h, centred
+    /// horizontally on the bottom of the window. Before either size is published
+    /// there is no silhouette to be outside of, so the crossings have it alone.
+    fn inside_silhouette(&self, x: f64, y: f64) -> bool {
+        let (win_w, win_h) = self.0.icon_size.get();
+        let (w, h) = self.0.last_input.get();
+        if win_w <= 0 || win_h <= 0 || w <= 0 || h <= 0 {
+            return true;
+        }
+        let iw = f64::from(w.clamp(1, win_w));
+        let ih = f64::from(h.clamp(1, win_h));
+        let left = ((f64::from(win_w) - iw) / 2.0).max(0.0);
+        let top = (f64::from(win_h) - ih).max(0.0);
+        x >= left && x <= left + iw && y >= top
+    }
+
+    fn send_pointer_seed(&self, x: f64, y: f64) {
+        self.0.hover_outside.set(false);
         let script = format!(
             "window.__dock && window.__dock.seedPointer && window.__dock.seedPointer({x}, {y});"
         );
         self.0
             .webview
             .evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    }
+
+    fn send_pointer_left(&self) {
+        self.0.hover_outside.set(true);
+        self.0.webview.evaluate_javascript(
+            "window.__dock && window.__dock.pointerLeft && window.__dock.pointerLeft();",
+            None,
+            None,
+            None::<&gio::Cancellable>,
+            |_| {},
+        );
     }
 
     fn pointer_leave(&self) {
@@ -3787,13 +3892,9 @@ impl DockVisibilityManager {
         // event two hops later, and WebKit can hold that one for seconds under
         // crossing churn (ZPR-29), leaving the row magnified with the pointer long
         // gone. This is the enter path's mirror image (see pointer_enter/seedPointer).
-        self.0.webview.evaluate_javascript(
-            "window.__dock && window.__dock.pointerLeft && window.__dock.pointerLeft();",
-            None,
-            None,
-            None::<&gio::Cancellable>,
-            |_| {},
-        );
+        // Usually redundant now: under a grab `pointer_motion` has already said this,
+        // and without one the pointer crossed the silhouette on its way out.
+        self.send_pointer_left();
         self.reconcile();
     }
 

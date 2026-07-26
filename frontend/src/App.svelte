@@ -274,9 +274,12 @@
     // wiggle. Runs the same path as a real move (hover intent included).
     seedPointer: (x, y) => {
       hostPointerInside = true;
+      hostCrossingsSeen = true;
+      hlog(`host enter ${Number(x) || 0},${Number(y) || 0} — ${hoverState()}`);
       magnify({ clientX: Number(x) || 0, clientY: Number(y) || 0 });
     },
-    // The pointer left the icon surface, straight from the host's GDK crossing.
+    // The pointer left the dock: the host's GDK crossing, or — while a grab holds
+    // pointer focus here and the crossing is late — its silhouette test on raw motion.
     // WebKit can sit on the equivalent DOM mouseleave for SECONDS: traced under
     // crossing churn (ZPR-29), eight GDK crossings in 850ms reached the page as one
     // leave 2.6s later, when the next enter finally flushed it — the row stayed
@@ -284,6 +287,8 @@
     // trigger that matters and the DOM one is a fallback.
     pointerLeft: () => {
       hostPointerInside = false;
+      hostCrossingsSeen = true;
+      hlog(`host leave — ${hoverState()}`);
       resetZoom();
     },
     // SVELTE_DOCK_HOVER_DEBUG=1 host-side: trace the hover/ease-out path (ZPR-29)
@@ -763,6 +768,7 @@
   // GDK saw, did the ease-out get frames, and where did the envelope stop.
   let hoverDebug = false;
   let hoverDebugFrames = 0;
+  let lastOutsideMoveLog = 0;
   const hlog = (message) => {
     if (hoverDebug) console.log(`[hover js] ${message}`);
   };
@@ -815,6 +821,21 @@
       return;
     }
     if (dragKey || dropActive || dropSettling || editing) return; // frozen while drag/ext-drop/edit
+    // A move the host has already ruled out of the dock. This is not a stale event:
+    // under a pointer grab (a context menu is one) the compositor keeps feeding this
+    // surface motion from wherever the pointer went, and `.dock`'s box is the whole
+    // window while the dock silhouette is only the plate — so travel beside the plate
+    // still lands here and would re-magnify a row the host just eased out. The host
+    // re-seeds the moment the pointer is back inside the silhouette, so nothing here
+    // has to guess when that happens. Only trusted once the host has actually spoken:
+    // a harness that drives the page without one (the headless repro) keeps the DOM path.
+    if (hostCrossingsSeen && !hostPointerInside) {
+      if (hoverDebug && performance.now() - lastOutsideMoveLog > 250) {
+        lastOutsideMoveLog = performance.now();
+        hlog(`dom move ignored, host says outside — ${leaveCoords(e)} — ${hoverState()}`);
+      }
+      return;
+    }
     cursorX = e.clientX;
     hoverInside = true;
     if (!hoverActive) {
@@ -1003,21 +1024,36 @@
     tooltipX = x;
     tooltipVisible = Boolean(tooltipName);
   }
-  // The pointer left the dock surface (the compositor's leave, since .dock's box is
-  // the whole window). Ease the magnification out and let recompute do the teardown at
-  // the end; hoverActive stays on meanwhile so a quick re-entry reverses the ramp from
-  // where it got to rather than snapping back up from rest.
-  // What the HOST last said about the pointer (its GDK crossings). Starts false so a
-  // host that never reports leaves the DOM path fully in charge.
+  // The pointer left the dock. Ease the magnification out and let recompute do the
+  // teardown at the end; hoverActive stays on meanwhile so a quick re-entry reverses
+  // the ramp from where it got to rather than snapping back up from rest.
+  // Two sources say so. `.dock` is full-window WIDE but only envelope-tall, so its DOM
+  // mouseleave fires on the way up out of the row — the boundary the user actually
+  // sees — while the host's silhouette covers both axes and beats WebKit to it.
+  // What the HOST last said about the pointer: its GDK crossings, plus the silhouette
+  // test it runs on raw motion for the case where a grab holds pointer focus here and
+  // the crossing is seconds late (main.rs pointer_motion). Starts false, and is only
+  // allowed to veto the DOM path once the host has actually spoken, so a page driven
+  // without one (the headless repro) still hovers off DOM events alone.
   let hostPointerInside = false;
+  let hostCrossingsSeen = false;
+  // Debug: where the pointer was when WebKit dispatched the event, and how old the
+  // event is (its own timestamp vs now) — a WebKit flush of held events reads as old,
+  // a live one as ~0ms.
+  const leaveCoords = (e) =>
+    e
+      ? `at=${Math.round(e.clientX)},${Math.round(e.clientY)} viewport=${window.innerWidth}x${window.innerHeight}` +
+        ` age=${Number.isFinite(e.timeStamp) ? (performance.now() - e.timeStamp).toFixed(0) : 'n/a'}ms`
+      : 'at=n/a';
   // The DOM leave, kept as a fallback but no longer trusted over the host: it can be
   // delivered so late that the pointer is already back on the dock, which used to
   // ease the row out and straight back in (a visible hiccup on re-entry).
-  function onDockMouseLeave() {
+  function onDockMouseLeave(e) {
     if (hostPointerInside) {
-      hlog(`dom mouseleave ignored, host says inside — ${hoverState()}`);
+      hlog(`dom mouseleave ignored, host says inside — ${leaveCoords(e)} — ${hoverState()}`);
       return;
     }
+    hlog(`dom mouseleave accepted — ${leaveCoords(e)} — ${hoverState()}`);
     resetZoom();
   }
   function resetZoom() {
@@ -1586,6 +1622,7 @@
     const generation = ++menuOpenGeneration;
     recentRequests.cancelAll();
     menu = { g, key, token, pending: true };
+    hlog(`menu open ${key} token=${token} — ${hoverState()}`);
 
     let recents = [];
     if (g.app_id && recentsEnabledFor(recentFilesConfig, g.app_id)) {
@@ -1625,6 +1662,7 @@
 
   function closeMenu() {
     if (!menu) return;
+    hlog(`menu close token=${menu.token} — ${hoverState()}`);
     menuOpenGeneration++;
     recentRequests.cancelAll();
     menu = null;

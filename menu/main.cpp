@@ -41,6 +41,7 @@
 #include <QSize>
 #include <QRect>
 #include <QEvent>
+#include <QDateTime>
 #include <QCloseEvent>
 #include <QPaintEvent>
 #include <QByteArray>
@@ -66,6 +67,25 @@
 // Test hook: SDM_NO_FOCUS_DISMISS=1 keeps the menu up when it loses focus (so a
 // screenshot tool grabbing focus doesn't dismiss it). Off in normal use.
 static bool g_noFocusDismiss = false;
+
+// ZPR-29 (menu variant): with SVELTE_DOCK_HOVER_DEBUG=1 the dock traces who owns the
+// pointer while a menu is up — it has measured the compositor still feeding the DOCK
+// motion from a pointer that is over this menu. Our half of that stream is whether
+// this window is handed anything at all. Inherited stderr, so it interleaves with the
+// dock's own lines.
+static bool hoverDebugEnabled()
+{
+    static const bool on = !qEnvironmentVariableIsEmpty("SVELTE_DOCK_HOVER_DEBUG");
+    return on;
+}
+
+static void hoverDebug(const QString &message)
+{
+    if (!hoverDebugEnabled())
+        return;
+    fprintf(stderr, "[hover menu %lld] %s\n",
+            QDateTime::currentMSecsSinceEpoch() % 100000, qUtf8Printable(message));
+}
 
 // Set when the COMPOSITOR dismissed a submenu (xdg_popup popup_done after an
 // outside click / broken grab), which Qt delivers as a QCloseEvent on the
@@ -336,6 +356,41 @@ public:
     int paints = 0;
     int openSubmenus = 0;
 
+    // Tracing only: which pointer/activation events this window is actually handed,
+    // so "the menu never highlights a row" can be told apart from "it highlights the
+    // wrong one". Moves are throttled; everything else is an edge.
+    void traceEvent(QEvent *e)
+    {
+        const QEvent::Type t = e->type();
+        const bool move = t == QEvent::MouseMove || t == QEvent::HoverMove;
+        static qint64 lastMove = 0;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (move && now - lastMove < 250)
+            return;
+        switch (t) {
+        case QEvent::Enter:
+        case QEvent::Leave:
+        case QEvent::HoverEnter:
+        case QEvent::HoverLeave:
+        case QEvent::MouseMove:
+        case QEvent::HoverMove:
+        case QEvent::WindowActivate:
+        case QEvent::WindowDeactivate:
+        case QEvent::Show:
+        case QEvent::Hide:
+            if (move)
+                lastMove = now;
+            hoverDebug(QStringLiteral("event %1 active=%2 underMouse=%3 activeAction=%4")
+                           .arg(int(t))
+                           .arg(isActiveWindow())
+                           .arg(underMouse())
+                           .arg(activeAction() ? activeAction()->text() : QStringLiteral("-")));
+            break;
+        default:
+            break;
+        }
+    }
+
     // A submenu closed: decide whether the whole menu should fold. An outside
     // click while the child held the popup grab never reaches us — KWin
     // consumes the click and only sends the child popup_done, while the root
@@ -377,6 +432,8 @@ protected:
     }
     bool event(QEvent *e) override
     {
+        if (hoverDebugEnabled())
+            traceEvent(e);
         if (e->type() == QEvent::WindowActivate) {
             seenActive = true;
         } else if (e->type() == QEvent::WindowDeactivate && seenActive && !g_noFocusDismiss) {

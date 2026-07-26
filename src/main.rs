@@ -3833,8 +3833,10 @@ impl DockVisibilityManager {
         if self.0.hover_outside.replace(outside) == outside {
             return;
         }
+        let (rw, rh) = self.0.last_input.get();
+        let (ww, wh) = self.0.icon_size.get();
         hover_debug(&format!(
-            "motion {x:.0},{y:.0} crossed silhouette, outside={outside}"
+            "motion {x:.0},{y:.0} crossed silhouette, outside={outside} region={rw}x{rh} window={ww}x{wh}"
         ));
         if outside {
             self.send_pointer_left();

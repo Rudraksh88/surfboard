@@ -769,6 +769,7 @@
   let hoverDebug = false;
   let hoverDebugFrames = 0;
   let lastOutsideMoveLog = 0;
+  let lastDomMove = 0; // when the page last got a mousemove it acted on
   const hlog = (message) => {
     if (hoverDebug) console.log(`[hover js] ${message}`);
   };
@@ -792,7 +793,14 @@
         return; // at rest: nothing to watch
       }
       stalled = frames === 0 ? stalled + 1 : 0;
-      hlog(`${hoverState()} frames/250ms=${frames}${stalled ? ` STALLED x${stalled}` : ''}`);
+      // domMoveAgo answers who stopped feeding the row while it sits off rest: the page
+      // (WebKit sitting on the move queue — the ZPR-29 lateness, one event type over)
+      // or us (the host's silhouette test vetoing moves that are still arriving).
+      const moveAge = lastDomMove ? Math.round(performance.now() - lastDomMove) : -1;
+      hlog(
+        `${hoverState()} frames/250ms=${frames} domMoveAgo=${moveAge}ms cursorX=${Math.round(cursorX)}` +
+          `${stalled ? ` STALLED x${stalled}` : ''}`,
+      );
     }, 250);
   }
   // dev: dial the ramp by eye, e.g. __zoomRamp({ out: 400 }). Milliseconds.
@@ -836,6 +844,7 @@
       }
       return;
     }
+    if (hoverDebug) lastDomMove = performance.now();
     cursorX = e.clientX;
     hoverInside = true;
     if (!hoverActive) {
@@ -2912,8 +2921,19 @@
   }
 
   function dockPointer(node) {
-    node.addEventListener('mousemove', magnify, { passive: true });
-    node.addEventListener('mouseleave', onDockMouseLeave);
+    // Hover coordinates come from the whole document, not this element's box. The
+    // compositor's input region — the silhouette the host now tests motion against —
+    // is INPUT_HOVER_H tall, which is `bottomFill` taller than `.dock` (both are
+    // bottom-anchored, so the extra height is headroom at the TOP). A pointer in that
+    // band is still on the dock to the compositor and to the host, but `.dock` has
+    // already fired its mouseleave and receives no further moves: cursorX froze and
+    // the row stayed magnified at a stale position until the pointer left the region
+    // entirely (measured 4.2s, `domMoveAgo` climbing while the host still had live
+    // coordinates). Listening at the root keeps both halves talking about one area.
+    // Only the hover pair moves — press/click/wheel/contextmenu stay on the dock.
+    const root = node.ownerDocument.documentElement;
+    root.addEventListener('mousemove', magnify, { passive: true });
+    root.addEventListener('mouseleave', onDockMouseLeave);
     node.addEventListener('pointerdown', onDockPointerDown);
     node.addEventListener('click', onDockClick);
     node.addEventListener('wheel', onDockWheel, { passive: false });
@@ -2922,8 +2942,8 @@
 
     return {
       destroy() {
-        node.removeEventListener('mousemove', magnify);
-        node.removeEventListener('mouseleave', onDockMouseLeave);
+        root.removeEventListener('mousemove', magnify);
+        root.removeEventListener('mouseleave', onDockMouseLeave);
         node.removeEventListener('pointerdown', onDockPointerDown);
         node.removeEventListener('click', onDockClick);
         node.removeEventListener('wheel', onDockWheel);
@@ -3143,15 +3163,15 @@
     position: relative;
     display: flex;
     align-items: flex-end;
-    /* ZPR-29: full-window box, deliberately. This element owns the hover
-       mousemove/mouseleave, so its box IS the magnification keep-zone. As a
-       content-sized flex item it was left-anchored (#app is flex-start) while the
-       row is transform-centred, so the keep-zone covered everything LEFT of the
-       pill but ended at the outermost icon on the right: zoom survived out to the
-       plate edge on the left and collapsed early on the right. Full width makes the
-       only leave the compositor's own (the pointer leaving the input region, i.e.
-       the plate), which is symmetric. Placement is still the row's transform alone,
-       so this must not centre its children. */
+    /* ZPR-29: full width, deliberately. As a content-sized flex item this was
+       left-anchored (#app is flex-start) while the row is transform-centred, which
+       made every box derived from it asymmetric — it covered everything LEFT of the
+       pill but ended at the outermost icon on the right. Placement is still the
+       row's transform alone, so this must not centre its children.
+       The magnification keep-zone is NOT this box: it is the compositor's input
+       region, which is `bottomFill` taller. The hover listeners live on the document
+       (see dockPointer) and the host arbitrates the real boundary — a keep-zone that
+       ended at this element's top edge froze the row at a stale cursor. */
     width: 100%;
     justify-content: flex-start;
     overflow: visible;

@@ -10,8 +10,13 @@ use std::io::BufRead;
 use std::rc::Rc;
 use std::time::Duration;
 
+fn vis_debug_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("SVELTE_DOCK_VIS_DEBUG").is_some())
+}
+
 fn vis_debug(msg: &str) {
-    if std::env::var_os("SVELTE_DOCK_VIS_DEBUG").is_some() {
+    if vis_debug_enabled() {
         let ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() % 100_000)
@@ -540,7 +545,26 @@ fn build(app: &Application) {
         let plate_mask = plate_mask.clone();
         let plate_shape = plate_shape.clone();
         let plate_outline = plate_outline.clone();
+        let rate = Cell::new((0i64, 0u32)); // (window start us, commits)
         Rc::new(move |next: (i32, i32)| {
+            // Commits per second, which is the number that actually answers "is the plate
+            // keeping up with the icons" — the frame clock's own rate says nothing once
+            // snapped sizes are applied on receipt rather than on a tick.
+            if vis_debug_enabled() {
+                let now_us = glib::monotonic_time();
+                let (start, commits) = rate.get();
+                if start == 0 {
+                    rate.set((now_us, 1));
+                } else if now_us - start >= 1_000_000 {
+                    vis_debug(&format!(
+                        "{:.0} size commits/s",
+                        (commits + 1) as f64 * 1_000_000.0 / (now_us - start) as f64,
+                    ));
+                    rate.set((0, 0));
+                } else {
+                    rate.set((start, commits + 1));
+                }
+            }
             window.set_size_request((next.0 + EDGE_BLEED * 2).max(1), next.1.max(1));
             plate_canvas.queue_draw();
             if let Some(mask) = plate_mask.borrow().as_ref() {
@@ -553,10 +577,29 @@ fn build(app: &Application) {
             }
         })
     };
-    {
+    // The eased motions (a step resize, the hide/reveal slide) run on the frame clock,
+    // installed on demand and torn down the moment they settle. It used to be permanently
+    // installed, which kept the surface requesting frames forever — 61 wakeups a second
+    // doing nothing, measurably (`0 resizes` every second in the debug line). Magnified
+    // frames do not need it at all: those are applied on receipt, and GTK schedules the
+    // paint from the queue_draw, so suspending costs the animation nothing.
+    let anim_running = Rc::new(Cell::new(false));
+    let start_anim: Rc<dyn Fn()> = {
+        let window = window.clone();
         let size = size.clone();
         let apply_size = apply_size.clone();
         let visibility_animation_ms = visibility_animation_ms.clone();
+        let last_tick = last_tick.clone();
+        let anim_running = anim_running.clone();
+        Rc::new(move || {
+        if anim_running.replace(true) {
+            return; // already ticking
+        }
+        let size = size.clone();
+        let apply_size = apply_size.clone();
+        let visibility_animation_ms = visibility_animation_ms.clone();
+        let last_tick = last_tick.clone();
+        let anim_running = anim_running.clone();
         // The frame clock, NOT a wall-clock timer. This ran on a 16ms timeout, which
         // pinned every plate animation to ~62Hz and drifted in and out of phase with
         // the compositor's vsync — on a 120Hz panel the icon row updated twice for
@@ -689,9 +732,15 @@ fn build(app: &Application) {
                 s.bottom_applied = next_bottom;
             }
 
+            // Settled: stop asking for frames. Any later target change re-installs us.
+            if s.current.0 == s.target.0 && s.bottom_current == s.bottom_target {
+                anim_running.set(false);
+                return glib::ControlFlow::Break;
+            }
             glib::ControlFlow::Continue
         });
-    }
+        })
+    };
     // A tick callback only runs while the compositor is presenting this surface. The
     // width is safe (Msg::Size lands it instantly while hidden), but a bottom slide
     // interrupted by the surface going unpresented would freeze half-way and the plate
@@ -1113,6 +1162,11 @@ fn build(app: &Application) {
                     break;
                 }
             }
+            // Any message may have moved a target away from where the surface currently
+            // is. Re-arming is a bool check when already ticking, so this stays blanket
+            // rather than trying to enumerate which handlers can start motion — the tick
+            // itself stops on the first settled frame.
+            start_anim();
         }
     });
 }

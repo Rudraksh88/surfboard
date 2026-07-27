@@ -984,8 +984,11 @@ fn build_dock(app: &Application) {
                     surface_send(&plate, &format!("zone {zone}"));
                     visibility_manager.set_raw_zone(zone);
                 }
-                bridge::Command::Plate { w, h } => {
-                    surface_send(&plate, &format!("size {} {}", *w as i32, *h as i32));
+                bridge::Command::Plate { w, h, snap } => {
+                    surface_send(
+                        &plate,
+                        &format!("size {} {} {}", *w as i32, *h as i32, u8::from(*snap)),
+                    );
                     visibility_manager.set_plate_size(*w as i32, *h as i32);
                 }
                 bridge::Command::Input { w, h } => {

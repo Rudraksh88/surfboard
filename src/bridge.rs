@@ -223,6 +223,12 @@ pub enum Command {
     Plate {
         w: f64,
         h: f64,
+        /// This width is already a frame of the frontend's magnification ramp,
+        /// so the plate must apply it as-is. Its own width ease is for STEP
+        /// changes (a pin landing, startup); running it over an eased stream
+        /// filters the ramp a second time and the plate drifts off the icons.
+        #[serde(default)]
+        snap: bool,
     },
     /// Interactive silhouette of the dock (pill width x zoom-envelope height),
     /// centred on the bottom of the icon window. Applied as the layer-shell
@@ -469,6 +475,22 @@ pub fn control(cmd: &Command, proxies: &HashMap<String, OrgKdePlasmaWindow>, con
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plate_snap_defaults_off_so_step_resizes_keep_easing() {
+        assert!(matches!(
+            parse(r#"{"type":"plate","w":900,"h":82}"#),
+            Some(Command::Plate { snap: false, .. })
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"plate","w":900,"h":82,"snap":true}"#),
+            Some(Command::Plate {
+                w,
+                h,
+                snap: true
+            }) if w == 900.0 && h == 82.0
+        ));
+    }
 
     #[test]
     fn settings_commands_use_separate_typed_protocols() {

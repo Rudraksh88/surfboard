@@ -36,7 +36,10 @@ const UNMAPPED_SIZE: i32 = 1;
 const STARTUP_PLATE_Y_OFFSET: i32 = 24;
 
 enum Msg {
-    Size(i32, i32),
+    /// width, height, snap. `snap` means the width is already a frame of the
+    /// frontend's magnification ramp and must be applied as-is; the local ease
+    /// below is for STEP changes only.
+    Size(i32, i32, bool),
     Zone(i32),
     /// Dock float mode (ZPR-9): true = docked (flush, bottom pushed off-screen).
     Mode(bool),
@@ -505,39 +508,101 @@ fn build(app: &Application) {
         visibility_motion: false,
     }));
     let visibility_animation_ms = Rc::new(Cell::new(220u32));
-    {
+    // Wall time of the last frame-clock tick, so the watchdog below can tell "settled"
+    // from "the compositor stopped presenting us mid-slide".
+    let last_tick: Rc<Cell<Option<std::time::Instant>>> = Rc::new(Cell::new(None));
+    // Push a size to the surface. Deliberately does NOT touch `size`, so it can be
+    // called from inside the tick (which holds that borrow) and from a snapped
+    // Msg::Size that wants the frame now rather than at the next tick.
+    let apply_size: Rc<dyn Fn((i32, i32))> = {
         let window = window.clone();
         let plate_canvas = plate_canvas.clone();
         let plate_mask = plate_mask.clone();
-        let size = size.clone();
         let plate_shape = plate_shape.clone();
         let plate_outline = plate_outline.clone();
+        Rc::new(move |next: (i32, i32)| {
+            window.set_size_request((next.0 + EDGE_BLEED * 2).max(1), next.1.max(1));
+            plate_canvas.queue_draw();
+            if let Some(mask) = plate_mask.borrow().as_ref() {
+                mask.apply(
+                    next.0 + EDGE_BLEED * 2,
+                    next.1,
+                    &plate_shape.borrow(),
+                    plate_outline.borrow().blur_mask_inset(),
+                );
+            }
+        })
+    };
+    {
+        let size = size.clone();
+        let apply_size = apply_size.clone();
         let visibility_animation_ms = visibility_animation_ms.clone();
-        glib::timeout_add_local(Duration::from_millis(16), move || {
-            const EASE: f64 = 0.42;
-            const Y_EASE: f64 = 0.22;
+        // The frame clock, NOT a wall-clock timer. This ran on a 16ms timeout, which
+        // pinned every plate animation to ~62Hz and drifted in and out of phase with
+        // the compositor's vsync — on a 120Hz panel the icon row updated twice for
+        // every plate step, so a magnification the frontend sends per frame arrived
+        // here halved and jittered. add_tick_callback is driven by the compositor's
+        // frame callbacks, so the plate now moves at the display's rate, in phase with
+        // the frame the icons are drawn in.
+        //
+        // The easings below were per-tick constants, which only meant a fixed duration
+        // while the tick rate was fixed. They are time constants now, evaluated against
+        // the real interval, so the calibrated feel survives any refresh rate.
+        let last_frame_us = Cell::new(0i64);
+        let last_tick = last_tick.clone();
+        // Tick-rate proof under SVELTE_DOCK_VIS_DEBUG: counts real frame-clock ticks per
+        // second, so "the plate runs at the display's rate now" is a measurement rather
+        // than an assumption — and shows whether it is ticking while idle.
+        let rate_window = Cell::new((0i64, 0u32, 0u32)); // (window start us, ticks, resizes)
+        window.add_tick_callback(move |window, clock| {
+            last_tick.set(Some(std::time::Instant::now()));
+            // Per-16ms decay factors this was tuned with, as time constants:
+            //   0.42/16ms -> 29.4ms, 0.22/16ms -> 64.4ms  (tau = -dt / ln(1 - factor))
+            const EASE_TAU_MS: f64 = 29.4;
+            const Y_EASE_TAU_MS: f64 = 64.4;
             const SNAP: f64 = 0.7;
             // The bottom margin is integer-quantized; a sub-pixel tail only
             // shows up as a single late 1px hop after the visible settle.
             const Y_SNAP: f64 = 1.0;
+
+            let now_us = clock.frame_time();
+            let prev_us = last_frame_us.replace(now_us);
+            // First tick has no interval; clamp long gaps (an unpresented surface
+            // resuming) so a stalled animation resumes instead of jumping.
+            let dt_ms = if prev_us == 0 {
+                0.0
+            } else {
+                (((now_us - prev_us) as f64) / 1000.0).clamp(0.0, 64.0)
+            };
+            let decay = |tau_ms: f64| {
+                if dt_ms <= 0.0 {
+                    0.0
+                } else {
+                    1.0 - (-dt_ms / tau_ms).exp()
+                }
+            };
 
             let mut s = size.borrow_mut();
             // Exponential decay reaching ~99.9% of the way in `duration` ms —
             // tight enough that the last pixel lands inside the animation
             // window instead of trailing it.
             let y_ease = if !s.visibility_motion {
-                Y_EASE
+                decay(Y_EASE_TAU_MS)
             } else {
                 match visibility_animation_ms.get() {
                     0 => 1.0,
-                    duration => 1.0 - 0.001f64.powf(16.0 / duration as f64),
+                    duration if dt_ms <= 0.0 => {
+                        let _ = duration;
+                        0.0
+                    }
+                    duration => 1.0 - 0.001f64.powf(dt_ms / duration as f64),
                 }
             };
             let dx = s.target.0 - s.current.0;
             if dx.abs() < SNAP {
                 s.current.0 = s.target.0;
             } else {
-                s.current.0 += dx * EASE;
+                s.current.0 += dx * decay(EASE_TAU_MS);
             }
             // Height changes are rare and visually read as a plate pop; keep
             // resize animation horizontal so startup is a clean width reveal.
@@ -550,18 +615,49 @@ fn build(app: &Application) {
             }
 
             let next = (s.current.0.round() as i32, s.current.1.round() as i32);
-            if next != s.applied {
-                window.set_size_request((next.0 + EDGE_BLEED * 2).max(1), next.1.max(1));
-                plate_canvas.queue_draw();
-                if let Some(mask) = plate_mask.borrow().as_ref() {
-                    mask.apply(
-                        next.0 + EDGE_BLEED * 2,
-                        next.1,
-                        &plate_shape.borrow(),
-                        plate_outline.borrow().blur_mask_inset(),
-                    );
-                }
+            let resized = next != s.applied;
+            if resized {
+                apply_size(next);
                 s.applied = next;
+            }
+            {
+                let (start, ticks, resizes) = rate_window.get();
+                let (start, ticks, resizes) = if start == 0 {
+                    (now_us, 1, u32::from(resized))
+                } else {
+                    (start, ticks + 1, resizes + u32::from(resized))
+                };
+                if now_us - start >= 1_000_000 {
+                    // What GDK believes about this surface's output. A layer-shell
+                    // surface can end up without a monitor association, in which case the
+                    // frame clock falls back to its 60Hz default no matter what the panel
+                    // does — which is the difference between "we are vsync-locked" and
+                    // "we are on a 60Hz timer that happens to be phase-aligned".
+                    let monitor = window
+                        .surface()
+                        .and_then(|surface| {
+                            surface
+                                .display()
+                                .monitor_at_surface(&surface)
+                                .map(|m| m.refresh_rate())
+                        })
+                        .unwrap_or(-1);
+                    let interval = clock
+                        .current_timings()
+                        .map(|t| t.refresh_interval())
+                        .unwrap_or(0);
+                    vis_debug(&format!(
+                        "frame clock {:.1}Hz over {:.2}s ({ticks} ticks, {resizes} resizes) \
+                         monitor={:.1}Hz gdk_interval={}us",
+                        ticks as f64 * 1_000_000.0 / (now_us - start) as f64,
+                        (now_us - start) as f64 / 1_000_000.0,
+                        monitor as f64 / 1000.0,
+                        interval,
+                    ));
+                    rate_window.set((0, 0, 0));
+                } else {
+                    rate_window.set((start, ticks, resizes));
+                }
             }
             let next_bottom = s.bottom_current.round() as i32;
             if next_bottom != s.bottom_applied {
@@ -573,6 +669,25 @@ fn build(app: &Application) {
                 s.bottom_applied = next_bottom;
             }
 
+            glib::ControlFlow::Continue
+        });
+    }
+    // A tick callback only runs while the compositor is presenting this surface. The
+    // width is safe (Msg::Size lands it instantly while hidden), but a bottom slide
+    // interrupted by the surface going unpresented would freeze half-way and the plate
+    // would come back at the wrong offset. Same lesson as the zoom watchdog: anything
+    // that must FINISH needs a timer behind it, because frames can stop.
+    {
+        let size = size.clone();
+        let last_tick = last_tick.clone();
+        glib::timeout_add_local(Duration::from_millis(250), move || {
+            let mut s = size.borrow_mut();
+            let stalled = last_tick
+                .get()
+                .is_none_or(|at| at.elapsed() > Duration::from_millis(200));
+            if stalled && (s.bottom_target - s.bottom_current).abs() >= 1.0 {
+                s.bottom_current = s.bottom_target;
+            }
             glib::ControlFlow::Continue
         });
     }
@@ -588,8 +703,10 @@ fn build(app: &Application) {
                 Some("size") => {
                     let w = it.next().and_then(|s| s.parse().ok());
                     let h = it.next().and_then(|s| s.parse().ok());
+                    // Absent on older senders: no flag means "ease", the prior behaviour.
+                    let snap = it.next() == Some("1");
                     if let (Some(w), Some(h)) = (w, h) {
-                        let _ = tx.send_blocking(Msg::Size(w, h));
+                        let _ = tx.send_blocking(Msg::Size(w, h, snap));
                     }
                 }
                 Some("zone") => {
@@ -730,7 +847,7 @@ fn build(app: &Application) {
         // that margin when zero top clearance should sit flush with the plate. ZPR-9.
         while let Ok(msg) = rx.recv().await {
             match msg {
-                Msg::Size(w, h) => {
+                Msg::Size(w, h, snap) => {
                     last_h = h.max(1);
                     let next = (
                         w.max(1),
@@ -807,10 +924,19 @@ fn build(app: &Application) {
                     } else {
                         let mut s = size.borrow_mut();
                         s.target = (next.0 as f64, next.1 as f64);
-                        if hidden {
+                        if hidden || snap {
                             // Off-screen, the width ease only delays the next
-                            // reveal's settled look; land instantly.
+                            // reveal's settled look; land instantly. Same for a
+                            // magnification frame, which is already eased — see Msg::Size.
                             s.current = s.target;
+                        }
+                        if snap && s.applied != next {
+                            // Apply here rather than waiting for the next tick. The value
+                            // is final, and a frame spent waiting is a frame of the
+                            // magnification the plate spends narrower than the icons —
+                            // visible as the outer icons reaching the pill's edge.
+                            apply_size(next);
+                            s.applied = next;
                         }
                     }
                 }

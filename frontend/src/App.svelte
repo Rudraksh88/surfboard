@@ -12,7 +12,7 @@
     resolveOriginalWindows,
   } from './lib/menu-session.js';
   import { createRecentRequestGate, recentsEnabledFor } from './lib/recent-requests.js';
-  import { cellZoomFalloff, continuousZoomMass, zoomRuns } from './lib/zoom-envelope.js';
+  import { cellZoomFalloff } from './lib/zoom-envelope.js';
   import {
     buildThumbnailWindows,
     isThumbnailEligible,
@@ -433,15 +433,22 @@
   // no longer needs extra upward headroom to host a DOM menu.
   const MENU_HEADROOM = 0;
   let HOVER_INTENT_MS = $derived(behaviorSettings.hover_delay_ms); // ignore fast pass-through events
-  // Magnification ease-in / ease-out (ms), the whole row and plate together. Kept
-  // short because the icons' 110ms CSS transition eases on top of this: the felt
-  // response is roughly the sum, so a ramp that reads right in isolation drags here.
-  // Their job is only to take the step out of the start; the CSS tail does the rest.
-  // Calibrated by eye (2026-07-25) via window.__zoomRamp({ in, out }), which still
-  // works for re-dialling: 220/320 read as sluggish, 70/90 as slightly heavy. The exit
-  // carries the extra 20ms because that direction is where the snap used to be.
-  let ZOOM_IN_MS = 50;
-  let ZOOM_OUT_MS = 70;
+  // Magnification ease-in / ease-out (ms), the whole row and plate together — and now
+  // the ONLY thing shaping that motion, so these numbers mean what they say. They were
+  // 50/70 while the icons' CSS transition added a ~62ms lag underneath and the felt
+  // response was roughly the sum; with that filter gone (see .dock.magnifying) a ramp
+  // this short reads as an instant pop. Re-dial by eye with
+  // window.__zoomRamp({ in, out, scrub }).
+  let ZOOM_IN_MS = 170;
+  let ZOOM_OUT_MS = 170;
+  // Time constant of the per-icon shape chase (see renderShape). This is the smoothing
+  // the 110ms CSS transition provided, at its effective constant, now applied where it
+  // cannot distort the ramp or desync the plate. 0 = the row is a pure function of
+  // pointer position.
+  let CURSOR_SMOOTH_MS = 62;
+  // How far ahead the plate is handed the ramp, to cover the cross-process transport
+  // (see applyHoverForTiles). ~2 frames at 120Hz. 0 disables the lead.
+  let PLATE_LEAD_MS = 16;
   // Thumbnail hover popup (docs/thumbnail-popup.md): its own dwell — the name
   // tooltip is instant (HOVER_INTENT_MS 0), the popup is deliberate.
   let THUMB_DWELL_MS = $derived(behaviorSettings.thumbnail_dwell_ms);
@@ -706,6 +713,18 @@
   };
   let hoverInside = false;
   let hoverActive = false;
+  // True exactly while recompute is driving the row per frame — which is exactly when
+  // `scales` is populated, so it is DERIVED from that rather than tracked alongside it.
+  // It was a separate flag, and the five teardown paths that clear `scales` had to
+  // remember to clear it too; three of them didn't, which left the class stuck on
+  // through a reorder drag and killed the very transition the drag depends on.
+  //
+  // What it gates: the icons' CSS transitions, which are retargeted every frame while
+  // magnifying and so act as a ~62ms lag on top of the JS envelope rather than a 110ms
+  // ease — smearing the ramp and desyncing the plate, which never had them. They stay ON
+  // everywhere else, where the transform IS the animation: the reorder drag-shift, and
+  // the resting-position slide when a tile enters or leaves the row.
+  let magnifying = $derived(scales.length > 0);
   let hoverIntentTimer = 0;
   // thumbnail popup session (native surface, no DOM): { g, key, token } | null
   let thumbs = null;
@@ -731,7 +750,48 @@
   // rAF-throttled: compute a scale per tile from cursor x vs a FIXED grid
   // (the pill is viewport-centred in a fixed window, centre = innerWidth/2).
   let raf = 0;
+  // The pointer, raw. Selection and geometry both read this: a filtered cursor SHIFTS
+  // the whole profile, which is positional lag no matter how it is shaped, and slow
+  // deliberate moves are exactly when the eye can see the row sitting behind the pointer.
   let cursorX = 0;
+  // What the old CSS transition actually smoothed: each icon's own zoom FACTOR chasing
+  // its target, which blends recent profiles rather than displacing the current one. That
+  // is why it read as smooth without reading as lag. It is reproduced here, in JS, on the
+  // falloff SHAPE only — the 0..1 cursor-distance term, before the envelope multiplies
+  // it — so ZOOM_IN_MS/ZOOM_OUT_MS keep their exact timing and the plate, whose width is
+  // the sum of these same values, cannot drift from the icons.
+  let renderShape = [];
+  let shapesSettling = false;
+  let lastShapeAt = 0;
+  function seedCursor(x) {
+    cursorX = x;
+    lastShapeAt = 0;
+    renderShape = [];
+  }
+  // Advance every icon's rendered shape toward its target. Returns whether any is still
+  // moving, so the frame loop keeps running after the pointer stops.
+  function advanceShapes(target) {
+    if (renderShape.length !== target.length) {
+      renderShape = target.slice(); // tile count changed: no history to carry
+      return false;
+    }
+    const now = performance.now();
+    const dt = lastShapeAt ? Math.min(64, now - lastShapeAt) : 0;
+    lastShapeAt = now;
+    if (CURSOR_SMOOTH_MS <= 0 || dt <= 0) {
+      renderShape = target.slice();
+      return false;
+    }
+    const alpha = 1 - Math.exp(-dt / CURSOR_SMOOTH_MS);
+    let moving = false;
+    for (let i = 0; i < target.length; i++) {
+      const next = renderShape[i] + (target[i] - renderShape[i]) * alpha;
+      // 1/1000 of a zoom step is well under a pixel of icon; land it so the loop can stop
+      renderShape[i] = Math.abs(target[i] - next) < 0.001 ? target[i] : next;
+      if (renderShape[i] !== target[i]) moving = true;
+    }
+    return moving;
+  }
   // ZPR-10 debug: window.__dockDebug(true) outlines the hit bounds (row strip, icon
   // faces, slots) and the last input-region rect + the routable edge strip.
   let debug = $state(false);
@@ -751,9 +811,23 @@
   // own tail reads as the zoom creeping to a stop.
   const easeOutQuad = (t) => 1 - (1 - t) ** 2;
   const smoothstep = (t) => t * t * (3 - 2 * t);
+  // The exit used smoothstep, which is flat at both ends: it spends its first ~15ms of a
+  // 150ms ramp moving under 3%, so the shrink reads as starting late — the "lagging
+  // shrink". easeOutQuad leaves immediately and decelerates in, mirroring the entry, so
+  // both directions now have the same shape. `__zoomRamp({ outCurve: 'smooth' })` puts
+  // the old one back for comparison.
+  // linear is the "no character" reference: constant velocity, so any springiness you
+  // still feel against it is coming from somewhere other than the ramp's shape.
+  const ZOOM_CURVES = { quad: easeOutQuad, smooth: smoothstep, linear: (t) => t };
+  let ZOOM_IN_CURVE = 'quad';
+  let ZOOM_OUT_CURVE = 'quad';
   function setZoomTarget(target) {
     if (zoomTarget === target) return;
     hlog(`ramp ${zoomAmount.toFixed(3)} -> ${target}`);
+    // Opening from rest: start centred on the pointer. Without this the row would zoom
+    // up at wherever the cursor last was and slide over. A reversal mid-ramp keeps its
+    // chase, which is what makes leave-then-return continuous.
+    if (target === 1 && zoomAmount === 0) seedCursor(cursorX); // open under the pointer
     zoomFrom = zoomAmount;
     zoomStart = performance.now();
     zoomTarget = target;
@@ -764,12 +838,20 @@
   // Advance the envelope on the frame clock (not per-frame steps) so it lands in the
   // same wall time on a 60Hz and a 120Hz panel. Ease-out on the way in keeps the
   // response immediate; smoothstep on the way out leaves no visible stop.
-  function advanceZoom() {
-    if (zoomAmount === zoomTarget) return;
+  // The ramp as a function of wall time, so the plate can be handed a value from
+  // slightly in the future (see PLATE_LEAD_MS).
+  function zoomAmountAt(at) {
+    if (zoomAmount === zoomTarget) return zoomTarget;
     const rising = zoomTarget > zoomFrom;
     const duration = rising ? ZOOM_IN_MS : ZOOM_OUT_MS;
-    const t = duration > 0 ? Math.min(1, (performance.now() - zoomStart) / duration) : 1;
-    zoomAmount = t >= 1 ? zoomTarget : zoomFrom + (zoomTarget - zoomFrom) * (rising ? easeOutQuad(t) : smoothstep(t));
+    if (duration <= 0) return zoomTarget;
+    const t = Math.min(1, Math.max(0, (at - zoomStart) / duration));
+    const ease = ZOOM_CURVES[rising ? ZOOM_IN_CURVE : ZOOM_OUT_CURVE] ?? easeOutQuad;
+    return zoomFrom + (zoomTarget - zoomFrom) * ease(t);
+  }
+  function advanceZoom() {
+    if (zoomAmount === zoomTarget) return;
+    zoomAmount = zoomAmountAt(performance.now());
   }
   function cancelZoomRamp() {
     zoomAmount = 0;
@@ -834,14 +916,32 @@
       );
     }, 250);
   }
-  // dev: dial the ramp by eye, e.g. __zoomRamp({ out: 400 }). Milliseconds.
+  // dev: dial the motion by eye, e.g. __zoomRamp({ out: 400 }) or { scrub: 0 } to pin
+  // the row rigidly to the pointer. Milliseconds.
   window.__zoomRamp = (patch = {}) => {
     if (Number.isFinite(Number(patch.in))) ZOOM_IN_MS = Math.max(0, Math.round(Number(patch.in)));
     if (Number.isFinite(Number(patch.out))) ZOOM_OUT_MS = Math.max(0, Math.round(Number(patch.out)));
-    return { in: ZOOM_IN_MS, out: ZOOM_OUT_MS };
+    if (Number.isFinite(Number(patch.scrub)))
+      CURSOR_SMOOTH_MS = Math.max(0, Math.round(Number(patch.scrub)));
+    if (Number.isFinite(Number(patch.lead)))
+      PLATE_LEAD_MS = Math.max(0, Math.round(Number(patch.lead)));
+    if (patch.inCurve in ZOOM_CURVES) ZOOM_IN_CURVE = patch.inCurve;
+    if (patch.outCurve in ZOOM_CURVES) ZOOM_OUT_CURVE = patch.outCurve;
+    if (patch.curve in ZOOM_CURVES) ZOOM_IN_CURVE = ZOOM_OUT_CURVE = patch.curve;
+    if (Number.isFinite(Number(patch.both))) {
+      ZOOM_IN_MS = ZOOM_OUT_MS = Math.max(0, Math.round(Number(patch.both)));
+    }
+    return {
+      in: ZOOM_IN_MS,
+      out: ZOOM_OUT_MS,
+      scrub: CURSOR_SMOOTH_MS,
+      lead: PLATE_LEAD_MS,
+      inCurve: ZOOM_IN_CURVE,
+      outCurve: ZOOM_OUT_CURVE,
+    };
   };
   function suppressStartupHover(e = null) {
-    if (e) cursorX = e.clientX;
+    if (e) seedCursor(e.clientX);
     if (hoverIntentTimer) {
       clearTimeout(hoverIntentTimer);
       hoverIntentTimer = 0;
@@ -855,7 +955,7 @@
     noteThumbHover(null);
   }
   function magnify(e) {
-    if (profiling) return; // __magProfile owns cursorX for the length of a sweep
+    if (profiling) return; // __magProfile owns the cursor for the length of a sweep
     if (!startupDone) {
       suppressStartupHover(e);
       return;
@@ -919,13 +1019,18 @@
     sendPlateW(restingPlateW);
     sendInput(restingPlateW, INPUT_REST_H);
   }
-  function sendPlateW(w) {
+  // `snap` (default: whatever the envelope is doing) tells the plate to take this width
+  // as-is instead of easing to it. Its ease is for step changes — a pin landing, a
+  // preset switch; over the per-frame magnification stream it is a second filter, and
+  // since the icons' own transition is now off while magnifying, an eased plate would
+  // be the one lagging. One curve, one clock, both surfaces.
+  function sendPlateW(w, snap = magnifying) {
     const iw = Math.max(1, Math.round(w));
     const ih = Math.max(1, Math.round(PLATE_H));
     if (iw === lastPlateW && ih === lastPlateH) return;
     lastPlateW = iw;
     lastPlateH = ih;
-    toRust({ type: 'plate', w: iw, h: ih });
+    toRust({ type: 'plate', w: iw, h: ih, snap });
   }
   // Restrict the icon window's clickable region to the dock silhouette so the
   // transparent margins fall through. Quantized + deduped to avoid churn.
@@ -977,10 +1082,11 @@
     }
     advanceZoom();
     applyHoverForTiles(displayTiles, rowLayout);
-    if (zoomAmount !== zoomTarget) {
-      scheduleRecompute(); // the envelope keeps moving without pointer input
-    } else if (zoomTarget === 0 && !hoverInside) {
+    if (zoomAmount === zoomTarget && zoomTarget === 0 && !hoverInside) {
       resetZoomState(); // ramp reached rest: hand the row back to its resting state
+    } else if (zoomAmount !== zoomTarget || shapesSettling) {
+      // the envelope OR the per-icon shapes keep moving without further pointer input
+      scheduleRecompute();
     }
   }
   function applyHoverForTiles(nextTiles, layout = restRow(nextTiles)) {
@@ -996,26 +1102,30 @@
 
     const { bw, centers: restCenters, total: rest } = layout;
     const zoomable = Array.from({ length: n }, (_, i) => !isSeparator(nextTiles[i]));
-    const s = Array.from({ length: n }, (_, i) =>
-      zoomable[i] ? hoverScaleForRestCenter(restCenters[i]) : 1,
+    const shapeTarget = Array.from({ length: n }, (_, i) =>
+      zoomable[i] ? hoverShapeForRestCenter(restCenters[i]) : 0,
     );
+    shapesSettling = advanceShapes(shapeTarget);
+    const s = Array.from({ length: n }, (_, i) => 1 + BUMP * zoomAmount * renderShape[i]);
     const widths = s.map((scale, i) => bw[i] * scale);
     const total = widths.reduce((a, v) => a + v, 0) + Math.max(0, n - 1) * GAP;
-    // Surfaces (plate + input region) track the row's continuous envelope. With the
-    // cell-averaged zoom factor this is `total` exactly — the sum of the icons' own
-    // widths and gaps — reached without summing over the lattice, so it is smooth in
-    // the cursor (lib/zoom-envelope.js). The Math.max only bites where a run's mass
-    // hits its icon-count cap (1-2 tile docks), keeping the icons inside the plate.
-    const pitch = BASE + GAP;
-    const smoothMass = continuousZoomMass(
-      zoomRuns(restCenters, zoomable, pitch),
-      cursorX - center,
-      RADIUS,
-      pitch,
-    );
-    // × zoomAmount: the same envelope factor the scales carry, so the plate rides the
-    // ease-in/ease-out with the icons instead of arriving before them.
-    const envelope = Math.max(rest + BASE * BUMP * zoomAmount * smoothMass + 2 * PADX, total);
+    // The plate is the sum of the icons' own rendered widths, plus padding — the same
+    // numbers, not a parallel formula, so it cannot drift from them by construction (the
+    // analytic mass this used to call is equal to sum(shape) anyway, verified numerically;
+    // going through the rendered values means the SMOOTHED shapes are what the plate
+    // sees too). Still smooth in the cursor: cell-averaged shapes sum to the integral.
+    const shapeMass = renderShape.reduce((a, v) => a + v, 0);
+    const envelope = total + 2 * PADX;
+    // The plate is a different process: JS -> host -> pipe -> its main loop -> its frame
+    // clock -> a commit the compositor then presents. That transport is a couple of
+    // frames, and during a ramp a couple of frames of width is enough for the outermost
+    // icons to reach the pill's edge — which is exactly what the plate "lagging the
+    // magnification" looks like. So hand it the envelope evaluated slightly AHEAD, from
+    // the same analytic curve. Max, not replace: leading applies while expanding, and on
+    // the way out the plate holds the icon-accurate width rather than closing in on
+    // icons that have not shrunk yet.
+    const plateAmount = Math.max(zoomAmount, zoomAmountAt(performance.now() + PLATE_LEAD_MS));
+    const plateEnvelope = Math.max(rest + BASE * BUMP * plateAmount * shapeMass + 2 * PADX, envelope);
     const dockLeft = center - (rest + 2 * PADX) / 2;
     let nearest = -1;
     let nearestDistance = Infinity;
@@ -1024,6 +1134,12 @@
     for (let i = 0; i < n; i++) {
       const visualCenter = center + x + widths[i] / 2;
       if (!isSeparator(nextTiles[i])) {
+        // RAW cursor, not the smoothed one: which icon you are pointing at is a
+        // decision, not a motion. Routing it through the same filter as the geometry is
+        // what made a smoothed cursor read as input lag — the tooltip's name and the
+        // popup's target arrived late, which the eye reads as the system responding
+        // late, while a trailing icon just reads as weight. The old CSS transition got
+        // this right by accident: it lagged the rendered transforms and nothing else.
         const distance = Math.abs(cursorX - visualCenter); // separators get no tooltip
         if (distance < nearestDistance) {
           nearest = i;
@@ -1036,7 +1152,7 @@
     scales = s;
     setTooltipForTiles(nextTiles, nearest, nearestX);
     noteThumbHover(nearest >= 0 ? nextTiles[nearest] : null);
-    sendPlateW(envelope);
+    sendPlateW(plateEnvelope);
     sendInput(envelope, INPUT_HOVER_H); // zoom envelope while hovering, to the edge
   }
   // ZPR-29: the zoom factor is the falloff kernel averaged over the icon's pitch-wide
@@ -1045,9 +1161,11 @@
   // smooth in the cursor. Point-sampling made those sums ripple ~5px per icon at the
   // tile pitch — the icon jitter and the plate pumping were the same defect. The cell
   // average is renormalized, so an icon under the cursor still reaches max_zoom.
-  function hoverScaleForRestCenter(rowCenter) {
+  // The cursor-distance term alone, 0..1, WITHOUT the envelope. Splitting it out is what
+  // lets the smoothing sit on the shape while zoomAmount stays exact.
+  function hoverShapeForRestCenter(rowCenter) {
     const restingCenter = window.innerWidth / 2 + rowCenter;
-    return 1 + BUMP * zoomAmount * cellZoomFalloff(cursorX - restingCenter, RADIUS, BASE + GAP);
+    return cellZoomFalloff(cursorX - restingCenter, RADIUS, BASE + GAP);
   }
   function setTooltip(index, x = 0) {
     setTooltipForTiles(displayTiles, index, x);
@@ -2680,7 +2798,7 @@
     });
     // Let the row settle at rest after release; normal hover resumes from the
     // next real pointer move instead of jumping in immediately.
-    cursorX = e.clientX;
+    seedCursor(e.clientX);
     hoverInside = true;
     hoverActive = false;
     if (hoverIntentTimer) clearTimeout(hoverIntentTimer), (hoverIntentTimer = 0);
@@ -2913,7 +3031,7 @@
     pendingDropPinIds = [];
     dropGapIndex = null;
     if (pendingDropHoverX == null) return;
-    cursorX = pendingDropHoverX;
+    seedCursor(pendingDropHoverX);
     pendingDropHoverX = null;
     hoverInside = true;
     hoverActive = true;
@@ -3002,7 +3120,7 @@
     const x = e.clientX; // captured now; the getAsString callbacks fire later
     // Hold hover until the real pinned tile replaces the placeholder. Otherwise the
     // old slot that made room for the drop gets one stale tooltip/scale frame.
-    cursorX = x;
+    seedCursor(x);
     pendingDropHoverX = x;
     hoverInside = true;
     hoverActive = false;
@@ -3130,6 +3248,7 @@
   bind:this={dockEl}
   class={`dock b-${bounceVariant}`}
   class:startup-done={startupDone}
+  class:magnifying
   class:startup-reveal={startupReveal}
   class:visibility-hidden={dockHidden}
   class:debug
@@ -3616,14 +3735,26 @@
     overflow: visible;
     transform: translate3d(calc(var(--tx, 0px) + var(--drag-shift, 0px)), 0, 0);
     transform-origin: center bottom;
-    /* Frame-to-frame smoothing only — the magnification's shape is the JS envelope
-       (ZOOM_IN_MS/ZOOM_OUT_MS). The two ease in series, so a long duration here
-       stretches every zoom in and out well past its ramp. */
+    /* This transition animates the transform's OTHER two jobs: the reorder
+       drag-shift, and the resting-position slide when a tile enters or leaves the
+       row. It is switched off while magnifying (see .dock.magnifying below) —
+       there the JS envelope is the animation and this only lags it. */
     transition: transform 110ms ease-out;
     will-change: transform;
     -webkit-user-select: none;
     user-select: none;
     -webkit-user-drag: none;
+  }
+  /* While the magnification is running, the JS envelope IS the animation: recompute
+     writes --tx and --ico-scale every frame at the display's rate. A CSS transition on
+     top is retargeted before it can finish, which makes it a first-order lag (~62ms)
+     rather than the 110ms ease it reads as — it filtered the ramp's shape, swallowed
+     the ZOOM_IN_MS/ZOOM_OUT_MS tuning, and left the icons trailing the plate, which
+     never had it. The transitions above stay for every other use of these transforms. */
+  .dock.magnifying .icon,
+  .dock.magnifying .ico,
+  .dock.magnifying .icon-face {
+    transition: none;
   }
   .icon.exiting {
     pointer-events: none;
@@ -3677,6 +3808,8 @@
     pointer-events: auto;
     transform: translateX(-50%);
     transform-origin: center bottom;
+    /* Same deal as .ico: only for the abrupt resets, off while magnifying. This one
+       also kept the HIT target lagging the visible icon. See .dock.magnifying. */
     transition:
       width 110ms ease-out,
       height 110ms ease-out;
@@ -3756,6 +3889,8 @@
     object-fit: contain;
     transform: translateX(-50%) scale(var(--ico-scale, 1));
     transform-origin: center bottom;
+    /* Only for the abrupt resets (drag start, hide, editing) that zero `scales` in
+       one frame; the magnification itself is the JS envelope. See .dock.magnifying. */
     transition: transform 110ms ease-out;
     will-change: transform;
     -webkit-user-select: none;

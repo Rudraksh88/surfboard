@@ -419,7 +419,27 @@ fn glass_inner_effect_edge(outer_width: f64) -> f64 {
     (outer_width + outer_width / 2.0).max(0.5)
 }
 
+/// Same purpose as the host's marker: this helper is built by the same cargo invocation
+/// but lands in a different tree per profile, and a `cargo build` leaves the release copy
+/// untouched. Printed at startup so the dock's log shows which plate is actually running.
+fn build_marker() -> String {
+    let built = std::env::current_exe()
+        .and_then(|path| path.metadata())
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|since| glib::DateTime::from_unix_local(since.as_secs() as i64).ok())
+        .and_then(|stamp| stamp.format("%m-%d %H:%M:%S").ok())
+        .map(|formatted| formatted.to_string())
+        .unwrap_or_else(|| "unknown".into());
+    format!(
+        "profile={} built={built}",
+        if cfg!(debug_assertions) { "debug" } else { "release" },
+    )
+}
+
 fn main() -> glib::ExitCode {
+    eprintln!("[plate] {}", build_marker());
     let app = Application::builder().application_id(APP_ID).build();
     app.connect_activate(build);
     app.run()

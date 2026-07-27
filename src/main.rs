@@ -191,8 +191,36 @@ unsafe extern "C" {
     );
 }
 
+/// Which build this actually is. Cheap to print and it settles an expensive class of
+/// confusion: a `cargo build` leaves target/release untouched, so a release run can be
+/// hours behind the source while the frontend (served from frontend/dist, or vite in a
+/// debug build) is current — changes appear to have "not worked" when they never ran.
+fn build_marker() -> String {
+    // The running executable's own mtime, not a compile-time stamp: build.rs does not
+    // re-run on every compile, so an env! stamp would report the wrong build. This is
+    // read from /proc's view of the binary that is actually executing.
+    let built = std::env::current_exe()
+        .and_then(|path| path.metadata())
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|since| glib::DateTime::from_unix_local(since.as_secs() as i64).ok())
+        .and_then(|stamp| stamp.format("%m-%d %H:%M:%S").ok())
+        .map(|formatted| formatted.to_string())
+        .unwrap_or_else(|| "unknown".into());
+    format!(
+        "profile={} frontend={} built={built}",
+        if cfg!(debug_assertions) { "debug" } else { "release" },
+        if cfg!(debug_assertions) { "vite:5173" } else { "dock://dist" },
+    )
+}
+
 fn main() -> glib::ExitCode {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--build") {
+        println!("svelte-dock {}", build_marker());
+        return glib::ExitCode::SUCCESS;
+    }
 
     // Headless client used by Dolphin's service menu and shell integrations.
     // The running dock owns validation and persistence through its D-Bus endpoint.
@@ -413,6 +441,8 @@ fn main() -> glib::ExitCode {
 }
 
 fn build_dock(app: &Application) {
+    eprintln!("[dock] {}", build_marker());
+
     // Report true EDID physical size to WebKit's DRM vblank monitor (see monitor_shim)
     // so it binds a real CRTC and renders at the display refresh rate instead of 60fps.
     monitor_shim::init();

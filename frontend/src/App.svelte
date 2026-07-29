@@ -453,6 +453,15 @@
   // tooltip is instant (HOVER_INTENT_MS 0), the popup is deliberate.
   let THUMB_DWELL_MS = $derived(behaviorSettings.thumbnail_dwell_ms);
   let THUMB_GRACE_MS = $derived(behaviorSettings.thumbnail_grace_ms); // corridor grace between icon and popup surfaces
+  // How long after a hover-opened popup a click still counts as "I wanted this open"
+  // rather than "close it" (see primary). Tracks the dwell, because the two describe the
+  // same gesture: a longer dwell means the user waited longer before the popup appeared,
+  // so a click after it is likelier to be part of that same wait. Floored, because the
+  // dwell can be set to 0 — which is the case that needs the grace MOST (the popup is up
+  // the instant you touch the icon, so every click is already in flight when it appears)
+  // and would otherwise get none. The floor is a reaction time, not a preference.
+  const THUMB_CLICK_GRACE_FLOOR_MS = 250;
+  let THUMB_CLICK_GRACE_MS = $derived(Math.max(THUMB_CLICK_GRACE_FLOOR_MS, THUMB_DWELL_MS));
   const WHEEL_STEP = 40; // wheel delta accumulated before cycling one window
   const WHEEL_COOLDOWN_MS = 150; // min time between cycles (rate-limits trackpads)
   let TOOLTIP_PAD_X = $derived(surfaceSettings.tooltip.padding_x);
@@ -732,6 +741,7 @@
   let thumbSingleWindow = false; // popup also on single-window tiles (persisted toggle)
   let thumbHoverKey = null; // key of the tile the cursor is nearest to (null off-dock)
   let thumbPopupHovered = false; // pointer is inside the popup surface (helper events)
+  let lastPressAt = 0; // when the current click's press landed — the moment intent is fixed
   let thumbDwellTimer = 0;
   let thumbGraceTimer = 0;
   let lastThumbSpecJson = '';
@@ -1847,8 +1857,18 @@
     if (g.windows.length >= 2) {
       // pointerdown spared the popup when the press was on its own icon, so
       // this click can toggle it; any other icon's popup died at pointerdown
-      if (thumbs?.key === keyOf(g)) dismissThumbs();
-      else openThumbsNow(g);
+      if (thumbs?.key === keyOf(g)) {
+        // ...unless the dwell only just opened it. Hovering a grouped icon and clicking
+        // it is one gesture, and the dwell can fire in the middle of it: the press was a
+        // request to SEE the popup, and by the time the click arrives the hover has
+        // already granted it. Toggling then closes something the user just asked for and
+        // reads as the click killing the popup. A press that pre-dates the popup, or
+        // lands within a reaction time of it, leaves it open; a later one still closes.
+        const sawItFirst = lastPressAt - thumbs.openedAt >= THUMB_CLICK_GRACE_MS;
+        if (!thumbs.viaHover || sawItFirst) dismissThumbs();
+      } else {
+        openThumbsNow(g);
+      }
       return;
     }
     const w = g.windows[0];
@@ -1984,7 +2004,7 @@
     if (menu || dragKey != null || dropActive || dropSettling || editing) return;
     thumbDwellTimer = window.setTimeout(() => {
       thumbDwellTimer = 0;
-      openThumbs(key);
+      openThumbs(key, true);
     }, THUMB_DWELL_MS);
   }
 
@@ -1995,16 +2015,18 @@
       thumbDwellTimer = 0;
     }
     thumbHoverKey = keyOf(g); // the pointer is on it — that's what the click says
-    openThumbs(thumbHoverKey);
+    openThumbs(thumbHoverKey, false);
   }
 
-  function openThumbs(key) {
+  function openThumbs(key, viaHover = true) {
     if (!startupDone || menu || dragKey != null || dropActive || dropSettling || editing) return;
     if (thumbHoverKey !== key) return; // cursor moved on during the dwell
     const idx = displayTiles.findIndex((t) => keyOf(t) === key);
     const g = idx >= 0 ? displayTiles[idx] : null;
     if (!thumbEligible(g)) return;
-    thumbs = { g, key, token: nextMenuToken() };
+    // viaHover/openedAt let the click toggle tell "close the popup I have been looking
+    // at" from "my click was already in flight when the dwell opened it" — see primary().
+    thumbs = { g, key, token: nextMenuToken(), viaHover, openedAt: performance.now() };
     cancelThumbGrace();
     thumbPopupHovered = false;
     tooltipVisible = false; // the popup replaces the name tooltip
@@ -2166,6 +2188,7 @@
   }
 
   function onDockPointerDown(e) {
+    lastPressAt = performance.now();
     dismissNativeMenu();
     // any dock press outranks the hover popup — EXCEPT a press on the open
     // popup's own icon, which must survive to let the click toggle it closed

@@ -158,9 +158,13 @@ impl Resolver {
         }
 
         if app_id == SETTINGS_APP_ID {
+            // Prefer the real app icon: installed hicolor entry first, then the
+            // dev tree's asset; the generic preferences icons are a last resort.
             let v = (
                 "Surfboard Settings".to_string(),
-                resolve_icon("preferences-system", &self.theme)
+                resolve_icon("surfboard", &self.theme)
+                    .or_else(dev_tree_app_icon)
+                    .or_else(|| resolve_icon("preferences-system", &self.theme))
                     .or_else(|| resolve_icon("preferences-desktop", &self.theme)),
             );
             self.cache.insert(app_id.to_string(), v.clone());
@@ -205,6 +209,21 @@ fn find_desktop(app_id: &str, locales: &[String]) -> Option<DesktopEntry> {
             .then(|| DesktopEntry::from_path(path, Some(locales)).ok())
             .flatten()
     })
+}
+
+/// The Surfboard app icon from a development tree (target/<profile>/surfboard
+/// -> repo/frontend/src/assets), where no hicolor entry is installed.
+fn dev_tree_app_icon() -> Option<String> {
+    let path = std::env::current_exe()
+        .ok()?
+        .parent()?
+        .parent()?
+        .parent()?
+        .join("frontend/src/assets/app-icon.png");
+    if !path.is_file() {
+        return None;
+    }
+    icon_data_uri(&path).ok()
 }
 
 fn resolve_icon(key: &str, theme: &str) -> Option<String> {

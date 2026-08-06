@@ -1,0 +1,22 @@
+# Surfboard dock — systemd user unit.
+#
+# Runs in session.slice as a desktop component; the apps Surfboard launches
+# are NOT its children (surfboard-klauncher hands them to the user manager as
+# app-….service units in app.slice), so the default control-group KillMode is
+# correct: restarting this unit takes down the dock and its render helpers,
+# never the user's applications.
+[Unit]
+Description=Surfboard dock
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/surfboard
+Slice=session.slice
+Restart=on-failure
+RestartSec=1
+TimeoutStopSec=5
+
+[Install]
+WantedBy=graphical-session.target

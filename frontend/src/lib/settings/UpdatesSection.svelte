@@ -4,7 +4,7 @@
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
   import ToggleRow from './ToggleRow.svelte';
   import Wordmark from './Wordmark.svelte';
-  import wallUrl from '../../assets/outline-wall.webp';
+  import appIconUrl from '../../assets/app-icon.png';
 
   let { onopenurl = () => {} } = $props();
 
@@ -38,50 +38,10 @@
 
 <div class="section-column">
   <div class="about-hero">
-    <!-- app icon: the same wallpaper + frosted plate the outline picker
-         thumbnails use, in a macOS icon squircle -->
+    <!-- the app icon owns its squircle, rim, and margin; the drop-shadow
+         filter follows its alpha so no container clip/frame is applied -->
     <span class="app-icon">
-      <svg viewBox="0 0 76 76" aria-hidden="true">
-        <defs>
-          <clipPath id="upd-plate-clip">
-            <rect x="10" y="49" width="56" height="16" rx="6" />
-          </clipPath>
-          <filter id="upd-plate-blur" x="-20%" y="-20%" width="140%" height="140%">
-            <feGaussianBlur stdDeviation="4" />
-          </filter>
-          <linearGradient id="upd-glass-fade" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="#e4e4ea" stop-opacity="0.16" />
-            <stop offset="0.35" stop-color="#e4e4ea" stop-opacity="0" />
-            <stop offset="0.65" stop-color="#e4e4ea" stop-opacity="0" />
-            <stop offset="1" stop-color="#e4e4ea" stop-opacity="0.16" />
-          </linearGradient>
-          <linearGradient id="upd-glass-edge" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="#cfcfd4" stop-opacity="0.75" />
-            <stop offset="0.18" stop-color="#cfcfd4" stop-opacity="0" />
-            <stop offset="0.82" stop-color="#cfcfd4" stop-opacity="0" />
-            <stop offset="1" stop-color="#cfcfd4" stop-opacity="0.75" />
-          </linearGradient>
-        </defs>
-        <image href={wallUrl} width="76" height="76" preserveAspectRatio="xMidYMid slice" />
-        <g clip-path="url(#upd-plate-clip)">
-          <image
-            href={wallUrl}
-            width="76"
-            height="76"
-            preserveAspectRatio="xMidYMid slice"
-            filter="url(#upd-plate-blur)"
-          />
-        </g>
-        <rect x="10" y="49" width="56" height="16" rx="6" fill="rgba(16, 16, 16, 0.35)" stroke="rgba(0, 0, 0, 0.5)" stroke-width="1" />
-        <rect x="10.5" y="49.5" width="55" height="15" rx="5.5" fill="url(#upd-glass-fade)" />
-        <rect x="10.5" y="49.5" width="55" height="15" rx="5.5" fill="none" stroke="url(#upd-glass-edge)" stroke-width="1" />
-        <g fill="rgba(255, 255, 255, 0.26)">
-          <rect x="15" y="53" width="8" height="8" rx="2.4" />
-          <rect x="27" y="53" width="8" height="8" rx="2.4" />
-          <rect x="39" y="53" width="8" height="8" rx="2.4" />
-          <rect x="51" y="53" width="8" height="8" rx="2.4" />
-        </g>
-      </svg>
+      <img src={appIconUrl} alt="" aria-hidden="true" />
     </span>
     <span class="app-name"><Wordmark height={15} /></span>
     <!-- <small class="app-version">Version {VERSION} <span class="tag">Pre-release</span></small> -->
@@ -168,22 +128,15 @@
     padding: 16px 0 10px;
   }
   .app-icon {
-    position: relative;
     width: 76px;
     height: 76px;
     margin-bottom: 9px;
-    border-radius: 17px;
-    overflow: hidden;
-    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.38), 0 1px 3px rgba(0, 0, 0, 0.3);
   }
-  .app-icon svg { display: block; width: 100%; height: 100%; }
-  .app-icon::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-    pointer-events: none;
+  .app-icon img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    filter: drop-shadow(0 10px 26px rgba(0, 0, 0, 0.38)) drop-shadow(0 1px 3px rgba(0, 0, 0, 0.3));
   }
   .app-name { display: flex; margin: 5px 0; }
   .app-version {

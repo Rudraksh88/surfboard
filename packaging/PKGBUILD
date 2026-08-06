@@ -55,6 +55,6 @@ package() {
     "$pkgdir/usr/share/kio/servicemenus/surfboard-add.desktop"
   install -Dm644 packaging/surfboard.service \
     "$pkgdir/usr/lib/systemd/user/surfboard.service"
-  install -Dm644 frontend/src/assets/surfboard-flat.svg \
-    "$pkgdir/usr/share/icons/hicolor/scalable/apps/surfboard.svg"
+  install -Dm644 frontend/src/assets/app-icon.png \
+    "$pkgdir/usr/share/icons/hicolor/1024x1024/apps/surfboard.png"
 }

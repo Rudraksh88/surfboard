@@ -16,9 +16,9 @@ use crate::wl::{Task, SETTINGS_APP_ID};
 // Lookup size for theme icons. Most themes resolve to SVG (crisp at any tile
 // size), but PNG-only icons hand the frontend this exact raster — which is
 // rendered at FACE_MAX (base icon size + magnification bump) times the display
-// scale, so 48px sources look soft. 256 covers the largest realistic
-// magnified HiDPI face; themes without a 256 entry still return their nearest.
-const ICON_SIZE: u16 = 256;
+// scale. Max icon size at max zoom measures ~256 device px, so 512 keeps a 2x
+// margin; themes without a 512 entry still return their nearest size.
+const ICON_SIZE: u16 = 512;
 const MAX_ICON_BYTES: u64 = 8 * 1024 * 1024;
 
 /// A task enriched for the frontend.

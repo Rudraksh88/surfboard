@@ -51,7 +51,7 @@ pub fn page_url(page: &str) -> String {
 
 /// Packaged copy first, then the repo-relative build for local release runs.
 fn dist_dir() -> Option<PathBuf> {
-    let share = PathBuf::from("/usr/share/svelte-dock/frontend");
+    let share = PathBuf::from("/usr/share/surfboard/frontend");
     if share.join("index.html").is_file() {
         return Some(share);
     }

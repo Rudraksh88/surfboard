@@ -62,7 +62,7 @@ against the running KWin session (recipes in Field notes at the bottom).
   shape.
 - **`PipeWireSourceItem` is a `QQuickItem`** (`QML_ELEMENT`), not a widget.
   The thumbnail helper is a QML/`QQuickView` program, not a QWidget program
-  like `svelte-dock-menu`. LayerShellQt wraps any `QWindow`, so the
+  like `surfboard-menu`. LayerShellQt wraps any `QWindow`, so the
   layer-surface positioning pattern transfers unchanged. Properties of
   interest: `nodeId` (deprecated), `objectSerial`, `state`, `ready`,
   `streamSize`, `paintedRect`, `allowDmaBuf`.
@@ -263,9 +263,9 @@ The helper is its own executable → its own KWin class (blur/rounding wiring
 like the menu) → its own `.desktop`. Options:
 
 - **(a) Extend `scripts/install-desktop.sh` — RECOMMENDED.** It already owns
-  exactly this concern (writes `svelte-dock.desktop`, documents the
+  exactly this concern (writes `surfboard.desktop`, documents the
   Exec-path-matching rule, warns about debug/release path changes). It
-  additionally writes `svelte-dock-thumbnailer.desktop` with
+  additionally writes `surfboard-thumbnailer.desktop` with
   `X-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1` and
   `NoDisplay=true`, pointing at the helper binary in the same profile dir.
   README gains one line next to the existing whitelist paragraph.
@@ -286,7 +286,7 @@ Absence is not an error state (D5): dock runs, popup silently disabled.
         ▼
     Rust host (main.rs, clone of show_native_menu lifecycle)
       resolve the icon surface's GDK monitor connector, spawn
-      svelte-dock-thumbnailer, spec+updates on stdin,
+      surfboard-thumbnailer, spec+updates on stdin,
       NDJSON events on stdout → window.__dock.thumbEvent(json)
         │
         ▼
@@ -517,5 +517,5 @@ window uuids, which is fine for chrome/geometry work).
   current constant-margin form) is the practical ceiling for this blur stack.**
   Only remaining lever is compositor-side: `RefractionMode=1` recomputes liquid-
   glass refraction every resize frame; a per-class `WindowOverride` toning it
-  down for `svelte-dock-thumbnailer` could cheapen the resize (untried, kwinrc
+  down for `surfboard-thumbnailer` could cheapen the resize (untried, kwinrc
   experiment, not app code).

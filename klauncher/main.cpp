@@ -1,4 +1,4 @@
-// svelte-dock-klauncher — the dock's long-lived application launcher.
+// surfboard-klauncher — the dock's long-lived application launcher.
 //
 // The dock must never own the processes of the apps it launches: anything
 // spawned as a dock child shares its cgroup, so a `systemctl --user restart`
@@ -102,7 +102,7 @@ int main(int argc, char **argv)
     // Gui (not Core): KIO's startup-notification/activation plumbing wants a
     // windowing platform. No window is ever created.
     QGuiApplication app(argc, argv);
-    QGuiApplication::setApplicationName(QStringLiteral("svelte-dock-klauncher"));
+    QGuiApplication::setApplicationName(QStringLiteral("surfboard-klauncher"));
     // KJob holds a QEventLoopLocker while running; with Qt's quit-lock enabled
     // the app would exit the moment the first launch job finishes. This is a
     // daemon — only stdin EOF ends it.

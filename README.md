@@ -1,4 +1,4 @@
-# svelte-dock
+# Surfboard
 
 A KDE Plasma (Wayland) dock. Native host in **Rust** (GTK4 + gtk4-layer-shell +
 WebKitGTK 6); frontend in **Svelte**. The host owns system integration
@@ -19,20 +19,20 @@ profile:
 ```
 cargo build
 scripts/install-desktop.sh debug     # or: release
-./target/debug/svelte-dock --check-wm   # expect: OK + live window identity fields
+./target/debug/surfboard --check-wm   # expect: OK + live window identity fields
 ```
 
 The same script also grants `zkde_screencast_unstable_v1` to
-`svelte-dock-thumbnailer` (live window thumbnails on grouped-icon hover,
+`surfboard-thumbnailer` (live window thumbnails on grouped-icon hover,
 [docs/thumbnail-popup.md](docs/thumbnail-popup.md)). That grant is optional:
 without it the popup silently disables itself and everything else works.
 
-`cargo build` also produces `svelte-dock-klauncher` (klauncher/, Qt/KIO), the
+`cargo build` also produces `surfboard-klauncher` (klauncher/, Qt/KIO), the
 dock's long-lived launch companion. Every app launch, URI open, and desktop
 action goes through it: KIO hands the process to the systemd user manager as a
 transient `app-….service` in `app.slice`, so launched apps are owned by the
 session — never by the dock — and survive dock restarts, crashes, and dev
-Ctrl+C. Keep it beside `svelte-dock` when packaging or copying binaries; if it
+Ctrl+C. Keep it beside `surfboard` when packaging or copying binaries; if it
 is missing, launches fail loudly on stderr (there is no unisolated fallback).
 
 The installer also adds Dolphin's top-level **Add to Dock** service-menu action
@@ -40,16 +40,16 @@ for `.desktop` launchers. With the dock running, the same path is available from
 a shell:
 
 ```
-./target/debug/svelte-dock --pin /usr/share/applications/org.kde.dolphin.desktop
-./target/debug/svelte-dock --pin file:///usr/share/applications/org.kde.kate.desktop
+./target/debug/surfboard --pin /usr/share/applications/org.kde.dolphin.desktop
+./target/debug/surfboard --pin file:///usr/share/applications/org.kde.kate.desktop
 ```
 
 `--pin` is a headless client for the dock's session D-Bus control endpoint. The
 running dock validates that every input is a local, parseable, installed desktop
 launcher and deduplicates the complete batch before updating `pins.json`.
 Direct clients can call `Pin(as) -> (as, as)` on
-`org.dock.svelte.Control`, object `/org/dock/svelte/Control`, interface
-`org.dock.svelte.Control`; the returned arrays are newly pinned and
+`org.surfboard.Control`, object `/org/surfboard/Control`, interface
+`org.surfboard.Control`; the returned arrays are newly pinned and
 already-pinned application IDs, respectively.
 
 ## Run (dev)

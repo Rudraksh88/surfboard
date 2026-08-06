@@ -489,7 +489,7 @@ mod tests {
 
     fn fixture() -> (PathBuf, PathBuf) {
         let base = std::env::temp_dir().join(format!(
-            "svelte-dock-recents-{}-{}",
+            "surfboard-recents-{}-{}",
             std::process::id(),
             NEXT_DB.fetch_add(1, Ordering::Relaxed)
         ));
@@ -733,7 +733,7 @@ mod tests {
     #[test]
     fn kde_no_applications_privacy_mode_is_a_hard_gate() {
         let dir = std::env::temp_dir().join(format!(
-            "svelte-dock-kamd-config-{}-{}",
+            "surfboard-kamd-config-{}-{}",
             std::process::id(),
             NEXT_DB.fetch_add(1, Ordering::Relaxed)
         ));
@@ -760,7 +760,7 @@ mod tests {
 
     #[test]
     fn missing_or_wrong_schema_is_an_empty_error_not_a_panic() {
-        let missing = std::env::temp_dir().join("svelte-dock-no-such-recents-db");
+        let missing = std::env::temp_dir().join("surfboard-no-such-recents-db");
         assert!(query_database(&missing, "activity", "App", 10).is_err());
         let (db, base) = fixture();
         SqliteConnection::open(&db)

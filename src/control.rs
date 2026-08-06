@@ -8,9 +8,9 @@ use gtk4::gio::prelude::FileExt;
 
 use crate::pinning::PinBatch;
 
-pub const BUS_NAME: &str = "org.dock.svelte.Control";
-pub const OBJECT_PATH: &str = "/org/dock/svelte/Control";
-pub const INTERFACE: &str = "org.dock.svelte.Control";
+pub const BUS_NAME: &str = "org.surfboard.Control";
+pub const OBJECT_PATH: &str = "/org/surfboard/Control";
+pub const INTERFACE: &str = "org.surfboard.Control";
 
 pub struct PinRequest {
     pub targets: Vec<String>,
@@ -34,7 +34,7 @@ struct ControlService {
     requests: Sender<PinRequest>,
 }
 
-#[zbus::interface(name = "org.dock.svelte.Control")]
+#[zbus::interface(name = "org.surfboard.Control")]
 impl ControlService {
     fn pin(&self, targets: Vec<String>) -> zbus::fdo::Result<(Vec<String>, Vec<String>)> {
         if targets.is_empty() {
@@ -124,9 +124,9 @@ mod tests {
 
     #[test]
     fn endpoint_names_form_one_stable_namespace() {
-        assert!(BUS_NAME.starts_with("org.dock.svelte"));
+        assert!(BUS_NAME.starts_with("org.surfboard"));
         assert!(INTERFACE.starts_with(BUS_NAME));
-        assert!(OBJECT_PATH.starts_with("/org/dock/svelte"));
+        assert!(OBJECT_PATH.starts_with("/org/surfboard"));
     }
 
     #[test]

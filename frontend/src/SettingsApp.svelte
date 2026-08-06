@@ -171,7 +171,7 @@
 <main
   class="settings-shell"
   style={`--settings-surface-radius: ${shellRadius}px`}
-  aria-label="svelte-dock Settings"
+  aria-label="Surfboard Settings"
 >
   <div class="resize-handles" aria-hidden="true">
     <span class="resize-n"></span><span class="resize-e"></span>

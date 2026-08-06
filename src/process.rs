@@ -78,7 +78,7 @@ mod tests {
     #[test]
     fn resolves_available_proc_identity_fields() {
         let root =
-            std::env::temp_dir().join(format!("svelte-dock-proc-test-{}", std::process::id()));
+            std::env::temp_dir().join(format!("surfboard-proc-test-{}", std::process::id()));
         let pid_root = root.join("42");
         std::fs::create_dir_all(&pid_root).unwrap();
         std::fs::write(pid_root.join("comm"), "ghostty\n").unwrap();

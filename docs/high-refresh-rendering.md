@@ -77,7 +77,7 @@ Interposition mechanics:
 - The functions are `#[no_mangle] pub extern "C"` in the dock binary. The
   executable is first in the dynamic global scope, so its definitions **preempt**
   libgtk's for WebKit's inter-library calls.
-- `build.rs` adds `-rdynamic` (scoped to the `svelte-dock` bin) so those symbols
+- `build.rs` adds `-rdynamic` (scoped to the `surfboard` bin) so those symbols
   land in `.dynsym` and are actually visible for preemption.
 - `src/main.rs::unlock_high_refresh()` also disables the internal
   `PreferPageRenderingUpdatesNear60FPS` feature via the `webkit6` v2_46 feature API,

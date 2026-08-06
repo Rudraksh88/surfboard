@@ -14,7 +14,7 @@
 // `{ type: 'header', label, icon }` are structural.
 
 const normalizedMenuLabel = (label) => (label || '').trim().toLowerCase();
-const SETTINGS_APP_ID = 'svelte-dock-settings-surface';
+const SETTINGS_APP_ID = 'surfboard-settings-surface';
 
 // Multi-window groups: one activate entry per window, active one dotted.
 function windowsSection(g) {
@@ -247,7 +247,7 @@ export function dockMenuItems({
   removableSeparator = false,
 }) {
   return [
-    { type: 'header', label: 'svelte-dock' },
+    { type: 'header', label: 'Surfboard' },
     { type: 'sep' },
     { id: 'dock:addseparator', label: 'Add separator' },
     { id: 'sep:remove', label: 'Remove separator', disabled: !removableSeparator },

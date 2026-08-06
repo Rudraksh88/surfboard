@@ -1,4 +1,4 @@
-// svelte-dock-menu — the dock's native right-click context menu.
+// surfboard-menu — the dock's native right-click context menu.
 //
 // The dock proper is a transparent GTK layer-shell overlay; a DOM menu drawn
 // inside its webview clips at the plate boundary. This Qt helper renders a
@@ -64,18 +64,18 @@
 #include <iostream>
 #include <string>
 
-// Test hook: SDM_NO_FOCUS_DISMISS=1 keeps the menu up when it loses focus (so a
+// Test hook: SURFBOARD_MENU_NO_FOCUS_DISMISS=1 keeps the menu up when it loses focus (so a
 // screenshot tool grabbing focus doesn't dismiss it). Off in normal use.
 static bool g_noFocusDismiss = false;
 
-// ZPR-29 (menu variant): with SVELTE_DOCK_HOVER_DEBUG=1 the dock traces who owns the
+// ZPR-29 (menu variant): with SURFBOARD_HOVER_DEBUG=1 the dock traces who owns the
 // pointer while a menu is up — it has measured the compositor still feeding the DOCK
 // motion from a pointer that is over this menu. Our half of that stream is whether
 // this window is handed anything at all. Inherited stderr, so it interleaves with the
 // dock's own lines.
 static bool hoverDebugEnabled()
 {
-    static const bool on = !qEnvironmentVariableIsEmpty("SVELTE_DOCK_HOVER_DEBUG");
+    static const bool on = !qEnvironmentVariableIsEmpty("SURFBOARD_HOVER_DEBUG");
     return on;
 }
 
@@ -625,7 +625,7 @@ static void showMenu(const QJsonObject &spec)
         ls->setMargins(QMargins(left, 0, 0, bottomMargin));
         ls->setExclusiveZone(-1);
         ls->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
-        ls->setScope(QStringLiteral("svelte-dock-menu"));
+        ls->setScope(QStringLiteral("surfboard-menu"));
     }
 
     // Any hide (item pick / Escape / focus-out / dismiss op) reports + frees
@@ -658,7 +658,7 @@ int main(int argc, char **argv)
 
     QApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
-    g_noFocusDismiss = qEnvironmentVariableIntValue("SDM_NO_FOCUS_DISMISS") != 0;
+    g_noFocusDismiss = qEnvironmentVariableIntValue("SURFBOARD_MENU_NO_FOCUS_DISMISS") != 0;
 
     fcntl(STDIN_FILENO, F_SETFL, fcntl(STDIN_FILENO, F_GETFL) | O_NONBLOCK);
     static std::string buffer;

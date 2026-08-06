@@ -61,18 +61,18 @@ pub const STATE_VD_CHANGEABLE: u32 = 0x20000;
 /// app_ids that are part of the shell/dock plumbing, never shown as tasks.
 /// Settings is intentionally an ordinary xdg-toplevel: unlike the rendering
 /// helpers it must remain discoverable after the user minimizes it.
-pub const SETTINGS_APP_ID: &str = "svelte-dock-settings-surface";
+pub const SETTINGS_APP_ID: &str = "surfboard-settings-surface";
 
 const IGNORED_APP_IDS: &[&str] = &[
     "org.kde.plasmashell",
-    "org.dock.svelte",
-    "org.dock.svelte.plate",
-    "org.dock.svelte.tooltip",
-    "svelte-dock",
-    "svelte-dock-menu",
-    "svelte-dock-plate",
-    "svelte-dock-tooltip",
-    "svelte_dock_menu",
+    "org.surfboard",
+    "org.surfboard.plate",
+    "org.surfboard.tooltip",
+    "surfboard",
+    "surfboard-menu",
+    "surfboard-plate",
+    "surfboard-tooltip",
+    "surfboard_menu",
 ];
 
 fn is_ignored_app_id(app_id: &str) -> bool {
@@ -80,9 +80,9 @@ fn is_ignored_app_id(app_id: &str) -> bool {
         return false;
     }
     IGNORED_APP_IDS.contains(&app_id)
-        || app_id.starts_with("org.dock.svelte")
-        || app_id.contains("svelte-dock")
-        || app_id.contains("svelte_dock")
+        || app_id.starts_with("org.surfboard")
+        || app_id.contains("surfboard")
+        || app_id.contains("surfboard")
 }
 
 /// A window entry surfaced to the frontend.
@@ -329,7 +329,7 @@ fn setup_anchor(
         &surface,
         None,
         Layer::Background,
-        "svelte-dock-anchor".to_string(),
+        "surfboard-anchor".to_string(),
         qh,
         (),
     );
@@ -358,7 +358,7 @@ fn make_transparent_buffer(
     let stride = w * 4;
     let size = stride * h;
     let dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
-    let path = format!("{dir}/svelte-dock-anchor-{}", std::process::id());
+    let path = format!("{dir}/surfboard-anchor-{}", std::process::id());
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -708,9 +708,9 @@ mod tests {
     #[test]
     fn settings_toplevel_is_visible_but_render_helpers_are_not() {
         assert!(!is_ignored_app_id(SETTINGS_APP_ID));
-        assert!(is_ignored_app_id("svelte-dock-plate"));
-        assert!(is_ignored_app_id("svelte-dock-tooltip"));
-        assert!(is_ignored_app_id("org.dock.svelte.thumbnail"));
+        assert!(is_ignored_app_id("surfboard-plate"));
+        assert!(is_ignored_app_id("surfboard-tooltip"));
+        assert!(is_ignored_app_id("org.surfboard.thumbnail"));
         assert!(is_ignored_app_id("org.kde.plasmashell"));
         assert!(!is_ignored_app_id("org.example.Application"));
     }

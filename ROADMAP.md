@@ -1,4 +1,4 @@
-# svelte-dock — Roadmap / Backlog
+# surfboard — Roadmap / Backlog
 
 Ordered **cheapest effort → meatiest**. Tackle top-down. Keep this file updated
 as items land or shift.
@@ -15,7 +15,7 @@ as items land or shift.
    radius, blur, behaviour mode, etc.) and persist them.
    - Includes the **launch-bounce A/C toggle** (already wired as `bounceVariant`
      + `.dock.b-*`, just needs a control).
-   - Persistence store already seeded: `~/.config/svelte-dock/config.json`
+   - Persistence store already seeded: `~/.config/surfboard/config.json`
      (`Config` in src/config.rs: `dock_mode`, `recent_files`,
      `thumb_single_window`, and the live native/compositor `surfaces` contract);
      extend it here.
@@ -25,7 +25,7 @@ as items land or shift.
    - **Top-clearance knob:** expose the reserved gap above the plate (how far
      windows stay off the dock — the layer-shell exclusive-zone strut). Today it's
      a fixed `WINDOW_MARGIN_BOTTOM` (8px) of slack folded into the exclusive zone
-     in `svelte-dock-plate.rs`; make it a configurable tunable.
+     in `surfboard-plate.rs`; make it a configurable tunable.
    - **Reactive dock geometry contract:** expose semantic inputs such as resting
      icon size, top/bottom padding, indicator bottom offset, tile gap, side
      padding, and
@@ -93,7 +93,7 @@ as items land or shift.
   derives plate height, padding, indicator placement, spacing, and related
   regions from semantic icon-size/gap inputs, establishing the base that the
   future Settings UI will make reactive and persistent. The tooltip is now a
-  separate `svelte-dock-tooltip` helper/class, so Better Blur DX policy and
+  separate `surfboard-tooltip` helper/class, so Better Blur DX policy and
   radius/color overrides no longer have to match the plate.
 - **Task thumbnail hover popup** (2026-07-11, design + field notes in
   [docs/thumbnail-popup.md](docs/thumbnail-popup.md)): hovering (350ms dwell)
@@ -101,7 +101,7 @@ as items land or shift.
   KWin direct screencast (`zkde_screencast_unstable_v1` v6, unlocked by an
   `X-KDE-Wayland-Interfaces` desktop-file grant installed by
   `install-desktop.sh`; no portal dialog) rendered by a new QML helper
-  (`thumbnailer/`, `svelte-dock-thumbnailer`) via KPipeWire's
+  (`thumbnailer/`, `surfboard-thumbnailer`) via KPipeWire's
   PipeWireSourceItem on a non-focusable Overlay layer surface. Click a tile
   (or its title) to activate; ✕ / middle-click closes just that window
   (popup stays, streams survive spec updates); minimized windows stream
@@ -225,7 +225,7 @@ as items land or shift.
   top. One reactive `bottomFill` drives all gap-keyed frontend geometry (icon
   float, input region, exclusive zone, tooltip/menu bottom, drag rest-Y, edge
   strip). The plate takes a `mode` command; the mode persists to
-  `~/.config/svelte-dock/config.json` and is restored before the plate's first
+  `~/.config/surfboard/config.json` and is restored before the plate's first
   frame (no floating flash). Mode switch snaps (plate + icons move together;
   animating across the two-process split isn't worth it for a rare toggle). KWin's
   reserved strut / tooltip push is `exclusive_zone + margin`, so docked's negative
@@ -287,7 +287,7 @@ as items land or shift.
   out/in via its existing transition when the springback hands off to the real
   icon.
 - **Native right-click context menu** (Qt/Kvantum). Separate C++/Qt helper
-  `svelte-dock-menu` (`menu/`, built by `build.rs` via CMake, spawned per
+  `surfboard-menu` (`menu/`, built by `build.rs` via CMake, spawned per
   right-click like the plate) renders a real QMenu → picks up the user's
   QStyle/Kvantum theme and extends past the plate. It's its own top-level
   LayerShellQt surface (a QMenu xdg-popup can't grab without a pointer serial,
@@ -334,14 +334,14 @@ as items land or shift.
   animation is therefore the compositor's window-open animation and can vary per
   machine (stock KWin Scale ~200ms, or instant if animations are off) — accepted.
   The dev machine locally special-cases `kinetic_scale` to 160ms for
-  `svelte-dock-menu`; that's user config, not shipped. **Blur wiring:**
-  `svelte-dock-menu` must be left OUT of the better-blur-dx exclude list (so it
+  `surfboard-menu`; that's user config, not shipped. **Blur wiring:**
+  `surfboard-menu` must be left OUT of the better-blur-dx exclude list (so it
   IS frosted) but IN Round-Corners Exclusions.
   **Re-assessed 2026-07-10, verdict unchanged (keep status quo):** submenus
   now being real xdg_popups killed the appearance objection, but (a) a root
   xdg_popup must share the dock's Wayland client — menu moves into the GTK
   process, losing Kvantum/QMenu/vibrancy and picking up the blur-excluded
-  `svelte-dock` class; and (b) plasma-shell is no escape hatch — the protocol
+  `surfboard` class; and (b) plasma-shell is no escape hatch — the protocol
   has no Menu role, no grab, no popup_done (verified against the installed
   v8 XML), so it buys positioning we already have and zero dismissal. Full
   reasoning in docs/context-menu.md skip list.

@@ -530,9 +530,10 @@ fn gen_pin_id() -> String {
 }
 
 fn path() -> PathBuf {
+    crate::config::migrate_legacy_config_dir();
     let home = std::env::var("HOME").unwrap_or_default();
     let config = std::env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| format!("{home}/.config"));
-    PathBuf::from(config).join("svelte-dock").join("pins.json")
+    PathBuf::from(config).join("surfboard").join("pins.json")
 }
 
 #[cfg(test)]

@@ -105,7 +105,7 @@ window.webkit = { messageHandlers: { settings: { postMessage: (m) => record(m) }
 After load: `window.__settings.applySnapshot({revision, config, runtime,
 settings_surface, surface_contract})` (shape per `push_settings_snapshot` in
 src/main.rs; realistic `config` comes straight from
-`~/.config/svelte-dock/config.json`) and `window.__settings.applyCatalog([...])`.
+`~/.config/surfboard/config.json`) and `window.__settings.applyCatalog([...])`.
 Screenshot each section by clicking its `nav button`. Captured `postMessage`
 JSON verifies the outbound protocol (this is how bugs 1–2 were proven).
 
@@ -330,7 +330,7 @@ kit is duplicated into the user's account.
     w)` knows the real work area (dock strut included, invisible to
     GDK) and `frameGeometry` assignment can move+resize → fills the
     height around the current x/width with a 16px margin. Window
-    matched by resourceClass `svelte-dock-settings-surface` (caption
+    matched by resourceClass `surfboard-settings-surface` (caption
     fallback). Host then schedules `SettingsSurfaceMask::refresh()` at
     +300ms — resets the last-size guard and re-applies the region +
     queue_render. Scripting mechanics verified against live KWin with
@@ -365,7 +365,7 @@ kit is duplicated into the user's account.
     reconfigure) hid the race but visibly lagged and could disrupt every
     blurred window. Final fix: the dedicated Settings app id now takes Better
     Blur's compositor-owned force-blur geometry path, despite the shared
-    `svelte-dock` process name remaining blacklisted for the dock's giant input
+    `surfboard` process name remaining blacklisted for the dock's giant input
     surface. KWin resizes the blur atomically with the toplevel, as it does for
     regular translucent applications. The Better Blur geometry hook also
     refreshes SDF effect bounds on `windowFrameGeometryChanged`. Only the

@@ -1,5 +1,5 @@
 //! Hand app, URI, and desktop-action launches to the long-lived
-//! `svelte-dock-klauncher` companion (klauncher/), which launches through
+//! `surfboard-klauncher` companion (klauncher/), which launches through
 //! KIO so the systemd user manager owns every launched process as a transient
 //! `app-….service` in app.slice. Nothing the user launches is ever a child of
 //! the dock: a dock crash, restart, or dev-terminal Ctrl+C cannot reach it,
@@ -20,7 +20,7 @@ use gtk4::gdk;
 use gtk4::gio;
 use gtk4::prelude::*;
 
-const COMPANION: &str = "svelte-dock-klauncher";
+const COMPANION: &str = "surfboard-klauncher";
 
 thread_local! {
     // All launches originate from bridge command handlers on the GTK main

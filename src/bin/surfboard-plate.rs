@@ -1,6 +1,6 @@
 //! The dock's frosted background plate — a separate process so it gets its own
-//! executable name (= KWin window class "svelte-dock-plate"), which better-blur-dx
-//! force-blurs while the icon process ("svelte-dock") is excluded.
+//! executable name (= KWin window class "surfboard-plate"), which better-blur-dx
+//! force-blurs while the icon process ("surfboard") is excluded.
 //!
 //! It draws a translucent squircle and takes size, zone, and mode commands on
 //! stdin from the main process. Exits on stdin EOF (parent gone).
@@ -12,7 +12,7 @@ use std::time::Duration;
 
 fn vis_debug_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("SVELTE_DOCK_VIS_DEBUG").is_some())
+    *ON.get_or_init(|| std::env::var_os("SURFBOARD_VIS_DEBUG").is_some())
 }
 
 fn vis_debug(msg: &str) {
@@ -29,12 +29,12 @@ use gtk4::prelude::*;
 use gtk4::{gdk, glib, Application, ApplicationWindow};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 
-#[path = "svelte_dock_plate/shape.rs"]
+#[path = "surfboard_plate/shape.rs"]
 mod shape;
-#[path = "svelte_dock_plate/wayland_mask.rs"]
+#[path = "surfboard_plate/wayland_mask.rs"]
 mod wayland_mask;
 
-const APP_ID: &str = "org.dock.svelte.plate";
+const APP_ID: &str = "org.surfboard.plate";
 const EDGE_BLEED: i32 = 0;
 const DEFAULT_WINDOW_MARGIN_BOTTOM: i32 = 8;
 const UNMAPPED_SIZE: i32 = 1;
@@ -488,7 +488,7 @@ fn build(app: &Application) {
         DEFAULT_WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET,
     );
     window.set_exclusive_zone(60);
-    window.set_namespace(Some("svelte-dock-plate"));
+    window.set_namespace(Some("surfboard-plate"));
 
     let plate_canvas = gtk4::DrawingArea::new();
     plate_canvas.set_hexpand(true);
@@ -613,7 +613,7 @@ fn build(app: &Application) {
         // the real interval, so the calibrated feel survives any refresh rate.
         let last_frame_us = Cell::new(0i64);
         let last_tick = last_tick.clone();
-        // Tick-rate proof under SVELTE_DOCK_VIS_DEBUG: counts real frame-clock ticks per
+        // Tick-rate proof under SURFBOARD_VIS_DEBUG: counts real frame-clock ticks per
         // second, so "the plate runs at the display's rate now" is a measurement rather
         // than an assumption — and shows whether it is ticking while idle.
         let rate_window = Cell::new((0i64, 0u32, 0u32)); // (window start us, ticks, resizes)

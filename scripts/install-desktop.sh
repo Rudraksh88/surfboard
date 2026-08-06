@@ -5,9 +5,9 @@
 # KWin 6.x hides such a protocol from every client whose installed .desktop does
 # not declare it via X-KDE-Wayland-Interfaces, matched by the .desktop's Exec=
 # canonical path == the client's /proc/PID/exe. Two grants are installed:
-#   - svelte-dock            -> org_kde_plasma_window_management (task tracking;
+#   - surfboard            -> org_kde_plasma_window_management (task tracking;
 #                               without it the dock sees no windows)
-#   - svelte-dock-thumbnailer -> zkde_screencast_unstable_v1 (live window
+#   - surfboard-thumbnailer -> zkde_screencast_unstable_v1 (live window
 #                               thumbnails; without it the hover popup silently
 #                               disables itself and the dock runs as before)
 # It also installs Dolphin's local-file service menu for pinning .desktop
@@ -45,15 +45,15 @@ EOF
   echo "installed $apps/$name.desktop -> Exec=$bin"
 }
 
-install_entry svelte-dock org_kde_plasma_window_management 1
-install_entry svelte-dock-thumbnailer zkde_screencast_unstable_v1 0
+install_entry surfboard org_kde_plasma_window_management 1
+install_entry surfboard-thumbnailer zkde_screencast_unstable_v1 0
 
 # Current KDE service menus live under GenericDataLocation/kio/servicemenus.
 # Keep this action top-level and local-file-only: the host deliberately accepts
 # desktop launcher paths/file URIs, not arbitrary remote KIO URLs.
-dock_bin="$(readlink -f "$(dirname "$0")/../target/${profile}/svelte-dock")"
+dock_bin="$(readlink -f "$(dirname "$0")/../target/${profile}/surfboard")"
 mkdir -p "$service_menus"
-cat > "$service_menus/svelte-dock-add.desktop" <<EOF
+cat > "$service_menus/surfboard-add.desktop" <<EOF
 [Desktop Entry]
 Type=Service
 MimeType=application/x-desktop;
@@ -66,11 +66,11 @@ Name=Add to Dock
 Icon=list-add
 Exec=$dock_bin --pin %U
 EOF
-chmod +x "$service_menus/svelte-dock-add.desktop"
-echo "installed $service_menus/svelte-dock-add.desktop -> Exec=$dock_bin --pin %U"
+chmod +x "$service_menus/surfboard-add.desktop"
+echo "installed $service_menus/surfboard-add.desktop -> Exec=$dock_bin --pin %U"
 
 kbuildsycoca6 >/dev/null 2>&1 || true
 echo "refreshed KService cache"
-echo "verify: target/${profile}/svelte-dock --check-wm"
+echo "verify: target/${profile}/surfboard --check-wm"
 echo "verify thumbnails: copy a uuid from --check-wm, then run:"
-echo "  target/${profile}/svelte-dock-thumbnailer --check-cast <uuid>"
+echo "  target/${profile}/surfboard-thumbnailer --check-cast <uuid>"

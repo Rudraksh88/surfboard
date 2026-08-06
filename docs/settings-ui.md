@@ -19,7 +19,7 @@ The first vertical slice landed on 2026-07-14:
 
 The second visual/surface pass landed on 2026-07-14:
 
-- the Settings surface uses the dedicated `svelte-dock-settings-surface`
+- the Settings surface uses the dedicated `surfboard-settings-surface`
   per-toplevel application id for Better Blur's forced rounded SDF;
 - its input region, `20px` CSS radius, and Better Blur rounded SDF use one
   allocation-derived geometry contract;
@@ -172,7 +172,7 @@ working on the installed build. The production bundle also emits the settings
 entry separately while sharing the Svelte/vendor chunk. Teardown and recreation
 remain acceptance tests as interactive pages are added.
 
-This document is the durable plan for svelte-dock's Settings UI. The primary
+This document is the durable plan for surfboard's Settings UI. The primary
 requirements are a fully custom and fluid interface, real compositor blur,
 live reactive updates without restarting the dock or KWin, strict rendering
 fidelity, and bounded resource cost while Settings is open.
@@ -180,7 +180,7 @@ fidelity, and bounded resource cost while Settings is open.
 ## Architectural decision
 
 Settings will be a separate frameless window with a Svelte UI inside WebKitGTK,
-but it will be owned by the existing `svelte-dock` Rust process. It will not be
+but it will be owned by the existing `surfboard` Rust process. It will not be
 a second always-running helper with an independent WebKit process stack, and it
 will not use native GTK controls for the visible UI.
 
@@ -197,13 +197,13 @@ resources temporary. Closing Settings destroys the view and releases that
 state. No settings WebView or renderer is kept resident while the UI is closed.
 
 The settings glass is requested directly on the content toplevel. The main
-`svelte-dock` class remains excluded from forced blur because it also owns the
+`surfboard` class remains excluded from forced blur because it also owns the
 transparent dock icon WebView; GDK's Wayland per-toplevel application-id API
-assigns only Settings to `svelte-dock-settings-surface`, retaining the dedicated
+assigns only Settings to `surfboard-settings-surface`, retaining the dedicated
 Better Blur rounded override without another native window or process.
 
 ```text
-One svelte-dock Rust host process
+One surfboard Rust host process
   |
   +-- Dock WebView (always present)
   |
@@ -365,7 +365,7 @@ derived from the reactive geometry contract.
 
 Better Blur's own KCM may expose the new SDF fields under an advanced custom
 surface section for standalone/manual use. It must clearly indicate that
-svelte-dock-managed values are overwritten by dock synchronization. Ordinary
+surfboard-managed values are overwritten by dock synchronization. Ordinary
 users tune the dock through this Settings UI.
 
 ## Resource and performance rules

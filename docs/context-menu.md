@@ -489,10 +489,10 @@ joined `sameDisplayTile` so a late meta arrival can't strand a stale tile.
     right-click serial lives there) and would fix the SSD-titlebar
     dismissal edge, but the cost is the entire menu stack: Kvantum QMenu
     rendering, the detail/vibrancy painting, per-user QStyle — all rebuilt
-    in GTK or DOM. It also lands in the `svelte-dock` window class, which
+    in GTK or DOM. It also lands in the `surfboard` window class, which
     better-blur-dx excludes from blur; the slice-1 "submenus blur fine"
     evidence does NOT transfer (those popups belong to the non-excluded
-    `svelte-dock-menu` helper). Effort ≈ 1–2 weeks for a strictly worse
+    `surfboard-menu` helper). Effort ≈ 1–2 weeks for a strictly worse
     look. Rejected.
   - **Path B — Qt helper keeps its process, swaps LayerShellQt for
     plasma-shell.** Checked against the installed protocol XML

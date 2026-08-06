@@ -1,8 +1,8 @@
 [package]
-name = "svelte-dock"
+name = "surfboard"
 version = "0.1.0"
 edition = "2021"
-default-run = "svelte-dock"
+default-run = "surfboard"
 
 [dependencies]
 async-channel = "2.5.0"

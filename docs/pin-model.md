@@ -184,7 +184,7 @@ Current runtime example (until the full settings UI lands):
 }
 ```
 
-`svelte-dock --check-wm` prints the live `app_id`, `title`, `pid`,
+`surfboard --check-wm` prints the live `app_id`, `title`, `pid`,
 `resource_name`, `process_name`, `executable`, `command`, and `cgroup` values
 available to these rules. Higher `priority` wins an overlap; equal priorities use
 stable pin identity, so visual rearrangement never changes window ownership.
@@ -196,7 +196,7 @@ identify the window-owning client; a Vim process inside Ghostty still requires
 title matching or future terminal/shell integration.
 
 Until the full settings UI exists, test custom matching by editing
-`~/.config/svelte-dock/pins.json` and restarting/reloading the dock. A pin stores
+`~/.config/surfboard/pins.json` and restarting/reloading the dock. A pin stores
 rules under the JSON key `"match"` because `match` is reserved in Rust:
 
 ```json

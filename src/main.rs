@@ -16,10 +16,10 @@ mod visibility;
 mod wl;
 
 #[allow(dead_code)]
-#[path = "bin/svelte_dock_plate/shape.rs"]
+#[path = "bin/surfboard_plate/shape.rs"]
 mod settings_shape;
 #[allow(dead_code)]
-#[path = "bin/svelte_dock_plate/wayland_mask.rs"]
+#[path = "bin/surfboard_plate/wayland_mask.rs"]
 mod wayland_mask;
 
 use std::cell::{Cell, RefCell};
@@ -40,7 +40,7 @@ use webkit6::{UserContentManager, WebView};
 
 use pins::{Pin, PinDto};
 
-const APP_ID: &str = "org.dock.svelte";
+const APP_ID: &str = "org.surfboard";
 
 type ProxyMap = Rc<RefCell<HashMap<String, OrgKdePlasmaWindow>>>;
 
@@ -139,7 +139,7 @@ impl AdvancedRuntimeStatus {
                 "Waiting for the first durable compositor synchronization.",
             ),
             settings_surface_mask: false,
-            thumbnail_renderer: sibling_binary_available("svelte-dock-thumbnailer"),
+            thumbnail_renderer: sibling_binary_available("surfboard-thumbnailer"),
         }
     }
 
@@ -218,7 +218,7 @@ fn build_marker() -> String {
 fn main() -> glib::ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--build") {
-        println!("svelte-dock {}", build_marker());
+        println!("surfboard {}", build_marker());
         return glib::ExitCode::SUCCESS;
     }
 
@@ -227,7 +227,7 @@ fn main() -> glib::ExitCode {
     if let Some(pos) = args.iter().position(|arg| arg == "--pin") {
         let targets = &args[pos + 1..];
         if targets.is_empty() {
-            eprintln!("usage: svelte-dock --pin <path-or-uri>...");
+            eprintln!("usage: surfboard --pin <path-or-uri>...");
             return glib::ExitCode::FAILURE;
         }
         return match control::pin(targets) {
@@ -384,7 +384,7 @@ fn main() -> glib::ExitCode {
     if let Some(pos) = args.iter().position(|a| a == "--check-recents") {
         let app_ids = &args[pos + 1..];
         if app_ids.is_empty() {
-            eprintln!("usage: svelte-dock --check-recents <app_id>...");
+            eprintln!("usage: surfboard --check-recents <app_id>...");
             return glib::ExitCode::FAILURE;
         }
         match recents::check(app_ids, config::RECENT_FILES_LIMIT_MAX) {
@@ -469,12 +469,12 @@ fn build_dock(app: &Application) {
     }
 
     // The frosted plate is a SEPARATE process so it has its own executable name
-    // (KWin class "svelte-dock-plate") that better-blur-dx force-blurs, while
-    // this process ("svelte-dock") is excluded. It takes size/zone on stdin.
-    let plate = spawn_surface_helper("svelte-dock-plate", true);
+    // (KWin class "surfboard-plate") that better-blur-dx force-blurs, while
+    // this process ("surfboard") is excluded. It takes size/zone on stdin.
+    let plate = spawn_surface_helper("surfboard-plate", true);
     // Tooltips live in their own process/class so compositor blur policy and
     // per-window color/radius overrides are independent from the dock plate.
-    let tooltip = spawn_surface_helper("svelte-dock-tooltip", false);
+    let tooltip = spawn_surface_helper("surfboard-tooltip", false);
     // App/URI/action launches go through the KIO companion so systemd owns the
     // launched processes (never dock children); warm it so the first launch is
     // a pipe write, not a spawn.
@@ -551,7 +551,7 @@ fn build_dock(app: &Application) {
     // unchanged, so top-anchored content doesn't shift.
     window.set_margin(Edge::Bottom, 0);
     window.set_exclusive_zone(-1);
-    window.set_namespace(Some("svelte-dock-icons"));
+    window.set_namespace(Some("surfboard-icons"));
 
     // --- webview + bridge plumbing ---
     let ucm = UserContentManager::new();
@@ -1541,7 +1541,7 @@ fn build_dock(app: &Application) {
 
     // Development/profiling hook: exercise the lazy related-view lifecycle
     // without synthesizing a native context-menu click.
-    if std::env::var_os("SVELTE_DOCK_OPEN_SETTINGS").is_some() {
+    if std::env::var_os("SURFBOARD_OPEN_SETTINGS").is_some() {
         open_settings(
             app,
             &webview,
@@ -1616,12 +1616,12 @@ fn build_dock(app: &Application) {
 }
 
 /// Hover-path tracing for the stuck-magnification hunt (ZPR-29). With
-/// SVELTE_DOCK_HOVER_DEBUG=1 the host logs the GTK pointer crossings it sees and routes
+/// SURFBOARD_HOVER_DEBUG=1 the host logs the GTK pointer crossings it sees and routes
 /// the frontend's own console output to stdout, so both halves of the path — GDK
 /// crossing vs DOM mouseleave vs the ease-out's frame supply — land in one stream.
 fn hover_debug_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("SVELTE_DOCK_HOVER_DEBUG").is_some())
+    *ON.get_or_init(|| std::env::var_os("SURFBOARD_HOVER_DEBUG").is_some())
 }
 
 fn hover_debug(message: &str) {
@@ -1753,7 +1753,7 @@ fn set_settings_application_id(window: &ApplicationWindow) -> Option<()> {
     unsafe {
         gdk_wayland_toplevel_set_application_id(
             toplevel.to_glib_none().0,
-            b"svelte-dock-settings-surface\0".as_ptr().cast(),
+            b"surfboard-settings-surface\0".as_ptr().cast(),
         );
     }
     Some(())
@@ -1833,8 +1833,8 @@ const SETTINGS_ZOOM_SCRIPT: &str = r#"
 const targetPid = __PID__;
 for (const w of workspace.windowList()) {
     if (w.pid !== targetPid) continue;
-    if (w.resourceClass !== "svelte-dock-settings-surface" &&
-        w.caption !== "svelte-dock Settings") continue;
+    if (w.resourceClass !== "surfboard-settings-surface" &&
+        w.caption !== "Surfboard Settings") continue;
     const verticallyMaximized = (w.maximizeMode & 1) !== 0;
     const horizontallyMaximized = (w.maximizeMode & 2) !== 0;
     w.setMaximize(!verticallyMaximized, horizontallyMaximized);
@@ -1869,7 +1869,7 @@ fn run_settings_zoom_script() -> Result<(), String> {
     use zbus::blocking::{Connection, Proxy};
 
     let pid = std::process::id();
-    let script_name = format!("svelte-dock-settings-zoom-{pid}");
+    let script_name = format!("surfboard-settings-zoom-{pid}");
     let path = std::env::temp_dir().join(format!("{script_name}.js"));
     let source = SETTINGS_ZOOM_SCRIPT.replace("__PID__", &pid.to_string());
     std::fs::write(&path, source).map_err(|error| format!("write {}: {error}", path.display()))?;
@@ -2043,7 +2043,7 @@ fn open_settings(
     let requested_size = config.borrow().settings_window.clone();
     let settings_window = ApplicationWindow::builder()
         .application(app)
-        .title("svelte-dock Settings")
+        .title("Surfboard Settings")
         .default_width(requested_size.width)
         .default_height(requested_size.height)
         .decorated(false)
@@ -2615,7 +2615,7 @@ fn open_settings(
     // Blur without affecting the dock's layer-shell surface.
     let _ = set_settings_application_id(&settings_window);
     eprintln!("[settings] opened related WebView as a movable xdg-toplevel");
-    if let Some(delay) = std::env::var("SVELTE_DOCK_SETTINGS_AUTOCLOSE_MS")
+    if let Some(delay) = std::env::var("SURFBOARD_SETTINGS_AUTOCLOSE_MS")
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
     {
@@ -3155,7 +3155,7 @@ fn ensure_menu_helper(
         }
     }
     let Some(path) = menu_bin_path() else {
-        eprintln!("[menu] could not locate svelte-dock-menu binary");
+        eprintln!("[menu] could not locate surfboard-menu binary");
         return false;
     };
     let mut child = match std::process::Command::new(&path)
@@ -3275,7 +3275,7 @@ fn dismiss_native_menu(menu_helper: &Rc<RefCell<Option<std::process::Child>>>) {
 fn menu_bin_path() -> Option<std::path::PathBuf> {
     std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|d| d.join("svelte-dock-menu")))
+        .and_then(|p| p.parent().map(|d| d.join("surfboard-menu")))
 }
 
 /// The open thumbnail popup helper: unlike the one-shot menu, its stdin stays
@@ -3308,14 +3308,14 @@ fn show_thumbs(
 
     let Some(path) = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|d| d.join("svelte-dock-thumbnailer")))
+        .and_then(|p| p.parent().map(|d| d.join("surfboard-thumbnailer")))
     else {
-        eprintln!("[thumbs] could not locate svelte-dock-thumbnailer binary");
+        eprintln!("[thumbs] could not locate surfboard-thumbnailer binary");
         push_thumb_event(
             webview,
             &serde_json::json!({
                 "event": "unavailable",
-                "reason": "could not locate svelte-dock-thumbnailer binary"
+                "reason": "could not locate surfboard-thumbnailer binary"
             }),
         );
         return;
@@ -3326,7 +3326,7 @@ fn show_thumbs(
             webview,
             &serde_json::json!({
                 "event": "unavailable",
-                "reason": "svelte-dock-thumbnailer binary is not installed"
+                "reason": "surfboard-thumbnailer binary is not installed"
             }),
         );
         return;
@@ -3703,7 +3703,7 @@ impl DockVisibilityManager {
             self.0.obstructed.get(),
             self.0.pointer_inside.get()
         ));
-        if std::env::var_os("SVELTE_DOCK_VIS_DEBUG").is_some() {
+        if std::env::var_os("SURFBOARD_VIS_DEBUG").is_some() {
             let ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis() % 100_000)
@@ -4229,7 +4229,7 @@ fn create_edge_trigger(
     window.set_anchor(Edge::Bottom, true);
     window.set_exclusive_zone(-1);
     window.set_keyboard_mode(KeyboardMode::None);
-    window.set_namespace(Some("svelte-dock-edge-trigger"));
+    window.set_namespace(Some("surfboard-edge-trigger"));
     let target = gtk4::DrawingArea::new();
     target.set_hexpand(true);
     target.set_vexpand(true);
@@ -4491,13 +4491,13 @@ fn update_dock_blur_overrides(current: &str, radius: f64) -> String {
         .map(|line| {
             let mut fields: Vec<String> = line.split('\t').map(str::to_owned).collect();
             match fields.first().map(String::as_str) {
-                Some("svelte-dock-plate") => {
+                Some("surfboard-plate") => {
                     fields.resize(6, String::new());
                     fields[1] = radius.to_string();
                     fields[5] = "squircle".to_string();
                     plate_found = true;
                 }
-                Some("svelte-dock-settings-surface") => {
+                Some("surfboard-settings-surface") => {
                     fields.resize(6, String::new());
                     fields[1] = settings_surface::RADIUS.to_string();
                     // Settings uses a circular rounded rectangle rather than
@@ -4511,11 +4511,11 @@ fn update_dock_blur_overrides(current: &str, radius: f64) -> String {
         })
         .collect();
     if !plate_found {
-        lines.push(format!("svelte-dock-plate\t{}\t\t\t\tsquircle", radius));
+        lines.push(format!("surfboard-plate\t{}\t\t\t\tsquircle", radius));
     }
     if !settings_found {
         lines.push(format!(
-            "svelte-dock-settings-surface\t{}\t\t\t\t",
+            "surfboard-settings-surface\t{}\t\t\t\t",
             settings_surface::RADIUS
         ));
     }
@@ -4542,27 +4542,27 @@ mod surface_settings_tests {
     #[test]
     fn plate_override_update_preserves_every_unrelated_field_and_rule() {
         let current = "zed-editor\t10\t84\t\t\n\
-svelte-dock-plate\t32\t\t130\t\tsquircle\n\
-svelte-dock-tooltip\t\t\t\t\t";
+surfboard-plate\t32\t\t130\t\tsquircle\n\
+surfboard-tooltip\t\t\t\t\t";
         let updated = update_dock_blur_overrides(current, 27.5);
         assert_eq!(
             updated,
             "zed-editor\t10\t84\t\t\n\
-svelte-dock-plate\t27.5\t\t130\t\tsquircle\n\
-svelte-dock-tooltip\t\t\t\t\t\n\
-svelte-dock-settings-surface\t20\t\t\t\t"
+surfboard-plate\t27.5\t\t130\t\tsquircle\n\
+surfboard-tooltip\t\t\t\t\t\n\
+surfboard-settings-surface\t20\t\t\t\t"
         );
     }
 
     #[test]
     fn settings_override_is_normalized_without_touching_other_fields() {
-        let current = "svelte-dock-settings-surface\t7\t91\t88\t77\tsquircle\n\
-svelte-dock-plate\t32\t\t\t\tsquircle";
+        let current = "surfboard-settings-surface\t7\t91\t88\t77\tsquircle\n\
+surfboard-plate\t32\t\t\t\tsquircle";
         let updated = update_dock_blur_overrides(current, 30.0);
         assert_eq!(
             updated,
-            "svelte-dock-settings-surface\t20\t91\t88\t77\t\n\
-svelte-dock-plate\t30\t\t\t\tsquircle"
+            "surfboard-settings-surface\t20\t91\t88\t77\t\n\
+surfboard-plate\t30\t\t\t\tsquircle"
         );
     }
 

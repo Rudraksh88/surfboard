@@ -1,9 +1,9 @@
 // Build the native Qt helpers as part of the normal `cargo build`, and drop
 // each binary next to the Rust binaries so the host can spawn them as siblings
-// (same as `svelte-dock-plate`):
-//   - `svelte-dock-menu` (menu/): right-click context menu. Real QWidgets to
+// (same as `surfboard-plate`):
+//   - `surfboard-menu` (menu/): right-click context menu. Real QWidgets to
 //     pick up the user's QStyle/Kvantum theme.
-//   - `svelte-dock-thumbnailer` (thumbnailer/): task thumbnail hover popup.
+//   - `surfboard-thumbnailer` (thumbnailer/): task thumbnail hover popup.
 //     QML/QQuickView because KPipeWire's PipeWireSourceItem is a QQuickItem.
 // Both must position themselves with LayerShellQt (a C++-only Qt API) to sit
 // above the dock on Wayland. If CMake or Qt aren't available the build still
@@ -18,16 +18,16 @@ fn main() {
     // Export the dock binary's dynamic symbols so its gdk_monitor_get_{width,height}_mm
     // definitions (src/monitor_shim.rs) preempt libgtk's for WebKit's vblank monitor.
     // Scoped to the main bin; the plate/menu helpers don't need it.
-    println!("cargo:rustc-link-arg-bin=svelte-dock=-rdynamic");
+    println!("cargo:rustc-link-arg-bin=surfboard=-rdynamic");
 
     // wayland-client's system backend is needed to wrap GTK's wl_display for
     // plate blur regions. gtk4-layer-shell interposes Wayland symbols and must
     // be loaded first or it cannot assign layer-surface roles.
     println!("cargo:rustc-link-lib=gtk4-layer-shell");
 
-    build_helper("menu", "svelte-dock-menu");
-    build_helper("thumbnailer", "svelte-dock-thumbnailer");
-    build_helper("klauncher", "svelte-dock-klauncher");
+    build_helper("menu", "surfboard-menu");
+    build_helper("thumbnailer", "surfboard-thumbnailer");
+    build_helper("klauncher", "surfboard-klauncher");
 }
 
 /// CMake-build `<subdir>/` and copy its `<bin>` next to the cargo binaries.

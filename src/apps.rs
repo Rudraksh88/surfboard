@@ -159,7 +159,7 @@ impl Resolver {
 
         if app_id == SETTINGS_APP_ID {
             let v = (
-                "svelte-dock Settings".to_string(),
+                "Surfboard Settings".to_string(),
                 resolve_icon("preferences-system", &self.theme)
                     .or_else(|| resolve_icon("preferences-desktop", &self.theme)),
             );
@@ -304,13 +304,13 @@ mod tests {
     fn internal_settings_toplevel_has_a_human_name() {
         let mut resolver = Resolver::new();
         let (name, _) = resolver.lookup(SETTINGS_APP_ID);
-        assert_eq!(name, "svelte-dock Settings");
+        assert_eq!(name, "Surfboard Settings");
     }
 
     #[test]
     fn override_cache_changes_only_after_invalidation() {
         let path = std::env::temp_dir().join(format!(
-            "svelte-dock-icon-{}-{}.svg",
+            "surfboard-icon-{}-{}.svg",
             std::process::id(),
             std::thread::current().name().unwrap_or("test")
         ));

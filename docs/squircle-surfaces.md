@@ -12,7 +12,7 @@ rounded rectangles.
 
 ## Geometry
 
-The source geometry lives in `src/bin/svelte_dock_plate/shape.rs`:
+The source geometry lives in `src/bin/surfboard_plate/shape.rs`:
 
 - corner radius: `28px`
 - cubic handle factor: `0.8 * radius`
@@ -68,7 +68,7 @@ it has no logical default height or independent runtime margin.
 
 ## Plate rendering
 
-`src/bin/svelte-dock-plate.rs` renders the plate in a GTK `DrawingArea`:
+`src/bin/surfboard-plate.rs` renders the plate in a GTK `DrawingArea`:
 
 1. Fill the outer squircle with the translucent plate tint.
 2. Render either the dual outline or the layered Glass treatment.
@@ -81,7 +81,7 @@ size queues a redraw and updates the matching regions.
 
 ## Surface regions
 
-`src/bin/svelte_dock_plate/wayland_mask.rs` applies the scan-converted spans to:
+`src/bin/surfboard_plate/wayland_mask.rs` applies the scan-converted spans to:
 
 - the GDK input region, via `GdkSurface::set_input_region()`
 - KWin's compositor blur region
@@ -114,7 +114,7 @@ squircle's coarse geometry but aliases at its corners when rendered directly.
 Our Better Blur DX fork adds a per-window **Squircle corner shape** override to
 solve this at the compositor's final composite stage.
 
-For `svelte-dock-plate`, configure:
+For `surfboard-plate`, configure:
 
 - corner radius: `28px` (the same value as `shape::RADIUS`)
 - Squircle corner shape: enabled
@@ -152,7 +152,7 @@ These are runtime values exposed by the Appearance page. The dock is the source
 of truth: `Config.surfaces` is normalized and
 persisted, sent live to both GTK helpers, translated into Better Blur uniforms,
 and followed by an effect reconfigure over D-Bus. Synchronization rewrites only
-the `svelte-dock-plate` row and preserves unrelated Better Blur per-window
+the `surfboard-plate` row and preserves unrelated Better Blur per-window
 rules. It runs on a coalescing worker so slider traffic cannot block GTK.
 
 The Settings UI has two independent controls:
@@ -186,23 +186,23 @@ that the two complete curves are identical.
 Native dock surfaces use separate executables so Better Blur DX can independently
 include/exclude them and override radius, brightness, contrast, and saturation:
 
-- `svelte-dock` - transparent WebKit icon layer
-- `svelte-dock-plate` - GTK squircle plate
-- `svelte-dock-tooltip` - GTK tooltip surface
-- `svelte-dock-settings-surface` - per-toplevel id for the Settings WebView glass
-- `svelte-dock-menu` - Qt context-menu helper
-- `svelte-dock-thumbnailer` - Qt/QML task-thumbnail popup
+- `surfboard` - transparent WebKit icon layer
+- `surfboard-plate` - GTK squircle plate
+- `surfboard-tooltip` - GTK tooltip surface
+- `surfboard-settings-surface` - per-toplevel id for the Settings WebView glass
+- `surfboard-menu` - Qt context-menu helper
+- `surfboard-thumbnailer` - Qt/QML task-thumbnail popup
 
 The tooltip used to share the plate process and therefore inherited its larger
 corner override. It now preserves the same mapped-offscreen lifecycle and visual
-implementation in `src/bin/svelte-dock-tooltip.rs`, but exposes an independent
+implementation in `src/bin/surfboard-tooltip.rs`, but exposes an independent
 KWin class. Future native surface types should follow this process boundary when
 they need distinct compositor policy.
 
 Settings does not use this process split. Its related WebView is one normal
 xdg-toplevel whose Wayland application id is changed per surface to
-`svelte-dock-settings-surface`; the dock icon toplevel therefore remains under
-the excluded `svelte-dock` class. The fixed 900x650 Settings window requests its
+`surfboard-settings-surface`; the dock icon toplevel therefore remains under
+the excluded `surfboard` class. The fixed 900x650 Settings window requests its
 20px circular blur and input regions directly, while Better Blur's per-class
 rounded SDF owns the fractional final edge. This preserves normal move,
 minimize, activation, and stacking behavior without a backing helper process.
@@ -228,7 +228,7 @@ GtkWindow is not a layer surface.
 Verify after dependency or build-system changes:
 
 ```sh
-readelf -d target/debug/svelte-dock-plate \
+readelf -d target/debug/surfboard-plate \
   | rg 'NEEDED.*(gtk4-layer|wayland-client)'
 ```
 

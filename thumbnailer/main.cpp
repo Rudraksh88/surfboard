@@ -1,4 +1,4 @@
-// svelte-dock-thumbnailer — live per-window thumbnail popup for grouped dock
+// surfboard-thumbnailer — live per-window thumbnail popup for grouped dock
 // icons (design: docs/thumbnail-popup.md).
 //
 // Spawned per popup by the Rust host (menu-helper lifecycle: kill-and-respawn,
@@ -180,7 +180,7 @@ int main(int argc, char **argv)
     const QString checkUuid =
         (checkIdx >= 0 && checkIdx + 1 < args.size()) ? args.at(checkIdx + 1) : QString();
     if (checkIdx >= 0 && checkUuid.isEmpty()) {
-        std::cerr << "usage: svelte-dock-thumbnailer [--check-cast <window-uuid>]\n";
+        std::cerr << "usage: surfboard-thumbnailer [--check-cast <window-uuid>]\n";
         return 64;
     }
 
@@ -392,7 +392,7 @@ int main(int argc, char **argv)
                                                      | LayerShellQt::Window::AnchorLeft));
         ls->setExclusiveZone(-1);
         ls->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
-        ls->setScope(QStringLiteral("svelte-dock-thumbnailer"));
+        ls->setScope(QStringLiteral("surfboard-thumbnailer"));
         placeMargins(ls, false);
         // widthChanged fires every frame of the width Behavior; only re-place the
         // margin when the FINAL width (targetW) actually changes (a tile added or

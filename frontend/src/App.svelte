@@ -35,7 +35,7 @@
   };
   const recentRequests = createRecentRequestGate(toRust);
   const nextMenuToken = createMenuTokenSource();
-  const SETTINGS_APP_ID = 'svelte-dock-settings-surface';
+  const SETTINGS_APP_ID = 'surfboard-settings-surface';
 
   // live state, fed by the Rust host
   let tasks = $state([]); // one entry per window, including host-assigned matched_pin_id
@@ -299,7 +299,7 @@
       hlog(`host leave — ${hoverState()}`);
       resetZoom();
     },
-    // SVELTE_DOCK_HOVER_DEBUG=1 host-side: trace the hover/ease-out path (ZPR-29)
+    // SURFBOARD_HOVER_DEBUG=1 host-side: trace the hover/ease-out path (ZPR-29)
     setHoverDebug: (on) => {
       if (hoverDebug || !on) return;
       hoverDebug = true;
@@ -885,7 +885,7 @@
       }
     }, ZOOM_OUT_MS + 250);
   }
-  // ZPR-29 diagnosis: armed by the host when SVELTE_DOCK_HOVER_DEBUG=1 (it also routes
+  // ZPR-29 diagnosis: armed by the host when SURFBOARD_HOVER_DEBUG=1 (it also routes
   // console output to its stdout), so these lines interleave with the GTK crossings it
   // logs itself. Answers the three questions in one stream: did the DOM see the leave
   // GDK saw, did the ease-out get frames, and where did the envelope stop.
@@ -1897,7 +1897,7 @@
     }
   }
 
-  // --- right-click context menu (native Qt/Kvantum via the svelte-dock-menu
+  // --- right-click context menu (native Qt/Kvantum via the surfboard-menu
   // helper). A DOM menu clips at the plate boundary, so we hand a spec to the
   // host, which pops a real QMenu and reports back the chosen action id.
   // The dock keeps handling hover/tooltip/magnification while the menu is open;
@@ -1971,7 +1971,7 @@
     toRust({ type: 'closemenu' });
   }
 
-  // --- task thumbnail hover popup (native surface via svelte-dock-thumbnailer;
+  // --- task thumbnail hover popup (native surface via surfboard-thumbnailer;
   // docs/thumbnail-popup.md). The dock owns the whole lifecycle: dwell on a
   // grouped icon opens it, a corridor grace timer plus the helper's own hover
   // events keep it alive between the icon and the popup, and clicks / scroll /

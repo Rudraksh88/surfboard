@@ -11,10 +11,10 @@ use gtk4::prelude::*;
 use gtk4::{gdk, glib, Application, ApplicationWindow};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 
-#[path = "svelte_dock_plate/wayland_mask.rs"]
+#[path = "surfboard_plate/wayland_mask.rs"]
 mod wayland_mask;
 
-const APP_ID: &str = "org.dock.svelte.tooltip";
+const APP_ID: &str = "org.surfboard.tooltip";
 const DEFAULT_PADDING_X: f64 = 15.0;
 const DEFAULT_PADDING_Y: f64 = 6.0;
 const DEFAULT_RADIUS: f64 = 5.0;
@@ -150,7 +150,7 @@ fn build(app: &Application) {
     window.set_anchor(Edge::Left, true);
     window.set_anchor(Edge::Bottom, true);
     window.set_exclusive_zone(0);
-    window.set_namespace(Some("svelte-dock-tooltip"));
+    window.set_namespace(Some("surfboard-tooltip"));
 
     let overlay = gtk4::Overlay::new();
     let bubble = gtk4::DrawingArea::new();

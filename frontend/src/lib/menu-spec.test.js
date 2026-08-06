@@ -126,8 +126,8 @@ test('unpinned running app: pin section offers Pin to Dock, no presentation item
 
 test('internal Settings task offers window controls but cannot be launched or pinned', () => {
   const items = appMenuItems(group({
-    app_id: 'svelte-dock-settings-surface',
-    name: 'svelte-dock Settings',
+    app_id: 'surfboard-settings-surface',
+    name: 'Surfboard Settings',
     pinned: false,
     id: undefined,
     windows: [win('settings')],

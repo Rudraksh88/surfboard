@@ -74,7 +74,7 @@ pub enum Command {
     /// on-demand keyboard interaction so click-away can move focus elsewhere.
     EditFocusSettled,
     /// Open the native (Qt/Kvantum) right-click context menu. `spec` (offsetX /
-    /// bottom / items) is forwarded verbatim to the svelte-dock-menu helper; the
+    /// bottom / items) is forwarded verbatim to the surfboard-menu helper; the
     /// chosen action id comes back via window.__dock.menuResult.
     Menu {
         spec: serde_json::Value,
@@ -83,7 +83,7 @@ pub enum Command {
     CloseMenu,
     /// Open (or retarget) the thumbnail hover popup (docs/thumbnail-popup.md).
     /// `spec` (token / offsetX / bottom / icon / windows) goes verbatim to the
-    /// svelte-dock-thumbnailer helper; its NDJSON events come back via
+    /// surfboard-thumbnailer helper; its NDJSON events come back via
     /// window.__dock.thumbEvent.
     Thumbs {
         spec: serde_json::Value,

@@ -1,7 +1,7 @@
 // Dev viewer for KWin screencast streams: renders a PipeWire node id live.
 // Pairs with the thumbnailer's probe mode:
 //
-//   SDT_HOLD_MS=30000 ./target/debug/svelte-dock-thumbnailer --check-cast '{<uuid>}'
+//   SDT_HOLD_MS=30000 ./target/debug/surfboard-thumbnailer --check-cast '{<uuid>}'
 //   # note the printed node id, then (second terminal):
 //   QT_FORCE_STDERR_LOGGING=1 qml6 scripts/pwview.qml -- <node>
 //

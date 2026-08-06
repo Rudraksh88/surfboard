@@ -6,11 +6,12 @@ xdata = pkgtype=debug
 pkgver = 0.1.0-1
 pkgdesc = Detached debugging symbols for surfboard
 url = https://example.invalid/surfboard
-builddate = 1786038961
+builddate = 1786056773
 packager = Unknown Packager
-size = 15471992
+size = 15471960
 arch = x86_64
 license = custom
 makedepend = rust
 makedepend = cmake
 makedepend = bun
+makedepend = imagemagick

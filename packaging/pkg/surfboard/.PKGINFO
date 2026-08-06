@@ -6,9 +6,9 @@ xdata = pkgtype=pkg
 pkgver = 0.1.0-1
 pkgdesc = Dock for KDE Plasma (Wayland): Rust + GTK4 layer-shell host, Svelte UI, KIO launching
 url = https://example.invalid/surfboard
-builddate = 1786038961
+builddate = 1786056773
 packager = Unknown Packager
-size = 23956894
+size = 24936984
 arch = x86_64
 license = custom
 depend = gtk4
@@ -23,3 +23,4 @@ depend = kpipewire
 makedepend = rust
 makedepend = cmake
 makedepend = bun
+makedepend = imagemagick

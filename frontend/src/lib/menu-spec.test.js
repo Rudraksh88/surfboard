@@ -452,10 +452,19 @@ test('dock menu keeps separator actions in one flat context-aware group', () => 
   const addAt = ordinary.findIndex((item) => item.id === 'dock:addseparator');
   const removeAt = ordinary.findIndex((item) => item.id === 'sep:remove');
   assert.equal(removeAt, addAt + 1);
-  assert.equal(ordinary[addAt - 1].type, 'sep');
+  // the app-identity header leads directly into the items, macOS style
+  assert.equal(ordinary[addAt - 1].type, 'header');
+  assert.equal(ordinary[addAt - 1].label, 'Surfboard');
   assert.equal(ordinary[removeAt + 1].type, 'sep');
   assert.equal(ordinary[addAt].items, undefined);
   assert.equal(ordinary[removeAt].items, undefined);
   assert.equal(ordinary[removeAt].disabled, true);
   assert.equal(menu(true)[removeAt].disabled, false);
+});
+
+test('dock menu header carries the app icon when provided', () => {
+  const base = { dockMode: 'floating', debug: false, bounceVariant: 'a' };
+  const icon = 'data:image/png;base64,AAAA';
+  assert.equal(dockMenuItems({ ...base, appIcon: icon })[0].icon, icon);
+  assert.equal(dockMenuItems(base)[0].icon, '');
 });

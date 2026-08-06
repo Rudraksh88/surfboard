@@ -245,10 +245,12 @@ export function dockMenuItems({
   recentFilesEnabled = true,
   thumbSingleWindow = false,
   removableSeparator = false,
+  appIcon = '',
 }) {
   return [
-    { type: 'header', label: 'Surfboard' },
-    { type: 'sep' },
+    // App-identity header (icon + name), macOS style: items follow directly,
+    // no separator in between.
+    { type: 'header', label: 'Surfboard', icon: appIcon },
     { id: 'dock:addseparator', label: 'Add separator' },
     { id: 'sep:remove', label: 'Remove separator', disabled: !removableSeparator },
     { type: 'sep' },

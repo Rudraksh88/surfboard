@@ -4,6 +4,7 @@
   import { dockExclusiveZone, dockGeometry } from './lib/dock-geometry.js';
   import { buildTaskGroups } from './lib/task-groups.js';
   import { appMenuItems, dockMenuItems } from './lib/menu-spec.js';
+  import appIconUrl from './assets/app-icon.png';
   import {
     createMenuTokenSource,
     isCurrentMenuResult,
@@ -36,6 +37,26 @@
   const recentRequests = createRecentRequestGate(toRust);
   const nextMenuToken = createMenuTokenSource();
   const SETTINGS_APP_ID = 'surfboard-settings-surface';
+
+  // The dock-menu header shows the app icon. The Qt menu helper renders only
+  // data: URIs, and the 1024px source is far too heavy to ride along on every
+  // menu spec — downscale once to a header-sized raster (18px box × up to 3x
+  // display scale) and reuse it for the session.
+  let appIconMenuUri = '';
+  {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 64;
+      canvas.getContext('2d').drawImage(img, 0, 0, 64, 64);
+      try {
+        appIconMenuUri = canvas.toDataURL('image/png');
+      } catch {
+        // tainted/failed canvas: the header simply shows no icon
+      }
+    };
+    img.src = appIconUrl;
+  }
 
   // live state, fed by the Rust host
   let tasks = $state([]); // one entry per window, including host-assigned matched_pin_id
@@ -2182,6 +2203,7 @@
           recentFilesEnabled: recentFilesConfig.enabled,
           thumbSingleWindow,
           removableSeparator: Boolean(sepId),
+          appIcon: appIconMenuUri,
         }),
       },
     });

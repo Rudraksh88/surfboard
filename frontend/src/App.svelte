@@ -470,7 +470,7 @@
   let TOOLTIP_GAP = $derived(GEOMETRY.tooltipGap);
   const TOOLTIP_MAX_W = 340;
   const TOOLTIP_WIDTH_FUDGE = 4;
-  const TOOLTIP_CX_NUDGE = -2; // px: tooltip horizontal centering correction (ZPR-27, calibrated by eye)
+  const TOOLTIP_CX_NUDGE = 0; // px: tooltip horizontal centering correction (ZPR-27, calibrated by eye)
   let TOOLTIP_BOTTOM = $derived(PAD_BOTTOM + BASE * (1 + BUMP) + TOOLTIP_GAP);
   const LAUNCH_TIMEOUT_MS = 15000;
   const ENTER_MS = 460;

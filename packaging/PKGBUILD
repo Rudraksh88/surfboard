@@ -1,0 +1,60 @@
+# Maintainer: Rudraksh Tripathi
+#
+# Local-tree PKGBUILD: run `makepkg -f` from packaging/ inside a checkout.
+# The build reuses the working tree ($startdir/..) rather than a source
+# tarball — right for a from-source install of your own checkout; switch to a
+# git source array when publishing to the AUR.
+pkgname=surfboard
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Dock for KDE Plasma (Wayland): Rust + GTK4 layer-shell host, Svelte UI, KIO launching"
+arch=(x86_64)
+url="https://example.invalid/surfboard" # TODO: repository URL when published
+license=(custom) # TODO: add a LICENSE file and set this properly
+depends=(gtk4 gtk4-layer-shell webkitgtk-6.0 qt6-base qt6-declarative
+         kio kservice layer-shell-qt kpipewire)
+makedepends=(rust cmake bun)
+options=(!lto) # cargo profile owns codegen
+
+build() {
+  cd "$startdir/.."
+  (cd frontend && bun install --frozen-lockfile && bun run build)
+  cargo build --release
+}
+
+check() {
+  cd "$startdir/.."
+  cargo test --release
+  (cd frontend && bun test)
+}
+
+package() {
+  cd "$startdir/.."
+  # One public binary; the five companions live in libexec (src/paths.rs
+  # resolves siblings first for dev trees, then /usr/lib/surfboard).
+  install -Dm755 target/release/surfboard "$pkgdir/usr/bin/surfboard"
+  local helper
+  for helper in plate tooltip menu thumbnailer klauncher; do
+    install -Dm755 "target/release/surfboard-$helper" \
+      "$pkgdir/usr/lib/surfboard/surfboard-$helper"
+  done
+
+  # Built frontend, served in-process over dock:// (src/webhost.rs).
+  install -d "$pkgdir/usr/share/surfboard/frontend"
+  cp -r frontend/dist/. "$pkgdir/usr/share/surfboard/frontend/"
+
+  # KWin restricted-protocol grants: Exec paths here MUST match the installed
+  # binary paths above (KWin compares against /proc/PID/exe).
+  install -Dm644 packaging/surfboard.desktop \
+    "$pkgdir/usr/share/applications/surfboard.desktop"
+  install -Dm644 packaging/surfboard-thumbnailer.desktop \
+    "$pkgdir/usr/share/applications/surfboard-thumbnailer.desktop"
+
+  # Dolphin "Add to Dock" service menu + user-session unit + icon.
+  install -Dm755 packaging/surfboard-add.desktop \
+    "$pkgdir/usr/share/kio/servicemenus/surfboard-add.desktop"
+  install -Dm644 packaging/surfboard.service \
+    "$pkgdir/usr/lib/systemd/user/surfboard.service"
+  install -Dm644 frontend/src/assets/surfboard-flat.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/surfboard.svg"
+}

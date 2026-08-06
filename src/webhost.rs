@@ -122,14 +122,24 @@ mod tests {
 
     #[test]
     fn page_urls_follow_the_serving_policy() {
-        // Test runs are debug builds without DOCK_URL: the vite default.
-        if std::env::var_os("DOCK_URL").is_none() {
-            assert_eq!(page_url("index.html"), format!("{VITE_BASE}/index.html"));
-            assert_eq!(
-                page_url("settings.html"),
-                format!("{VITE_BASE}/settings.html")
-            );
+        // Without DOCK_URL the profile decides: vite in debug, dock:// in
+        // release (cargo test --release runs the release branch).
+        if std::env::var_os("DOCK_URL").is_some() {
+            return;
         }
+        let (index, settings) = if cfg!(debug_assertions) {
+            (
+                format!("{VITE_BASE}/index.html"),
+                format!("{VITE_BASE}/settings.html"),
+            )
+        } else {
+            (
+                "dock://app/index.html".to_string(),
+                "dock://app/settings.html".to_string(),
+            )
+        };
+        assert_eq!(page_url("index.html"), index);
+        assert_eq!(page_url("settings.html"), settings);
     }
 
     #[test]

@@ -10,6 +10,7 @@ mod pins;
 mod places;
 mod process;
 mod recents;
+mod paths;
 mod settings_surface;
 mod webhost;
 mod visibility;
@@ -178,10 +179,7 @@ fn unix_time_ms() -> u64 {
 }
 
 fn sibling_binary_available(name: &str) -> bool {
-    std::env::current_exe()
-        .ok()
-        .and_then(|path| path.parent().map(|parent| parent.join(name)))
-        .is_some_and(|path| path.is_file())
+    paths::helper(name).is_some()
 }
 
 unsafe extern "C" {
@@ -3271,11 +3269,9 @@ fn dismiss_native_menu(menu_helper: &Rc<RefCell<Option<std::process::Child>>>) {
     }
 }
 
-/// Locate the sibling context-menu binary (built by build.rs next to us).
+/// Locate the context-menu companion (sibling in dev, libexec when packaged).
 fn menu_bin_path() -> Option<std::path::PathBuf> {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("surfboard-menu")))
+    paths::helper("surfboard-menu")
 }
 
 /// The open thumbnail popup helper: unlike the one-shot menu, its stdin stays
@@ -3306,10 +3302,7 @@ fn show_thumbs(
     thumb_gen.set(gen);
     kill_thumbs_child(session);
 
-    let Some(path) = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("surfboard-thumbnailer")))
-    else {
+    let Some(path) = paths::helper("surfboard-thumbnailer") else {
         eprintln!("[thumbs] could not locate surfboard-thumbnailer binary");
         push_thumb_event(
             webview,
@@ -4240,10 +4233,7 @@ fn create_edge_trigger(
 
 /// Spawn a native dock surface with its own executable name/KWin class.
 fn spawn_surface_helper(name: &str, capture_stdout: bool) -> SurfaceChild {
-    let path = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|directory| directory.join(name)));
-    let Some(path) = path else {
+    let Some(path) = paths::helper(name) else {
         eprintln!("[surface] could not locate {name}");
         return Rc::new(RefCell::new(None));
     };

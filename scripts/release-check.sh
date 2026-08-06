@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Surfboard release gate: everything scriptable before a packaged release.
+# Run from anywhere; manual acceptance items are printed at the end.
+
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+echo "== host tests"
+cargo test
+echo "== frontend tests + production build"
+(cd frontend && bun test && bun run build)
+echo "== release build"
+cargo build --release
+
+echo "== artifacts"
+for bin in surfboard surfboard-plate surfboard-tooltip surfboard-menu \
+           surfboard-thumbnailer surfboard-klauncher; do
+  if [[ -x "target/release/$bin" ]]; then
+    echo "  ok $bin"
+  else
+    echo "  MISSING target/release/$bin" >&2
+    exit 1
+  fi
+done
+[[ -f frontend/dist/index.html && -f frontend/dist/settings.html ]] \
+  && echo "  ok frontend dist" || { echo "  MISSING frontend dist" >&2; exit 1; }
+
+echo "== grant sanity"
+# KWin matches a grant's Exec= against /proc/PID/exe. Local dev grants in
+# ~/.local/share/applications SHADOW packaged ones in /usr/share/applications;
+# after installing the package, remove the dev grants (install-desktop.sh
+# writes them) or the packaged dock loses window management silently.
+for entry in "${XDG_DATA_HOME:-$HOME/.local/share}"/applications/surfboard*.desktop; do
+  [[ -e "$entry" ]] || continue
+  echo "  local dev grant present: $entry -> $(grep -m1 '^Exec=' "$entry")"
+done
+
+cat <<'EOF'
+== manual acceptance (run against the installed package)
+  1. systemctl --user enable --now surfboard.service; dock appears.
+  2. surfboard --check-wm             -> OK + live window identity fields.
+  3. Hover a grouped icon             -> thumbnails (screencast grant works).
+  4. Launch an app; systemctl --user list-units 'app-*' shows it in app.slice;
+     /proc/<pid>/cgroup differs from the dock's.
+  5. systemctl --user restart surfboard -> launched apps survive; dock returns.
+  6. Launched window takes focus (activation token).
+  7. Right-click menus: instant, Kvantum-styled; dock auto-hide resumes after
+     the menu closes.
+  8. Dock modes (dodge/auto-hide) behave; edge reveal works.
+  9. Settings window opens; per-setting restore dots intact (config migrated).
+EOF

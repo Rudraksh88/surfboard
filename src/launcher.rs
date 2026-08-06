@@ -112,10 +112,7 @@ fn ensure_running(slot: &mut Option<Child>) -> bool {
             }
         }
     }
-    let Some(path) = std::env::current_exe()
-        .ok()
-        .map(|exe| exe.with_file_name(COMPANION))
-    else {
+    let Some(path) = crate::paths::helper(COMPANION) else {
         eprintln!("[launch] could not locate {COMPANION}");
         return false;
     };

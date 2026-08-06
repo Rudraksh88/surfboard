@@ -13,12 +13,29 @@
 # It also installs Dolphin's local-file service menu for pinning .desktop
 # launchers through the running dock's control endpoint.
 # Re-run after switching between debug/release builds (the paths change).
+#
+# DEV TOOL ONLY. These entries land in ~/.local/share and SHADOW the packaged
+# grants in /usr/share/applications: with the Arch package installed
+# (packaging/PKGBUILD), stale dev grants silently break the packaged dock's
+# window management. `install-desktop.sh uninstall` removes them.
 
 set -euo pipefail
 
 profile="${1:-debug}"
 apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 service_menus="${XDG_DATA_HOME:-$HOME/.local/share}/kio/servicemenus"
+
+if [[ "$profile" == "uninstall" ]]; then
+  # current names + pre-rename svelte-dock leftovers
+  rm -fv "$apps/surfboard.desktop" "$apps/surfboard-thumbnailer.desktop" \
+    "$service_menus/surfboard-add.desktop" \
+    "$apps/svelte-dock.desktop" "$apps/svelte-dock-thumbnailer.desktop" \
+    "$service_menus/svelte-dock-add.desktop"
+  kbuildsycoca6 >/dev/null 2>&1 || true
+  echo "dev grants removed; packaged entries (if installed) now apply"
+  exit 0
+fi
+
 mkdir -p "$apps"
 
 install_entry() { # name, interfaces, required(0/1)

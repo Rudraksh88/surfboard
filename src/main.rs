@@ -1064,10 +1064,12 @@ fn build_dock(app: &Application) {
                     dismiss_native_menu(&menu_helper);
                 }
                 bridge::Command::Thumbs { spec } => {
-                    show_thumbs(&webview, &win, spec, &thumb_session, &thumb_gen)
+                    let spec = thumbs_spec_with_arrow(spec, &config.borrow().surfaces.tooltip);
+                    show_thumbs(&webview, &win, &spec, &thumb_session, &thumb_gen)
                 }
                 bridge::Command::UpdateThumbs { spec } => {
-                    update_thumbs(&thumb_session, spec);
+                    let spec = thumbs_spec_with_arrow(spec, &config.borrow().surfaces.tooltip);
+                    update_thumbs(&thumb_session, &spec);
                 }
                 bridge::Command::CloseThumbs => {
                     dismiss_thumbs(&thumb_session, &thumb_gen);
@@ -3435,6 +3437,28 @@ fn push_thumb_event(webview: &WebView, event: &serde_json::Value) {
 }
 
 /// Send a replacement spec line to the open popup, if any.
+/// The popup draws a tooltip-style pointer, so the live tooltip arrow shape
+/// rides along with every thumbs spec (open and replacement alike) — the two
+/// helpers stay visually in sync without the thumbnailer reading settings.
+fn thumbs_spec_with_arrow(
+    spec: &serde_json::Value,
+    tooltip: &config::TooltipShapeSettings,
+) -> serde_json::Value {
+    let mut spec = spec.clone();
+    if let Some(map) = spec.as_object_mut() {
+        map.insert(
+            "arrow".to_string(),
+            serde_json::json!({
+                "height": tooltip.arrow_height,
+                "half": tooltip.arrow_half,
+                "shoulder": tooltip.shoulder,
+                "tipRadius": tooltip.tip_radius,
+            }),
+        );
+    }
+    spec
+}
+
 fn update_thumbs(session: &ThumbSession, spec: &serde_json::Value) {
     use std::io::Write;
     let spec_line = serde_json::to_string(spec).unwrap_or_else(|_| "{}".into());

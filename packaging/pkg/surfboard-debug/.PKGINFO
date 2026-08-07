@@ -6,9 +6,9 @@ xdata = pkgtype=debug
 pkgver = 0.1.0-1
 pkgdesc = Detached debugging symbols for surfboard
 url = https://example.invalid/surfboard
-builddate = 1786057304
+builddate = 1786061944
 packager = Unknown Packager
-size = 15472032
+size = 15469064
 arch = x86_64
 license = custom
 makedepend = rust

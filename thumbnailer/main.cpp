@@ -136,6 +136,12 @@ struct Spec
     double thumbnailHeight = 160;
     double tileGap = 16;
     double panelPadding = 12;
+    // Tooltip-style pointer under the panel; the host injects the live tooltip
+    // arrow shape so the popup and the tooltip stay visually identical.
+    double arrowHeight = 8;
+    double arrowHalf = 6.3;
+    double arrowShoulder = 4;
+    double arrowTipRadius = 1.6;
     QList<WindowRow> windows;
 };
 
@@ -155,6 +161,14 @@ static Spec parseSpec(const QString &text)
         std::clamp(o.value(QStringLiteral("tileGap")).toDouble(16.0), 0.0, 40.0);
     s.panelPadding =
         std::clamp(o.value(QStringLiteral("panelPadding")).toDouble(12.0), 4.0, 32.0);
+    const QJsonObject arrow = o.value(QStringLiteral("arrow")).toObject();
+    // Same normalization ladder as the tooltip helper's TooltipShape.
+    s.arrowHeight = std::clamp(arrow.value(QStringLiteral("height")).toDouble(8.0), 1.0, 32.0);
+    s.arrowHalf = std::clamp(arrow.value(QStringLiteral("half")).toDouble(6.3), 0.5, 32.0);
+    s.arrowShoulder = std::clamp(
+        arrow.value(QStringLiteral("shoulder")).toDouble(4.0), 0.0, s.arrowHalf * 0.8);
+    s.arrowTipRadius = std::clamp(arrow.value(QStringLiteral("tipRadius")).toDouble(1.6), 0.0,
+                                  std::min(s.arrowHeight * 0.3, s.arrowHalf * 0.3));
     const QString groupIcon = o.value(QStringLiteral("icon")).toString();
     for (const QJsonValue &v : o.value(QStringLiteral("windows")).toArray()) {
         const QJsonObject w = v.toObject();
@@ -325,6 +339,18 @@ int main(int argc, char **argv)
     view.rootContext()->setContextProperty(QStringLiteral("thumbnailGap"), spec.tileGap);
     view.rootContext()->setContextProperty(QStringLiteral("thumbnailPadding"),
                                            spec.panelPadding);
+    const auto applyArrowProps = [&view](const Spec &s) {
+        view.rootContext()->setContextProperty(QStringLiteral("arrowHeight"), s.arrowHeight);
+        view.rootContext()->setContextProperty(QStringLiteral("arrowHalf"), s.arrowHalf);
+        view.rootContext()->setContextProperty(QStringLiteral("arrowShoulder"),
+                                               s.arrowShoulder);
+        view.rootContext()->setContextProperty(QStringLiteral("arrowTipRadius"),
+                                               s.arrowTipRadius);
+    };
+    applyArrowProps(spec);
+    // Pointer tip x in surface coords; placeMargins refreshes it whenever the
+    // surface is (re)placed, so a clamped popup still points at the icon.
+    view.rootContext()->setContextProperty(QStringLiteral("arrowCx"), -1.0);
     view.setSource(QUrl(QStringLiteral("qrc:/popup.qml")));
     if (view.status() != QQuickView::Ready) {
         emitEvent({{QStringLiteral("event"), QStringLiteral("unavailable")},
@@ -355,6 +381,11 @@ int main(int argc, char **argv)
         left = snapEven(std::clamp(left, 4, std::max(4, sr.width() - w - 4)));
         const int bottom =
             snapEven(std::clamp(static_cast<int>(spec.bottom), 4, sr.height() - h - 4));
+        // Keep the pointer aimed at the icon's rest center even when the popup
+        // is clamped at a screen edge (QML clamps it into the body if extreme).
+        view.rootContext()->setContextProperty(
+            QStringLiteral("arrowCx"),
+            sr.width() / 2.0 + spec.offsetX - static_cast<double>(left));
         return QMargins(left, 0, 0, bottom);
     };
 
@@ -457,6 +488,11 @@ int main(int argc, char **argv)
         spec.thumbnailHeight = next.thumbnailHeight;
         spec.tileGap = next.tileGap;
         spec.panelPadding = next.panelPadding;
+        spec.arrowHeight = next.arrowHeight;
+        spec.arrowHalf = next.arrowHalf;
+        spec.arrowShoulder = next.arrowShoulder;
+        spec.arrowTipRadius = next.arrowTipRadius;
+        applyArrowProps(spec);
         view.rootContext()->setContextProperty(QStringLiteral("thumbnailWidth"),
                                                spec.thumbnailWidth);
         view.rootContext()->setContextProperty(QStringLiteral("thumbnailHeight"),

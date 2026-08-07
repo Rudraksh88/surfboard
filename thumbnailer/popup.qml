@@ -16,6 +16,7 @@
 // reads worse than the slower-but-coherent whole-surface animation.
 
 import QtQuick
+import QtQuick.Shapes
 import org.kde.pipewire as PW
 import QtQuick.Effects
 
@@ -78,8 +79,14 @@ Rectangle {
     // resize (one wl commit per frame) instead of being re-centred every frame
     // -> no grow-right-then-slide-left wobble. See placeMargins in main.cpp.
     readonly property real targetW: gridSnap(Math.max(naturalW, holdW))
+    // Tooltip-style pointer under the body (same drawn path + params as the
+    // tooltip helper); the surface grows downward by the arrow height and the
+    // tip x tracks the icon's rest center (arrowCx from main.cpp, -1 until the
+    // first placement).
+    readonly property real arrowH: Math.ceil(arrowHeight)
+    readonly property real bodyBottomY: height - arrowH
     width: targetW
-    height: gridSnap(row.height + 2 * pad)
+    height: gridSnap(row.height + 2 * pad) + arrowH
     // Animate width only AFTER the popup has opened. On first open the width
     // binding settles from its initial value to the full row width; animating
     // that — with the left-anchored constant margin — makes a wide popup slide
@@ -91,31 +98,67 @@ Rectangle {
         NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
     }
     radius: 10
-    color: Qt.rgba(0, 0, 0, 0.5)
-    border.width: 1
-    border.color: Qt.rgba(0, 0, 0, 0.5)
+    // The body + pointer are ONE continuous path (see bubblePath): fill and
+    // both outlines follow the arrow exactly like the tooltip helper's cairo
+    // path. The root Rectangle stays as the sized/animated container only.
+    color: "transparent"
+    border.width: 0
 
-    // Draw the outer border also as a separate Rectangle so that it doesnt get clipped by masking
-    // Rectangle {
-    //     id: outerBorder
-    //     anchors.fill: parent
-    //     color: "transparent"
-    //     border.width: 0.5
-    //     border.color: Qt.rgba(1, 1, 1, 0.12)
-    //     radius: panel.radius
-    //     z: 100
-    // }
+    // Port of the tooltip helper's append_tooltip_path (surfboard-tooltip.rs):
+    // rounded body, shoulder fillets kept OUTSIDE the body baseline, rounded
+    // tip. Same parameter ladder; cx clamped so an edge-clamped popup keeps a
+    // well-formed joint.
+    function bubblePath(w, h, inset) {
+        const KAPPA = 0.5522847498
+        const left = inset
+        const top = inset
+        const right = Math.max(w - inset, left)
+        const tipY = Math.max(h - inset, top)
+        const bodyBottom = Math.max(h - panel.arrowH - inset, top)
+        const r = Math.max(0, Math.min(panel.radius, (right - left) / 2, (bodyBottom - top) / 2))
+        const hd = r * KAPPA
+        const ah = Math.max(0, Math.min(arrowHalf, (right - left) * 0.22))
+        const sh = Math.min(arrowShoulder, ah * 0.8)
+        const tr = Math.max(0, Math.min(arrowTipRadius, (tipY - bodyBottom) * 0.3, ah * 0.3))
+        const rawCx = arrowCx >= 0 ? arrowCx : w / 2
+        const cx = Math.min(Math.max(rawCx, left + r + ah + sh + 2), right - r - ah - sh - 2)
 
-    // 2. Dual Outline - White Inner Outline Inset
-    Rectangle {
-        id: innerBorder
+        return "M " + (left + r) + " " + top
+            + " L " + (right - r) + " " + top
+            + " C " + (right - r + hd) + " " + top + " " + right + " " + (top + r - hd) + " " + right + " " + (top + r)
+            + " L " + right + " " + (bodyBottom - r)
+            + " C " + right + " " + (bodyBottom - r + hd) + " " + (right - r + hd) + " " + bodyBottom + " " + (right - r) + " " + bodyBottom
+            + " L " + (cx + ah + sh) + " " + bodyBottom
+            + " C " + (cx + ah + sh * 0.325) + " " + bodyBottom + " " + (cx + ah + sh * 0.175) + " " + (bodyBottom + sh * 0.35) + " " + (cx + ah - sh * 0.25) + " " + (bodyBottom + sh * 0.55)
+            + " L " + (cx + tr * 1.15) + " " + (tipY - tr)
+            + " C " + (cx + tr * 0.85) + " " + (tipY - tr * 0.35) + " " + (cx + tr * 0.45) + " " + tipY + " " + cx + " " + tipY
+            + " C " + (cx - tr * 0.45) + " " + tipY + " " + (cx - tr * 0.85) + " " + (tipY - tr * 0.35) + " " + (cx - tr * 1.15) + " " + (tipY - tr)
+            + " L " + (cx - ah + sh * 0.25) + " " + (bodyBottom + sh * 0.55)
+            + " C " + (cx - ah - sh * 0.175) + " " + (bodyBottom + sh * 0.35) + " " + (cx - ah - sh * 0.325) + " " + bodyBottom + " " + (cx - ah - sh) + " " + bodyBottom
+            + " L " + (left + r) + " " + bodyBottom
+            + " C " + (left + r - hd) + " " + bodyBottom + " " + left + " " + (bodyBottom - r + hd) + " " + left + " " + (bodyBottom - r)
+            + " L " + left + " " + (top + r)
+            + " C " + left + " " + (top + r - hd) + " " + (left + r - hd) + " " + top + " " + (left + r) + " " + top
+            + " Z"
+    }
+
+    Shape {
         anchors.fill: parent
-        anchors.margins: 1
-        color: "transparent"
-        border.width: 0.8
-        border.color: Qt.rgba(1, 1, 1, 0.2) // Matches your original subtle white-tint spec
-        radius: Math.max(0, panel.radius - panel.border.width)
-        z: 100
+        preferredRendererType: Shape.CurveRenderer
+        // fill + outer dark line at inset 1 (the old Rectangle border look) …
+        ShapePath {
+            strokeWidth: 1
+            strokeColor: Qt.rgba(0, 0, 0, 0.5)
+            fillColor: Qt.rgba(0, 0, 0, 0.5)
+            PathSvg { path: panel.bubblePath(panel.width, panel.height, 1) }
+        }
+        // … and the subtle white inner line one step inside, like the tooltip.
+        ShapePath {
+            strokeWidth: 0.8
+            strokeColor: Qt.rgba(1, 1, 1, 0.2)
+            fillColor: "transparent"
+            PathSvg { path: panel.bubblePath(panel.width, panel.height, 2) }
+        }
     }
 
     HoverHandler {

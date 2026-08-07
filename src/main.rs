@@ -4504,9 +4504,15 @@ fn run_better_blur_preview_worker(
     }
 }
 
+/// Body radius of the thumbnail popup panel (popup.qml `panel.radius`); its
+/// better-blur-dx override pairs it with the `pointed` mask kind so the blur
+/// follows the popup's tooltip-style arrow.
+const THUMB_POPUP_RADIUS: f64 = 10.0;
+
 fn update_dock_blur_overrides(current: &str, radius: f64) -> String {
     let mut plate_found = false;
     let mut settings_found = false;
+    let mut thumbs_found = false;
     let mut lines: Vec<String> = current
         .lines()
         .map(|line| {
@@ -4526,6 +4532,12 @@ fn update_dock_blur_overrides(current: &str, radius: f64) -> String {
                     fields[5].clear();
                     settings_found = true;
                 }
+                Some("surfboard-thumbnailer") => {
+                    fields.resize(6, String::new());
+                    fields[1] = THUMB_POPUP_RADIUS.to_string();
+                    fields[5] = "pointed".to_string();
+                    thumbs_found = true;
+                }
                 _ => {}
             }
             fields.join("\t")
@@ -4538,6 +4550,12 @@ fn update_dock_blur_overrides(current: &str, radius: f64) -> String {
         lines.push(format!(
             "surfboard-settings-surface\t{}\t\t\t\t",
             settings_surface::RADIUS
+        ));
+    }
+    if !thumbs_found {
+        lines.push(format!(
+            "surfboard-thumbnailer\t{}\t\t\t\tpointed",
+            THUMB_POPUP_RADIUS
         ));
     }
     lines.join("\n")
@@ -4571,7 +4589,8 @@ surfboard-tooltip\t\t\t\t\t";
             "zed-editor\t10\t84\t\t\n\
 surfboard-plate\t27.5\t\t130\t\tsquircle\n\
 surfboard-tooltip\t\t\t\t\t\n\
-surfboard-settings-surface\t20\t\t\t\t"
+surfboard-settings-surface\t20\t\t\t\t\n\
+surfboard-thumbnailer\t10\t\t\t\tpointed"
         );
     }
 
@@ -4583,7 +4602,8 @@ surfboard-plate\t32\t\t\t\tsquircle";
         assert_eq!(
             updated,
             "surfboard-settings-surface\t20\t91\t88\t77\t\n\
-surfboard-plate\t30\t\t\t\tsquircle"
+surfboard-plate\t30\t\t\t\tsquircle\n\
+surfboard-thumbnailer\t10\t\t\t\tpointed"
         );
     }
 

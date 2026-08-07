@@ -9,6 +9,7 @@ use std::path::Path;
 
 use gtk4::gio;
 use gtk4::gio::prelude::{AppInfoExt, FileExt};
+use gtk4::glib;
 
 use crate::pins::{self, Pin};
 
@@ -126,19 +127,55 @@ fn desktop_app_id(path: &Path) -> Result<String, String> {
     // Parse the selected file as well as resolving its id. A renamed text file
     // cannot impersonate an installed launcher, while copies/symlinks of a real
     // launcher (for example on the Desktop) remain useful.
-    gio::DesktopAppInfo::from_filename(path)
-        .ok_or_else(|| "target is not a valid application launcher".to_string())?;
-    let installed = gio::DesktopAppInfo::new(&desktop_id)
-        .ok_or_else(|| format!("{desktop_id} is not installed"))?;
-    let canonical_id = installed
-        .id()
-        .map(|id| id.to_string())
-        .unwrap_or(desktop_id);
+    let canonical_id = match gio::DesktopAppInfo::from_filename(path) {
+        Some(_) => gio::DesktopAppInfo::new(&desktop_id)
+            .ok_or_else(|| format!("{desktop_id} is not installed"))?
+            .id()
+            .map(|id| id.to_string())
+            .unwrap_or(desktop_id),
+        // GLib rejects any entry whose first group isn't [Desktop Entry], and
+        // KDE's KConfig writeback sorts groups alphabetically — an edited entry
+        // can legally open with [Desktop Action …] and turn GIO-invisible while
+        // KService still parses and launches it. Accept such files, but only
+        // when they actually live in an XDG applications directory.
+        None => {
+            let installed = std::fs::canonicalize(path)
+                .ok()
+                .filter(|target| in_applications_dir(target))
+                .ok_or_else(|| "target is not a valid application launcher".to_string())?;
+            let keyfile = glib::KeyFile::new();
+            keyfile
+                .load_from_file(&installed, glib::KeyFileFlags::NONE)
+                .map_err(|_| "target is not a valid application launcher".to_string())?;
+            if !entry_is_launchable(&keyfile) {
+                return Err("target is not a valid application launcher".to_string());
+            }
+            desktop_id
+        }
+    };
     canonical_id
         .strip_suffix(".desktop")
         .filter(|id| !id.is_empty())
         .map(str::to_string)
         .ok_or_else(|| "installed launcher has an invalid desktop id".to_string())
+}
+
+fn in_applications_dir(target: &Path) -> bool {
+    let mut dirs = vec![glib::user_data_dir()];
+    dirs.extend(glib::system_data_dirs());
+    dirs.into_iter()
+        .filter_map(|dir| std::fs::canonicalize(dir.join("applications")).ok())
+        .any(|dir| target.starts_with(dir))
+}
+
+fn entry_is_launchable(keyfile: &glib::KeyFile) -> bool {
+    let string = |key: &str| keyfile.string("Desktop Entry", key).ok();
+    string("Type").as_deref() == Some("Application")
+        && string("Name").is_some_and(|name| !name.trim().is_empty())
+        && (string("Exec").is_some_and(|exec| !exec.trim().is_empty())
+            || keyfile
+                .boolean("Desktop Entry", "DBusActivatable")
+                .unwrap_or(false))
 }
 
 fn quoted_target(target: &str) -> String {
@@ -211,6 +248,38 @@ mod tests {
     fn quoted_target_is_bounded() {
         let target = "x".repeat(300);
         assert!(quoted_target(&target).chars().count() < 170);
+    }
+
+    #[test]
+    fn kde_sorted_entries_still_validate() {
+        // KConfig writeback puts [Desktop Action …] groups before
+        // [Desktop Entry]; the tolerant path must accept those.
+        let keyfile = glib::KeyFile::new();
+        keyfile
+            .load_from_data(
+                "[Desktop Action quit]\nExec=Telegram -quit\n\n\
+                 [Desktop Entry]\nType=Application\nName=Telegram\nExec=Telegram -- %u\n",
+                glib::KeyFileFlags::NONE,
+            )
+            .unwrap();
+        assert!(entry_is_launchable(&keyfile));
+
+        let link = glib::KeyFile::new();
+        link.load_from_data(
+            "[Desktop Entry]\nType=Link\nName=Somewhere\nURL=https://example.org\n",
+            glib::KeyFileFlags::NONE,
+        )
+        .unwrap();
+        assert!(!entry_is_launchable(&link));
+
+        let execless = glib::KeyFile::new();
+        execless
+            .load_from_data(
+                "[Desktop Entry]\nType=Application\nName=Ghost\n",
+                glib::KeyFileFlags::NONE,
+            )
+            .unwrap();
+        assert!(!entry_is_launchable(&execless));
     }
 
     #[test]

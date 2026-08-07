@@ -2976,6 +2976,7 @@ fn send_app_meta(
             .map(|(id, label, icon)| pins::DesktopActionDto { id, label, icon })
             .collect();
         let is_file_manager = resolver.is_file_manager(id);
+        let single_main_window = resolver.single_main_window(id);
         fresh.insert(
             id.clone(),
             serde_json::json!({
@@ -2983,6 +2984,7 @@ fn send_app_meta(
                 "icon": icon,
                 "desktop_actions": desktop_actions,
                 "is_file_manager": is_file_manager,
+                "single_main_window": single_main_window,
             }),
         );
         sent.insert(id.clone());
@@ -3037,6 +3039,10 @@ fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[Pin]) {
                 .as_deref()
                 .map(|a| resolver.is_file_manager(a))
                 .unwrap_or(false);
+            let single_main_window = app_id
+                .as_deref()
+                .map(|a| resolver.single_main_window(a))
+                .unwrap_or(false);
             PinDto {
                 id: p.id.clone(),
                 kind: p.kind.clone(),
@@ -3045,6 +3051,7 @@ fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[Pin]) {
                 icon,
                 desktop_actions,
                 is_file_manager,
+                single_main_window,
                 name_override: p.name.clone(),
                 icon_override: p.icon.clone(),
                 icon_error,

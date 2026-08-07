@@ -468,3 +468,18 @@ test('dock menu header carries the app icon when provided', () => {
   assert.equal(dockMenuItems({ ...base, appIcon: icon })[0].icon, icon);
   assert.equal(dockMenuItems(base)[0].icon, '');
 });
+
+test('SingleMainWindow apps say Open instead of New Window', () => {
+  const single = appMenuItems(group({ single_main_window: true }));
+  assert.equal(single.find((i) => i.id === 'newwindow').label, 'Open');
+
+  const multi = appMenuItems(group());
+  assert.equal(multi.find((i) => i.id === 'newwindow').label, 'New Window');
+
+  // a desktop action named New Window still replaces the built-in untouched
+  const replaced = appMenuItems(group({
+    single_main_window: true,
+    desktop_actions: [{ id: 'new-window', label: 'New Window' }],
+  }));
+  assert.equal(replaced.find((i) => i.id === 'newwindow'), undefined);
+});

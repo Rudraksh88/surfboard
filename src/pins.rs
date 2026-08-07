@@ -150,6 +150,9 @@ pub struct PinDto {
     pub desktop_actions: Vec<DesktopActionDto>,
     /// Gates the Places submenu (slice 4); static per desktop entry.
     pub is_file_manager: bool,
+    /// `SingleMainWindow=true` in the entry: launch verb reads "Open".
+    #[serde(default)]
+    pub single_main_window: bool,
     pub name_override: Option<String>,
     pub icon_override: Option<IconOverride>,
     pub icon_error: Option<String>,

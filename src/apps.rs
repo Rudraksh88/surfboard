@@ -56,6 +56,15 @@ impl Resolver {
         self.lookup(app_id)
     }
 
+    /// Whether the app's desktop entry declares `SingleMainWindow=true` — the
+    /// app has one main window and won't open another, so launch verbs read
+    /// "Open" rather than "New Window".
+    pub fn single_main_window(&self, app_id: &str) -> bool {
+        find_desktop(app_id, &self.locales)
+            .map(|entry| entry.single_main_window())
+            .unwrap_or(false)
+    }
+
     /// Whether the app's desktop entry declares `FileManager` in Categories —
     /// the plasmoid's gate for the Places menu (context-menu slice 4).
     pub fn is_file_manager(&self, app_id: &str) -> bool {

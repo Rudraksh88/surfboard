@@ -74,7 +74,11 @@ function launchSection(g) {
   const hasDesktopNewWindow = desktopActions.some(
     (action) => normalizedMenuLabel(action.label) === 'new window',
   );
-  if (!hasDesktopNewWindow) items.push({ id: 'newwindow', label: 'New Window' });
+  if (!hasDesktopNewWindow) {
+    // SingleMainWindow=true entries have one main window and won't open
+    // another; launching again focuses/raises it, so the verb is "Open".
+    items.push({ id: 'newwindow', label: g.single_main_window ? 'Open' : 'New Window' });
+  }
   for (const action of desktopActions) {
     items.push({
       id: `desktopaction:${action.id}`,

@@ -3,6 +3,95 @@
 Ordered **cheapest effort → meatiest**. Tackle top-down. Keep this file updated
 as items land or shift.
 
+## Backlog — post-packaging wave (2026-08-07)
+
+Improvise beyond the letter of each item where it helps; leave a note in the
+commit when you do.
+
+1. **Thumbnail popup gets a tooltip-style arrow** _(cheap-medium)_
+   Same drawn arrow path + params as the tooltip helper, so the popup reads as
+   a large extended tooltip. Surface must grow by arrow height; mind the
+   thumbnail-popup gotchas: hold width, never shrink after open (dismiss-ghost
+   was a shrink+recentre, docs/thumbnail-popup.md).
+
+2. **Drag-to-pin should reveal the dock in Dodge/Auto-hide** _(cheap-medium,
+   likely NOT a platform limit)_
+   Wayland delivers drag enter/motion to surfaces by input region, and the
+   edge-trigger strip keeps one while hidden — it just has no drop controller.
+   Plan: `DropControllerMotion` (or DropTarget) on the strip window → treat
+   drag-hover like edge dwell → reveal; dock's existing drop path takes over.
+   Remember the GDK input-region commit gotcha (queue_draw or region changes
+   no-op).
+
+3. **Updates section: real data instead of placeholder UI** _(medium)_
+   Wire what exists: host `build_marker()` (running binary mtime), package
+   version (CARGO_PKG_VERSION), git state of the source tree when resolvable,
+   and the canonical rebuild/reinstall command (already surfaced as
+   `UPDATE_COMMAND` copy button). "Check for Updates" can diff installed
+   version vs source tree HEAD. Privileged steps (pacman -U) stay manual —
+   show, copy, never sudo from the dock. Add/remove placeholder rows as the
+   real data dictates.
+
+4. **Preset import/export** _(medium)_
+   Export a preset to JSON; import validates shape, checks name collision, and
+   prompts with a prefilled auto-resolved name ("Name (2)"). The prompt wants
+   the shared dialog companion — see item 7; don't build a second dialog path.
+   Baseline semantics memory applies: restore = ACTIVE PRESET, keep import from
+   silently becoming the active baseline unless the user applies it.
+
+5. **Per-desktop app/window management** _(medium)_
+   Filter task windows by current virtual desktop (window desktops + current
+   desktop are already in the plasma-window-management data; slice-2 menu code
+   reads them). Setting: show windows from current desktop vs all (default
+   all = today's behavior). Pinned tiles always visible; indicator/count,
+   thumbnail popup, and window-cycling must honor the same filter. Watch the
+   one-tile-group-per-app_id invariant when a group's windows are all
+   elsewhere.
+
+6. **Docked style: kill the offscreen-extension blur artifact** _(medium,
+   gotcha-laden)_
+   The flush style extends the plate offscreen to fake 0-radius bottom corners;
+   the blur layer samples black offscreen pixels and darkens near the edge.
+   Proper fix: per-corner radius in the plate's SDF shape (bottom corners 0
+   when docked) + exact-size surface, no offscreen slack. Mind: better-blur-dx
+   blurs whole surface geometry (wayland-helper-teardown-blur memory), KWin
+   exclusive_zone + negative-margin compensation (ZPR-9) becomes unnecessary —
+   remove it in the same pass.
+
+7. **Unified rename/change-icon dialog; retire inline editing** _(medium,
+   unblocks 4)_
+   Inline forms are buggy (input randomly dies — likely layer-surface keyboard
+   interactivity/focus, same family as WebKit :hover sticking) and two forms
+   for one concept. One dialog: name + icon picker in a single popup.
+   Dependency decision to make first: user's macdialog (~/dev/macdialog,
+   kdialog-based macOS-style, WIP) vs a shipped `surfboard-dialog` Qt companion
+   following the menu-helper pattern (Kvantum styling + custom paint already
+   proven there; stdin spec / stdout result; resident optional). Leaning
+   shipped companion: no external dependency, packaging stays self-contained —
+   decide with user before building.
+
+8. **Dock position: Top / Bottom / Left / Right** _(meaty — phase it)_
+   a. _(cheap, do immediately with any settings work)_ Rename the mislabeled
+      "Position on screen" control — it selects Floating/Docked, so call it
+      "Dock style".
+   b. Top: mirror of bottom (anchors, gravity, dodge math, popup/tooltip/menu
+      anchoring flip).
+   c. Left/Right: real work — magnification axis, plate geometry, row layout,
+      envelope sampling, edge strips, every anchored helper surface.
+   Bottom-anchored assumptions live in dock-geometry.js, visibility.rs, plate,
+   tooltip, menu margins, thumbnail anchoring.
+
+9. **Survive KWin effects: Overview (Ctrl+W), Grid (Super+G), Present Windows
+   (Ctrl+F9/F10), Show Desktop (Super+D)** _(meaty, research first)_
+   The dock (and parked tooltip) flies away with these effects while the Plasma
+   panel stays/fades. Panels survive because KWin classifies them as
+   dock-type windows; our layer-shell Top-layer surfaces get animated like
+   regular windows. Research: how KWin 6 effects treat layer-shell layers vs
+   NET dock types; whether gtk4-layer-shell can/should present as
+   dock; per-effect behavior differs — collect the user's observations per
+   effect before designing. May end in KWin-script territory
+   (kwin-scripting-gotchas memory).
+
 ## Backlog
 
 1. **Dock behaviour modes** _(meaty)_

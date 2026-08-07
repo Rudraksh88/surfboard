@@ -248,6 +248,8 @@ struct CompiledPin {
     priority: i32,
     mode: MatchMode,
     rules: Vec<CompiledRule>,
+    /// Spec-less app pins keep their app id for the fallback identity bridge.
+    implicit_app_id: Option<String>,
 }
 
 struct CompiledRule {
@@ -273,8 +275,62 @@ impl PinMatcher {
         self.pins
             .iter()
             .find(|pin| pin.matches(task))
+            .or_else(|| self.fallback_pin(task))
             .map(|pin| pin.id.as_str())
     }
+
+    /// Bridge desktop-file ids to the Wayland app_ids windows actually report:
+    /// `org.telegram` pin vs `org.telegram.desktop` window, `youtube-music` vs
+    /// `com.github.th_ch.youtube_music`, `org.upscayl.Upscayl` vs `Upscayl`.
+    /// Only spec-less pins participate, only after every exact and custom rule
+    /// missed, and stronger bridges are tried across all pins before weaker
+    /// ones so an id drift on one pin can never steal a window from a better
+    /// candidate further down.
+    fn fallback_pin(&self, task: &Task) -> Option<&CompiledPin> {
+        let window = normalize_id(&task.app_id);
+        let resource = normalize_id(&task.resource_name);
+        if window.is_empty() && resource.is_empty() {
+            return None;
+        }
+        for tier in 0..3 {
+            let found = self.pins.iter().find(|pin| {
+                let Some(pinned) = pin.implicit_app_id.as_deref() else {
+                    return false;
+                };
+                let pinned = normalize_id(pinned);
+                if pinned.is_empty() {
+                    return false;
+                }
+                match tier {
+                    0 => window == pinned,
+                    1 => !resource.is_empty() && resource == pinned,
+                    _ => {
+                        last_id_segment(&window) == Some(pinned.as_str())
+                            || last_id_segment(&pinned) == Some(window.as_str())
+                    }
+                }
+            });
+            if found.is_some() {
+                return found;
+            }
+        }
+        None
+    }
+}
+
+/// Case-, `-`/`_`-, and `.desktop`-suffix-insensitive form of an app id.
+fn normalize_id(id: &str) -> String {
+    let id = id.trim().to_ascii_lowercase().replace('_', "-");
+    match id.strip_suffix(".desktop") {
+        Some(stripped) if !stripped.is_empty() => stripped.to_string(),
+        _ => id,
+    }
+}
+
+/// Final reverse-DNS segment (`org.upscayl.upscayl` → `upscayl`), if any.
+fn last_id_segment(id: &str) -> Option<&str> {
+    let (_, segment) = id.rsplit_once('.')?;
+    (segment.len() >= 2).then_some(segment)
 }
 
 impl CompiledPin {
@@ -282,10 +338,12 @@ impl CompiledPin {
         if pin.kind == "separator" {
             return None;
         }
+        let mut implicit_app_id = None;
         let (mode, priority, rules) = match &pin.match_spec {
             Some(spec) if !spec.rules.is_empty() => (spec.mode, spec.priority, spec.rules.clone()),
             _ => {
                 let app_id = pin.app_id()?;
+                implicit_app_id = Some(app_id.to_string());
                 (
                     MatchMode::Any,
                     0,
@@ -303,6 +361,7 @@ impl CompiledPin {
             priority,
             mode,
             rules,
+            implicit_app_id,
         })
     }
 
@@ -474,8 +533,14 @@ pub fn separator_pin() -> Pin {
     }
 }
 
+/// Spec-less app pin naming the same launcher, tolerating the case / `-`/`_` /
+/// `.desktop`-suffix drift between desktop-file ids and Wayland app_ids.
 pub fn is_default_app_pin_for(pin: &Pin, app_id: &str) -> bool {
-    pin.kind == "app" && pin.app_id() == Some(app_id) && pin.match_spec.is_none()
+    pin.kind == "app"
+        && pin.match_spec.is_none()
+        && pin
+            .app_id()
+            .is_some_and(|pinned| normalize_id(pinned) == normalize_id(app_id))
 }
 
 pub fn load() -> Vec<Pin> {
@@ -741,6 +806,65 @@ mod tests {
         assert!(normalize_match_spec(None, Some("org.example.App"))
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn fallback_bridges_desktop_ids_to_wayland_app_ids() {
+        let pins = vec![
+            pin("telegram", "org.telegram", None),
+            pin("ytmusic", "youtube-music", None),
+            pin("upscayl", "org.upscayl.Upscayl", None),
+        ];
+        let matcher = PinMatcher::new(&pins);
+
+        assert_eq!(
+            matcher.matched_pin_id(&task("org.telegram.desktop", "")),
+            Some("telegram")
+        );
+
+        let mut electron = task("com.github.th_ch.youtube_music", "");
+        electron.resource_name = "youtube-music".to_string();
+        assert_eq!(matcher.matched_pin_id(&electron), Some("ytmusic"));
+
+        assert_eq!(matcher.matched_pin_id(&task("Upscayl", "")), Some("upscayl"));
+        assert_eq!(matcher.matched_pin_id(&task("org.gnome.Nautilus", "")), None);
+    }
+
+    #[test]
+    fn exact_app_id_match_wins_over_any_fallback_bridge() {
+        // "a" sorts first and would bridge via suffix-strip, but "b" holds an
+        // exact implicit rule — the exact pass must win before fallback runs.
+        let pins = vec![
+            pin("a", "org.telegram", None),
+            pin("b", "org.telegram.desktop", None),
+        ];
+        assert_eq!(
+            PinMatcher::new(&pins).matched_pin_id(&task("org.telegram.desktop", "")),
+            Some("b")
+        );
+    }
+
+    #[test]
+    fn custom_spec_pins_never_join_the_fallback_bridge() {
+        let spec = MatchSpec {
+            rules: vec![rule(MatchField::Title, MatchOp::Contains, "Editor")],
+            mode: MatchMode::Any,
+            priority: 0,
+            launch_timeout_ms: DEFAULT_LAUNCH_TIMEOUT_MS,
+        };
+        let pins = vec![pin("custom", "org.telegram", Some(spec))];
+        assert_eq!(
+            PinMatcher::new(&pins).matched_pin_id(&task("org.telegram.desktop", "")),
+            None
+        );
+    }
+
+    #[test]
+    fn default_app_pin_check_tolerates_id_drift() {
+        let p = pin("a", "org.telegram", None);
+        assert!(is_default_app_pin_for(&p, "org.telegram.desktop"));
+        assert!(is_default_app_pin_for(&p, "Org.Telegram"));
+        assert!(!is_default_app_pin_for(&p, "org.telegram2"));
     }
 
     #[test]

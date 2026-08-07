@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Surfboard
-Comment=Dock for KDE Plasma
-Exec=/usr/bin/surfboard
-Icon=surfboard
-NoDisplay=true
-X-KDE-Wayland-Interfaces=org_kde_plasma_window_management

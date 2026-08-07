@@ -8,3 +8,9 @@ backups
 /frontend/????-??-??-??????-*.txt
 *.log
 *.pid
+# makepkg build artifacts (PKGBUILD + desktop/service files stay tracked)
+/packaging/pkg/
+/packaging/src/
+/packaging/*.pkg.tar.zst
+# subagent scratch
+.frugal-fable/

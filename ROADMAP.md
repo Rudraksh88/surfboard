@@ -8,17 +8,7 @@ as items land or shift.
 Improvise beyond the letter of each item where it helps; leave a note in the
 commit when you do.
 
-1. **Icon press feedback — macOS-style dimming** _(cheap)_
-   macOS darkens the pressed dock icon until release; do the same. Pointer-
-   down sets a `.pressed` state on the icon face, cleared on up/leave/
-   drag-threshold/scroll-cycle. Notes: scope the dim to the icon
-   image/fallback like the shadow work (no layout/plate/reorder impact);
-   append to the existing CSS-variable drop-shadow filter chain rather than
-   replacing it (e.g. `brightness(.75)`); drive state from the existing JS
-   pointer handlers, not `:active` (WebKit sticky-:hover family); the drag
-   follower must not inherit the dim.
-
-2. **Drag-to-pin should reveal the dock in Dodge/Auto-hide** _(cheap-medium,
+1. **Drag-to-pin should reveal the dock in Dodge/Auto-hide** _(cheap-medium,
    likely NOT a platform limit)_
    Wayland delivers drag enter/motion to surfaces by input region, and the
    edge-trigger strip keeps one while hidden — it just has no drop controller.
@@ -27,7 +17,7 @@ commit when you do.
    Remember the GDK input-region commit gotcha (queue_draw or region changes
    no-op).
 
-3. **Updates section: real data instead of placeholder UI** _(medium)_
+2. **Updates section: real data instead of placeholder UI** _(medium)_
    Wire what exists: host `build_marker()` (running binary mtime), package
    version (CARGO_PKG_VERSION), git state of the source tree when resolvable,
    and the canonical rebuild/reinstall command (already surfaced as
@@ -36,14 +26,14 @@ commit when you do.
    show, copy, never sudo from the dock. Add/remove placeholder rows as the
    real data dictates.
 
-4. **Preset import/export** _(medium)_
+3. **Preset import/export** _(medium)_
    Export a preset to JSON; import validates shape, checks name collision, and
    prompts with a prefilled auto-resolved name ("Name (2)"). The prompt wants
-   the shared dialog companion — see item 7; don't build a second dialog path.
+   the shared dialog companion — see item 6; don't build a second dialog path.
    Baseline semantics memory applies: restore = ACTIVE PRESET, keep import from
    silently becoming the active baseline unless the user applies it.
 
-5. **Per-desktop app/window management** _(medium)_
+4. **Per-desktop app/window management** _(medium)_
    Filter task windows by current virtual desktop (window desktops + current
    desktop are already in the plasma-window-management data; slice-2 menu code
    reads them). Setting: show windows from current desktop vs all (default
@@ -52,7 +42,7 @@ commit when you do.
    one-tile-group-per-app_id invariant when a group's windows are all
    elsewhere.
 
-6. **Docked style: kill the offscreen-extension blur artifact** _(medium,
+5. **Docked style: kill the offscreen-extension blur artifact** _(medium,
    gotcha-laden)_
    The flush style extends the plate offscreen to fake 0-radius bottom corners;
    the blur layer samples black offscreen pixels and darkens near the edge.
@@ -62,8 +52,8 @@ commit when you do.
    exclusive_zone + negative-margin compensation (ZPR-9) becomes unnecessary —
    remove it in the same pass.
 
-7. **Unified rename/change-icon dialog; retire inline editing** _(medium,
-   unblocks 4)_
+6. **Unified rename/change-icon dialog; retire inline editing** _(medium,
+   unblocks 3)_
    Inline forms are buggy (input randomly dies — likely layer-surface keyboard
    interactivity/focus, same family as WebKit :hover sticking) and two forms
    for one concept. One dialog: name + icon picker in a single popup.
@@ -74,7 +64,7 @@ commit when you do.
    shipped companion: no external dependency, packaging stays self-contained —
    decide with user before building.
 
-8. **Dock position: Top / Bottom / Left / Right** _(meaty — phase it)_
+7. **Dock position: Top / Bottom / Left / Right** _(meaty — phase it)_
    a. _(cheap, do immediately with any settings work)_ Rename the mislabeled
       "Position on screen" control — it selects Floating/Docked, so call it
       "Dock style".
@@ -85,7 +75,7 @@ commit when you do.
    Bottom-anchored assumptions live in dock-geometry.js, visibility.rs, plate,
    tooltip, menu margins, thumbnail anchoring.
 
-9. **Survive KWin effects: Overview (Ctrl+W), Grid (Super+G), Present Windows
+8. **Survive KWin effects: Overview (Ctrl+W), Grid (Super+G), Present Windows
    (Ctrl+F9/F10), Show Desktop (Super+D)** _(meaty, research first)_
    The dock (and parked tooltip) flies away with these effects while the Plasma
    panel stays/fades. Panels survive because KWin classifies them as
@@ -174,6 +164,12 @@ commit when you do.
 
 ## Done (recent)
 
+- **Icon press feedback** (2026-08-08): macOS-style dim — primary pointer-down
+  darkens the icon art (`brightness(.72)` chained after the shadow filter on
+  `.ico`/`.fallback`), cleared on pointer-up/cancel/drag-start. JS-driven
+  `pressedKey` state, not `:active` (WebKit sticky-hover family); separators
+  and the drag follower excluded; deliberately no filter transition (would
+  re-blur the drop-shadow per frame — press re-rasters once instead).
 - **App identity bridging — drag-pin + grouping fixes** (2026-08-08): two bugs,
   one family. (a) Telegram's `.desktop` refused drop-to-pin: KDE's KConfig
   writeback sorts groups alphabetically, so `[Desktop Action …]` precedes

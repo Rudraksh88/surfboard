@@ -2571,6 +2571,7 @@
   let dragFalling = $state(false); // follower is spring-settling home after abandon
   let dragCommitting = $state(false); // follower is spring-settling into the committed slot
   let dragPending = null; // { key, g, startX, startY }
+  let pressedKey = $state(null); // icon face dimmed while a primary press is down on it
   let dragHomeIndex = -1; // the dragged tile's index at drag start (for revert)
   let dragTargetIndex = $state(-1); // live slot where the dragged tile would land
   let dragHandoff = $state(false); // disables icon transform transition during release layout handoff
@@ -2639,6 +2640,7 @@
     justDragged = false;
     if (dragCommitting) endCommit();
     if (dragFalling) endFall(); // interrupt an in-flight fall so the press is clean
+    if (e.button === 0 && !isSeparator(g)) pressedKey = keyOf(g); // macOS-style press dim
     if (e.button !== 0 || !g.pinned) return; // left-drag pinned tiles only
     e.preventDefault(); // suppress WebKit's native image/button drag ghost
     dragPending = { key: keyOf(g), g, startX: e.clientX, startY: e.clientY };
@@ -2656,6 +2658,7 @@
 
   function startDrag(p, e) {
     dismissThumbs(); // a press on the popup's own icon is spared; a drag is not
+    pressedKey = null; // the follower takes over; the hidden face shouldn't stay dimmed
     dragKey = p.key;
     dragHomeIndex = tileIndex(p.key);
     dragTargetIndex = dragHomeIndex;
@@ -2809,6 +2812,7 @@
   }
 
   function onWinPointerUp(e) {
+    pressedKey = null;
     if (dragFalling || dragCommitting) return; // a settle is completing — don't hijack it
     const wasDragging = dragKey != null;
     const landedKey = dragKey;
@@ -2953,6 +2957,7 @@
   }
 
   function onWinPointerLeave() {
+    pressedKey = null;
     if (menu?.pending) dismissNativeMenu();
     if (dragKey != null && !dragCommitting) abandonDrag(); // cursor left the whole surface
   }
@@ -3348,6 +3353,7 @@
           class:entering={isEntering(g)}
           class:exiting={isExiting(g)}
           class:dragging={dragKey === keyOf(g)}
+          class:pressed={pressedKey === keyOf(g)}
           aria-label={g.name}
           style={iconStyle(i, g)}
           onclick={() => onIconClick(g)}
@@ -3945,6 +3951,15 @@
   }
   .icon .ico {
     filter: var(--ico-shadow-filter, none);
+  }
+  /* macOS-style press feedback: darken the icon art while the press is down.
+     Deliberately no transition — animating filter re-blurs the drop-shadow
+     every frame (see .ico above); a press re-rasters once, which is fine. */
+  .icon.pressed .ico {
+    filter: var(--ico-shadow-filter, none) brightness(0.72);
+  }
+  .icon.pressed .fallback {
+    filter: brightness(0.72);
   }
   .fallback {
     display: flex;

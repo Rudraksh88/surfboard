@@ -752,6 +752,25 @@ fn build_dock(app: &Application) {
         edge_target.add_controller(motion);
     }
     {
+        // A DnD session never produces pointer crossings, so the motion
+        // controllers above are blind to drags. These observe the drag the
+        // same way: dwell at the strip reveals the dock, presence over the
+        // icon window holds it up until WebKit's drop path finishes.
+        let manager = visibility_manager.clone();
+        let drag = gtk4::DropControllerMotion::new();
+        drag.connect_enter(move |_, _, _| manager.drag_strip_enter());
+        let manager = visibility_manager.clone();
+        drag.connect_leave(move |_| manager.drag_strip_leave());
+        edge_target.add_controller(drag);
+
+        let manager = visibility_manager.clone();
+        let drag = gtk4::DropControllerMotion::new();
+        drag.connect_enter(move |_, _, _| manager.drag_dock_enter());
+        let manager = visibility_manager.clone();
+        drag.connect_leave(move |_| manager.drag_dock_leave());
+        webview.add_controller(drag);
+    }
+    {
         let manager = visibility_manager.clone();
         edge_target.connect_resize(move |_, _, _| manager.sync_edge_input());
     }
@@ -3550,6 +3569,14 @@ struct DockVisibilityInner {
     // Pointer is currently inside the trigger strip. Only meaningful while
     // the strip has an input region (hidden, or edge-revealed hole mode).
     edge_inside: Cell<bool>,
+    // A drag-and-drop is hovering the strip / the icon window. Tracked apart
+    // from the pointer flags because the compositor routes a DnD session
+    // through wl_data_device: no pointer crossings or motion arrive while a
+    // drag is live, so the hover machinery above is blind to it. Two flags,
+    // not one — the strip and the dock are separate surfaces, and GTK does
+    // not order one's drag-leave against the other's drag-enter.
+    drag_in_strip: Cell<bool>,
+    drag_in_dock: Cell<bool>,
     // False until the first window snapshot delivers real geometry. Dodge
     // treats the unsettled state as obstructed so a cold start under a
     // maximized window never flashes the dock's top edge.
@@ -3631,6 +3658,8 @@ impl DockVisibilityManager {
             obstructed: Cell::new(false),
             edge_revealed: Cell::new(false),
             edge_inside: Cell::new(false),
+            drag_in_strip: Cell::new(false),
+            drag_in_dock: Cell::new(false),
             geometry_settled: Cell::new(false),
             startup_settled: Cell::new(false),
             hidden_at: Cell::new(None),
@@ -3776,6 +3805,11 @@ impl DockVisibilityManager {
         if self.0.edge_inside.get() && !self.hidden() {
             return false;
         }
+        // Same rule for a live drag hovering the strip or the dock: it is
+        // using the dock even though no pointer events say so.
+        if (self.0.drag_in_strip.get() || self.0.drag_in_dock.get()) && !self.hidden() {
+            return false;
+        }
         match self.0.config.borrow().behavior.visibility.mode.as_str() {
             "auto_hide" => true,
             "dodge_windows" => self.0.obstructed.get() || !self.dodge_ready(),
@@ -3858,6 +3892,11 @@ impl DockVisibilityManager {
             self.0.edge_inside.get()
         ));
         self.0.pointer_inside.set(true);
+        // Real crossings mean no drag session is live anymore; drop any drag
+        // flags a missed drop-leave could have stranded (they would hold the
+        // dock open forever).
+        self.0.drag_in_strip.set(false);
+        self.0.drag_in_dock.set(false);
         Self::cancel_timer(&self.0.hide_timer);
         Self::cancel_timer(&self.0.reveal_timer);
         self.set_hidden(false);
@@ -3979,6 +4018,11 @@ impl DockVisibilityManager {
         if !self.0.config.borrow().behavior.visibility.can_hide() {
             return;
         }
+        self.arm_reveal_timer();
+    }
+
+    /// (Re)start the edge-dwell reveal countdown.
+    fn arm_reveal_timer(&self) {
         Self::cancel_timer(&self.0.reveal_timer);
         let delay = self.0.config.borrow().behavior.visibility.reveal_delay_ms;
         let manager = self.clone();
@@ -3993,6 +4037,44 @@ impl DockVisibilityManager {
                 }
             },
         ));
+    }
+
+    /// A drag entered the trigger strip: treat it like an edge dwell so
+    /// holding a dragged item at the screen edge reveals the dock (no
+    /// replay-swallow — DnD enters are always deliberate). The strip only has
+    /// an input region while hidden or in hole mode, so fixed mode never gets
+    /// here.
+    fn drag_strip_enter(&self) {
+        self.0.drag_in_strip.set(true);
+        if !self.hidden() {
+            Self::cancel_timer(&self.0.hide_timer);
+            return;
+        }
+        if !self.0.config.borrow().behavior.visibility.can_hide() {
+            return;
+        }
+        self.arm_reveal_timer();
+    }
+
+    fn drag_strip_leave(&self) {
+        self.0.drag_in_strip.set(false);
+        Self::cancel_timer(&self.0.reveal_timer);
+        if !self.hidden() {
+            self.reconcile();
+        }
+    }
+
+    /// The drag moved onto the icon window itself (revealed by the strip
+    /// dwell, or the dock was already up). Hold the reveal; WebKit's own
+    /// HTML5 drop path handles the actual drop from here.
+    fn drag_dock_enter(&self) {
+        self.0.drag_in_dock.set(true);
+        Self::cancel_timer(&self.0.hide_timer);
+    }
+
+    fn drag_dock_leave(&self) {
+        self.0.drag_in_dock.set(false);
+        self.reconcile();
     }
 
     fn edge_leave(&self) {

@@ -225,6 +225,45 @@ fn find_desktop(app_id: &str, locales: &[String]) -> Option<DesktopEntry> {
     })
 }
 
+/// Identity hints a pin's desktop entry contributes to the matcher's fallback
+/// bridge (pins::PinMatcher): the declared StartupWMClass and the Exec argv0
+/// basename.
+#[derive(Clone, Default)]
+pub struct EntryIdentity {
+    pub wm_class: Option<String>,
+    pub exec_base: Option<String>,
+}
+
+pub fn entry_identity(app_id: &str) -> EntryIdentity {
+    let Some(entry) = find_desktop(app_id, &[]) else {
+        return EntryIdentity::default();
+    };
+    EntryIdentity {
+        wm_class: entry.startup_wm_class().map(str::to_string),
+        exec_base: entry.exec().and_then(exec_argv0_base),
+    }
+}
+
+/// First real token of an Exec line, basename'd. Generic runtime wrappers are
+/// dropped — matching windows on them would cross-match unrelated apps.
+fn exec_argv0_base(exec: &str) -> Option<String> {
+    const GENERIC: &[&str] = &[
+        "env", "sh", "bash", "zsh", "flatpak", "snap", "node", "gjs", "ruby", "perl",
+    ];
+    const GENERIC_FAMILIES: &[&str] = &["electron", "python", "java", "wine"];
+    let argv0 = exec
+        .split_whitespace()
+        .map(|token| token.trim_matches('"'))
+        .find(|token| *token != "env" && !token.contains('='))?;
+    let base = argv0.rsplit('/').next().unwrap_or(argv0);
+    let lower = base.to_ascii_lowercase();
+    let generic = GENERIC.contains(&lower.as_str())
+        || GENERIC_FAMILIES
+            .iter()
+            .any(|family| lower.starts_with(family));
+    (!base.is_empty() && !generic).then(|| base.to_string())
+}
+
 /// The Surfboard app icon from a development tree (target/<profile>/surfboard
 /// -> repo/frontend/src/assets), where no hicolor entry is installed.
 fn dev_tree_app_icon() -> Option<String> {
@@ -325,6 +364,23 @@ fn current_icon_theme() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exec_argv0_extraction_skips_env_and_generic_runtimes() {
+        assert_eq!(
+            exec_argv0_base("youtube-music %U --ozone-platform=wayland"),
+            Some("youtube-music".to_string())
+        );
+        assert_eq!(
+            exec_argv0_base("env FOO=bar /opt/Vendor/app --flag"),
+            Some("app".to_string())
+        );
+        // Runtime wrappers would cross-match unrelated apps.
+        assert_eq!(exec_argv0_base("/usr/lib/electron39/electron /usr/lib/x/app.asar"), None);
+        assert_eq!(exec_argv0_base("flatpak run org.foo.Bar"), None);
+        assert_eq!(exec_argv0_base("python3 -m someapp"), None);
+        assert_eq!(exec_argv0_base(""), None);
+    }
 
     #[test]
     fn data_url_validation_accepts_images_only() {

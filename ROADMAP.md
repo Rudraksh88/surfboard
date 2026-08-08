@@ -184,11 +184,18 @@ commit when you do.
   windows report Wayland app_ids (`youtube-music` vs
   `com.github.th_ch.youtube_music`, `org.upscayl.Upscayl` vs `Upscayl`).
   PinMatcher gained a tiered fallback bridge for spec-less pins — normalized
-  equality (case, `-`/`_`, `.desktop` suffix) → resource_name → reverse-DNS
-  last segment — tier-major so weak bridges never steal from exact matches;
-  custom match specs are untouched. Pin dedupe uses the same normalization.
-  `StartupWMClass` proved useless on Wayland. Note: GIO-unparseable entries
-  skip xdg-activation token minting (launch works; window may not take focus).
+  equality (case, `-`/`_`/space, `.desktop` suffix) → the entry's declared
+  StartupWMClass → resource_name → reverse-DNS last segment → the entry's Exec
+  argv0 vs window process (generic runtimes deny-listed) — tier-major so weak
+  bridges never steal from exact matches; custom match specs are untouched.
+  Pin dedupe uses the same normalization. Benchmarked against Plasma 6
+  libtaskmanager source: it dropped the taskmanagerrulesrc rewrite DB and runs
+  6 hardcoded strategies; the bridge now covers every Wayland-relevant one
+  except localized-Name matching (skipped: fragile) and snap/AppImage env
+  hints (rare here) — regex match rules are the manual escape hatch beyond
+  that. StartupWMClass stays a weak tier only: declared values lie (YT Music).
+  Note: GIO-unparseable entries skip xdg-activation token minting (launch
+  works; window may not take focus).
 - **Thumbnail popup tooltip-style arrow** (2026-08-08, 69db014 + d2d01dc):
   the popup now draws the tooltip helper's pointed arrow under itself —
   surface grown by arrow height, width held per the dismiss-ghost rule — with

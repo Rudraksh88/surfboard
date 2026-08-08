@@ -248,8 +248,15 @@ struct CompiledPin {
     priority: i32,
     mode: MatchMode,
     rules: Vec<CompiledRule>,
-    /// Spec-less app pins keep their app id for the fallback identity bridge.
-    implicit_app_id: Option<String>,
+    /// Spec-less app pins keep their identity for the fallback bridge
+    /// (all fields pre-normalized).
+    implicit: Option<ImplicitIdentity>,
+}
+
+struct ImplicitIdentity {
+    app_id: String,
+    wm_class: Option<String>,
+    exec_base: Option<String>,
 }
 
 struct CompiledRule {
@@ -266,7 +273,19 @@ enum CompiledOp {
 
 impl PinMatcher {
     pub fn new(pins: &[Pin]) -> Self {
-        let mut pins: Vec<CompiledPin> = pins.iter().filter_map(CompiledPin::from_pin).collect();
+        Self::with_identity(pins, crate::apps::entry_identity)
+    }
+
+    /// `identity` supplies each spec-less pin's desktop-entry hints; split out
+    /// so tests can inject fixed identities instead of reading installed files.
+    fn with_identity(
+        pins: &[Pin],
+        identity: impl Fn(&str) -> crate::apps::EntryIdentity,
+    ) -> Self {
+        let mut pins: Vec<CompiledPin> = pins
+            .iter()
+            .filter_map(|pin| CompiledPin::from_pin(pin, &identity))
+            .collect();
         pins.sort_by(|a, b| b.priority.cmp(&a.priority).then_with(|| a.id.cmp(&b.id)));
         Self { pins }
     }
@@ -285,29 +304,37 @@ impl PinMatcher {
     /// Only spec-less pins participate, only after every exact and custom rule
     /// missed, and stronger bridges are tried across all pins before weaker
     /// ones so an id drift on one pin can never steal a window from a better
-    /// candidate further down.
+    /// candidate further down. Tiers: normalized app-id equality, the entry's
+    /// declared StartupWMClass, resource_name, reverse-DNS last segment, and
+    /// the entry's Exec argv0 vs the window's process — the Wayland-relevant
+    /// modalities of Plasma's libtaskmanager, minus its localized-Name match.
     fn fallback_pin(&self, task: &Task) -> Option<&CompiledPin> {
         let window = normalize_id(&task.app_id);
         let resource = normalize_id(&task.resource_name);
-        if window.is_empty() && resource.is_empty() {
-            return None;
-        }
-        for tier in 0..3 {
+        let exe_base = normalize_id(task.process.executable.rsplit('/').next().unwrap_or(""));
+        let proc_name = normalize_id(&task.process.name);
+        for tier in 0..5 {
             let found = self.pins.iter().find(|pin| {
-                let Some(pinned) = pin.implicit_app_id.as_deref() else {
+                let Some(identity) = pin.implicit.as_ref() else {
                     return false;
                 };
-                let pinned = normalize_id(pinned);
-                if pinned.is_empty() {
-                    return false;
-                }
+                let pinned = identity.app_id.as_str();
                 match tier {
-                    0 => window == pinned,
-                    1 => !resource.is_empty() && resource == pinned,
-                    _ => {
-                        last_id_segment(&window) == Some(pinned.as_str())
-                            || last_id_segment(&pinned) == Some(window.as_str())
+                    0 => !window.is_empty() && window == pinned,
+                    1 => identity.wm_class.as_deref().is_some_and(|wm| {
+                        (!window.is_empty() && wm == window)
+                            || (!resource.is_empty() && wm == resource)
+                    }),
+                    2 => !resource.is_empty() && resource == pinned,
+                    3 => {
+                        last_id_segment(&window) == Some(pinned)
+                            || (!window.is_empty()
+                                && last_id_segment(pinned) == Some(window.as_str()))
                     }
+                    _ => identity.exec_base.as_deref().is_some_and(|exec| {
+                        (!exe_base.is_empty() && exec == exe_base)
+                            || (!proc_name.is_empty() && exec == proc_name)
+                    }),
                 }
             });
             if found.is_some() {
@@ -318,9 +345,13 @@ impl PinMatcher {
     }
 }
 
-/// Case-, `-`/`_`-, and `.desktop`-suffix-insensitive form of an app id.
+/// Case-, `-`/`_`/space-, and `.desktop`-suffix-insensitive form of an app id
+/// (spaces appear in declared StartupWMClass values, never in real app ids).
 fn normalize_id(id: &str) -> String {
-    let id = id.trim().to_ascii_lowercase().replace('_', "-");
+    let id = id
+        .trim()
+        .to_ascii_lowercase()
+        .replace(['_', ' '], "-");
     match id.strip_suffix(".desktop") {
         Some(stripped) if !stripped.is_empty() => stripped.to_string(),
         _ => id,
@@ -334,16 +365,30 @@ fn last_id_segment(id: &str) -> Option<&str> {
 }
 
 impl CompiledPin {
-    fn from_pin(pin: &Pin) -> Option<Self> {
+    fn from_pin(
+        pin: &Pin,
+        identity: &impl Fn(&str) -> crate::apps::EntryIdentity,
+    ) -> Option<Self> {
         if pin.kind == "separator" {
             return None;
         }
-        let mut implicit_app_id = None;
+        let mut implicit = None;
         let (mode, priority, rules) = match &pin.match_spec {
             Some(spec) if !spec.rules.is_empty() => (spec.mode, spec.priority, spec.rules.clone()),
             _ => {
                 let app_id = pin.app_id()?;
-                implicit_app_id = Some(app_id.to_string());
+                let hints = identity(app_id);
+                let normalized = |value: Option<String>| {
+                    value
+                        .as_deref()
+                        .map(normalize_id)
+                        .filter(|value| !value.is_empty())
+                };
+                implicit = Some(ImplicitIdentity {
+                    app_id: normalize_id(app_id),
+                    wm_class: normalized(hints.wm_class),
+                    exec_base: normalized(hints.exec_base),
+                });
                 (
                     MatchMode::Any,
                     0,
@@ -361,7 +406,7 @@ impl CompiledPin {
             priority,
             mode,
             rules,
-            implicit_app_id,
+            implicit,
         })
     }
 
@@ -808,6 +853,12 @@ mod tests {
             .is_none());
     }
 
+    /// Hermetic matcher: identity hints fixed to empty so tests never read
+    /// desktop files installed on the dev machine.
+    fn matcher(pins: &[Pin]) -> PinMatcher {
+        PinMatcher::with_identity(pins, |_| Default::default())
+    }
+
     #[test]
     fn fallback_bridges_desktop_ids_to_wayland_app_ids() {
         let pins = vec![
@@ -815,7 +866,7 @@ mod tests {
             pin("ytmusic", "youtube-music", None),
             pin("upscayl", "org.upscayl.Upscayl", None),
         ];
-        let matcher = PinMatcher::new(&pins);
+        let matcher = matcher(&pins);
 
         assert_eq!(
             matcher.matched_pin_id(&task("org.telegram.desktop", "")),
@@ -839,9 +890,43 @@ mod tests {
             pin("b", "org.telegram.desktop", None),
         ];
         assert_eq!(
-            PinMatcher::new(&pins).matched_pin_id(&task("org.telegram.desktop", "")),
+            matcher(&pins).matched_pin_id(&task("org.telegram.desktop", "")),
             Some("b")
         );
+    }
+
+    #[test]
+    fn wm_class_and_exec_tiers_bridge_declared_identities() {
+        let identity = |app_id: &str| match app_id {
+            "signal-desktop" => crate::apps::EntryIdentity {
+                wm_class: Some("Signal".to_string()),
+                exec_base: None,
+            },
+            "com.vendor.OpaqueId" => crate::apps::EntryIdentity {
+                wm_class: None,
+                exec_base: Some("myapp".to_string()),
+            },
+            _ => Default::default(),
+        };
+        let pins = vec![
+            pin("signal", "signal-desktop", None),
+            pin("opaque", "com.vendor.OpaqueId", None),
+        ];
+        let matcher = PinMatcher::with_identity(&pins, identity);
+
+        // StartupWMClass declared by the entry matches the live app_id.
+        assert_eq!(matcher.matched_pin_id(&task("signal", "")), Some("signal"));
+
+        // Exec argv0 matches the window's process when every id-shaped tier
+        // misses ("wrong.Thing" shares no segment with the pin ids).
+        let mut by_exec = task("wrong.Thing", "");
+        by_exec.process.executable = "/usr/bin/myapp".to_string();
+        assert_eq!(matcher.matched_pin_id(&by_exec), Some("opaque"));
+
+        // Same process shape but no exec hint on file -> no match.
+        let mut unhinted = task("wrong.Thing", "");
+        unhinted.process.executable = "/usr/bin/other".to_string();
+        assert_eq!(matcher.matched_pin_id(&unhinted), None);
     }
 
     #[test]
@@ -854,7 +939,7 @@ mod tests {
         };
         let pins = vec![pin("custom", "org.telegram", Some(spec))];
         assert_eq!(
-            PinMatcher::new(&pins).matched_pin_id(&task("org.telegram.desktop", "")),
+            matcher(&pins).matched_pin_id(&task("org.telegram.desktop", "")),
             None
         );
     }

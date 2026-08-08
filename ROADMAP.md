@@ -165,11 +165,15 @@ commit when you do.
 ## Done (recent)
 
 - **Icon press feedback** (2026-08-08): macOS-style dim — primary pointer-down
-  darkens the icon art (`brightness(.72)` chained after the shadow filter on
-  `.ico`/`.fallback`), cleared on pointer-up/cancel/drag-start. JS-driven
-  `pressedKey` state, not `:active` (WebKit sticky-hover family); separators
-  and the drag follower excluded; deliberately no filter transition (would
-  re-blur the drop-shadow per frame — press re-rasters once instead).
+  darkens the icon art (`brightness(.72)` on `.icon-bounce`, its own wrapper:
+  chaining onto the shadow var dies when shadows are off because
+  `none brightness()` is an invalid filter list), cleared on
+  pointer-up/cancel/drag-start. Running apps only (launch presses get the
+  bounce); ZPR-10 bottom-strip presses dim their routed column via
+  `edgeStripTarget`. JS-driven `pressedKey` state, not `:active` (WebKit
+  sticky-hover family); separators and the drag follower excluded;
+  deliberately no filter transition (would re-blur the drop-shadow per
+  frame — press re-rasters once instead).
 - **App identity bridging — drag-pin + grouping fixes** (2026-08-08): two bugs,
   one family. (a) Telegram's `.desktop` refused drop-to-pin: KDE's KConfig
   writeback sorts groups alphabetically, so `[Desktop Action …]` precedes

@@ -2220,6 +2220,12 @@
     } else {
       dismissThumbs(); // no popup: still clear any pending dwell
     }
+    // ZPR-10 strip presses never land on the icon button, so dim the routed
+    // column's icon here (icon presses handle their own dim and return null)
+    const strip = edgeStripTarget(e);
+    if (e.button === 0 && strip && !isSeparator(strip.g) && isRunning(strip.g)) {
+      pressedKey = keyOf(strip.g);
+    }
   }
 
   // ZPR-10: which icon column a screen-x falls in, using the CURRENT magnified widths
@@ -2640,7 +2646,8 @@
     justDragged = false;
     if (dragCommitting) endCommit();
     if (dragFalling) endFall(); // interrupt an in-flight fall so the press is clean
-    if (e.button === 0 && !isSeparator(g)) pressedKey = keyOf(g); // macOS-style press dim
+    // press dim for running apps only — a launch press gets the bounce instead
+    if (e.button === 0 && !isSeparator(g) && isRunning(g)) pressedKey = keyOf(g);
     if (e.button !== 0 || !g.pinned) return; // left-drag pinned tiles only
     e.preventDefault(); // suppress WebKit's native image/button drag ghost
     dragPending = { key: keyOf(g), g, startX: e.clientX, startY: e.clientY };
@@ -3953,12 +3960,11 @@
     filter: var(--ico-shadow-filter, none);
   }
   /* macOS-style press feedback: darken the icon art while the press is down.
-     Deliberately no transition — animating filter re-blurs the drop-shadow
-     every frame (see .ico above); a press re-rasters once, which is fine. */
-  .icon.pressed .ico {
-    filter: var(--ico-shadow-filter, none) brightness(0.72);
-  }
-  .icon.pressed .fallback {
+     On its own wrapper, NOT chained onto the shadow var — `none brightness()`
+     is an invalid filter list, so a chained rule silently dies when shadows
+     are off. Deliberately no transition — animating filter re-blurs the
+     drop-shadow every frame (see .ico above); a press re-rasters once. */
+  .icon.pressed .icon-bounce {
     filter: brightness(0.72);
   }
   .fallback {

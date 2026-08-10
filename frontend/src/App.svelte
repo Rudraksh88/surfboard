@@ -293,9 +293,16 @@
       hlog(`host visibility hidden=${Boolean(hidden)} — ${hoverState()}`);
       dockHidden = Boolean(hidden);
       if (dockHidden) {
+        hiddenSince = performance.now();
         resetZoomState();
         dismissThumbs();
+      } else if (revealDebug) {
+        startRevealRecord(hiddenSince ? performance.now() - hiddenSince : 0);
       }
+    },
+    // SURFBOARD_REVEAL_DEBUG=1 host-side: frame timeline across every reveal.
+    setRevealDebug: (on) => {
+      revealDebug = Boolean(on);
     },
     // Host-forwarded pointer coords from the GTK enter event: an edge reveal
     // can finish under a stationary pointer, where the compositor replays
@@ -947,6 +954,93 @@
       );
     }, 250);
   }
+  // --- reveal profiler: the stutter on the first frames after a long hide ---------
+  // Armed by the host under SURFBOARD_REVEAL_DEBUG=1 (which also routes console output
+  // to its stdout). Each hide -> reveal cycle records the frame timeline that follows
+  // the reveal: rAF `dt` (vsync-locked, so a spike IS a missed frame — paint/composite
+  // cost) alongside `recompute` self-time (the JS cost), which is what tells a cold
+  // raster/JIT reveal apart from a JS one. `hidden=` stamps how long the dock was off
+  // screen, because the symptom is time-dependent.
+  let revealDebug = false;
+  let hiddenSince = 0;
+  let revealRun = null;
+  const REVEAL_RECORD_MS = 2500;
+  function startRevealRecord(hiddenMs) {
+    if (revealRun) revealRun.done = true;
+    const run = { dts: [], rc: [], tim: [], t0: performance.now(), last: 0, hiddenMs, done: false };
+    revealRun = run;
+    // A 0ms timer chain running beside the rAF loop: it measures whether the MAIN
+    // THREAD is free while frames are missing. Timer gaps small + rAF gaps huge means
+    // the cost is off-main-thread (raster/composite/GPU, or the compositor withholding
+    // frame callbacks); both stalling together means the page's own JS/layout.
+    let timerLast = performance.now();
+    const timerTick = () => {
+      if (run.done) return;
+      const now = performance.now();
+      run.tim.push(now - timerLast);
+      timerLast = now;
+      setTimeout(timerTick, 0);
+    };
+    setTimeout(timerTick, 0);
+    const tick = (ts) => {
+      if (run.done || revealRun !== run) return;
+      if (run.last) run.dts.push(ts - run.last);
+      run.last = ts;
+      if (performance.now() - run.t0 < REVEAL_RECORD_MS) {
+        requestAnimationFrame(tick);
+      } else {
+        run.done = true;
+        revealRun = null;
+        reportRevealRun(run);
+      }
+    };
+    requestAnimationFrame(tick);
+  }
+  function recomputeTimed() {
+    const t0 = performance.now();
+    recompute();
+    if (revealRun) revealRun.rc.push(performance.now() - t0);
+  }
+  function reportRevealRun(run) {
+    const one = (v) => (v ?? 0).toFixed(1);
+    const pct = (sorted, p) =>
+      sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] : 0;
+    const dts = run.dts;
+    const sorted = [...dts].sort((a, b) => a - b);
+    const rc = [...run.rc].sort((a, b) => a - b);
+    const tim = [...run.tim].sort((a, b) => a - b);
+    // Same window, three ages: the slide itself, the first scrub, and settled.
+    const bucket = (from, to) => {
+      const slice = [];
+      let t = 0;
+      for (const dt of dts) {
+        t += dt;
+        if (t >= from && t < to) slice.push(dt);
+      }
+      slice.sort((a, b) => a - b);
+      return `${from}-${to} p50=${one(pct(slice, 0.5))} max=${one(slice.at(-1))} n=${slice.length}`;
+    };
+    console.log(
+      `[reveal] hidden=${(run.hiddenMs / 1000).toFixed(1)}s frames=${dts.length} ` +
+        `dt p50=${one(pct(sorted, 0.5))} p95=${one(pct(sorted, 0.95))} max=${one(sorted.at(-1))} ` +
+        `miss>12=${dts.filter((d) => d > 12).length} miss>20=${dts.filter((d) => d > 20).length} ` +
+        `rc n=${rc.length} p50=${one(pct(rc, 0.5))} max=${one(rc.at(-1))} ` +
+        `timer p50=${one(pct(tim, 0.5))} p95=${one(pct(tim, 0.95))} max=${one(tim.at(-1))} | ` +
+        `${bucket(0, 300)} | ${bucket(300, 1200)} | ${bucket(1200, REVEAL_RECORD_MS)}`,
+    );
+    // Worst frames WITH their offset from the reveal: separates a hitch in the slide
+    // itself from one that lands mid-scrub, seconds later.
+    let at = 0;
+    const stamped = dts.map((d) => ({ d, at: (at += d) }));
+    const worst = stamped
+      .sort((a, b) => b.d - a.d)
+      .slice(0, 6)
+      .map((f) => `${Math.round(f.d)}@${Math.round(f.at)}ms`)
+      .join(' ');
+    console.log(`[reveal] worst=${worst}`);
+    console.log(`[reveal] dts=${dts.slice(0, 40).map((d) => Math.round(d)).join(',')}`);
+  }
+  window.__revealProfile = () => startRevealRecord(0);
   // dev: dial the motion by eye, e.g. __zoomRamp({ out: 400 }) or { scrub: 0 } to pin
   // the row rigidly to the pointer. Milliseconds.
   window.__zoomRamp = (patch = {}) => {
@@ -1028,7 +1122,7 @@
     }, HOVER_INTENT_MS);
   }
   function scheduleRecompute() {
-    if (!raf) raf = requestAnimationFrame(recompute);
+    if (!raf) raf = requestAnimationFrame(revealRun ? recomputeTimed : recompute);
   }
   // Immediate teardown, no ramp: drag/edit/hide paths that must freeze the row now,
   // and the tail of an eased leave (where the envelope is already 0).

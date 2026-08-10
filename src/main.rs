@@ -565,8 +565,8 @@ fn build_dock(app: &Application) {
     if let Some(settings) = webkit6::prelude::WebViewExt::settings(&webview) {
         settings.set_enable_developer_extras(true);
         unlock_high_refresh(&settings);
-        if hover_debug_enabled() {
-            // the frontend's [hover js] lines, into this process's stdout
+        if hover_debug_enabled() || reveal_debug_enabled() {
+            // the frontend's [hover js] / [reveal] lines, into this process's stdout
             settings.set_enable_write_console_messages_to_stdout(true);
         }
     }
@@ -902,6 +902,12 @@ fn build_dock(app: &Application) {
                     if hover_debug_enabled() {
                         webview.evaluate_javascript(
                             "window.__dock && window.__dock.setHoverDebug && window.__dock.setHoverDebug(true);",
+                            None, None, None::<&gio::Cancellable>, |_| {},
+                        );
+                    }
+                    if reveal_debug_enabled() {
+                        webview.evaluate_javascript(
+                            "window.__dock && window.__dock.setRevealDebug && window.__dock.setRevealDebug(true);",
                             None, None, None::<&gio::Cancellable>, |_| {},
                         );
                     }
@@ -1641,6 +1647,13 @@ fn build_dock(app: &Application) {
 fn hover_debug_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("SURFBOARD_HOVER_DEBUG").is_some())
+}
+
+/// Reveal-path frame tracing: with SURFBOARD_REVEAL_DEBUG=1 the frontend records the
+/// frame timeline after every hide -> reveal cycle and logs it to this process's stdout.
+fn reveal_debug_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("SURFBOARD_REVEAL_DEBUG").is_some())
 }
 
 fn hover_debug(message: &str) {
@@ -4269,6 +4282,33 @@ impl DockVisibilityManager {
             ))
         })()
         .unwrap_or(false);
+        if std::env::var_os("SURFBOARD_VIS_DEBUG").is_some() {
+            let tasks = self.0.tasks.borrow();
+            let desktops = self.0.current_desktops.borrow();
+            let sample: Vec<String> = tasks
+                .iter()
+                .take(6)
+                .map(|task| {
+                    format!(
+                        "{}[{},{} {}x{} min={} desk={:?}]",
+                        task.app_id,
+                        task.geometry.x,
+                        task.geometry.y,
+                        task.geometry.width,
+                        task.geometry.height,
+                        task.minimized,
+                        task.desktops,
+                    )
+                })
+                .collect();
+            eprintln!(
+                "[vis] obstructed={obstructed} plate={:?} current_desktops={:?} tasks={} {}",
+                self.0.plate_size.get(),
+                desktops,
+                tasks.len(),
+                sample.join(" ")
+            );
+        }
         if self.0.obstructed.replace(obstructed) != obstructed {
             self.reconcile();
         }

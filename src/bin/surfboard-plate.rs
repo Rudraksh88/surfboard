@@ -497,7 +497,35 @@ fn build(app: &Application) {
         let plate_shape = plate_shape.clone();
         let plate_style = plate_style.clone();
         let plate_outline = plate_outline.clone();
+        // Paint-rate probe: how many frames this surface actually presents while it is
+        // being driven. The slide's tick rate says what the frame clock offers; this says
+        // what the plate does on the magnification path (queue_draw, no tick callback).
+        let paint_window: Cell<(std::time::Instant, u32)> =
+            Cell::new((std::time::Instant::now(), 0));
+        // Cost of the draw itself, separate from how often it runs: a 1262x88 glass
+        // outline is a lot of cairo, and if one paint overruns the frame budget the
+        // surface simply cannot keep up with the row above it.
+        let paint_cost: Cell<(f64, f64, u32)> = Cell::new((0.0, 0.0, 0)); // (sum ms, max ms, n)
         plate_canvas.set_draw_func(move |_, cr, width, height| {
+            let paint_started = vis_debug_enabled().then(std::time::Instant::now);
+            if vis_debug_enabled() {
+                let (start, painted) = paint_window.get();
+                let elapsed = start.elapsed();
+                if elapsed.as_millis() >= 1000 {
+                    if painted > 2 {
+                        let (sum, max, n) = paint_cost.replace((0.0, 0.0, 0));
+                        vis_debug(&format!(
+                            "paints {:.1}Hz ({painted} in {:.2}s) draw avg={:.1}ms max={max:.1}ms",
+                            painted as f64 / elapsed.as_secs_f64(),
+                            elapsed.as_secs_f64(),
+                            if n > 0 { sum / n as f64 } else { 0.0 },
+                        ));
+                    }
+                    paint_window.set((std::time::Instant::now(), 1));
+                } else {
+                    paint_window.set((start, painted + 1));
+                }
+            }
             cr.set_antialias(gtk4::cairo::Antialias::Best);
             let shape = plate_shape.borrow();
             let style = plate_style.borrow();
@@ -514,6 +542,11 @@ fn build(app: &Application) {
                 PlateOutlineStyle::Glass => {
                     draw_glass_outline(cr, width as f64, height as f64, &shape, &outline)
                 }
+            }
+            if let Some(started) = paint_started {
+                let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+                let (sum, max, n) = paint_cost.get();
+                paint_cost.set((sum + elapsed, max.max(elapsed), n + 1));
             }
         });
     }
@@ -591,6 +624,7 @@ fn build(app: &Application) {
         let visibility_animation_ms = visibility_animation_ms.clone();
         let last_tick = last_tick.clone();
         let anim_running = anim_running.clone();
+        let slide_canvas = plate_canvas.clone();
         Rc::new(move || {
         if anim_running.replace(true) {
             return; // already ticking
@@ -600,6 +634,7 @@ fn build(app: &Application) {
         let visibility_animation_ms = visibility_animation_ms.clone();
         let last_tick = last_tick.clone();
         let anim_running = anim_running.clone();
+        let slide_canvas = slide_canvas.clone();
         // The frame clock, NOT a wall-clock timer. This ran on a 16ms timeout, which
         // pinned every plate animation to ~62Hz and drifted in and out of phase with
         // the compositor's vsync — on a 120Hz panel the icon row updated twice for
@@ -617,6 +652,11 @@ fn build(app: &Application) {
         // second, so "the plate runs at the display's rate now" is a measurement rather
         // than an assumption — and shows whether it is ticking while idle.
         let rate_window = Cell::new((0i64, 0u32, 0u32)); // (window start us, ticks, resizes)
+        // A hide/reveal slide is ~300ms, so it never survives to the 1s window above and
+        // its rate went unmeasured. This one closes over the animation itself: first and
+        // last tick, plus what GDK believes the surface's output is.
+        let anim_probe = Cell::new((0i64, 0u32, 0i64)); // (first tick us, ticks, last tick us)
+        let anim_steps = Cell::new((0u32, 0u32)); // (margin applies, width applies)
         window.add_tick_callback(move |window, clock| {
             last_tick.set(Some(std::time::Instant::now()));
             // Per-16ms decay factors this was tuned with, as time constants:
@@ -682,6 +722,8 @@ fn build(app: &Application) {
             if resized {
                 apply_size(next);
                 s.applied = next;
+                let (margins, widths) = anim_steps.get();
+                anim_steps.set((margins, widths + 1));
             }
             {
                 let (start, ticks, resizes) = rate_window.get();
@@ -729,11 +771,55 @@ fn build(app: &Application) {
                     s.bottom_applied, s.bottom_target
                 ));
                 window.set_margin(Edge::Bottom, next_bottom);
+                // A margin step moves the SURFACE; it does not dirty the content, so
+                // without this the slide commits geometry and never a buffer. No buffer
+                // means no presentation feedback, and GDK's frame clock — which has no
+                // refresh interval to lock onto (gdk_interval=0) — falls back to its
+                // 16.7ms default for the whole 200ms slide: the plate crawls up at 60Hz
+                // while the icon row above it eases at the panel's 120Hz. Repainting per
+                // step (~1.7ms of cairo at full width) keeps real frames flowing, so the
+                // compositor presents at vsync and the clock rides it.
+                // NOTE: this must be the CANVAS, not the window — GTK caches render nodes
+                // per widget, so invalidating the window alone reuses the child's paint
+                // (same trap as the edge strip's input region in the host).
+                slide_canvas.queue_draw();
                 s.bottom_applied = next_bottom;
+                let (margins, widths) = anim_steps.get();
+                anim_steps.set((margins + 1, widths));
             }
 
+            {
+                let (first, ticks, _) = anim_probe.get();
+                anim_probe.set((if first == 0 { now_us } else { first }, ticks + 1, now_us));
+            }
             // Settled: stop asking for frames. Any later target change re-installs us.
             if s.current.0 == s.target.0 && s.bottom_current == s.bottom_target {
+                let (first, ticks, last) = anim_probe.replace((0, 0, 0));
+                let (margin_steps, width_steps) = anim_steps.replace((0, 0));
+                if ticks > 1 {
+                    let span_ms = (last - first) as f64 / 1000.0;
+                    let monitor = window
+                        .surface()
+                        .and_then(|surface| {
+                            surface
+                                .display()
+                                .monitor_at_surface(&surface)
+                                .map(|m| m.refresh_rate())
+                        })
+                        .unwrap_or(-1);
+                    let interval = clock
+                        .current_timings()
+                        .map(|t| t.refresh_interval())
+                        .unwrap_or(0);
+                    vis_debug(&format!(
+                        "anim done: {ticks} ticks over {span_ms:.1}ms = {:.1}Hz \
+                         bottom={} margins={margin_steps} widths={width_steps} \
+                         (monitor={:.1}Hz gdk_interval={interval}us)",
+                        (ticks - 1) as f64 * 1000.0 / span_ms.max(0.001),
+                        s.bottom_target,
+                        monitor as f64 / 1000.0,
+                    ));
+                }
                 anim_running.set(false);
                 return glib::ControlFlow::Break;
             }

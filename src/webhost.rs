@@ -11,6 +11,23 @@
 //! pressure settings give the web process a ceiling so WebKit trims caches and
 //! collects instead of sprawling. Kill threshold 0 disables the kill switch —
 //! a dead web process would be a dead dock.
+//!
+//! The ceiling must sit ABOVE the working set, not inside it. WebKit derives its
+//! policy thresholds as fractions of the limit — conservative 0.33, strict 0.5 —
+//! and polls the footprint (`resident - shared`) every 30s. The first limit here
+//! was 384MiB, which put strict at 192MiB while the dock's own footprint runs
+//! 150-220MiB: the process crossed into strict every minute or so, and each
+//! crossing runs `releaseMemory(Critical::Yes)` — jettison all JIT code, drop
+//! decoded images, purge font/glyph caches, synchronous GC. Scrubbing the icons
+//! re-warmed all of it continuously so it never showed; a dock that had been
+//! hidden (dodge/auto-hide) paid the whole re-warm on the next reveal, as a
+//! ~190ms main-thread block plus a tail of missed frames. Measured, 6-38s hidden:
+//! 384MiB -> max frame 181-214ms; this limit -> 10-11ms, zero missed frames.
+
+/// Ceiling for the web process, in MiB. Keep it ~4x the steady-state footprint so
+/// the conservative threshold (0.33 of this) stays out of reach in normal use;
+/// it is a sprawl backstop, not a working budget. `SURFBOARD_WEB_MEM_MIB`
+/// overrides it for measurement (0 = no pressure settings at all).
 
 use std::path::PathBuf;
 
@@ -18,18 +35,28 @@ use gtk4::gio;
 use gtk4::glib;
 use webkit6::{MemoryPressureSettings, WebContext};
 
-const WEB_PROCESS_MEMORY_LIMIT_MIB: u32 = 384;
+const WEB_PROCESS_MEMORY_LIMIT_MIB: u32 = 1024;
 const VITE_BASE: &str = "http://127.0.0.1:5173";
 
 /// The one WebContext every dock webview attaches to (dock + settings), so the
 /// scheme handler and the memory policy govern all of them.
 pub fn web_context() -> WebContext {
-    let mut pressure = MemoryPressureSettings::new();
-    pressure.set_memory_limit(WEB_PROCESS_MEMORY_LIMIT_MIB);
-    pressure.set_kill_threshold(0.0);
-    let context = WebContext::builder()
-        .memory_pressure_settings(&pressure)
-        .build();
+    // 0 drops the pressure settings entirely (WebKit's own default: RAM size,
+    // capped at 3GB) — the control arm when re-measuring the reveal cost.
+    let limit = std::env::var("SURFBOARD_WEB_MEM_MIB")
+        .ok()
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .unwrap_or(WEB_PROCESS_MEMORY_LIMIT_MIB);
+    let context = if limit == 0 {
+        WebContext::builder().build()
+    } else {
+        let mut pressure = MemoryPressureSettings::new();
+        pressure.set_memory_limit(limit);
+        pressure.set_kill_threshold(0.0);
+        WebContext::builder()
+            .memory_pressure_settings(&pressure)
+            .build()
+    };
     if std::env::var_os("DOCK_URL").is_none() && !cfg!(debug_assertions) {
         register_dist_scheme(&context);
     }

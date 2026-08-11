@@ -566,6 +566,8 @@ fn build(app: &Application) {
         visibility_motion: false,
     }));
     let visibility_animation_ms = Rc::new(Cell::new(220u32));
+    // Mirror of the message loop's `hidden`, readable from the tick callback (probe).
+    let hidden_flag = Rc::new(Cell::new(false));
     // Wall time of the last frame-clock tick, so the watchdog below can tell "settled"
     // from "the compositor stopped presenting us mid-slide".
     let last_tick: Rc<Cell<Option<std::time::Instant>>> = Rc::new(Cell::new(None));
@@ -625,6 +627,7 @@ fn build(app: &Application) {
         let last_tick = last_tick.clone();
         let anim_running = anim_running.clone();
         let slide_canvas = plate_canvas.clone();
+        let hidden_probe = hidden_flag.clone();
         Rc::new(move || {
         if anim_running.replace(true) {
             return; // already ticking
@@ -635,6 +638,7 @@ fn build(app: &Application) {
         let last_tick = last_tick.clone();
         let anim_running = anim_running.clone();
         let slide_canvas = slide_canvas.clone();
+        let hidden_probe = hidden_probe.clone();
         // The frame clock, NOT a wall-clock timer. This ran on a 16ms timeout, which
         // pinned every plate animation to ~62Hz and drifted in and out of phase with
         // the compositor's vsync — on a 120Hz panel the icon row updated twice for
@@ -720,6 +724,9 @@ fn build(app: &Application) {
             let next = (s.current.0.round() as i32, s.current.1.round() as i32);
             let resized = next != s.applied;
             if resized {
+                if hidden_probe.get() {
+                    vis_debug(&format!("hidden width landed: surface -> {}", next.0));
+                }
                 apply_size(next);
                 s.applied = next;
                 let (margins, widths) = anim_steps.get();
@@ -1085,11 +1092,19 @@ fn build(app: &Application) {
                             // magnification frame, which is already eased — see Msg::Size.
                             s.current = s.target;
                         }
-                        if snap && s.applied != next {
+                        if (snap || hidden) && s.applied != next {
                             // Apply here rather than waiting for the next tick. The value
                             // is final, and a frame spent waiting is a frame of the
                             // magnification the plate spends narrower than the icons —
                             // visible as the outer icons reaching the pill's edge.
+                            //
+                            // `hidden` matters for a different reason: off screen this
+                            // surface is barely presented (~20Hz, measured), so the tick
+                            // that would otherwise land the width may be hundreds of ms
+                            // away. Landing only the MODEL there leaves the surface at its
+                            // pre-hide width, and the next reveal slides up at that stale
+                            // width before snapping to the real one — the plate arriving
+                            // already expanded while the icons zoom correctly.
                             apply_size(next);
                             s.applied = next;
                         }
@@ -1174,6 +1189,22 @@ fn build(app: &Application) {
                         "msg hidden={next_hidden} presented={plate_presented}"
                     ));
                     hidden = next_hidden;
+                    hidden_flag.set(next_hidden);
+                    if !next_hidden && plate_presented {
+                        // The money line: is this reveal starting with a surface width
+                        // that disagrees with the model? If so the slide begins at the
+                        // stale (pre-hide, magnified) width and only the first tick
+                        // corrects it -- the plate arriving already expanded.
+                        let s = size.borrow();
+                        let want = s.target.0.round() as i32;
+                        if s.applied.0 != want {
+                            vis_debug(&format!(
+                                "REVEAL STALE WIDTH surface={} want={want} (delta={})",
+                                s.applied.0,
+                                (s.applied.0 - want).abs()
+                            ));
+                        }
+                    }
                     if plate_presented {
                         let mut s = size.borrow_mut();
                         s.visibility_motion = true;
@@ -1184,6 +1215,21 @@ fn build(app: &Application) {
                             &plate_shape.borrow(),
                             floating_margin,
                         ) as f64;
+                        // Going off screen with a width ease still in flight strands it:
+                        // the frame clock all but stops out there, so the surface would
+                        // keep the half-shrunk width until some tick hundreds of ms later
+                        // (measured: 693ms), and a reveal inside that window slides the
+                        // plate up at the stale width. Nobody can see an ease off screen,
+                        // so land it now.
+                        if next_hidden && s.current.0 != s.target.0 {
+                            s.current.0 = s.target.0;
+                            let landed = (s.current.0.round() as i32, s.current.1.round() as i32);
+                            if landed != s.applied {
+                                drop(s);
+                                apply_size(landed);
+                                size.borrow_mut().applied = landed;
+                            }
+                        }
                     }
                 }
                 Msg::Animation(duration) => {

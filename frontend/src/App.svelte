@@ -927,8 +927,8 @@
   const hoverState = () =>
     `amount=${zoomAmount.toFixed(3)} target=${zoomTarget} inside=${hoverInside} active=${hoverActive} tip=${tooltipVisible}`;
   function startHoverDebug() {
-    // An independent frame counter: it cannot force presentation, so a run of zeroes
-    // here IS the compositor withholding frame callbacks (rAF starvation).
+    // An independent rAF counter. A run of zeroes means animation callbacks stopped;
+    // it does not by itself distinguish WebKit throttling from compositor scheduling.
     const tick = () => {
       hoverDebugFrames++;
       requestAnimationFrame(tick);
@@ -944,9 +944,8 @@
         return; // at rest: nothing to watch
       }
       stalled = frames === 0 ? stalled + 1 : 0;
-      // domMoveAgo answers who stopped feeding the row while it sits off rest: the page
-      // (WebKit sitting on the move queue — the ZPR-29 lateness, one event type over)
-      // or us (the host's silhouette test vetoing moves that are still arriving).
+      // domMoveAgo shows whether DOM pointer updates also stopped while the row remained
+      // off rest. It is a correlation aid, not proof of which process caused the gap.
       const moveAge = lastDomMove ? Math.round(performance.now() - lastDomMove) : -1;
       hlog(
         `${hoverState()} frames/250ms=${frames} domMoveAgo=${moveAge}ms cursorX=${Math.round(cursorX)}` +
@@ -957,22 +956,30 @@
   // --- reveal profiler: the stutter on the first frames after a long hide ---------
   // Armed by the host under SURFBOARD_REVEAL_DEBUG=1 (which also routes console output
   // to its stdout). Each hide -> reveal cycle records the frame timeline that follows
-  // the reveal: rAF `dt` (vsync-locked, so a spike IS a missed frame — paint/composite
-  // cost) alongside `recompute` self-time (the JS cost), which is what tells a cold
-  // raster/JIT reveal apart from a JS one. `hidden=` stamps how long the dock was off
-  // screen, because the symptom is time-dependent.
+  // the reveal: rAF `dt` shows delayed animation callbacks, while `recompute` records
+  // only the synchronous dock-zoom handler cost. Neither metric identifies the paint,
+  // GPU, compositor, or presentation stage by itself. `hidden=` stamps how long the
+  // dock was off screen, because the symptom is time-dependent.
   let revealDebug = false;
   let hiddenSince = 0;
   let revealRun = null;
   const REVEAL_RECORD_MS = 2500;
   function startRevealRecord(hiddenMs) {
     if (revealRun) revealRun.done = true;
-    const run = { dts: [], rc: [], tim: [], t0: performance.now(), last: 0, hiddenMs, done: false };
+    const run = {
+      dts: [],
+      rc: [],
+      tim: [],
+      t0: performance.now(),
+      first: 0,
+      last: 0,
+      hiddenMs,
+      done: false,
+    };
     revealRun = run;
-    // A 0ms timer chain running beside the rAF loop: it measures whether the MAIN
-    // THREAD is free while frames are missing. Timer gaps small + rAF gaps huge means
-    // the cost is off-main-thread (raster/composite/GPU, or the compositor withholding
-    // frame callbacks); both stalling together means the page's own JS/layout.
+    // A 0ms timer chain runs beside rAF. Large timer gaps mean the web-process main
+    // thread was unavailable; rAF can still be delayed for other reasons when timers
+    // continue. This comparison narrows the search but does not identify a subsystem.
     let timerLast = performance.now();
     const timerTick = () => {
       if (run.done) return;
@@ -985,6 +992,7 @@
     const tick = (ts) => {
       if (run.done || revealRun !== run) return;
       if (run.last) run.dts.push(ts - run.last);
+      else run.first = performance.now() - run.t0;
       run.last = ts;
       if (performance.now() - run.t0 < REVEAL_RECORD_MS) {
         requestAnimationFrame(tick);
@@ -1021,9 +1029,9 @@
       return `${from}-${to} p50=${one(pct(slice, 0.5))} max=${one(slice.at(-1))} n=${slice.length}`;
     };
     console.log(
-      `[reveal] hidden=${(run.hiddenMs / 1000).toFixed(1)}s frames=${dts.length} ` +
+      `[reveal] hidden=${(run.hiddenMs / 1000).toFixed(1)}s firstFrame=${one(run.first)}ms frames=${dts.length} ` +
         `dt p50=${one(pct(sorted, 0.5))} p95=${one(pct(sorted, 0.95))} max=${one(sorted.at(-1))} ` +
-        `miss>12=${dts.filter((d) => d > 12).length} miss>20=${dts.filter((d) => d > 20).length} ` +
+        `slow>12=${dts.filter((d) => d > 12).length} slow>20=${dts.filter((d) => d > 20).length} ` +
         `rc n=${rc.length} p50=${one(pct(rc, 0.5))} max=${one(rc.at(-1))} ` +
         `timer p50=${one(pct(tim, 0.5))} p95=${one(pct(tim, 0.95))} max=${one(tim.at(-1))} | ` +
         `${bucket(0, 300)} | ${bucket(300, 1200)} | ${bucket(1200, REVEAL_RECORD_MS)}`,
@@ -1361,12 +1369,12 @@
 
   // --- dev: magnification frame profiler --------------------------------------
   // A synthetic cursor sweep across the dock that drives the REAL magnify path
-  // (recompute -> scales -> Svelte flush -> style/layout/paint) and measures the
-  // realized frame cadence. rAF is vsync-locked, so an inter-frame dt spiking past
-  // the 120Hz budget (8.33ms) means that frame's work overran and a vsync slot was
-  // missed. `recompute` self-time is measured separately, so a tiny recompute with
-  // big dt spikes localizes the cost to render/composite (layout/raster/blur), not
-  // JS. Isolation knobs:
+  // (recompute -> scales -> Svelte flush -> eventual rendering) and measures rAF
+  // callback cadence. A long rAF interval is evidence of delayed visual work, but it
+  // does not prove which presentation slot or rendering stage was responsible.
+  // `recompute` self-time covers only the synchronous handler; a small value rules out
+  // that function as the direct long task, not all JavaScript or layout work.
+  // Isolation knobs:
   //   __magProfile()                 full path (IPC on)
   //   __magProfile({ ipc:false })    webview render only (plate/input/tooltip muted)
   //   __iconShadow(false)            drop the drop-shadow filter, then re-run

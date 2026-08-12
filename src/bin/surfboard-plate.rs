@@ -497,14 +497,14 @@ fn build(app: &Application) {
         let plate_shape = plate_shape.clone();
         let plate_style = plate_style.clone();
         let plate_outline = plate_outline.clone();
-        // Paint-rate probe: how many frames this surface actually presents while it is
-        // being driven. The slide's tick rate says what the frame clock offers; this says
-        // what the plate does on the magnification path (queue_draw, no tick callback).
+        // Draw-rate probe for the plate canvas. It counts GTK draw callbacks, not
+        // compositor presentations; paired with the tick probe it still exposes a
+        // plate that is not being repainted at the requested cadence.
         let paint_window: Cell<(std::time::Instant, u32)> =
             Cell::new((std::time::Instant::now(), 0));
         // Cost of the draw itself, separate from how often it runs: a 1262x88 glass
-        // outline is a lot of cairo, and if one paint overruns the frame budget the
-        // surface simply cannot keep up with the row above it.
+        // outline is substantial Cairo work, so an over-budget draw is a candidate for
+        // a delayed buffer submission.
         let paint_cost: Cell<(f64, f64, u32)> = Cell::new((0.0, 0.0, 0)); // (sum ms, max ms, n)
         plate_canvas.set_draw_func(move |_, cr, width, height| {
             let paint_started = vis_debug_enabled().then(std::time::Instant::now);
@@ -568,8 +568,8 @@ fn build(app: &Application) {
     let visibility_animation_ms = Rc::new(Cell::new(220u32));
     // Mirror of the message loop's `hidden`, readable from the tick callback (probe).
     let hidden_flag = Rc::new(Cell::new(false));
-    // Wall time of the last frame-clock tick, so the watchdog below can tell "settled"
-    // from "the compositor stopped presenting us mid-slide".
+    // Wall time of the last frame-clock tick, so the watchdog below can distinguish a
+    // settled animation from one whose frame-clock callbacks stopped mid-slide.
     let last_tick: Rc<Cell<Option<std::time::Instant>>> = Rc::new(Cell::new(None));
     // Push a size to the surface. Deliberately does NOT touch `size`, so it can be
     // called from inside the tick (which holds that borrow) and from a snapped
@@ -580,24 +580,24 @@ fn build(app: &Application) {
         let plate_mask = plate_mask.clone();
         let plate_shape = plate_shape.clone();
         let plate_outline = plate_outline.clone();
-        let rate = Cell::new((0i64, 0u32)); // (window start us, commits)
+        let rate = Cell::new((0i64, 0u32)); // (window start us, size applications)
         Rc::new(move |next: (i32, i32)| {
-            // Commits per second, which is the number that actually answers "is the plate
-            // keeping up with the icons" — the frame clock's own rate says nothing once
-            // snapped sizes are applied on receipt rather than on a tick.
+            // Requested size applications per second. This covers snapped magnification
+            // updates that bypass the animation tick; it does not confirm buffer commits
+            // or presentations.
             if vis_debug_enabled() {
                 let now_us = glib::monotonic_time();
-                let (start, commits) = rate.get();
+                let (start, applies) = rate.get();
                 if start == 0 {
                     rate.set((now_us, 1));
                 } else if now_us - start >= 1_000_000 {
                     vis_debug(&format!(
-                        "{:.0} size commits/s",
-                        (commits + 1) as f64 * 1_000_000.0 / (now_us - start) as f64,
+                        "{:.0} size applies/s",
+                        (applies + 1) as f64 * 1_000_000.0 / (now_us - start) as f64,
                     ));
                     rate.set((0, 0));
                 } else {
-                    rate.set((start, commits + 1));
+                    rate.set((start, applies + 1));
                 }
             }
             window.set_size_request((next.0 + EDGE_BLEED * 2).max(1), next.1.max(1));
@@ -639,26 +639,22 @@ fn build(app: &Application) {
         let anim_running = anim_running.clone();
         let slide_canvas = slide_canvas.clone();
         let hidden_probe = hidden_probe.clone();
-        // The frame clock, NOT a wall-clock timer. This ran on a 16ms timeout, which
-        // pinned every plate animation to ~62Hz and drifted in and out of phase with
-        // the compositor's vsync — on a 120Hz panel the icon row updated twice for
-        // every plate step, so a magnification the frontend sends per frame arrived
-        // here halved and jittered. add_tick_callback is driven by the compositor's
-        // frame callbacks, so the plate now moves at the display's rate, in phase with
-        // the frame the icons are drawn in.
+        // Drive eased motion from GTK's frame clock rather than the old fixed 16ms
+        // timeout. On the measured 120Hz setup this lets the plate receive roughly one
+        // update per display interval. The separate webview has its own scheduling, so
+        // this does not guarantee cross-surface phase alignment.
         //
         // The easings below were per-tick constants, which only meant a fixed duration
         // while the tick rate was fixed. They are time constants now, evaluated against
         // the real interval, so the calibrated feel survives any refresh rate.
         let last_frame_us = Cell::new(0i64);
         let last_tick = last_tick.clone();
-        // Tick-rate proof under SURFBOARD_VIS_DEBUG: counts real frame-clock ticks per
-        // second, so "the plate runs at the display's rate now" is a measurement rather
-        // than an assumption — and shows whether it is ticking while idle.
+        // Under SURFBOARD_VIS_DEBUG, report GTK frame-clock ticks and resize steps. This
+        // measures callback cadence, not compositor presentation timestamps.
         let rate_window = Cell::new((0i64, 0u32, 0u32)); // (window start us, ticks, resizes)
-        // A hide/reveal slide is ~300ms, so it never survives to the 1s window above and
-        // its rate went unmeasured. This one closes over the animation itself: first and
-        // last tick, plus what GDK believes the surface's output is.
+        // A hide/reveal slide is about 220ms, so it usually does not reach the 1s window
+        // above and its rate went unmeasured. This one closes over the animation itself:
+        // first and last tick, plus what GDK believes the surface's output is.
         let anim_probe = Cell::new((0i64, 0u32, 0i64)); // (first tick us, ticks, last tick us)
         let anim_steps = Cell::new((0u32, 0u32)); // (margin applies, width applies)
         window.add_tick_callback(move |window, clock| {
@@ -740,11 +736,8 @@ fn build(app: &Application) {
                     (start, ticks + 1, resizes + u32::from(resized))
                 };
                 if now_us - start >= 1_000_000 {
-                    // What GDK believes about this surface's output. A layer-shell
-                    // surface can end up without a monitor association, in which case the
-                    // frame clock falls back to its 60Hz default no matter what the panel
-                    // does — which is the difference between "we are vsync-locked" and
-                    // "we are on a 60Hz timer that happens to be phase-aligned".
+                    // GDK's monitor association and reported refresh interval. These are
+                    // useful scheduling clues, but neither is proof of presentation rate.
                     let monitor = window
                         .surface()
                         .and_then(|surface| {
@@ -778,14 +771,10 @@ fn build(app: &Application) {
                     s.bottom_applied, s.bottom_target
                 ));
                 window.set_margin(Edge::Bottom, next_bottom);
-                // A margin step moves the SURFACE; it does not dirty the content, so
-                // without this the slide commits geometry and never a buffer. No buffer
-                // means no presentation feedback, and GDK's frame clock — which has no
-                // refresh interval to lock onto (gdk_interval=0) — falls back to its
-                // 16.7ms default for the whole 200ms slide: the plate crawls up at 60Hz
-                // while the icon row above it eases at the panel's 120Hz. Repainting per
-                // step (~1.7ms of cairo at full width) keeps real frames flowing, so the
-                // compositor presents at vsync and the clock rides it.
+                // Changing a layer-shell margin moves the surface but does not dirty this
+                // child. Queueing the canvas produced 120Hz frame-clock ticks in the
+                // measured setup; without it the slide stayed near 60Hz. This deliberately
+                // trades a measured ~1.7ms Cairo draw per step for that scheduling result.
                 // NOTE: this must be the CANVAS, not the window — GTK caches render nodes
                 // per widget, so invalidating the window alone reuses the child's paint
                 // (same trap as the edge strip's input region in the host).
@@ -834,11 +823,9 @@ fn build(app: &Application) {
         });
         })
     };
-    // A tick callback only runs while the compositor is presenting this surface. The
-    // width is safe (Msg::Size lands it instantly while hidden), but a bottom slide
-    // interrupted by the surface going unpresented would freeze half-way and the plate
-    // would come back at the wrong offset. Same lesson as the zoom watchdog: anything
-    // that must FINISH needs a timer behind it, because frames can stop.
+    // Frame-clock callbacks may stop while this layer surface is not being updated. The
+    // width is safe (Msg::Size lands it directly while hidden), but a bottom slide could
+    // otherwise remain half-finished. The timer snaps only a genuinely stalled tail.
     {
         let size = size.clone();
         let last_tick = last_tick.clone();

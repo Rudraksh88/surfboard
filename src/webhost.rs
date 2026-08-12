@@ -6,28 +6,19 @@
 //! (`frontend/dist`, or the packaged copy under /usr/share) in-process over
 //! the custom `dock://` scheme, so the shipped dock needs no server at all.
 //!
-//! Memory: WebKit's web process sizes its heaps and caches by what the machine
-//! allows; the audit measured ~400MB PSS steady-state for a dock UI. The
-//! pressure settings give the web process a ceiling so WebKit trims caches and
-//! collects instead of sprawling. Kill threshold 0 disables the kill switch —
-//! a dead web process would be a dead dock.
+//! Memory: the pressure settings supply WebKit with a policy base for deciding
+//! when to reclaim memory. A zero kill threshold disables pressure-triggered
+//! termination, so the configured value is not a hard memory cap.
 //!
-//! The ceiling must sit ABOVE the working set, not inside it. WebKit derives its
-//! policy thresholds as fractions of the limit — conservative 0.33, strict 0.5 —
-//! and polls the footprint (`resident - shared`) every 30s. The first limit here
-//! was 384MiB, which put strict at 192MiB while the dock's own footprint runs
-//! 150-220MiB: the process crossed into strict every minute or so, and each
-//! crossing runs `releaseMemory(Critical::Yes)` — jettison all JIT code, drop
-//! decoded images, purge font/glyph caches, synchronous GC. Scrubbing the icons
-//! re-warmed all of it continuously so it never showed; a dock that had been
-//! hidden (dodge/auto-hide) paid the whole re-warm on the next reveal, as a
-//! ~190ms main-thread block plus a tail of missed frames. Measured, 6-38s hidden:
-//! 384MiB -> max frame 181-214ms; this limit -> 10-11ms, zero missed frames.
+//! With a 384MiB base, WebKit's configured conservative and strict thresholds
+//! fell within the process's observed operating range. Raising the base removed
+//! the long reveal-frame outliers in the recorded A/B runs. That establishes a
+//! useful policy fix, but the frame timings alone do not identify which WebKit
+//! cache, collector, or rendering stage caused those outliers.
 
-/// Ceiling for the web process, in MiB. Keep it ~4x the steady-state footprint so
-/// the conservative threshold (0.33 of this) stays out of reach in normal use;
-/// it is a sprawl backstop, not a working budget. `SURFBOARD_WEB_MEM_MIB`
-/// overrides it for measurement (0 = no pressure settings at all).
+// Memory-pressure policy base in MiB, chosen to keep normal use below WebKit's
+// configured reclaim thresholds. `SURFBOARD_WEB_MEM_MIB` overrides it for
+// measurement; 0 leaves WebKit's default pressure policy in place.
 
 use std::path::PathBuf;
 

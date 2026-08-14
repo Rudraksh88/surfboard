@@ -288,6 +288,72 @@ static QIcon iconFromSpec(const QString &spec)
     return QIcon::fromTheme(spec);
 }
 
+// Group subtitles inside a submenu ("Places" / "Remote" / "Devices"): macOS
+// section-header look — smaller than the entries, tracked out a touch, and
+// drawn with the same "Mac white" subdued glyph treatment as the Recents path
+// details, so they read as structure rather than pickable rows.
+constexpr qreal kSectionFontScale = 0.9;
+constexpr qreal kSectionLetterSpacingPx = 0.6;
+// Fractional so the glyph left edge lands on Kvantum's item-label x at 2x
+// scale (measured off the composited menu; 12 sat ~1.5 logical px left of it).
+constexpr qreal kSectionLeftInset = 13.5;
+constexpr int kSectionTopPad = 4;
+constexpr int kSectionBottomPad = 4;
+
+static QFont sectionFont(const QFont &base)
+{
+    QFont font = detailFont(base); // clears the styleName pin so the weight applies
+    font.setWeight(QFont::Bold);
+    font.setPointSizeF(font.pointSizeF() * kSectionFontScale);
+    font.setLetterSpacing(QFont::AbsoluteSpacing, kSectionLetterSpacingPx);
+    return font;
+}
+
+class SectionLabel : public QWidget
+{
+public:
+    SectionLabel(const QString &text, QWidget *parent)
+        : QWidget(parent), m_text(text)
+    {
+    }
+
+    QSize sizeHint() const override
+    {
+        const QFontMetrics fm(sectionFont(font()));
+        const int inset = static_cast<int>(std::ceil(kSectionLeftInset));
+        const int width =
+            inset + std::min(fm.horizontalAdvance(m_text), kMenuLabelMaxWidth) + inset;
+        return QSize(width, kSectionTopPad + fm.height() + kSectionBottomPad);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        const qreal dpr = devicePixelRatioF();
+        if (m_glyphs.isNull() || m_dpr != dpr) {
+            const QFont f = sectionFont(font());
+            m_glyphs = detailGlyphImage(
+                f, QFontMetrics(f).elidedText(m_text, Qt::ElideRight, kMenuLabelMaxWidth), dpr);
+            m_dpr = dpr;
+        }
+        QPainter painter(this);
+        painter.drawImage(QPointF(kSectionLeftInset, kSectionTopPad), m_glyphs);
+    }
+
+private:
+    QString m_text;
+    QImage m_glyphs;
+    qreal m_dpr = 0.0;
+};
+
+static QWidgetAction *createSectionAction(QMenu *menu, const QString &label)
+{
+    auto *action = new QWidgetAction(menu);
+    action->setDefaultWidget(new SectionLabel(label, menu));
+    action->setEnabled(false);
+    return action;
+}
+
 static QWidgetAction *createHeaderAction(QMenu *menu, const QString &label, const QString &iconUri)
 {
     auto *action = new QWidgetAction(menu);
@@ -471,6 +537,11 @@ static void buildItems(QMenu *menu, const QJsonArray &items, MenuBuild &b)
             const QString label = o.value(QStringLiteral("label")).toString();
             const QString icon = o.value(QStringLiteral("icon")).toString();
             menu->addAction(createHeaderAction(menu, label, icon));
+            continue;
+        }
+        if (type == QLatin1String("section")) {
+            menu->addAction(
+                createSectionAction(menu, o.value(QStringLiteral("label")).toString()));
             continue;
         }
         const QString id = o.value(QStringLiteral("id")).toString();

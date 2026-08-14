@@ -351,15 +351,15 @@ test('places submenu appears only for file managers with a non-empty list', () =
   assert.ok(!placesSub(appMenuItems(fileManager(), { places: [] })));
 });
 
-test('places submenu groups under headers, keeping list order', () => {
+test('places submenu groups under section subtitles, keeping list order', () => {
   const sub = placesSub(appMenuItems(fileManager(), placesCtx)).items;
   const shape = sub.map((i) => i.type ?? i.id);
   assert.deepEqual(shape, [
-    'header', 'place:file:///home/u', 'place:trash:/',
-    'sep', 'header', 'place:remote:/',
-    'sep', 'header', 'place:file:///media/data',
+    'section', 'place:file:///home/u', 'place:trash:/',
+    'sep', 'section', 'place:remote:/',
+    'sep', 'section', 'place:file:///media/data',
   ]);
-  const headers = sub.filter((i) => i.type === 'header').map((i) => i.label);
+  const headers = sub.filter((i) => i.type === 'section').map((i) => i.label);
   assert.deepEqual(headers, ['Places', 'Remote', 'Devices']);
   const home = sub.find((i) => i.id === 'place:file:///home/u');
   assert.equal(home.label, 'Home');
@@ -369,7 +369,7 @@ test('places submenu groups under headers, keeping list order', () => {
 test('empty place groups are skipped entirely', () => {
   const onlyDevices = { places: [placesCtx.places[3]] };
   const sub = placesSub(appMenuItems(fileManager(), onlyDevices)).items;
-  assert.deepEqual(sub.map((i) => i.type ?? i.id), ['header', 'place:file:///media/data']);
+  assert.deepEqual(sub.map((i) => i.type ?? i.id), ['section', 'place:file:///media/data']);
   assert.equal(sub[0].label, 'Devices');
 });
 

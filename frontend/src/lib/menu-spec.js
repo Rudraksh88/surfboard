@@ -10,8 +10,9 @@
 //
 // Item shape (consumed by menu/main.cpp): { id, label } plus optional
 // `disabled`, `checkable`/`checked`, `radio: '<group>'`, `dot`, and nested
-// `items: [...]` for a submenu. `{ type: 'sep' }` and
-// `{ type: 'header', label, icon }` are structural.
+// `items: [...]` for a submenu. `{ type: 'sep' }`,
+// `{ type: 'header', label, icon }` (app-identity header) and
+// `{ type: 'section', label }` (small subdued group subtitle) are structural.
 
 const normalizedMenuLabel = (label) => (label || '').trim().toLowerCase();
 const SETTINGS_APP_ID = 'surfboard-settings-surface';
@@ -108,7 +109,7 @@ function placesSection(g, ctx) {
     const entries = list.filter((p) => p.group === group);
     if (!entries.length) continue;
     if (sub.length) sub.push({ type: 'sep' });
-    sub.push({ type: 'header', label });
+    sub.push({ type: 'section', label });
     for (const p of entries) {
       sub.push({ id: `place:${p.uri}`, label: p.label, icon: p.icon || undefined });
     }

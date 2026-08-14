@@ -911,6 +911,12 @@ fn build_dock(app: &Application) {
                             None, None, None::<&gio::Cancellable>, |_| {},
                         );
                     }
+                    if reveal_warm_enabled() {
+                        webview.evaluate_javascript(
+                            "window.__dock && window.__dock.setRevealWarm && window.__dock.setRevealWarm(true);",
+                            None, None, None::<&gio::Cancellable>, |_| {},
+                        );
+                    }
                     let desktops_json = last_desktops_json.borrow();
                     if !desktops_json.is_empty() {
                         push_desktops(&webview, &desktops_json);
@@ -1654,6 +1660,17 @@ fn hover_debug_enabled() -> bool {
 fn reveal_debug_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("SURFBOARD_REVEAL_DEBUG").is_some())
+}
+
+/// Keep icon decodes warm while hidden: the frontend re-decodes the icon set
+/// every 15s (first tick 2s after the hide, past the slide). Mitigates the
+/// intermittent 150-200ms first-frames block on reveal — icons popped in
+/// instead of sliding (2026-08-15 field run: an hour of dodge reveals clean
+/// with this on; blocked reveals only ever landed in gaps between warm
+/// ticks). Default on; SURFBOARD_NO_REVEAL_WARM=1 opts out for A/B runs.
+fn reveal_warm_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("SURFBOARD_NO_REVEAL_WARM").is_none())
 }
 
 fn hover_debug(message: &str) {

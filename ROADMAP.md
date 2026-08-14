@@ -56,12 +56,11 @@ commit when you do.
    decide with user before building.
 
 6. **Dock position: Top / Bottom / Left / Right** _(meaty — phase it)_
-   a. _(cheap, do immediately with any settings work)_ Rename the mislabeled
-      "Position on screen" control — it selects Floating/Docked, so call it
-      "Dock style".
-   b. Top: mirror of bottom (anchors, gravity, dodge math, popup/tooltip/menu
+   (The old 6a — renaming the mislabeled "Position on screen" control to
+   "Dock style" — is done.)
+   a. Top: mirror of bottom (anchors, gravity, dodge math, popup/tooltip/menu
       anchoring flip).
-   c. Left/Right: real work — magnification axis, plate geometry, row layout,
+   b. Left/Right: real work — magnification axis, plate geometry, row layout,
       envelope sampling, edge strips, every anchored helper surface.
    Bottom-anchored assumptions live in dock-geometry.js, visibility.rs, plate,
    tooltip, menu margins, thumbnail anchoring.

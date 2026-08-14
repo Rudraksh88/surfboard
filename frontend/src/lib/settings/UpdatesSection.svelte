@@ -11,7 +11,15 @@
 
   const REPO_URL = 'https://github.com/Rudraksh88/rock';
   const DEV_URL = 'https://github.com/Rudraksh88';
-  const UPDATE_COMMAND = 'git pull && cargo build --release && scripts/install-desktop.sh release';
+  // Picked by the host's install probe. The source flow must never be shown
+  // for a pacman install: install-desktop.sh's dev grants shadow the packaged
+  // ones and quietly break it — hence the pacman default while status is
+  // still loading.
+  const UPDATE_COMMANDS = {
+    pacman: 'git pull && cd packaging && makepkg -fi',
+    source: 'git pull && cargo build --release && scripts/install-desktop.sh release',
+  };
+  const updateCommand = $derived(UPDATE_COMMANDS[status?.install] ?? UPDATE_COMMANDS.pacman);
 
   const stamp = (ms) =>
     ms
@@ -60,11 +68,11 @@
 
   async function copyCommand() {
     try {
-      await navigator.clipboard.writeText(UPDATE_COMMAND);
+      await navigator.clipboard.writeText(updateCommand);
     } catch {
       // WebKitGTK may reject the async clipboard outside a secure context
       const area = document.createElement('textarea');
-      area.value = UPDATE_COMMAND;
+      area.value = updateCommand;
       document.body.appendChild(area);
       area.select();
       document.execCommand('copy');
@@ -117,7 +125,7 @@
       <div class="update-row">
         <span class="row-copy">
           <strong>Update from source</strong>
-          <small><code>{UPDATE_COMMAND}</code></small>
+          <small><code>{updateCommand}</code></small>
         </span>
         <button class="push-button" onclick={copyCommand}>
           {#if copied}
@@ -130,7 +138,9 @@
         </button>
       </div>
     </section>
-    <p class="group-footnote">Checks compare the running build with the local source tree — nothing touches the network, and privileged steps stay in your terminal. The command above does the whole rebuild.</p>
+    <p class="group-footnote">Checks compare the running build with the local source tree — nothing touches the network, and the dock never runs privileged steps itself. {status?.install === 'source'
+      ? 'The command above rebuilds the checkout and re-wires its desktop entries from your terminal.'
+      : 'The command above rebuilds the package and installs it from your terminal.'}</p>
   </div>
 
   <div class="group-block">

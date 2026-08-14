@@ -2735,6 +2735,9 @@ struct UpdatesStatus {
     version: &'static str,
     profile: &'static str,
     frontend: &'static str,
+    /// "pacman" when the running binary is owned by a pacman package, else
+    /// "source" — picks which update command the UI offers.
+    install: &'static str,
     /// Running binary mtime (same source of truth as `build_marker()`).
     built_ms: Option<u64>,
     source: Option<SourceStatus>,
@@ -2760,13 +2763,31 @@ fn binary_built_ms() -> Option<u64> {
         .map(|since| since.as_millis() as u64)
 }
 
-/// Spawns git; call off the GTK thread (see spawn_updates_probe).
+/// The install kind decides the update flow, not the distro: a pacman-owned
+/// binary updates via makepkg/pacman; anything else (a dev-tree run, or any
+/// distro without pacman — Arch is the only packaging so far) is a
+/// from-source install and gets the install-desktop.sh flow.
+fn pacman_owned_install() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    std::process::Command::new("pacman")
+        .arg("-Qo")
+        .arg(&exe)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Spawns git + pacman; call off the GTK thread (see spawn_updates_probe).
 fn probe_updates_status() -> UpdatesStatus {
     let built_ms = binary_built_ms();
     UpdatesStatus {
         version: env!("CARGO_PKG_VERSION"),
         profile: if cfg!(debug_assertions) { "debug" } else { "release" },
         frontend: if cfg!(debug_assertions) { "vite:5173" } else { "dock://dist" },
+        install: if pacman_owned_install() { "pacman" } else { "source" },
         built_ms,
         source: probe_source_status(built_ms),
     }

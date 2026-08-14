@@ -67,19 +67,20 @@ pub fn page_url(page: &str) -> String {
     }
 }
 
-/// Packaged copy first, then the repo-relative build for local release runs.
+/// Repo-relative build first, then the packaged copy. A dev-tree release run
+/// must serve its own frontend — with the /usr/share copy winning, a release
+/// run from a checkout silently showed the stale packaged frontend (same
+/// shadowing family as the install-desktop.sh grant gotcha). A packaged
+/// binary has no tree-relative dist, so it still lands on /usr/share.
 fn dist_dir() -> Option<PathBuf> {
-    let share = PathBuf::from("/usr/share/surfboard/frontend");
-    if share.join("index.html").is_file() {
-        return Some(share);
-    }
     let repo = std::env::current_exe()
-        .ok()?
-        .parent()?
-        .parent()?
-        .parent()?
-        .join("frontend/dist");
-    repo.join("index.html").is_file().then_some(repo)
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.parent()?.parent()?.join("frontend/dist")));
+    if let Some(repo) = repo.filter(|dir| dir.join("index.html").is_file()) {
+        return Some(repo);
+    }
+    let share = PathBuf::from("/usr/share/surfboard/frontend");
+    share.join("index.html").is_file().then_some(share)
 }
 
 fn register_dist_scheme(context: &WebContext) {

@@ -8,23 +8,14 @@ as items land or shift.
 Improvise beyond the letter of each item where it helps; leave a note in the
 commit when you do.
 
-1. **Updates section: real data instead of placeholder UI** _(medium)_
-   Wire what exists: host `build_marker()` (running binary mtime), package
-   version (CARGO_PKG_VERSION), git state of the source tree when resolvable,
-   and the canonical rebuild/reinstall command (already surfaced as
-   `UPDATE_COMMAND` copy button). "Check for Updates" can diff installed
-   version vs source tree HEAD. Privileged steps (pacman -U) stay manual —
-   show, copy, never sudo from the dock. Add/remove placeholder rows as the
-   real data dictates.
-
-2. **Preset import/export** _(medium)_
+1. **Preset import/export** _(medium)_
    Export a preset to JSON; import validates shape, checks name collision, and
    prompts with a prefilled auto-resolved name ("Name (2)"). The prompt wants
-   the shared dialog companion — see item 5; don't build a second dialog path.
+   the shared dialog companion — see item 4; don't build a second dialog path.
    Baseline semantics memory applies: restore = ACTIVE PRESET, keep import from
    silently becoming the active baseline unless the user applies it.
 
-3. **Per-desktop app/window management** _(medium)_
+2. **Per-desktop app/window management** _(medium)_
    Filter task windows by current virtual desktop (window desktops + current
    desktop are already in the plasma-window-management data; slice-2 menu code
    reads them). Setting: show windows from current desktop vs all (default
@@ -33,7 +24,7 @@ commit when you do.
    one-tile-group-per-app_id invariant when a group's windows are all
    elsewhere.
 
-4. **Docked style: kill the offscreen-extension blur artifact** _(medium,
+3. **Docked style: kill the offscreen-extension blur artifact** _(medium,
    gotcha-laden)_
    The flush style extends the plate offscreen to fake 0-radius bottom corners;
    the blur layer samples black offscreen pixels and darkens near the edge.
@@ -43,8 +34,8 @@ commit when you do.
    exclusive_zone + negative-margin compensation (ZPR-9) becomes unnecessary —
    remove it in the same pass.
 
-5. **Unified rename/change-icon dialog; retire inline editing** _(medium,
-   unblocks 2)_
+4. **Unified rename/change-icon dialog; retire inline editing** _(medium,
+   unblocks 1)_
    Inline forms are buggy (input randomly dies — likely layer-surface keyboard
    interactivity/focus, same family as WebKit :hover sticking) and two forms
    for one concept. One dialog: name + icon picker in a single popup.
@@ -55,7 +46,7 @@ commit when you do.
    shipped companion: no external dependency, packaging stays self-contained —
    decide with user before building.
 
-6. **Dock position: Top / Bottom / Left / Right** _(meaty — phase it)_
+5. **Dock position: Top / Bottom / Left / Right** _(meaty — phase it)_
    (The old 6a — renaming the mislabeled "Position on screen" control to
    "Dock style" — is done.)
    a. Top: mirror of bottom (anchors, gravity, dodge math, popup/tooltip/menu
@@ -65,7 +56,7 @@ commit when you do.
    Bottom-anchored assumptions live in dock-geometry.js, visibility.rs, plate,
    tooltip, menu margins, thumbnail anchoring.
 
-7. **Survive KWin effects: Overview (Ctrl+W), Grid (Super+G), Present Windows
+6. **Survive KWin effects: Overview (Ctrl+W), Grid (Super+G), Present Windows
    (Ctrl+F9/F10), Show Desktop (Super+D)** _(meaty, research first)_
    The dock (and parked tooltip) flies away with these effects while the Plasma
    panel stays/fades. Panels survive because KWin classifies them as
@@ -154,6 +145,13 @@ commit when you do.
 
 ## Done (recent)
 
+- **Updates section: real data** (2026-08-14, e52250f): host probes the running
+  build vs the source tree it was compiled from (CARGO_PKG_VERSION, binary
+  mtime, git HEAD/dirty via CARGO_MANIFEST_DIR) on a worker thread, pushed over
+  a new `applyUpdatesStatus` channel; Check for Updates re-probes on demand.
+  Local-only — no network, privileged steps stay manual. Placeholder
+  automatic-updates toggle dropped. Field test pending the next packaged
+  release.
 - **Drag-to-pin reveals the dock in Dodge/Auto-hide** (2026-08-08): the
   roadmap hunch held — not a platform limit. A DnD session routes through
   wl_data_device, so the visibility manager's pointer crossings/motion never

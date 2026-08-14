@@ -125,6 +125,13 @@ commit when you do.
   Mostly a formality until the focus shifts fully to plugin/provider work; its
   own epic when it does.
 
+- **Non-Arch distro packaging (deb/rpm/AUR-publish)**
+  Today: pacman package (local-tree PKGBUILD) or run-from-checkout via
+  install-desktop.sh — the Updates section detects which and shows the right
+  command. Build real packaging only when there's a non-Arch user to ship to;
+  the checkout flow deliberately skips the systemd unit, icons, and /usr
+  binaries.
+
 - **Automatic presentation-icon reload**
   Name/icon overrides support explicit reload with a resolved-icon cache. Add
   file/theme monitors for `auto` and persisted owned bytes for `never` only when

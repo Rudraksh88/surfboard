@@ -2244,6 +2244,7 @@ fn open_settings(
                         &advanced_status.borrow(),
                     );
                     push_settings_catalog(&webview, &settings_applications);
+                    spawn_updates_probe(&webview);
                 }
                 bridge::SettingsCommand::Close => window.close(),
                 bridge::SettingsCommand::Minimize => window.minimize(),
@@ -2562,6 +2563,9 @@ fn open_settings(
                         |_| {},
                     );
                 }
+                bridge::SettingsCommand::CheckUpdates => {
+                    spawn_updates_probe(&webview);
+                }
                 bridge::SettingsCommand::OpenUrl { url } => {
                     if url.starts_with("https://") || url.starts_with("http://") {
                         let _ = gio::AppInfo::launch_default_for_uri(
@@ -2721,6 +2725,108 @@ fn settings_snapshot_json(
         },
     });
     serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into())
+}
+
+/// Updates-section status: which build is running and how the source tree
+/// relates to it. Everything here is local — no network, no privileged steps;
+/// pacman -U stays a manual copy-paste command in the UI.
+#[derive(Clone, serde::Serialize)]
+struct UpdatesStatus {
+    version: &'static str,
+    profile: &'static str,
+    frontend: &'static str,
+    /// Running binary mtime (same source of truth as `build_marker()`).
+    built_ms: Option<u64>,
+    source: Option<SourceStatus>,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct SourceStatus {
+    path: &'static str,
+    head_hash: String,
+    head_subject: String,
+    head_ms: u64,
+    dirty: bool,
+    /// The running binary predates the source tree's HEAD commit.
+    build_behind: bool,
+}
+
+fn binary_built_ms() -> Option<u64> {
+    std::env::current_exe()
+        .and_then(|path| path.metadata())
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|since| since.as_millis() as u64)
+}
+
+/// Spawns git; call off the GTK thread (see spawn_updates_probe).
+fn probe_updates_status() -> UpdatesStatus {
+    let built_ms = binary_built_ms();
+    UpdatesStatus {
+        version: env!("CARGO_PKG_VERSION"),
+        profile: if cfg!(debug_assertions) { "debug" } else { "release" },
+        frontend: if cfg!(debug_assertions) { "vite:5173" } else { "dock://dist" },
+        built_ms,
+        source: probe_source_status(built_ms),
+    }
+}
+
+/// Git state of the tree this binary was compiled from. The path is baked in
+/// at compile time, so a package built elsewhere (chroot, another machine)
+/// resolves to None and the UI degrades to build-stamp-only.
+fn probe_source_status(built_ms: Option<u64>) -> Option<SourceStatus> {
+    let path = env!("CARGO_MANIFEST_DIR");
+    if !std::path::Path::new(path).join(".git").exists() {
+        return None;
+    }
+    let head = std::process::Command::new("git")
+        .args(["-C", path, "log", "-1", "--format=%h%x1f%ct%x1f%s"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())?;
+    let head = String::from_utf8_lossy(&head.stdout).trim_end().to_string();
+    let mut parts = head.splitn(3, '\u{1f}');
+    let head_hash = parts.next()?.to_string();
+    let head_ms = parts.next()?.parse::<u64>().ok()?.checked_mul(1000)?;
+    let head_subject = parts.next().unwrap_or_default().to_string();
+    let dirty = std::process::Command::new("git")
+        .args(["-C", path, "status", "--porcelain"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .is_some_and(|out| !out.stdout.is_empty());
+    Some(SourceStatus {
+        path,
+        head_hash,
+        head_subject,
+        head_ms,
+        dirty,
+        build_behind: built_ms.is_some_and(|built| built < head_ms),
+    })
+}
+
+fn push_updates_status(webview: &WebView, status: &UpdatesStatus) {
+    let json = serde_json::to_string(status).unwrap_or_else(|_| "null".into());
+    let script = format!(
+        "window.__settings && window.__settings.applyUpdatesStatus && window.__settings.applyUpdatesStatus({json});"
+    );
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+/// Probe on a plain thread (git + stat must not stall GTK), push the result
+/// back on the main context. Fired on settings Ready and Check for Updates.
+fn spawn_updates_probe(webview: &WebView) {
+    let webview = webview.clone();
+    glib::spawn_future_local(async move {
+        let (tx, rx) = async_channel::bounded::<UpdatesStatus>(1);
+        std::thread::spawn(move || {
+            let _ = tx.send_blocking(probe_updates_status());
+        });
+        if let Ok(status) = rx.recv().await {
+            push_updates_status(&webview, &status);
+        }
+    });
 }
 
 fn push_advanced_status(webview: &WebView, runtime: &AdvancedRuntimeStatus) {

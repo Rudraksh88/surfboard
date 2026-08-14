@@ -357,6 +357,8 @@ pub enum SettingsCommand {
     LoadDefaults,
     ResyncBetterBlur,
     ReloadDock,
+    /// Re-probe the running build vs the source tree (Updates section).
+    CheckUpdates,
     /// Open an external link in the default browser. The handler only
     /// accepts http(s) URLs.
     OpenUrl {

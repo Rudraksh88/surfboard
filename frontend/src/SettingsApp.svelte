@@ -32,6 +32,7 @@
   let contentElement = $state(null);
   let sectionScroller = $state(null);
   let runtimeStatus = $state(null);
+  let updatesStatus = $state(null);
   let viewportWidth = $state(window.innerWidth);
   let viewportHeight = $state(window.innerHeight);
   let chromeHovered = $state(false);
@@ -93,6 +94,9 @@
     },
     applyRuntimeStatus: (next) => {
       runtimeStatus = next && typeof next === 'object' ? next : runtimeStatus;
+    },
+    applyUpdatesStatus: (next) => {
+      updatesStatus = next && typeof next === 'object' ? next : updatesStatus;
     },
   };
 
@@ -292,7 +296,11 @@
         onloaddefaults={() => send({ type: 'loaddefaults' })}
       />
     {:else if selectedSection === 'updates'}
-      <UpdatesSection onopenurl={(url) => send({ type: 'openurl', url })} />
+      <UpdatesSection
+        status={updatesStatus}
+        onopenurl={(url) => send({ type: 'openurl', url })}
+        oncheck={() => send({ type: 'checkupdates' })}
+      />
     {/if}
     <OverlayScrollbar scroller={sectionScroller} />
   </section>

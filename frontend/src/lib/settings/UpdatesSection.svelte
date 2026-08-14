@@ -2,18 +2,58 @@
   import Copy from '@lucide/svelte/icons/copy';
   import Check from '@lucide/svelte/icons/check';
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
-  import ToggleRow from './ToggleRow.svelte';
   import Wordmark from './Wordmark.svelte';
   import appIconUrl from '../../assets/app-icon.png';
 
-  let { onopenurl = () => {} } = $props();
+  // `status` is the host's UpdatesStatus probe (version, build stamp, source
+  // tree git state) — null until the first probe lands after Ready.
+  let { status = null, onopenurl = () => {}, oncheck = () => {} } = $props();
 
-  // Placeholder until the host reports a real version; pre-1.0 builds are
-  // updated manually from the repository.
-  const VERSION = '1.0.0';
   const REPO_URL = 'https://github.com/Rudraksh88/rock';
   const DEV_URL = 'https://github.com/Rudraksh88';
   const UPDATE_COMMAND = 'git pull && cargo build --release && scripts/install-desktop.sh release';
+
+  const stamp = (ms) =>
+    ms
+      ? new Intl.DateTimeFormat(undefined, {
+          month: 'short',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        }).format(ms)
+      : 'unknown';
+
+  const source = $derived(status?.source ?? null);
+  const dirtyNote = $derived(source?.dirty ? ' · uncommitted changes' : '');
+  const statusTitle = $derived(
+    !status
+      ? 'Checking build status…'
+      : source?.build_behind
+        ? 'Update available from source'
+        : source
+          ? "You're up to date"
+          : 'Built from source'
+  );
+  const statusHint = $derived(
+    !status
+      ? 'Comparing the running build with the source tree'
+      : source?.build_behind
+        ? `Source is at ${source.head_hash} · ${source.head_subject}${dirtyNote}`
+        : source
+          ? `Surfboard ${status.version} · source at ${source.head_hash}${dirtyNote}`
+          : 'No source tree on this machine — update manually'
+  );
+
+  let checking = $state(false);
+  $effect(() => {
+    status; // any fresh probe result ends the transient checking state
+    checking = false;
+  });
+  function check() {
+    checking = true;
+    oncheck();
+  }
 
   let copied = $state(false);
   let copyTimer = null;
@@ -44,8 +84,10 @@
       <img src={appIconUrl} alt="" aria-hidden="true" />
     </span>
     <span class="app-name"><Wordmark height={15} /></span>
-    <!-- <small class="app-version">Version {VERSION} <span class="tag">Pre-release</span></small> -->
-    <small class="app-version">Version {VERSION} <span class="tag">Stable</span></small>
+    <small class="app-version">
+      Version {status?.version ?? '…'}
+      <span class="tag">{status?.profile === 'debug' ? 'Dev build' : 'Stable'}</span>
+    </small>
   </div>
 
   <div class="group-block">
@@ -55,10 +97,22 @@
     <section class="group" aria-label="Software update">
       <div class="update-row">
         <span class="row-copy">
-          <strong>You're up to date</strong>
-          <small>Surfboard {VERSION} · built from source</small>
+          <strong>{statusTitle}</strong>
+          <small>{statusHint}</small>
         </span>
-        <button class="push-button" disabled>Check for Updates</button>
+        <button class="push-button" disabled={!status || checking} onclick={check}>
+          {checking ? 'Checking…' : 'Check for Updates'}
+        </button>
+      </div>
+      <div class="update-row">
+        <span class="row-copy">
+          <strong>This build</strong>
+          <small>
+            {status
+              ? `${status.profile} · frontend ${status.frontend} · built ${stamp(status.built_ms)}`
+              : '…'}
+          </small>
+        </span>
       </div>
       <div class="update-row">
         <span class="row-copy">
@@ -75,9 +129,8 @@
           {/if}
         </button>
       </div>
-      <ToggleRow label="Automatic updates" hint="Arrives with the release channel" checked={false} disabled />
     </section>
-    <p class="group-footnote">Update checks and automatic updates switch on with the first tagged release. Until then, pull the repository and rebuild — the command above does the whole thing.</p>
+    <p class="group-footnote">Checks compare the running build with the local source tree — nothing touches the network, and privileged steps stay in your terminal. The command above does the whole rebuild.</p>
   </div>
 
   <div class="group-block">

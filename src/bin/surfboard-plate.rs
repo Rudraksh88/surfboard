@@ -51,6 +51,15 @@ enum Msg {
     Margin(i32),
     Reserve(bool),
     Hidden(bool),
+    /// Frontend-clocked slide progress (0 = hidden rest, 1 = shown rest) and
+    /// the icon layer's travel in px. Entering streamed mode suspends the
+    /// local bottom ease.
+    Slide(f64, f64),
+    /// Enter streamed mode without moving: primes a slide so the state flip
+    /// that follows cannot run local-ease frames before the stream arrives.
+    SlideHold,
+    /// Streamed slide over: land on bottom_target and resume local semantics.
+    SlideDone,
     Animation(u32),
     Shape(shape::Shape),
     Style(PlateStyle),
@@ -215,6 +224,11 @@ struct SizeAnim {
     /// user-configured visibility duration; every other bottom motion (startup
     /// slide) keeps the fixed startup easing.
     visibility_motion: bool,
+    /// Bottom motion is externally clocked (the frontend streams eased slide
+    /// progress); the tick loop must not ease toward bottom_target while this
+    /// holds. Cleared by SlideDone, or by the stale-stream fallbacks.
+    slide_streamed: bool,
+    last_slide_at: Option<std::time::Instant>,
 }
 
 fn shape_radius_px(shape: &shape::Shape) -> i32 {
@@ -564,6 +578,8 @@ fn build(app: &Application) {
         bottom_applied: DEFAULT_WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET,
         startup_slide_started: false,
         visibility_motion: false,
+        slide_streamed: false,
+        last_slide_at: None,
     }));
     let visibility_animation_ms = Rc::new(Cell::new(220u32));
     // Mirror of the message loop's `hidden`, readable from the tick callback (probe).
@@ -711,10 +727,21 @@ fn build(app: &Application) {
             // resize animation horizontal so startup is a clean width reveal.
             s.current.1 = s.target.1;
             let dy = s.bottom_target - s.bottom_current;
-            if dy.abs() < Y_SNAP {
-                s.bottom_current = s.bottom_target;
-            } else {
-                s.bottom_current += dy * y_ease;
+            if s.slide_streamed
+                && s.last_slide_at
+                    .is_none_or(|at| at.elapsed() > std::time::Duration::from_millis(200))
+            {
+                // The stream died mid-slide (dead or starved frontend): resume
+                // the local visibility ease from wherever it left us.
+                s.slide_streamed = false;
+                s.last_slide_at = None;
+            }
+            if !s.slide_streamed {
+                if dy.abs() < Y_SNAP {
+                    s.bottom_current = s.bottom_target;
+                } else {
+                    s.bottom_current += dy * y_ease;
+                }
             }
 
             let next = (s.current.0.round() as i32, s.current.1.round() as i32);
@@ -834,7 +861,14 @@ fn build(app: &Application) {
             let stalled = last_tick
                 .get()
                 .is_none_or(|at| at.elapsed() > Duration::from_millis(200));
-            if stalled && (s.bottom_target - s.bottom_current).abs() >= 1.0 {
+            if s.slide_streamed
+                && s.last_slide_at
+                    .is_none_or(|at| at.elapsed() > Duration::from_millis(200))
+            {
+                s.slide_streamed = false;
+                s.last_slide_at = None;
+            }
+            if !s.slide_streamed && stalled && (s.bottom_target - s.bottom_current).abs() >= 1.0 {
                 s.bottom_current = s.bottom_target;
             }
             glib::ControlFlow::Continue
@@ -876,6 +910,18 @@ fn build(app: &Application) {
                 }
                 Some("hidden") => {
                     let _ = tx.send_blocking(Msg::Hidden(it.next() != Some("0")));
+                }
+                Some("slide") => {
+                    if let Some(p) = it.next().and_then(|s| s.parse().ok()) {
+                        let travel = it.next().and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                        let _ = tx.send_blocking(Msg::Slide(p, travel));
+                    }
+                }
+                Some("slidehold") => {
+                    let _ = tx.send_blocking(Msg::SlideHold);
+                }
+                Some("slidedone") => {
+                    let _ = tx.send_blocking(Msg::SlideDone);
                 }
                 Some("animation") => {
                     if let Some(duration) = it.next().and_then(|s| s.parse().ok()) {
@@ -1134,7 +1180,9 @@ fn build(app: &Application) {
                             &plate_shape.borrow(),
                             floating_margin,
                         ) as f64;
-                        s.bottom_current = s.bottom_target;
+                        if !s.slide_streamed {
+                            s.bottom_current = s.bottom_target;
+                        }
                     }
                 }
                 Msg::Margin(margin) => {
@@ -1158,7 +1206,9 @@ fn build(app: &Application) {
                         // The icon row moves on the same canonical update. Snap the
                         // native glass with it so the two surfaces never drift.
                         s.bottom_target = next_margin;
-                        s.bottom_current = next_margin;
+                        if !s.slide_streamed {
+                            s.bottom_current = next_margin;
+                        }
                     }
                 }
                 Msg::Reserve(reserve) => {
@@ -1245,7 +1295,9 @@ fn build(app: &Application) {
                         s.target.1 = next_height;
                         s.current.1 = next_height;
                         s.bottom_target = next_margin;
-                        s.bottom_current = next_margin;
+                        if !s.slide_streamed {
+                            s.bottom_current = next_margin;
+                        }
                         if let Some(mask) = plate_mask.borrow().as_ref() {
                             mask.apply(
                                 s.applied.0 + EDGE_BLEED * 2,
@@ -1275,6 +1327,67 @@ fn build(app: &Application) {
                         }
                     }
                     plate_canvas.queue_draw();
+                }
+                Msg::Slide(p, travel) => {
+                    if plate_presented && p.is_finite() {
+                        let p = p.clamp(0.0, 1.0);
+                        let (shown, off) = {
+                            let shape = plate_shape.borrow();
+                            (
+                                visibility_margin(false, last_h, docked, &shape, floating_margin)
+                                    as f64,
+                                visibility_margin(true, last_h, docked, &shape, floating_margin)
+                                    as f64,
+                            )
+                        };
+                        let mut s = size.borrow_mut();
+                        s.slide_streamed = true;
+                        s.last_slide_at = Some(std::time::Instant::now());
+                        s.visibility_motion = true;
+                        // Rigid-assembly motion: displace by the SAME pixels as
+                        // the icon layer, whose travel is longer than ours —
+                        // sharing a fraction of two different travels is
+                        // relative motion, the plate visibly leading. Dipping
+                        // below our own hidden margin on the way down is fine;
+                        // deeper off-screen is still off-screen.
+                        s.bottom_current = if travel.is_finite() && travel > 0.0 {
+                            shown - (1.0 - p) * travel
+                        } else {
+                            off + (shown - off) * p
+                        };
+                        // Applied on receipt, like magnified width frames: waiting a
+                        // tick would reintroduce the transport lag the frontend's
+                        // lead evaluation just paid off.
+                        let next_bottom = s.bottom_current.round() as i32;
+                        if next_bottom != s.bottom_applied {
+                            window.set_margin(Edge::Bottom, next_bottom);
+                            // Margin moves commit no buffer; queue the CANVAS (see
+                            // the tick loop's note) so this step gets presented.
+                            plate_canvas.queue_draw();
+                            s.bottom_applied = next_bottom;
+                        }
+                    }
+                }
+                Msg::SlideHold => {
+                    if plate_presented {
+                        let mut s = size.borrow_mut();
+                        s.slide_streamed = true;
+                        s.last_slide_at = Some(std::time::Instant::now());
+                    }
+                }
+                Msg::SlideDone => {
+                    let mut s = size.borrow_mut();
+                    if s.slide_streamed {
+                        s.slide_streamed = false;
+                        s.last_slide_at = None;
+                        s.bottom_current = s.bottom_target;
+                        let next_bottom = s.bottom_current.round() as i32;
+                        if next_bottom != s.bottom_applied {
+                            window.set_margin(Edge::Bottom, next_bottom);
+                            plate_canvas.queue_draw();
+                            s.bottom_applied = next_bottom;
+                        }
+                    }
                 }
                 Msg::Quit => {
                     app.quit();

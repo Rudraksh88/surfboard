@@ -155,46 +155,126 @@
   let dockHidden = $state(false);
   let visibilityRevealGeneration = 0;
   let visibilityRevealRaf = 0;
-  let visibilityRevealFinishTimer = 0;
-  let visibilityRevealEndCleanup = null;
   let pendingStartupPointer = null;
 
-  function cancelVisibilityRevealFinish() {
-    if (visibilityRevealFinishTimer) {
-      clearTimeout(visibilityRevealFinishTimer);
-      visibilityRevealFinishTimer = 0;
-    }
-    visibilityRevealEndCleanup?.();
-    visibilityRevealEndCleanup = null;
-  }
+  // --- visibility slide: one clock for both surfaces -----------------------
+  // The slide is rAF-driven here (not a CSS transition) so the SAME eased
+  // progress that moves the icon layer's transform is streamed to the host
+  // and on to the native plate each frame. The plate applies it as-is; its
+  // own easing survives only as a dead/starved-frontend fallback. Retargets
+  // reverse from the current position, like the CSS transition used to.
+  let slideRaf = 0;
+  let slideGeneration = 0;
+  let slideProgress = 1; // 0 = hidden rest, 1 = shown rest; current eased position
+  let slideFrom = 1;
+  let slideTarget = 1;
+  let slideStart = 0;
+  let slideDuration = 0;
+  let slideTravel = 0; // px of icon-layer travel, mirrors the CSS 100% + 12px
+  let lastStreamedSlide = -1;
 
-  function scheduleVisibilityRevealFinish(generation) {
-    cancelVisibilityRevealFinish();
-    let finished = false;
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      cancelVisibilityRevealFinish();
-      if (dockHidden || visibilityRevealGeneration !== generation) return;
-      toRust({ type: 'revealfinished', generation });
-      visibilityRevealGeneration = 0;
+  // cubic-bezier(0.4, 0, 0.2, 1) — the curve the CSS transition used. Newton
+  // iteration on the x polynomial; plenty of precision for slide progress.
+  function cubicBezierEase(x1, y1, x2, y2) {
+    const cx = 3 * x1;
+    const bx = 3 * (x2 - x1) - cx;
+    const ax = 1 - cx - bx;
+    const cy = 3 * y1;
+    const by = 3 * (y2 - y1) - cy;
+    const ay = 1 - cy - by;
+    const sampleX = (t) => ((ax * t + bx) * t + cx) * t;
+    const sampleY = (t) => ((ay * t + by) * t + cy) * t;
+    const sampleDx = (t) => (3 * ax * t + 2 * bx) * t + cx;
+    return (x) => {
+      if (x <= 0) return 0;
+      if (x >= 1) return 1;
+      let t = x;
+      for (let i = 0; i < 5; i++) {
+        const err = sampleX(t) - x;
+        if (Math.abs(err) < 1e-5) break;
+        const dx = sampleDx(t);
+        if (Math.abs(dx) < 1e-6) break;
+        t -= err / dx;
+      }
+      return sampleY(Math.min(1, Math.max(0, t)));
     };
-    const duration = Math.max(
-      0,
-      Math.trunc(Number(behaviorSettings.visibility?.animation_ms) || 0),
-    );
-    if (dockEl && duration > 0) {
-      const element = dockEl;
-      const onEnd = (event) => {
-        if (event.target === element && event.propertyName === 'transform') finish();
-      };
-      element.addEventListener('transitionend', onEnd);
-      visibilityRevealEndCleanup = () => element.removeEventListener('transitionend', onEnd);
+  }
+  const SLIDE_EASE = cubicBezierEase(0.4, 0, 0.2, 1);
+
+  function slideDurationMs() {
+    return Math.max(0, Math.trunc(Number(behaviorSettings.visibility?.animation_ms) || 0));
+  }
+  function slideEaseAt(elapsed) {
+    if (slideDuration <= 0) return slideTarget;
+    const t = Math.min(1, Math.max(0, elapsed / slideDuration));
+    return slideFrom + (slideTarget - slideFrom) * SLIDE_EASE(t);
+  }
+  function applySlideTransform() {
+    if (!dockEl) return;
+    dockEl.style.transform =
+      slideProgress >= 1
+        ? ''
+        : `translate3d(0, ${((1 - slideProgress) * slideTravel).toFixed(2)}px, 0)`;
+  }
+  function streamSlideProgress(value) {
+    const p = Math.min(1, Math.max(0, value));
+    if (p === lastStreamedSlide) return;
+    lastStreamedSlide = p;
+    // travel rides along so the plate can walk the SAME pixel displacement.
+    // Sharing only the fraction across two different travel distances is
+    // relative motion — the shorter-travel plate led the icons mid-slide.
+    toRust({ type: 'slideprogress', generation: slideGeneration, p, travel: slideTravel });
+  }
+  function startSlideRamp(target, generation) {
+    slideGeneration = generation;
+    slideFrom = slideProgress;
+    slideTarget = target;
+    slideStart = performance.now();
+    // Constant speed on retargets: a reversal from 40% travel gets 40% of the
+    // configured duration (CSS restarted the full duration and read as slow).
+    slideDuration = slideDurationMs() * Math.abs(slideTarget - slideFrom);
+    if (dockEl) slideTravel = dockEl.offsetHeight + 12;
+    lastStreamedSlide = -1;
+    if (!slideRaf) slideRaf = requestAnimationFrame(slideFrame);
+  }
+  function slideFrame() {
+    slideRaf = 0;
+    const elapsed = performance.now() - slideStart;
+    const done = slideDuration <= 0 || elapsed >= slideDuration;
+    slideProgress = done ? slideTarget : slideEaseAt(elapsed);
+    applySlideTransform();
+    if (!done) {
+      // The plate is a separate pipeline (bridge -> pipe -> its main loop).
+      // Hand it the curve evaluated slightly ahead so both surfaces PRESENT
+      // the same value — the magnification stream's PLATE_LEAD_MS, applied to
+      // the slide.
+      streamSlideProgress(slideEaseAt(elapsed + PLATE_LEAD_MS));
+      slideRaf = requestAnimationFrame(slideFrame);
+      return;
     }
-    // transitionend is the primary completion signal. This covers zero-
-    // duration reveals and interrupted/missing CSS events without allowing a
-    // lost event to keep pointer input disabled indefinitely.
-    visibilityRevealFinishTimer = window.setTimeout(finish, duration > 0 ? duration + 100 : 0);
+    const generation = slideGeneration;
+    if (slideTarget === 1) {
+      streamSlideProgress(1);
+      visibilityRevealGeneration = 0;
+      toRust({ type: 'revealfinished', generation });
+    } else {
+      streamSlideProgress(0);
+      flushSync(() => (dockHidden = true));
+      if (dockEl) dockEl.style.transform = '';
+      toRust({ type: 'hidefinished', generation });
+    }
+  }
+  function cancelSlideRamp() {
+    if (slideRaf) {
+      cancelAnimationFrame(slideRaf);
+      slideRaf = 0;
+    }
+  }
+  function landSlide(shown) {
+    cancelSlideRamp();
+    slideProgress = shown ? 1 : 0;
+    slideTarget = slideProgress;
+    if (dockEl) dockEl.style.transform = '';
   }
   let windowPreviewSettings = $state({
     thumbnail_width: 280,
@@ -342,28 +422,48 @@
         visibilityRevealRaf = 0;
       }
       if (Boolean(hidden)) {
-        cancelVisibilityRevealFinish();
-        flushSync(() => (dockHidden = true));
         visibilityRevealGeneration = 0;
         pendingStartupPointer = null;
         hiddenSince = performance.now();
         resetZoomState();
         dismissThumbs();
+        if (!revealGeneration || dockHidden || !startupDone) {
+          // Cold start, resync, or nothing on screen to animate: land the end
+          // state. Acking the generation (when present) releases the host's
+          // fallback timer instead of making it wait the timer out.
+          landSlide(false);
+          flushSync(() => (dockHidden = true));
+          if (revealGeneration) toRust({ type: 'hidefinished', generation: revealGeneration });
+          return;
+        }
+        // Streamed hide: dockHidden (and its pointer-events cut) lands when
+        // the ramp does; host-side input is already dead. A reveal arriving
+        // mid-ramp retargets from the current position.
+        startSlideRamp(0, revealGeneration);
         return;
       }
       if (!revealGeneration) {
         // Visible-state resync (normally Ready after a frontend reload), not a
         // new reveal. Do not disturb an in-flight generation.
-        if (dockHidden && !visibilityRevealGeneration) flushSync(() => (dockHidden = false));
+        if (dockHidden && !visibilityRevealGeneration) {
+          landSlide(true);
+          flushSync(() => (dockHidden = false));
+        }
         return;
       }
-      cancelVisibilityRevealFinish();
       visibilityRevealGeneration = revealGeneration;
-      // This is a PREPARE phase. Keep the off-screen transform in place while
+      if (slideRaf || (!dockHidden && slideProgress < 1)) {
+        // Mid-hide reversal: frames are flowing and the dock is on screen at
+        // slideProgress, so there is no WebKit wake to hold a frame boundary
+        // for. Keep ramping until the host starts the reveal.
+        toRust({ type: 'revealready', generation: revealGeneration });
+        return;
+      }
+      // This is a PREPARE phase. Keep the off-screen state in place while
       // WebKit wakes and crosses a frame boundary; startVisibilityReveal is a
       // separate host call so a delayed rAF cannot consume the slide early.
+      landSlide(false);
       flushSync(() => (dockHidden = true));
-
       visibilityRevealRaf = requestAnimationFrame(() => {
         visibilityRevealRaf = requestAnimationFrame(() => {
           visibilityRevealRaf = 0;
@@ -374,19 +474,19 @@
     },
     startVisibilityReveal: (generation, pointerX = null, pointerY = null) => {
       const revealGeneration = Math.max(0, Math.trunc(Number(generation) || 0));
-      if (
-        !revealGeneration ||
-        visibilityRevealGeneration !== revealGeneration ||
-        !dockHidden
-      ) {
+      if (!revealGeneration || visibilityRevealGeneration !== revealGeneration) {
         return false;
       }
-      flushSync(() => (dockHidden = false));
-      // Force style resolution before returning to the host. This establishes
-      // the transform transition before the native plate receives its start.
-      dockEl?.getBoundingClientRect();
+      if (dockHidden) {
+        flushSync(() => (dockHidden = false));
+        // Hold today's off-screen position with the inline transform the ramp
+        // is about to animate; reading offsetHeight forces the style flush.
+        slideProgress = 0;
+        slideTravel = dockEl ? dockEl.offsetHeight + 12 : slideTravel;
+        applySlideTransform();
+      }
       if (revealDebug) startRevealRecord(hiddenSince ? performance.now() - hiddenSince : 0);
-      scheduleVisibilityRevealFinish(revealGeneration);
+      startSlideRamp(1, revealGeneration);
       // An edge reveal already has a compositor-confirmed pointer position.
       // Arm its ordinary hover ramp with the slide instead of waiting for the
       // post-slide input handoff and a synthetic/real crossing. Physical input
@@ -3759,12 +3859,15 @@
     /* Keep the shown dock at transform:none. A transformed ancestor rebases
        position:fixed descendants, while the drag follower and its spring
        keyframes deliberately use viewport clientX/clientY coordinates. */
-    transition: transform var(--visibility-duration) cubic-bezier(0.4, 0, 0.2, 1);
+    /* The visibility slide is JS-driven (one clock, streamed to the native
+       plate) — a transition here would filter, and lag, the ramp's frames.
+       Permanent will-change keeps the layer alive so the slide's end does
+       not demote-and-reraster right as the dock lands. */
+    will-change: transform;
   }
   .dock.visibility-hidden {
     pointer-events: none;
     transform: translate3d(0, calc(100% + 12px), 0);
-    will-change: transform;
   }
   /* ZPR-10 debug overlays (window.__dockDebug(true)) */
   .dbg {

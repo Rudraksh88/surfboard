@@ -33,6 +33,22 @@ pub enum Command {
     RevealFinished {
         generation: u64,
     },
+    /// Per-frame eased visibility-slide progress (0 = hidden rest, 1 = shown)
+    /// from the frontend's slide clock; relayed to the plate so both surfaces
+    /// present one curve.
+    SlideProgress {
+        generation: u64,
+        p: f64,
+        /// Icon-layer travel in logical px. The plate displaces by the same
+        /// pixels (rigid assembly) rather than the same fraction of its own,
+        /// shorter travel — fraction-sync is relative motion mid-slide.
+        #[serde(default)]
+        travel: f64,
+    },
+    /// The frontend's hide slide landed at the hidden rest position.
+    HideFinished {
+        generation: u64,
+    },
     /// Launch an app by desktop id (used for pinned, not-running apps).
     Launch {
         app_id: String,
@@ -526,6 +542,14 @@ mod tests {
         assert!(matches!(
             parse(r#"{"type":"revealfinished","generation":42}"#),
             Some(Command::RevealFinished { generation: 42 })
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"slideprogress","generation":7,"p":0.5}"#),
+            Some(Command::SlideProgress { generation: 7, .. })
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"hidefinished","generation":7}"#),
+            Some(Command::HideFinished { generation: 7 })
         ));
     }
 

@@ -884,6 +884,16 @@ fn build_dock(app: &Application) {
                 bridge::Command::RevealFinished { generation } => {
                     visibility_manager.finish_visibility_reveal(*generation);
                 }
+                bridge::Command::SlideProgress {
+                    generation,
+                    p,
+                    travel,
+                } => {
+                    visibility_manager.relay_slide_progress(*generation, *p, *travel);
+                }
+                bridge::Command::HideFinished { generation } => {
+                    visibility_manager.finish_visibility_hide(*generation);
+                }
                 bridge::Command::Ready => {
                     // frontend (re)loaded -> it has forgotten all meta; reship it.
                     // It has also forgotten any open thumbnail popup: reap it so a
@@ -3687,6 +3697,9 @@ enum RevealPhase {
     Preparing(u64),
     Starting { generation: u64, finished: bool },
     Sliding(u64),
+    /// A streamed hide slide is walking both surfaces down; `hidden` is
+    /// already true. The generation gates its stream and completion ack.
+    Retracting(u64),
 }
 
 impl RevealPhase {
@@ -3722,6 +3735,7 @@ mod reveal_state_tests {
         }
         .icon_input_unlocked());
         assert!(!RevealPhase::Sliding(1).icon_input_unlocked());
+        assert!(!RevealPhase::Retracting(1).icon_input_unlocked());
     }
 
     #[test]
@@ -4122,7 +4136,7 @@ impl DockVisibilityManager {
     fn sync_frontend(&self) {
         let hidden = self.hidden();
         let generation = match self.0.reveal_phase.get() {
-            RevealPhase::Preparing(generation) => generation,
+            RevealPhase::Preparing(generation) | RevealPhase::Retracting(generation) => generation,
             _ => 0,
         };
         let script = format!(
@@ -4161,10 +4175,15 @@ impl DockVisibilityManager {
         Self::cancel_timer(&self.0.plate_reveal_timer);
         Self::cancel_timer(&self.0.reveal_finish_timer);
         if hidden {
-            self.0.reveal_phase.set(RevealPhase::Idle);
+            // Streamed hide: the frontend's slide clock walks both surfaces
+            // down and acks with HideFinished. The plate's own ease stays
+            // armed underneath as the dead-frontend fallback — its stale-
+            // stream detection plus the timer below.
+            self.0.reveal_phase.set(RevealPhase::Retracting(generation));
             self.0.edge_revealed.set(false);
             self.0.hidden_at.set(Some(std::time::Instant::now()));
             self.cancel_edge_handoff();
+            surface_send(&self.0.plate, "slidehold");
             surface_send(&self.0.plate, "hidden 1");
             self.set_icon_input_active(false);
             // A dynamic trigger may have been intentionally frozen while the
@@ -4173,6 +4192,22 @@ impl DockVisibilityManager {
             self.sync_edge_input();
             surface_send(&self.0.tooltip, "tooltip 0 0 1 1 0 _");
             self.sync_frontend();
+            let duration = self
+                .0
+                .config
+                .borrow()
+                .behavior
+                .visibility
+                .animation_ms
+                .saturating_add(250);
+            let manager = self.clone();
+            *self.0.reveal_finish_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+                std::time::Duration::from_millis(duration.into()),
+                move || {
+                    manager.0.reveal_finish_timer.borrow_mut().take();
+                    manager.finish_visibility_hide(generation);
+                },
+            ));
             return;
         }
 
@@ -4216,7 +4251,7 @@ impl DockVisibilityManager {
             None::<&gio::Cancellable>,
             move |result| {
                 if result.is_ok_and(|value| value.to_boolean()) {
-                    manager.start_plate_reveal(generation);
+                    manager.start_plate_reveal(generation, true);
                 } else if matches!(
                     manager.0.reveal_phase.get(),
                     RevealPhase::Starting {
@@ -4246,7 +4281,7 @@ impl DockVisibilityManager {
         self.0
             .webview
             .evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
-        self.start_plate_reveal(generation);
+        self.start_plate_reveal(generation, false);
     }
 
     fn frontend_reveal_start_call(&self, generation: u64) -> String {
@@ -4266,7 +4301,7 @@ impl DockVisibilityManager {
         )
     }
 
-    fn start_plate_reveal(&self, generation: u64) {
+    fn start_plate_reveal(&self, generation: u64, streamed: bool) {
         let finished_early = match self.0.reveal_phase.get() {
             RevealPhase::Preparing(current) if current == generation => false,
             RevealPhase::Starting {
@@ -4280,6 +4315,11 @@ impl DockVisibilityManager {
         }
         self.0.reveal_phase.set(RevealPhase::Sliding(generation));
         Self::cancel_timer(&self.0.plate_reveal_timer);
+        if streamed {
+            // Prime streamed mode before the state flip so the plate cannot
+            // run local-ease frames in the gap before the first slide frame.
+            surface_send(&self.0.plate, "slidehold");
+        }
         surface_send(&self.0.plate, "hidden 0");
 
         if finished_early {
@@ -4321,6 +4361,7 @@ impl DockVisibilityManager {
         }
         self.0.reveal_phase.set(RevealPhase::Idle);
         Self::cancel_timer(&self.0.reveal_finish_timer);
+        surface_send(&self.0.plate, "slidedone");
         self.set_icon_input_active(true);
         if self.0.edge_revealed.get() {
             // Keep the trigger's old full-width region until the icon
@@ -4328,6 +4369,40 @@ impl DockVisibilityManager {
             self.begin_edge_handoff();
         } else {
             self.sync_edge_input();
+        }
+    }
+
+    fn finish_visibility_hide(&self, generation: u64) {
+        if self.0.reveal_phase.get() != RevealPhase::Retracting(generation) {
+            return;
+        }
+        self.0.reveal_phase.set(RevealPhase::Idle);
+        Self::cancel_timer(&self.0.reveal_finish_timer);
+        surface_send(&self.0.plate, "slidedone");
+    }
+
+    /// Per-frame slide progress from the frontend's clock, straight through
+    /// to the plate. Generation-gated so a stale stream (an aborted reveal, a
+    /// replaced hide) cannot move the surface.
+    fn relay_slide_progress(&self, generation: u64, progress: f64, travel: f64) {
+        if !progress.is_finite() || !travel.is_finite() {
+            return;
+        }
+        let live = match self.0.reveal_phase.get() {
+            RevealPhase::Starting { generation: g, .. }
+            | RevealPhase::Sliding(g)
+            | RevealPhase::Retracting(g) => g == generation,
+            _ => false,
+        };
+        if live {
+            surface_send(
+                &self.0.plate,
+                &format!(
+                    "slide {:.4} {:.2}",
+                    progress.clamp(0.0, 1.0),
+                    travel.max(0.0)
+                ),
+            );
         }
     }
 

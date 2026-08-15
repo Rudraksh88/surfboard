@@ -106,7 +106,7 @@ constexpr char kDetailProperty[] = "dockSecondaryText";
 // "Mac white" subtext (MacWhiteLabel.qml recipe): glyphs at #08FFFFFF pushed
 // through QtQuick MultiEffect's brightness/contrast stage. Replicated here in
 // software — see detailGlyphImage().
-constexpr int kDetailTextAlpha = 0x08; // of 255
+constexpr int kDetailTextAlpha = 0x06; // of 255
 constexpr qreal kDetailBrightness = 8.8;
 constexpr qreal kDetailContrast = 7.0;
 
@@ -293,7 +293,7 @@ static QIcon iconFromSpec(const QString &spec)
 // drawn with the same "Mac white" subdued glyph treatment as the Recents path
 // details, so they read as structure rather than pickable rows.
 constexpr qreal kSectionFontScale = 0.9;
-constexpr qreal kSectionLetterSpacingPx = 0.6;
+constexpr qreal kSectionLetterSpacingPx = 0.3;
 // Fractional so the glyph left edge lands on Kvantum's item-label x at 2x
 // scale (measured off the composited menu; 12 sat ~1.5 logical px left of it).
 constexpr qreal kSectionLeftInset = 13.5;

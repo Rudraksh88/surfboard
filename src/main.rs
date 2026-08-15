@@ -1659,6 +1659,15 @@ fn build_dock(app: &Application) {
     }
 }
 
+/// SURFBOARD_VIS_DEBUG=1 host-side slide-protocol tracing (the plate logs its
+/// own side of the stream under the same variable, so the two interleave).
+fn host_vis_debug(message: &str) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("SURFBOARD_VIS_DEBUG").is_some()) {
+        eprintln!("[vis host] {message}");
+    }
+}
+
 /// Hover-path tracing for the stuck-magnification hunt (ZPR-29). With
 /// SURFBOARD_HOVER_DEBUG=1 the host logs the GTK pointer crossings it sees and routes
 /// the frontend's own console output to stdout, so both halves of the path — GDK
@@ -3836,6 +3845,9 @@ struct DockVisibilityInner {
     // either layer after a subsequent transition.
     reveal_generation: Cell<u64>,
     reveal_phase: Cell<RevealPhase>,
+    // Diagnostics only: the last generation whose stream reached the plate,
+    // so SURFBOARD_VIS_DEBUG can log one line per stream instead of per frame.
+    last_streamed_generation: Cell<u64>,
     // Every hide re-arms the strip; if the pointer happens to sit inside it
     // the compositor replays `enter` immediately and the dock would bob
     // show/hide forever (reachable via edge reveals AND dodge obstruction
@@ -3923,6 +3935,7 @@ impl DockVisibilityManager {
             startup_reveal_active: Cell::new(false),
             reveal_generation: Cell::new(0),
             reveal_phase: Cell::new(RevealPhase::Idle),
+            last_streamed_generation: Cell::new(0),
             hidden_at: Cell::new(None),
             edge_hint_until: Cell::new(None),
             edge_hint_geometry: Cell::new(initial_geometry),
@@ -4361,6 +4374,7 @@ impl DockVisibilityManager {
         }
         self.0.reveal_phase.set(RevealPhase::Idle);
         Self::cancel_timer(&self.0.reveal_finish_timer);
+        host_vis_debug(&format!("reveal finished gen={generation}"));
         surface_send(&self.0.plate, "slidedone");
         self.set_icon_input_active(true);
         if self.0.edge_revealed.get() {
@@ -4378,6 +4392,7 @@ impl DockVisibilityManager {
         }
         self.0.reveal_phase.set(RevealPhase::Idle);
         Self::cancel_timer(&self.0.reveal_finish_timer);
+        host_vis_debug(&format!("hide finished gen={generation}"));
         surface_send(&self.0.plate, "slidedone");
     }
 
@@ -4395,6 +4410,11 @@ impl DockVisibilityManager {
             _ => false,
         };
         if live {
+            if self.0.last_streamed_generation.replace(generation) != generation {
+                host_vis_debug(&format!(
+                    "slide stream start gen={generation} p={progress:.3} travel={travel:.0}"
+                ));
+            }
             surface_send(
                 &self.0.plate,
                 &format!(
@@ -4403,6 +4423,11 @@ impl DockVisibilityManager {
                     travel.max(0.0)
                 ),
             );
+        } else {
+            host_vis_debug(&format!(
+                "slide relay DROP gen={generation} p={progress:.3} phase={:?}",
+                self.0.reveal_phase.get()
+            ));
         }
     }
 

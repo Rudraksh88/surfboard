@@ -733,6 +733,7 @@ fn build(app: &Application) {
             {
                 // The stream died mid-slide (dead or starved frontend): resume
                 // the local visibility ease from wherever it left us.
+                vis_debug("slide stream stale -> local ease");
                 s.slide_streamed = false;
                 s.last_slide_at = None;
             }
@@ -865,6 +866,7 @@ fn build(app: &Application) {
                 && s.last_slide_at
                     .is_none_or(|at| at.elapsed() > Duration::from_millis(200))
             {
+                vis_debug("slide stream stale (timer) -> local ease");
                 s.slide_streamed = false;
                 s.last_slide_at = None;
             }
@@ -1341,6 +1343,11 @@ fn build(app: &Application) {
                             )
                         };
                         let mut s = size.borrow_mut();
+                        if !s.slide_streamed {
+                            vis_debug(&format!(
+                                "slide stream takeover p={p:.3} travel={travel:.0}"
+                            ));
+                        }
                         s.slide_streamed = true;
                         s.last_slide_at = Some(std::time::Instant::now());
                         s.visibility_motion = true;
@@ -1370,6 +1377,7 @@ fn build(app: &Application) {
                 }
                 Msg::SlideHold => {
                     if plate_presented {
+                        vis_debug("slidehold: streamed mode armed");
                         let mut s = size.borrow_mut();
                         s.slide_streamed = true;
                         s.last_slide_at = Some(std::time::Instant::now());
@@ -1377,6 +1385,7 @@ fn build(app: &Application) {
                 }
                 Msg::SlideDone => {
                     let mut s = size.borrow_mut();
+                    vis_debug(&format!("slidedone (streamed={})", s.slide_streamed));
                     if s.slide_streamed {
                         s.slide_streamed = false;
                         s.last_slide_at = None;

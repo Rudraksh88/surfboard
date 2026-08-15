@@ -3695,9 +3695,17 @@ impl RevealPhase {
     }
 }
 
+fn edge_hole_ready(input_active: bool, handoff_pending: bool, handoff_hole_open: bool) -> bool {
+    input_active && (!handoff_pending || handoff_hole_open)
+}
+
+fn edge_geometry_locked(edge_revealed: bool, input_active: bool, handoff_pending: bool) -> bool {
+    edge_revealed && (!input_active || handoff_pending)
+}
+
 #[cfg(test)]
-mod reveal_phase_tests {
-    use super::RevealPhase;
+mod reveal_state_tests {
+    use super::{edge_geometry_locked, edge_hole_ready, RevealPhase};
 
     #[test]
     fn icon_input_stays_locked_until_the_slide_finishes() {
@@ -3714,6 +3722,19 @@ mod reveal_phase_tests {
         }
         .icon_input_unlocked());
         assert!(!RevealPhase::Sliding(1).icon_input_unlocked());
+    }
+
+    #[test]
+    fn edge_release_waits_for_both_reveal_and_surface_handoff() {
+        assert!(edge_geometry_locked(true, false, false));
+        assert!(edge_geometry_locked(true, true, true));
+        assert!(!edge_geometry_locked(true, true, false));
+        assert!(!edge_geometry_locked(false, false, true));
+
+        assert!(!edge_hole_ready(false, false, false));
+        assert!(!edge_hole_ready(true, true, false));
+        assert!(edge_hole_ready(true, true, true));
+        assert!(edge_hole_ready(true, false, false));
     }
 }
 
@@ -3764,6 +3785,15 @@ struct DockVisibilityInner {
     // those two commits. Keep a short handoff lease until the icon crossing
     // arrives; the generation invalidates late frame-clock callbacks.
     edge_handoff_pending: Cell<bool>,
+    // False while the icon input-region commit is still being presented;
+    // true once after-paint has authorized the trigger strip to cut its hole.
+    // Keeps unrelated resize callbacks from releasing the strip early.
+    edge_handoff_hole_open: Cell<bool>,
+    // The after-paint handoff seeds the latest strip coordinate before the
+    // compositor delivers the icon-surface enter. Suppress that enter's
+    // duplicate seed so a stationary pointer cannot shift coordinate systems
+    // for one frame at the end of the reveal.
+    edge_handoff_pointer_seeded: Cell<bool>,
     edge_handoff_generation: Cell<u64>,
     // A drag-and-drop is hovering the strip / the icon window. Tracked apart
     // from the pointer flags because the compositor routes a DnD session
@@ -3869,6 +3899,8 @@ impl DockVisibilityManager {
             edge_inside: Cell::new(false),
             edge_pointer: Cell::new(None),
             edge_handoff_pending: Cell::new(false),
+            edge_handoff_hole_open: Cell::new(false),
+            edge_handoff_pointer_seeded: Cell::new(false),
             edge_handoff_generation: Cell::new(0),
             drag_in_strip: Cell::new(false),
             drag_in_dock: Cell::new(false),
@@ -3927,9 +3959,21 @@ impl DockVisibilityManager {
             // and not the plate (its side padding would leave a dead margin
             // between strip and icons, forcing a long grace on every leave).
             // Fall back to the plate before the first Input arrives.
-            if let Some((left, hole_width)) = self.edge_hole(width) {
-                let hole = gtk4::cairo::RectangleInt::new(left, 0, hole_width, height);
-                let _ = region.subtract_rectangle(&hole);
+            // During reveal the last committed full strip owns the stationary
+            // pointer. Only cut the hole after icon input is unlocked AND its
+            // staged region has crossed the after-paint handoff. This guard is
+            // deliberately here, rather than only at callers: a dynamic strip
+            // resize emits its own sync callback.
+            let hole_ready = edge_hole_ready(
+                self.icon_input_active(),
+                self.0.edge_handoff_pending.get(),
+                self.0.edge_handoff_hole_open.get(),
+            );
+            if hole_ready {
+                if let Some((left, hole_width)) = self.edge_hole(width) {
+                    let hole = gtk4::cairo::RectangleInt::new(left, 0, hole_width, height);
+                    let _ = region.subtract_rectangle(&hole);
+                }
             }
         }
         surface.set_input_region(&region);
@@ -4001,6 +4045,8 @@ impl DockVisibilityManager {
             .edge_handoff_generation
             .set(self.0.edge_handoff_generation.get().wrapping_add(1));
         self.0.edge_handoff_pending.set(false);
+        self.0.edge_handoff_hole_open.set(false);
+        self.0.edge_handoff_pointer_seeded.set(false);
         Self::cancel_timer(&self.0.edge_handoff_timer);
     }
 
@@ -4041,6 +4087,8 @@ impl DockVisibilityManager {
                 if manager.0.edge_handoff_generation.get() == generation
                     && manager.0.edge_handoff_pending.replace(false)
                 {
+                    manager.0.edge_handoff_hole_open.set(false);
+                    manager.0.edge_handoff_pointer_seeded.set(false);
                     manager.reconcile();
                 }
             },
@@ -4057,9 +4105,11 @@ impl DockVisibilityManager {
         }
         // This queues the overlay's later commit. The icon region was already
         // submitted in the frame whose after-paint signal brought us here.
+        self.0.edge_handoff_hole_open.set(true);
         self.sync_edge_input();
         if self.0.edge_inside.get() {
             if let Some((x, y)) = self.edge_pointer_as_icon_pointer() {
+                self.0.edge_handoff_pointer_seeded.set(true);
                 self.send_pointer_seed(x, y);
             }
         }
@@ -4117,6 +4167,9 @@ impl DockVisibilityManager {
             self.cancel_edge_handoff();
             surface_send(&self.0.plate, "hidden 1");
             self.set_icon_input_active(false);
+            // A dynamic trigger may have been intentionally frozen while the
+            // dock was visible. It matters again now, so catch it up once.
+            self.sync_edge_geometry();
             self.sync_edge_input();
             surface_send(&self.0.tooltip, "tooltip 0 0 1 1 0 _");
             self.sync_frontend();
@@ -4403,12 +4456,15 @@ impl DockVisibilityManager {
             // The dock is staying up on its own merits; retire the
             // edge-reveal bookkeeping (and its hole-mode strip) — unless the
             // pointer is still lingering in the strip, which IS the merit.
-            if !self.0.edge_inside.get()
-                && !self.0.edge_handoff_pending.get()
-                && self.0.edge_revealed.replace(false)
-            {
-                self.sync_edge_input();
+            if !self.0.edge_inside.get() && !self.0.edge_handoff_pending.get() {
+                self.retire_edge_reveal();
             }
+        }
+    }
+
+    fn retire_edge_reveal(&self) {
+        if self.0.edge_revealed.replace(false) {
+            self.sync_edge_input();
         }
     }
 
@@ -4418,6 +4474,7 @@ impl DockVisibilityManager {
             self.hidden(),
             self.0.edge_inside.get()
         ));
+        let handoff_pointer_seeded = self.0.edge_handoff_pointer_seeded.get();
         self.0.pointer_inside.set(true);
         self.0.edge_inside.set(false);
         self.cancel_edge_handoff();
@@ -4431,13 +4488,15 @@ impl DockVisibilityManager {
         self.set_hidden(false);
         // The pointer reached the dock proper; retire the edge-reveal state
         // and its hole-mode strip so normal hover semantics take over.
-        if self.0.edge_revealed.replace(false) {
-            self.sync_edge_input();
-        }
+        self.retire_edge_reveal();
         // A reveal can finish under a stationary pointer: the compositor
-        // replays enter but the page never sees a mousemove, so
-        // magnification would wait for a wiggle. Seed it with these coords.
-        self.send_pointer_seed(x, y);
+        // replays enter but the page never sees a mousemove, so seed it once.
+        // The after-paint edge handoff normally did this with its latest
+        // coordinate already; repeating it here introduces a tiny coordinate
+        // discontinuity exactly as the reveal settles.
+        if !handoff_pointer_seeded {
+            self.send_pointer_seed(x, y);
+        }
     }
 
     /// Every motion event the surface receives, which is not the same set as "the
@@ -4769,7 +4828,19 @@ impl DockVisibilityManager {
     fn set_plate_size(&self, width: i32, height: i32) {
         let next = (width.max(1), height.max(1));
         let previous = self.0.plate_size.replace(next);
-        if previous != next && self.0.config.borrow().behavior.visibility.edge_span_dynamic {
+        // Magnification changes plate width every frame. A dynamically-sized
+        // trigger must remain frozen while it owns an edge reveal; resizing
+        // that 1px surface synthesizes a leave and, with zero hide delay,
+        // retracts the dock before the pointer can be handed to the icons.
+        let geometry_locked = edge_geometry_locked(
+            self.0.edge_revealed.get(),
+            self.icon_input_active(),
+            self.0.edge_handoff_pending.get(),
+        );
+        if previous != next
+            && self.0.config.borrow().behavior.visibility.edge_span_dynamic
+            && !geometry_locked
+        {
             self.sync_edge_geometry();
         }
         self.sync_edge_input_if_lingering();

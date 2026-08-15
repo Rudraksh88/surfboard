@@ -4116,9 +4116,7 @@ impl DockVisibilityManager {
             generation,
             finished: false,
         });
-        let script = format!(
-            "Boolean(window.__dock && window.__dock.startVisibilityReveal && window.__dock.startVisibilityReveal({generation}))"
-        );
+        let script = format!("Boolean({})", self.frontend_reveal_start_call(generation));
         let manager = self.clone();
         self.0.webview.evaluate_javascript(
             &script,
@@ -4153,13 +4151,28 @@ impl DockVisibilityManager {
         if self.hidden() || !phase_matches {
             return;
         }
-        let script = format!(
-            "window.__dock && window.__dock.startVisibilityReveal && window.__dock.startVisibilityReveal({generation});"
-        );
+        let script = format!("{};", self.frontend_reveal_start_call(generation));
         self.0
             .webview
             .evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
         self.start_plate_reveal(generation);
+    }
+
+    fn frontend_reveal_start_call(&self, generation: u64) -> String {
+        // Only an actual pointer-driven edge reveal carries hover intent. A
+        // reveal caused by the last obstructing window disappearing must stay
+        // at rest until the pointer genuinely reaches the dock.
+        let pointer = if self.0.edge_revealed.get() && self.0.edge_inside.get() {
+            self.edge_pointer_as_icon_pointer()
+                .filter(|(x, y)| x.is_finite() && y.is_finite())
+        } else {
+            None
+        };
+        let pointer_args =
+            pointer.map_or_else(|| "null, null".to_string(), |(x, y)| format!("{x}, {y}"));
+        format!(
+            "window.__dock && window.__dock.startVisibilityReveal && window.__dock.startVisibilityReveal({generation}, {pointer_args})"
+        )
     }
 
     fn start_plate_reveal(&self, generation: u64) {

@@ -28,8 +28,8 @@ pub enum Command {
     RevealReady {
         generation: u64,
     },
-    /// The frontend's transform transition for this reveal finished. Pointer
-    /// handoff and hover magnification may now begin from the resting state.
+    /// The frontend's transform transition for this reveal finished. Physical
+    /// pointer handoff may now complete; edge-triggered zoom may already be active.
     RevealFinished {
         generation: u64,
     },

@@ -372,7 +372,7 @@
         });
       });
     },
-    startVisibilityReveal: (generation) => {
+    startVisibilityReveal: (generation, pointerX = null, pointerY = null) => {
       const revealGeneration = Math.max(0, Math.trunc(Number(generation) || 0));
       if (
         !revealGeneration ||
@@ -387,6 +387,19 @@
       dockEl?.getBoundingClientRect();
       if (revealDebug) startRevealRecord(hiddenSince ? performance.now() - hiddenSince : 0);
       scheduleVisibilityRevealFinish(revealGeneration);
+      // An edge reveal already has a compositor-confirmed pointer position.
+      // Arm its ordinary hover ramp with the slide instead of waiting for the
+      // post-slide input handoff and a synthetic/real crossing. Physical input
+      // remains host-gated until RevealFinished, so this changes presentation
+      // timing without reopening the surface handoff race.
+      if (
+        pointerX !== null &&
+        pointerY !== null &&
+        Number.isFinite(Number(pointerX)) &&
+        Number.isFinite(Number(pointerY))
+      ) {
+        acceptHostPointerSeed(Number(pointerX), Number(pointerY));
+      }
       return true;
     },
     // SURFBOARD_REVEAL_DEBUG=1 host-side: frame timeline across every reveal.
@@ -398,16 +411,7 @@
     // enter but the page sees no mousemove — magnification would wait for a
     // wiggle. Runs the same path as a real move (hover intent included).
     seedPointer: (x, y) => {
-      const point = { clientX: Number(x) || 0, clientY: Number(y) || 0 };
-      hostPointerInside = true;
-      hostCrossingsSeen = true;
-      hlog(`host enter ${Number(x) || 0},${Number(y) || 0} — ${hoverState()}`);
-      if (!startupDone) {
-        pendingStartupPointer = point;
-        suppressStartupHover(point);
-        return;
-      }
-      magnify(point);
+      acceptHostPointerSeed(Number(x) || 0, Number(y) || 0);
     },
     // The pointer left the dock: the host's GDK crossing, or — while a grab holds
     // pointer focus here and the crossing is late — its silhouette test on raw motion.
@@ -1216,6 +1220,18 @@
     scales = [];
     cancelZoomRamp();
     noteThumbHover(null);
+  }
+  function acceptHostPointerSeed(x, y) {
+    const point = { clientX: x, clientY: y };
+    hostPointerInside = true;
+    hostCrossingsSeen = true;
+    hlog(`host enter ${x},${y} — ${hoverState()}`);
+    if (!startupDone) {
+      pendingStartupPointer = point;
+      suppressStartupHover(point);
+      return;
+    }
+    magnify(point);
   }
   function magnify(e) {
     if (profiling) return; // __magProfile owns the cursor for the length of a sweep

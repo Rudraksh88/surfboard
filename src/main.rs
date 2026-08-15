@@ -3817,6 +3817,10 @@ struct DockVisibilityInner {
     // duplicate seed so a stationary pointer cannot shift coordinate systems
     // for one frame at the end of the reveal.
     edge_handoff_pointer_seeded: Cell<bool>,
+    // When the last seedPointer eval was sent, whatever its origin. The strip
+    // relay throttles on it, and the enter-seed suppression trusts a prior
+    // seed only while it is fresh enough to still match the pointer.
+    last_pointer_seed: Cell<Option<std::time::Instant>>,
     edge_handoff_generation: Cell<u64>,
     // A drag-and-drop is hovering the strip / the icon window. Tracked apart
     // from the pointer flags because the compositor routes a DnD session
@@ -3927,6 +3931,7 @@ impl DockVisibilityManager {
             edge_handoff_pending: Cell::new(false),
             edge_handoff_hole_open: Cell::new(false),
             edge_handoff_pointer_seeded: Cell::new(false),
+            last_pointer_seed: Cell::new(None),
             edge_handoff_generation: Cell::new(0),
             drag_in_strip: Cell::new(false),
             drag_in_dock: Cell::new(false),
@@ -4574,7 +4579,16 @@ impl DockVisibilityManager {
             self.hidden(),
             self.0.edge_inside.get()
         ));
-        let handoff_pointer_seeded = self.0.edge_handoff_pointer_seeded.get();
+        // Trust a handoff seed only while it is fresh: after the hole commit
+        // the strip stops seeing motion, so a seed older than a few frames may
+        // no longer match where the pointer actually is. Stale -> reseed from
+        // the enter coordinates instead of suppressing them.
+        let handoff_pointer_seeded = self.0.edge_handoff_pointer_seeded.get()
+            && self
+                .0
+                .last_pointer_seed
+                .get()
+                .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(50));
         self.0.pointer_inside.set(true);
         self.0.edge_inside.set(false);
         self.cancel_edge_handoff();
@@ -4647,6 +4661,7 @@ impl DockVisibilityManager {
     }
 
     fn send_pointer_seed(&self, x: f64, y: f64) {
+        self.0.last_pointer_seed.set(Some(std::time::Instant::now()));
         self.0.hover_outside.set(false);
         let script = format!(
             "window.__dock && window.__dock.seedPointer && window.__dock.seedPointer({x}, {y});"
@@ -4725,6 +4740,39 @@ impl DockVisibilityManager {
 
     fn edge_motion(&self, x: f64, y: f64) {
         self.0.edge_pointer.set(Some((x, y)));
+        self.relay_edge_pointer();
+    }
+
+    /// While the strip is standing in for the icon surface — the reveal slide
+    /// (icon input still locked) and the post-slide handoff lease — its motion
+    /// is the only pointer truth there is. Forward it as seeds so an armed
+    /// zoom tracks a scrubbing pointer through the slide instead of freezing
+    /// at the arming coordinate and jumping at the compositor's enter.
+    /// Throttled to roughly one seed per frame: an eval per motion event
+    /// would be an eval storm on a high-rate mouse. Preparing is excluded —
+    /// the frontend is still holding its off-screen state there.
+    fn relay_edge_pointer(&self) {
+        if self.hidden() || !self.0.edge_revealed.get() || !self.0.edge_inside.get() {
+            return;
+        }
+        let in_flight = matches!(
+            self.0.reveal_phase.get(),
+            RevealPhase::Starting { .. } | RevealPhase::Sliding(_)
+        ) || self.0.edge_handoff_pending.get();
+        if !in_flight {
+            return;
+        }
+        if self
+            .0
+            .last_pointer_seed
+            .get()
+            .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(8))
+        {
+            return;
+        }
+        if let Some((x, y)) = self.edge_pointer_as_icon_pointer() {
+            self.send_pointer_seed(x, y);
+        }
     }
 
     /// (Re)start the edge-dwell reveal countdown.

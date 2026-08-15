@@ -23,6 +23,11 @@ pub enum Command {
     StartupRevealStarted,
     /// The one-time icon-entry choreography finished (or there were no icons).
     StartupRevealDone,
+    /// WebKit crossed a frame boundary after applying a generation-matched
+    /// reveal. The host may now start the independently-clocked native plate.
+    RevealReady {
+        generation: u64,
+    },
     /// Launch an app by desktop id (used for pinned, not-running apps).
     Launch {
         app_id: String,
@@ -508,6 +513,10 @@ mod tests {
         assert!(matches!(
             parse(r#"{"type":"startuprevealdone"}"#),
             Some(Command::StartupRevealDone)
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"revealready","generation":42}"#),
+            Some(Command::RevealReady { generation: 42 })
         ));
     }
 

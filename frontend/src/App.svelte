@@ -153,6 +153,8 @@
     },
   });
   let dockHidden = $state(false);
+  let visibilityRevealGeneration = 0;
+  let visibilityRevealRaf = 0;
   let pendingStartupPointer = null;
   let windowPreviewSettings = $state({
     thumbnail_width: 280,
@@ -290,17 +292,40 @@
       if (!settings || typeof settings !== 'object') return;
       behaviorSettings = settings;
     },
-    setVisibilityState: (hidden) => {
-      hlog(`host visibility hidden=${Boolean(hidden)} — ${hoverState()}`);
+    setVisibilityState: (hidden, generation = 0) => {
+      const revealGeneration = Math.max(0, Math.trunc(Number(generation) || 0));
+      hlog(
+        `host visibility hidden=${Boolean(hidden)} generation=${revealGeneration} — ${hoverState()}`,
+      );
+      if (visibilityRevealRaf) {
+        cancelAnimationFrame(visibilityRevealRaf);
+        visibilityRevealRaf = 0;
+      }
       dockHidden = Boolean(hidden);
       if (dockHidden) {
+        visibilityRevealGeneration = 0;
         pendingStartupPointer = null;
         hiddenSince = performance.now();
         resetZoomState();
         dismissThumbs();
-      } else if (revealDebug) {
-        startRevealRecord(hiddenSince ? performance.now() - hiddenSince : 0);
+        return;
       }
+      visibilityRevealGeneration = revealGeneration;
+      if (!revealGeneration) return; // visible-state resync, not a new reveal
+      if (revealDebug) startRevealRecord(hiddenSince ? performance.now() - hiddenSince : 0);
+
+      // State writes flush before the first callback. Waiting for the next
+      // callback as well guarantees one complete WebKit paint opportunity
+      // with the dock moving from its off-screen transform. The host accepts
+      // only the current generation, so callbacks from an interrupted reveal
+      // cannot bring the native plate back after a hide.
+      visibilityRevealRaf = requestAnimationFrame(() => {
+        visibilityRevealRaf = requestAnimationFrame(() => {
+          visibilityRevealRaf = 0;
+          if (dockHidden || visibilityRevealGeneration !== revealGeneration) return;
+          toRust({ type: 'revealready', generation: revealGeneration });
+        });
+      });
     },
     // SURFBOARD_REVEAL_DEBUG=1 host-side: frame timeline across every reveal.
     setRevealDebug: (on) => {
@@ -3639,20 +3664,15 @@
     -webkit-user-select: none;
     user-select: none;
     -webkit-user-drag: none;
-    opacity: 1;
     /* Keep the shown dock at transform:none. A transformed ancestor rebases
        position:fixed descendants, while the drag follower and its spring
        keyframes deliberately use viewport clientX/clientY coordinates. */
-    transition:
-      transform var(--visibility-duration) cubic-bezier(0.4, 0, 0.2, 1),
-      opacity var(--visibility-duration) ease-out;
-    will-change: opacity;
+    transition: transform var(--visibility-duration) cubic-bezier(0.4, 0, 0.2, 1);
   }
   .dock.visibility-hidden {
-    opacity: 0;
     pointer-events: none;
     transform: translate3d(0, calc(100% + 12px), 0);
-    will-change: transform, opacity;
+    will-change: transform;
   }
   /* ZPR-10 debug overlays (window.__dockDebug(true)) */
   .dbg {

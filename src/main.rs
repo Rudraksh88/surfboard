@@ -879,6 +879,9 @@ fn build_dock(app: &Application) {
                 bridge::Command::StartupRevealDone => {
                     visibility_manager.set_startup_complete();
                 }
+                bridge::Command::RevealReady { generation } => {
+                    visibility_manager.finish_plate_reveal(*generation);
+                }
                 bridge::Command::Ready => {
                     // frontend (re)loaded -> it has forgotten all meta; reship it.
                     // It has also forgotten any open thumbnail popup: reap it so a
@@ -3749,6 +3752,12 @@ struct DockVisibilityInner {
     // reveal. Once it starts, obstruction/auto-hide changes are deferred until
     // the icons finish entering so the plate cannot retract beneath them.
     startup_reveal_active: Cell<bool>,
+    // Logical visibility changes reach WebKit before the independently-
+    // clocked native plate starts moving. A generation-matched frontend ack
+    // says WebKit crossed a render opportunity after applying the reveal;
+    // stale acks cannot reveal the plate after a subsequent transition.
+    reveal_generation: Cell<u64>,
+    plate_reveal_pending: Cell<Option<u64>>,
     // Every hide re-arms the strip; if the pointer happens to sit inside it
     // the compositor replays `enter` immediately and the dock would bob
     // show/hide forever (reachable via edge reveals AND dodge obstruction
@@ -3771,6 +3780,7 @@ struct DockVisibilityInner {
     hide_timer: RefCell<Option<glib::SourceId>>,
     reveal_timer: RefCell<Option<glib::SourceId>>,
     edge_handoff_timer: RefCell<Option<glib::SourceId>>,
+    plate_reveal_timer: RefCell<Option<glib::SourceId>>,
 }
 
 impl DockVisibilityManager {
@@ -3830,6 +3840,8 @@ impl DockVisibilityManager {
             geometry_settled: Cell::new(false),
             startup_settled: Cell::new(false),
             startup_reveal_active: Cell::new(false),
+            reveal_generation: Cell::new(0),
+            plate_reveal_pending: Cell::new(None),
             hidden_at: Cell::new(None),
             edge_hint_until: Cell::new(None),
             edge_hint_geometry: Cell::new(initial_geometry),
@@ -3839,6 +3851,7 @@ impl DockVisibilityManager {
             hide_timer: RefCell::new(None),
             reveal_timer: RefCell::new(None),
             edge_handoff_timer: RefCell::new(None),
+            plate_reveal_timer: RefCell::new(None),
         }))
     }
 
@@ -4012,8 +4025,9 @@ impl DockVisibilityManager {
 
     fn sync_frontend(&self) {
         let hidden = self.hidden();
+        let generation = self.0.plate_reveal_pending.get().unwrap_or(0);
         let script = format!(
-            "window.__dock && window.__dock.setVisibilityState && window.__dock.setVisibilityState({hidden});"
+            "window.__dock && window.__dock.setVisibilityState && window.__dock.setVisibilityState({hidden}, {generation});"
         );
         self.0
             .webview
@@ -4043,24 +4057,60 @@ impl DockVisibilityManager {
                 self.0.plate_size.get(),
             );
         }
+        let generation = self.0.reveal_generation.get().wrapping_add(1);
+        self.0.reveal_generation.set(generation);
+        Self::cancel_timer(&self.0.plate_reveal_timer);
         if hidden {
+            self.0.plate_reveal_pending.set(None);
             self.0.edge_revealed.set(false);
             self.0.hidden_at.set(Some(std::time::Instant::now()));
             self.cancel_edge_handoff();
+            surface_send(&self.0.plate, "hidden 1");
+            self.set_icon_input_active(false);
+            self.sync_edge_input();
+            surface_send(&self.0.tooltip, "tooltip 0 0 1 1 0 _");
+            self.sync_frontend();
+            return;
         }
-        surface_send(&self.0.plate, &format!("hidden {}", u8::from(hidden)));
-        self.set_icon_input_active(!hidden);
-        if !hidden && self.0.edge_revealed.get() {
+
+        // Start WebKit first. The plate remains fully off screen until the
+        // frontend has rendered this exact generation. Keep icon input inert
+        // during preparation too, so a stationary pointer cannot begin zoom
+        // and resize the hidden plate before the reveal itself starts.
+        self.0.plate_reveal_pending.set(Some(generation));
+        if !self.0.edge_revealed.get() {
+            self.sync_edge_input();
+        }
+        self.sync_frontend();
+
+        // A broken/reloaded frontend must not strand the dock without its
+        // plate forever. Normal readiness takes two WebKit frames; this is a
+        // failure-only escape hatch, deliberately beyond observed stalls.
+        let manager = self.clone();
+        *self.0.plate_reveal_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+            std::time::Duration::from_millis(1_500),
+            move || {
+                manager.0.plate_reveal_timer.borrow_mut().take();
+                manager.finish_plate_reveal(generation);
+            },
+        ));
+    }
+
+    fn finish_plate_reveal(&self, generation: u64) {
+        if self.hidden() || self.0.plate_reveal_pending.get() != Some(generation) {
+            return;
+        }
+        self.0.plate_reveal_pending.set(None);
+        Self::cancel_timer(&self.0.plate_reveal_timer);
+        surface_send(&self.0.plate, "hidden 0");
+        self.set_icon_input_active(true);
+        if self.0.edge_revealed.get() {
             // Keep the trigger's old full-width region until the icon
             // surface has committed its restored input region.
             self.begin_edge_handoff();
         } else {
             self.sync_edge_input();
         }
-        if hidden {
-            surface_send(&self.0.tooltip, "tooltip 0 0 1 1 0 _");
-        }
-        self.sync_frontend();
     }
 
     fn held_open(&self) -> bool {

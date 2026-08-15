@@ -4696,13 +4696,26 @@ impl DockVisibilityManager {
         // The strip re-arms one commit after the hide; an enter that fast is
         // the compositor replaying focus for a pointer already parked there.
         // A deliberate leave clears the stamp so an instant retry still works.
-        if self
-            .0
-            .hidden_at
-            .get()
-            .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(150))
-        {
-            return;
+        if let Some(at) = self.0.hidden_at.get() {
+            let window = std::time::Duration::from_millis(150);
+            let elapsed = at.elapsed();
+            if elapsed < window {
+                // A pointer that ARRIVES during the hide slide is
+                // indistinguishable from a replay, and `enter` fires only
+                // once — swallowing it outright leaves a dead strip under a
+                // waiting pointer. Re-check when the window closes: still
+                // there and still hidden reads as the start of a dwell.
+                let manager = self.clone();
+                glib::timeout_add_local_once(window - elapsed, move || {
+                    if manager.hidden()
+                        && manager.0.edge_inside.get()
+                        && manager.0.config.borrow().behavior.visibility.can_hide()
+                    {
+                        manager.arm_reveal_timer();
+                    }
+                });
+                return;
+            }
         }
         if !self.0.config.borrow().behavior.visibility.can_hide() {
             return;

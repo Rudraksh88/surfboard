@@ -254,9 +254,19 @@
     }
     const generation = slideGeneration;
     if (slideTarget === 1) {
-      streamSlideProgress(1);
-      visibilityRevealGeneration = 0;
-      toRust({ type: 'revealfinished', generation });
+      // Land the icons first: hold the plate's final value and the finish ack
+      // one frame past the final icon frame, so a zero/short-duration reveal
+      // cannot present the plate while the icons are still a frame behind
+      // (the after-idle "glass with no icons" flash). One frame of icons on
+      // glassless backdrop is the quieter failure order. With a real
+      // duration the leading streamed values reached 1.0 before this anyway.
+      slideRaf = requestAnimationFrame(() => {
+        slideRaf = 0;
+        if (slideGeneration !== generation || slideTarget !== 1) return;
+        streamSlideProgress(1);
+        visibilityRevealGeneration = 0;
+        toRust({ type: 'revealfinished', generation });
+      });
     } else {
       streamSlideProgress(0);
       flushSync(() => (dockHidden = true));

@@ -880,7 +880,10 @@ fn build_dock(app: &Application) {
                     visibility_manager.set_startup_complete();
                 }
                 bridge::Command::RevealReady { generation } => {
-                    visibility_manager.finish_plate_reveal(*generation);
+                    visibility_manager.request_plate_reveal(*generation);
+                }
+                bridge::Command::RevealFinished { generation } => {
+                    visibility_manager.finish_visibility_reveal(*generation);
                 }
                 bridge::Command::Ready => {
                     // frontend (re)loaded -> it has forgotten all meta; reship it.
@@ -3683,6 +3686,14 @@ type SurfaceChild = Rc<RefCell<Option<std::process::Child>>>;
 #[derive(Clone)]
 struct DockVisibilityManager(Rc<DockVisibilityInner>);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RevealPhase {
+    Idle,
+    Preparing(u64),
+    Starting { generation: u64, finished: bool },
+    Sliding(u64),
+}
+
 struct DockVisibilityInner {
     config: Rc<RefCell<config::Config>>,
     window: ApplicationWindow,
@@ -3752,12 +3763,12 @@ struct DockVisibilityInner {
     // reveal. Once it starts, obstruction/auto-hide changes are deferred until
     // the icons finish entering so the plate cannot retract beneath them.
     startup_reveal_active: Cell<bool>,
-    // Logical visibility changes reach WebKit before the independently-
-    // clocked native plate starts moving. A generation-matched frontend ack
-    // says WebKit crossed a render opportunity after applying the reveal;
-    // stale acks cannot reveal the plate after a subsequent transition.
+    // Logical visibility changes first put WebKit in a prepared, off-screen
+    // state. A generation-matched ack then starts its transform and the
+    // independently-clocked native plate together; stale acks cannot reveal
+    // either layer after a subsequent transition.
     reveal_generation: Cell<u64>,
-    plate_reveal_pending: Cell<Option<u64>>,
+    reveal_phase: Cell<RevealPhase>,
     // Every hide re-arms the strip; if the pointer happens to sit inside it
     // the compositor replays `enter` immediately and the dock would bob
     // show/hide forever (reachable via edge reveals AND dodge obstruction
@@ -3781,6 +3792,7 @@ struct DockVisibilityInner {
     reveal_timer: RefCell<Option<glib::SourceId>>,
     edge_handoff_timer: RefCell<Option<glib::SourceId>>,
     plate_reveal_timer: RefCell<Option<glib::SourceId>>,
+    reveal_finish_timer: RefCell<Option<glib::SourceId>>,
 }
 
 impl DockVisibilityManager {
@@ -3841,7 +3853,7 @@ impl DockVisibilityManager {
             startup_settled: Cell::new(false),
             startup_reveal_active: Cell::new(false),
             reveal_generation: Cell::new(0),
-            plate_reveal_pending: Cell::new(None),
+            reveal_phase: Cell::new(RevealPhase::Idle),
             hidden_at: Cell::new(None),
             edge_hint_until: Cell::new(None),
             edge_hint_geometry: Cell::new(initial_geometry),
@@ -3852,6 +3864,7 @@ impl DockVisibilityManager {
             reveal_timer: RefCell::new(None),
             edge_handoff_timer: RefCell::new(None),
             plate_reveal_timer: RefCell::new(None),
+            reveal_finish_timer: RefCell::new(None),
         }))
     }
 
@@ -3978,14 +3991,10 @@ impl DockVisibilityManager {
             surface.queue_render();
         }
 
-        let timeout_ms = self
-            .0
-            .config
-            .borrow()
-            .behavior
-            .visibility
-            .animation_ms
-            .saturating_add(500);
+        // Visibility has already settled before this handoff begins. Half a
+        // second is only a bound for a missing compositor crossing, not part
+        // of the reveal animation itself.
+        let timeout_ms = 500u64;
         let manager = self.clone();
         *self.0.edge_handoff_timer.borrow_mut() = Some(glib::timeout_add_local_once(
             std::time::Duration::from_millis(timeout_ms.into()),
@@ -4014,18 +4023,20 @@ impl DockVisibilityManager {
         if self.0.edge_inside.get() {
             if let Some((x, y)) = self.edge_pointer_as_icon_pointer() {
                 self.send_pointer_seed(x, y);
-                return;
             }
         }
-        // The pointer left during the frame, or is beside (not over) the dock
-        // hole. There is no cross-surface handoff to await.
-        self.cancel_edge_handoff();
-        self.reconcile();
+        // Even if the pointer left the tiny trigger strip during the slide,
+        // it may now be stationary over the icon window. Retain the bounded
+        // lease until KWin delivers that enter instead of retracting between
+        // the two surface commits.
     }
 
     fn sync_frontend(&self) {
         let hidden = self.hidden();
-        let generation = self.0.plate_reveal_pending.get().unwrap_or(0);
+        let generation = match self.0.reveal_phase.get() {
+            RevealPhase::Preparing(generation) => generation,
+            _ => 0,
+        };
         let script = format!(
             "window.__dock && window.__dock.setVisibilityState && window.__dock.setVisibilityState({hidden}, {generation});"
         );
@@ -4060,8 +4071,9 @@ impl DockVisibilityManager {
         let generation = self.0.reveal_generation.get().wrapping_add(1);
         self.0.reveal_generation.set(generation);
         Self::cancel_timer(&self.0.plate_reveal_timer);
+        Self::cancel_timer(&self.0.reveal_finish_timer);
         if hidden {
-            self.0.plate_reveal_pending.set(None);
+            self.0.reveal_phase.set(RevealPhase::Idle);
             self.0.edge_revealed.set(false);
             self.0.hidden_at.set(Some(std::time::Instant::now()));
             self.cancel_edge_handoff();
@@ -4073,11 +4085,11 @@ impl DockVisibilityManager {
             return;
         }
 
-        // Start WebKit first. The plate remains fully off screen until the
-        // frontend has rendered this exact generation. Keep icon input inert
-        // during preparation too, so a stationary pointer cannot begin zoom
-        // and resize the hidden plate before the reveal itself starts.
-        self.0.plate_reveal_pending.set(Some(generation));
+        // Prepare WebKit without removing its off-screen transform. The plate
+        // remains hidden until the host calls the frontend's synchronous start
+        // method and that evaluation completes. Keep icon input inert too, so
+        // a stationary pointer cannot run zoom during the visibility slide.
+        self.0.reveal_phase.set(RevealPhase::Preparing(generation));
         if !self.0.edge_revealed.get() {
             self.sync_edge_input();
         }
@@ -4091,18 +4103,120 @@ impl DockVisibilityManager {
             std::time::Duration::from_millis(1_500),
             move || {
                 manager.0.plate_reveal_timer.borrow_mut().take();
-                manager.finish_plate_reveal(generation);
+                manager.force_plate_reveal(generation);
             },
         ));
     }
 
-    fn finish_plate_reveal(&self, generation: u64) {
-        if self.hidden() || self.0.plate_reveal_pending.get() != Some(generation) {
+    fn request_plate_reveal(&self, generation: u64) {
+        if self.hidden() || self.0.reveal_phase.get() != RevealPhase::Preparing(generation) {
             return;
         }
-        self.0.plate_reveal_pending.set(None);
+        self.0.reveal_phase.set(RevealPhase::Starting {
+            generation,
+            finished: false,
+        });
+        let script = format!(
+            "Boolean(window.__dock && window.__dock.startVisibilityReveal && window.__dock.startVisibilityReveal({generation}))"
+        );
+        let manager = self.clone();
+        self.0.webview.evaluate_javascript(
+            &script,
+            None,
+            None,
+            None::<&gio::Cancellable>,
+            move |result| {
+                if result.is_ok_and(|value| value.to_boolean()) {
+                    manager.start_plate_reveal(generation);
+                } else if matches!(
+                    manager.0.reveal_phase.get(),
+                    RevealPhase::Starting {
+                        generation: current,
+                        finished: false,
+                    } if current == generation
+                ) {
+                    manager.0.reveal_phase.set(RevealPhase::Preparing(generation));
+                }
+            },
+        );
+    }
+
+    fn force_plate_reveal(&self, generation: u64) {
+        let phase_matches = matches!(
+            self.0.reveal_phase.get(),
+            RevealPhase::Preparing(current)
+                | RevealPhase::Starting {
+                    generation: current,
+                    ..
+                } if current == generation
+        );
+        if self.hidden() || !phase_matches {
+            return;
+        }
+        let script = format!(
+            "window.__dock && window.__dock.startVisibilityReveal && window.__dock.startVisibilityReveal({generation});"
+        );
+        self.0
+            .webview
+            .evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+        self.start_plate_reveal(generation);
+    }
+
+    fn start_plate_reveal(&self, generation: u64) {
+        let finished_early = match self.0.reveal_phase.get() {
+            RevealPhase::Preparing(current) if current == generation => false,
+            RevealPhase::Starting {
+                generation: current,
+                finished,
+            } if current == generation => finished,
+            _ => return,
+        };
+        if self.hidden() {
+            return;
+        }
+        self.0.reveal_phase.set(RevealPhase::Sliding(generation));
         Self::cancel_timer(&self.0.plate_reveal_timer);
         surface_send(&self.0.plate, "hidden 0");
+
+        if finished_early {
+            self.finish_visibility_reveal(generation);
+            return;
+        }
+        let duration = self
+            .0
+            .config
+            .borrow()
+            .behavior
+            .visibility
+            .animation_ms
+            .saturating_add(250);
+        let manager = self.clone();
+        *self.0.reveal_finish_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+            std::time::Duration::from_millis(duration.into()),
+            move || {
+                manager.0.reveal_finish_timer.borrow_mut().take();
+                manager.finish_visibility_reveal(generation);
+            },
+        ));
+    }
+
+    fn finish_visibility_reveal(&self, generation: u64) {
+        match self.0.reveal_phase.get() {
+            RevealPhase::Sliding(current) if current == generation => {}
+            RevealPhase::Starting {
+                generation: current,
+                ..
+            } if current == generation => {
+                self.0.reveal_phase.set(RevealPhase::Starting {
+                    generation,
+                    finished: true,
+                });
+                return;
+            }
+            _ => return,
+        }
+        self.0.reveal_phase.set(RevealPhase::Idle);
+        Self::cancel_timer(&self.0.reveal_finish_timer);
         self.set_icon_input_active(true);
         if self.0.edge_revealed.get() {
             // Keep the trigger's old full-width region until the icon

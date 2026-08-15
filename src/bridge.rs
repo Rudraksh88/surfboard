@@ -23,9 +23,14 @@ pub enum Command {
     StartupRevealStarted,
     /// The one-time icon-entry choreography finished (or there were no icons).
     StartupRevealDone,
-    /// WebKit crossed a frame boundary after applying a generation-matched
-    /// reveal. The host may now start the independently-clocked native plate.
+    /// WebKit crossed a frame boundary while holding a generation-matched
+    /// reveal off screen. The host may now start both visual layers.
     RevealReady {
+        generation: u64,
+    },
+    /// The frontend's transform transition for this reveal finished. Pointer
+    /// handoff and hover magnification may now begin from the resting state.
+    RevealFinished {
         generation: u64,
     },
     /// Launch an app by desktop id (used for pinned, not-running apps).
@@ -517,6 +522,10 @@ mod tests {
         assert!(matches!(
             parse(r#"{"type":"revealready","generation":42}"#),
             Some(Command::RevealReady { generation: 42 })
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"revealfinished","generation":42}"#),
+            Some(Command::RevealFinished { generation: 42 })
         ));
     }
 

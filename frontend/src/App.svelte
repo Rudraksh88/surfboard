@@ -1,5 +1,5 @@
 <script>
-  import { tick, untrack } from 'svelte';
+  import { flushSync, tick, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
   import { dockExclusiveZone, dockGeometry } from './lib/dock-geometry.js';
   import { buildTaskGroups } from './lib/task-groups.js';
@@ -155,7 +155,47 @@
   let dockHidden = $state(false);
   let visibilityRevealGeneration = 0;
   let visibilityRevealRaf = 0;
+  let visibilityRevealFinishTimer = 0;
+  let visibilityRevealEndCleanup = null;
   let pendingStartupPointer = null;
+
+  function cancelVisibilityRevealFinish() {
+    if (visibilityRevealFinishTimer) {
+      clearTimeout(visibilityRevealFinishTimer);
+      visibilityRevealFinishTimer = 0;
+    }
+    visibilityRevealEndCleanup?.();
+    visibilityRevealEndCleanup = null;
+  }
+
+  function scheduleVisibilityRevealFinish(generation) {
+    cancelVisibilityRevealFinish();
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      cancelVisibilityRevealFinish();
+      if (dockHidden || visibilityRevealGeneration !== generation) return;
+      toRust({ type: 'revealfinished', generation });
+      visibilityRevealGeneration = 0;
+    };
+    const duration = Math.max(
+      0,
+      Math.trunc(Number(behaviorSettings.visibility?.animation_ms) || 0),
+    );
+    if (dockEl && duration > 0) {
+      const element = dockEl;
+      const onEnd = (event) => {
+        if (event.target === element && event.propertyName === 'transform') finish();
+      };
+      element.addEventListener('transitionend', onEnd);
+      visibilityRevealEndCleanup = () => element.removeEventListener('transitionend', onEnd);
+    }
+    // transitionend is the primary completion signal. This covers zero-
+    // duration reveals and interrupted/missing CSS events without allowing a
+    // lost event to keep pointer input disabled indefinitely.
+    visibilityRevealFinishTimer = window.setTimeout(finish, duration > 0 ? duration + 100 : 0);
+  }
   let windowPreviewSettings = $state({
     thumbnail_width: 280,
     thumbnail_height: 160,
@@ -301,8 +341,9 @@
         cancelAnimationFrame(visibilityRevealRaf);
         visibilityRevealRaf = 0;
       }
-      dockHidden = Boolean(hidden);
-      if (dockHidden) {
+      if (Boolean(hidden)) {
+        cancelVisibilityRevealFinish();
+        flushSync(() => (dockHidden = true));
         visibilityRevealGeneration = 0;
         pendingStartupPointer = null;
         hiddenSince = performance.now();
@@ -310,22 +351,43 @@
         dismissThumbs();
         return;
       }
+      if (!revealGeneration) {
+        // Visible-state resync (normally Ready after a frontend reload), not a
+        // new reveal. Do not disturb an in-flight generation.
+        if (dockHidden && !visibilityRevealGeneration) flushSync(() => (dockHidden = false));
+        return;
+      }
+      cancelVisibilityRevealFinish();
       visibilityRevealGeneration = revealGeneration;
-      if (!revealGeneration) return; // visible-state resync, not a new reveal
-      if (revealDebug) startRevealRecord(hiddenSince ? performance.now() - hiddenSince : 0);
+      // This is a PREPARE phase. Keep the off-screen transform in place while
+      // WebKit wakes and crosses a frame boundary; startVisibilityReveal is a
+      // separate host call so a delayed rAF cannot consume the slide early.
+      flushSync(() => (dockHidden = true));
 
-      // State writes flush before the first callback. Waiting for the next
-      // callback as well guarantees one complete WebKit paint opportunity
-      // with the dock moving from its off-screen transform. The host accepts
-      // only the current generation, so callbacks from an interrupted reveal
-      // cannot bring the native plate back after a hide.
       visibilityRevealRaf = requestAnimationFrame(() => {
         visibilityRevealRaf = requestAnimationFrame(() => {
           visibilityRevealRaf = 0;
-          if (dockHidden || visibilityRevealGeneration !== revealGeneration) return;
+          if (!dockHidden || visibilityRevealGeneration !== revealGeneration) return;
           toRust({ type: 'revealready', generation: revealGeneration });
         });
       });
+    },
+    startVisibilityReveal: (generation) => {
+      const revealGeneration = Math.max(0, Math.trunc(Number(generation) || 0));
+      if (
+        !revealGeneration ||
+        visibilityRevealGeneration !== revealGeneration ||
+        !dockHidden
+      ) {
+        return false;
+      }
+      flushSync(() => (dockHidden = false));
+      // Force style resolution before returning to the host. This establishes
+      // the transform transition before the native plate receives its start.
+      dockEl?.getBoundingClientRect();
+      if (revealDebug) startRevealRecord(hiddenSince ? performance.now() - hiddenSince : 0);
+      scheduleVisibilityRevealFinish(revealGeneration);
+      return true;
     },
     // SURFBOARD_REVEAL_DEBUG=1 host-side: frame timeline across every reveal.
     setRevealDebug: (on) => {
@@ -927,7 +989,10 @@
     // chase, which is what makes leave-then-return continuous.
     if (target === 1 && zoomAmount === 0) seedCursor(cursorX); // open under the pointer
     zoomFrom = zoomAmount;
-    zoomStart = performance.now();
+    // A reveal handoff can reach this callback between frame-clock turns. Do
+    // not let time spent waiting for the first rAF count as invisible zoom
+    // progress, or that first presented frame can jump straight to the peak.
+    zoomStart = target === 1 && zoomAmount === 0 && ZOOM_IN_MS > 0 ? 0 : performance.now();
     zoomTarget = target;
     if (target === 0) armZoomWatchdog();
     else if (zoomWatchdog) clearTimeout(zoomWatchdog), (zoomWatchdog = 0);
@@ -949,12 +1014,17 @@
   }
   function advanceZoom() {
     if (zoomAmount === zoomTarget) return;
+    if (zoomStart === 0) {
+      zoomStart = performance.now();
+      return;
+    }
     zoomAmount = zoomAmountAt(performance.now());
   }
   function cancelZoomRamp() {
     zoomAmount = 0;
     zoomTarget = 0;
     zoomFrom = 0;
+    zoomStart = 0;
     if (zoomWatchdog) clearTimeout(zoomWatchdog), (zoomWatchdog = 0);
   }
   // The ease-out is driven by rAF, and a surface the compositor isn't presenting gets
@@ -1317,7 +1387,13 @@
     // the same analytic curve. Max, not replace: leading applies while expanding, and on
     // the way out the plate holds the icon-accurate width rather than closing in on
     // icons that have not shrunk yet.
-    const plateAmount = Math.max(zoomAmount, zoomAmountAt(performance.now() + PLATE_LEAD_MS));
+    // The first post-enter frame deliberately establishes the shared resting
+    // state. Do not pre-roll only the plate on that frame; transport lead
+    // begins once the icon envelope has made its first non-zero step.
+    const plateAmount =
+      zoomAmount === 0 && zoomTarget === 1
+        ? 0
+        : Math.max(zoomAmount, zoomAmountAt(performance.now() + PLATE_LEAD_MS));
     const plateEnvelope = Math.max(rest + BASE * BUMP * plateAmount * shapeMass + 2 * PADX, envelope);
     const dockLeft = center - (rest + 2 * PADX) / 2;
     let nearest = -1;

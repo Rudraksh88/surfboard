@@ -851,7 +851,6 @@ fn build_dock(app: &Application) {
         let anchor = anchor.clone();
         let min_geoms = min_geoms.clone();
         let icon_size = icon_size.clone();
-        let last_input = last_input.clone();
         let edit_focus_active = edit_focus_active.clone();
         let config = config.clone();
         let settings_revision = settings_revision.clone();
@@ -1060,12 +1059,7 @@ fn build_dock(app: &Application) {
                 }
                 bridge::Command::Input { w, h } => {
                     let (iw, ih) = (*w as i32, *h as i32);
-                    last_input.set((iw, ih));
-                    if !visibility_manager.hidden() {
-                        apply_input_region(&win, iw, ih, icon_size.get());
-                        // The lingering strip's hole tracks this width.
-                        visibility_manager.sync_edge_input_if_lingering();
-                    }
+                    visibility_manager.update_icon_input(iw, ih);
                 }
                 bridge::Command::Tooltip {
                     visible,
@@ -1642,9 +1636,10 @@ fn build_dock(app: &Application) {
                 let visibility_manager = visibility_manager.clone();
                 window.add_tick_callback(move |_, _| {
                     let (iw, ih) = last_input.get();
-                    if iw > 0 && ih > 0 && !visibility_manager.hidden() {
+                    let input_active = visibility_manager.icon_input_active();
+                    if iw > 0 && ih > 0 && input_active {
                         apply_input_region(&win, iw, ih, icon_size.get());
-                    } else if visibility_manager.hidden() {
+                    } else if !input_active {
                         visibility_manager.set_icon_input_active(false);
                     }
                     glib::ControlFlow::Break
@@ -3694,6 +3689,34 @@ enum RevealPhase {
     Sliding(u64),
 }
 
+impl RevealPhase {
+    fn icon_input_unlocked(self) -> bool {
+        matches!(self, Self::Idle)
+    }
+}
+
+#[cfg(test)]
+mod reveal_phase_tests {
+    use super::RevealPhase;
+
+    #[test]
+    fn icon_input_stays_locked_until_the_slide_finishes() {
+        assert!(RevealPhase::Idle.icon_input_unlocked());
+        assert!(!RevealPhase::Preparing(1).icon_input_unlocked());
+        assert!(!RevealPhase::Starting {
+            generation: 1,
+            finished: false,
+        }
+        .icon_input_unlocked());
+        assert!(!RevealPhase::Starting {
+            generation: 1,
+            finished: true,
+        }
+        .icon_input_unlocked());
+        assert!(!RevealPhase::Sliding(1).icon_input_unlocked());
+    }
+}
+
 struct DockVisibilityInner {
     config: Rc<RefCell<config::Config>>,
     window: ApplicationWindow,
@@ -3872,6 +3895,10 @@ impl DockVisibilityManager {
         self.0.hidden.get()
     }
 
+    fn icon_input_active(&self) -> bool {
+        !self.hidden() && self.0.reveal_phase.get().icon_input_unlocked()
+    }
+
     fn cancel_timer(slot: &RefCell<Option<glib::SourceId>>) {
         if let Some(source) = slot.borrow_mut().take() {
             source.remove();
@@ -3925,6 +3952,17 @@ impl DockVisibilityManager {
         if let Some(surface) = self.0.window.surface() {
             surface.queue_render();
         }
+    }
+
+    fn update_icon_input(&self, width: i32, height: i32) {
+        self.0.last_input.set((width, height));
+        if !self.icon_input_active() {
+            return;
+        }
+        apply_input_region(&self.0.window, width, height, self.0.icon_size.get());
+        // The lingering strip's hole follows the latest interactive width,
+        // except while its cross-surface commit handoff still owns the region.
+        self.sync_edge_input_if_lingering();
     }
 
     fn edge_hole(&self, edge_width: i32) -> Option<(i32, i32)> {
@@ -4087,8 +4125,8 @@ impl DockVisibilityManager {
 
         // Prepare WebKit without removing its off-screen transform. The plate
         // remains hidden until the host calls the frontend's synchronous start
-        // method and that evaluation completes. Keep icon input inert too, so
-        // a stationary pointer cannot run zoom during the visibility slide.
+        // method and that evaluation completes. Keep icon input inert even if
+        // pre-armed zoom publishes new geometry during the visibility slide.
         self.0.reveal_phase.set(RevealPhase::Preparing(generation));
         if !self.0.edge_revealed.get() {
             self.sync_edge_input();
@@ -4720,7 +4758,10 @@ impl DockVisibilityManager {
     }
 
     fn sync_edge_input_if_lingering(&self) {
-        if self.0.edge_revealed.get() {
+        if self.0.edge_revealed.get()
+            && self.icon_input_active()
+            && !self.0.edge_handoff_pending.get()
+        {
             self.sync_edge_input();
         }
     }

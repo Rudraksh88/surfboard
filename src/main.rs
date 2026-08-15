@@ -746,7 +746,9 @@ fn build_dock(app: &Application) {
     {
         let manager = visibility_manager.clone();
         let motion = gtk4::EventControllerMotion::new();
-        motion.connect_enter(move |_, _, _| manager.edge_enter());
+        motion.connect_enter(move |_, x, y| manager.edge_enter(x, y));
+        let manager = visibility_manager.clone();
+        motion.connect_motion(move |_, x, y| manager.edge_motion(x, y));
         let manager = visibility_manager.clone();
         motion.connect_leave(move |_| manager.edge_leave());
         edge_target.add_controller(motion);
@@ -871,6 +873,12 @@ fn build_dock(app: &Application) {
                 bridge::Command::StartupDone => {
                     visibility_manager.set_startup_settled();
                 }
+                bridge::Command::StartupRevealStarted => {
+                    visibility_manager.set_startup_reveal_active();
+                }
+                bridge::Command::StartupRevealDone => {
+                    visibility_manager.set_startup_complete();
+                }
                 bridge::Command::Ready => {
                     // frontend (re)loaded -> it has forgotten all meta; reship it.
                     // It has also forgotten any open thumbnail popup: reap it so a
@@ -908,12 +916,6 @@ fn build_dock(app: &Application) {
                     if reveal_debug_enabled() {
                         webview.evaluate_javascript(
                             "window.__dock && window.__dock.setRevealDebug && window.__dock.setRevealDebug(true);",
-                            None, None, None::<&gio::Cancellable>, |_| {},
-                        );
-                    }
-                    if reveal_warm_enabled() {
-                        webview.evaluate_javascript(
-                            "window.__dock && window.__dock.setRevealWarm && window.__dock.setRevealWarm(true);",
                             None, None, None::<&gio::Cancellable>, |_| {},
                         );
                     }
@@ -1660,17 +1662,6 @@ fn hover_debug_enabled() -> bool {
 fn reveal_debug_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("SURFBOARD_REVEAL_DEBUG").is_some())
-}
-
-/// Keep icon decodes warm while hidden: the frontend re-decodes the icon set
-/// every 15s (first tick 2s after the hide, past the slide). Mitigates the
-/// intermittent 150-200ms first-frames block on reveal — icons popped in
-/// instead of sliding (2026-08-15 field run: an hour of dodge reveals clean
-/// with this on; blocked reveals only ever landed in gaps between warm
-/// ticks). Default on; SURFBOARD_NO_REVEAL_WARM=1 opts out for A/B runs.
-fn reveal_warm_enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("SURFBOARD_NO_REVEAL_WARM").is_none())
 }
 
 fn hover_debug(message: &str) {
@@ -3726,6 +3717,17 @@ struct DockVisibilityInner {
     // Pointer is currently inside the trigger strip. Only meaningful while
     // the strip has an input region (hidden, or edge-revealed hole mode).
     edge_inside: Cell<bool>,
+    // Last pointer position reported by the edge surface. On reveal it is
+    // translated into icon-window coordinates so magnification does not rely
+    // on a later WebKit mousemove from a stationary pointer.
+    edge_pointer: Cell<Option<(f64, f64)>>,
+    // The edge surface is an Overlay layer while the icon surface is Top. A
+    // reveal must commit the icon input region before punching the click-
+    // through hole in the overlay, or KWin can focus the background between
+    // those two commits. Keep a short handoff lease until the icon crossing
+    // arrives; the generation invalidates late frame-clock callbacks.
+    edge_handoff_pending: Cell<bool>,
+    edge_handoff_generation: Cell<u64>,
     // A drag-and-drop is hovering the strip / the icon window. Tracked apart
     // from the pointer flags because the compositor routes a DnD session
     // through wl_data_device: no pointer crossings or motion arrive while a
@@ -3743,6 +3745,10 @@ struct DockVisibilityInner {
     // arriving); revealing on them shows a collapsed dock that snap-expands
     // on screen. The icon choreography plays after the reveal, on screen.
     startup_settled: Cell<bool>,
+    // The frontend's entry choreography starts only after a hidden cold-start
+    // reveal. Once it starts, obstruction/auto-hide changes are deferred until
+    // the icons finish entering so the plate cannot retract beneath them.
+    startup_reveal_active: Cell<bool>,
     // Every hide re-arms the strip; if the pointer happens to sit inside it
     // the compositor replays `enter` immediately and the dock would bob
     // show/hide forever (reachable via edge reveals AND dodge obstruction
@@ -3764,6 +3770,7 @@ struct DockVisibilityInner {
     raw_zone: Cell<i32>,
     hide_timer: RefCell<Option<glib::SourceId>>,
     reveal_timer: RefCell<Option<glib::SourceId>>,
+    edge_handoff_timer: RefCell<Option<glib::SourceId>>,
 }
 
 impl DockVisibilityManager {
@@ -3815,10 +3822,14 @@ impl DockVisibilityManager {
             obstructed: Cell::new(false),
             edge_revealed: Cell::new(false),
             edge_inside: Cell::new(false),
+            edge_pointer: Cell::new(None),
+            edge_handoff_pending: Cell::new(false),
+            edge_handoff_generation: Cell::new(0),
             drag_in_strip: Cell::new(false),
             drag_in_dock: Cell::new(false),
             geometry_settled: Cell::new(false),
             startup_settled: Cell::new(false),
+            startup_reveal_active: Cell::new(false),
             hidden_at: Cell::new(None),
             edge_hint_until: Cell::new(None),
             edge_hint_geometry: Cell::new(initial_geometry),
@@ -3827,6 +3838,7 @@ impl DockVisibilityManager {
             raw_zone: Cell::new(0),
             hide_timer: RefCell::new(None),
             reveal_timer: RefCell::new(None),
+            edge_handoff_timer: RefCell::new(None),
         }))
     }
 
@@ -3862,19 +3874,8 @@ impl DockVisibilityManager {
             // and not the plate (its side padding would leave a dead margin
             // between strip and icons, forcing a long grace on every leave).
             // Fall back to the plate before the first Input arrives.
-            let (input_width, _) = self.0.last_input.get();
-            let dock_width = if input_width > 0 {
-                input_width
-            } else {
-                self.0.plate_size.get().0
-            };
-            if dock_width > 0 {
-                let hole = gtk4::cairo::RectangleInt::new(
-                    (width - dock_width) / 2,
-                    0,
-                    dock_width.min(width),
-                    height,
-                );
+            if let Some((left, hole_width)) = self.edge_hole(width) {
+                let hole = gtk4::cairo::RectangleInt::new(left, 0, hole_width, height);
                 let _ = region.subtract_rectangle(&hole);
             }
         }
@@ -3892,6 +3893,121 @@ impl DockVisibilityManager {
         } else if let Some(surface) = self.0.window.surface() {
             surface.set_input_region(&gtk4::cairo::Region::create());
         }
+        // Input regions are double-buffered Wayland state. Without a render,
+        // the region above remains staged and the overlay strip can release
+        // pointer focus before the icon surface is able to receive it.
+        if let Some(surface) = self.0.window.surface() {
+            surface.queue_render();
+        }
+    }
+
+    fn edge_hole(&self, edge_width: i32) -> Option<(i32, i32)> {
+        let (input_width, _) = self.0.last_input.get();
+        let dock_width = if input_width > 0 {
+            input_width
+        } else {
+            self.0.plate_size.get().0
+        };
+        (dock_width > 0).then(|| {
+            let width = dock_width.min(edge_width);
+            ((edge_width - width) / 2, width)
+        })
+    }
+
+    fn edge_pointer_as_icon_pointer(&self) -> Option<(f64, f64)> {
+        let (x, y) = self.0.edge_pointer.get()?;
+        let edge_width = self.0.edge_window.width().max(1);
+        let edge_height = self.0.edge_window.height().max(1);
+        let (left, hole_width) = self.edge_hole(edge_width)?;
+        if x < f64::from(left) || x >= f64::from(left + hole_width) {
+            return None;
+        }
+        let (icon_width, icon_height) = self.0.icon_size.get();
+        if icon_width <= 0 || icon_height <= 0 {
+            return None;
+        }
+        Some((
+            x + f64::from((icon_width - edge_width) / 2),
+            y + f64::from(icon_height - edge_height),
+        ))
+    }
+
+    fn cancel_edge_handoff(&self) {
+        self.0
+            .edge_handoff_generation
+            .set(self.0.edge_handoff_generation.get().wrapping_add(1));
+        self.0.edge_handoff_pending.set(false);
+        Self::cancel_timer(&self.0.edge_handoff_timer);
+    }
+
+    /// Commit the restored icon input region before the Overlay trigger cuts
+    /// its hole. `after-paint` is the first point at which GDK has submitted
+    /// the icon surface's staged region; a timeout only bounds the logical
+    /// handoff lease if the compositor never delivers the expected crossing.
+    fn begin_edge_handoff(&self) {
+        self.cancel_edge_handoff();
+        let generation = self.0.edge_handoff_generation.get();
+        self.0.edge_handoff_pending.set(true);
+
+        if let Some(surface) = self.0.window.surface() {
+            let clock = surface.frame_clock();
+            let handler = Rc::new(RefCell::new(None));
+            let handler_for_signal = handler.clone();
+            let clock_for_signal = clock.clone();
+            let manager = self.clone();
+            let id = clock.connect_after_paint(move |_| {
+                if let Some(id) = handler_for_signal.borrow_mut().take() {
+                    clock_for_signal.disconnect(id);
+                }
+                manager.finish_edge_handoff_frame(generation);
+            });
+            *handler.borrow_mut() = Some(id);
+            surface.queue_render();
+        }
+
+        let timeout_ms = self
+            .0
+            .config
+            .borrow()
+            .behavior
+            .visibility
+            .animation_ms
+            .saturating_add(500);
+        let manager = self.clone();
+        *self.0.edge_handoff_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+            std::time::Duration::from_millis(timeout_ms.into()),
+            move || {
+                manager.0.edge_handoff_timer.borrow_mut().take();
+                if manager.0.edge_handoff_generation.get() == generation
+                    && manager.0.edge_handoff_pending.replace(false)
+                {
+                    manager.reconcile();
+                }
+            },
+        ));
+    }
+
+    fn finish_edge_handoff_frame(&self, generation: u64) {
+        if self.0.edge_handoff_generation.get() != generation
+            || !self.0.edge_handoff_pending.get()
+            || self.hidden()
+            || !self.0.edge_revealed.get()
+        {
+            return;
+        }
+        // This queues the overlay's later commit. The icon region was already
+        // submitted in the frame whose after-paint signal brought us here.
+        self.sync_edge_input();
+        if self.0.edge_inside.get() {
+            if let Some((x, y)) = self.edge_pointer_as_icon_pointer() {
+                self.send_pointer_seed(x, y);
+                return;
+            }
+        }
+        // The pointer left during the frame, or is beside (not over) the dock
+        // hole. There is no cross-surface handoff to await.
+        self.cancel_edge_handoff();
+        self.reconcile();
     }
 
     fn sync_frontend(&self) {
@@ -3930,10 +4046,17 @@ impl DockVisibilityManager {
         if hidden {
             self.0.edge_revealed.set(false);
             self.0.hidden_at.set(Some(std::time::Instant::now()));
+            self.cancel_edge_handoff();
         }
         surface_send(&self.0.plate, &format!("hidden {}", u8::from(hidden)));
         self.set_icon_input_active(!hidden);
-        self.sync_edge_input();
+        if !hidden && self.0.edge_revealed.get() {
+            // Keep the trigger's old full-width region until the icon
+            // surface has committed its restored input region.
+            self.begin_edge_handoff();
+        } else {
+            self.sync_edge_input();
+        }
         if hidden {
             surface_send(&self.0.tooltip, "tooltip 0 0 1 1 0 _");
         }
@@ -3954,6 +4077,12 @@ impl DockVisibilityManager {
 
     fn wants_hidden(&self) -> bool {
         if self.0.pointer_inside.get() {
+            return false;
+        }
+        if self.0.edge_handoff_pending.get() && !self.hidden() {
+            return false;
+        }
+        if self.0.startup_reveal_active.get() && !self.hidden() {
             return false;
         }
         // Lingering in the strip beside a revealed dock counts as using it.
@@ -3992,6 +4121,31 @@ impl DockVisibilityManager {
         }
     }
 
+    fn set_startup_reveal_active(&self) {
+        if self.hidden() {
+            return;
+        }
+        if self.0.startup_reveal_active.replace(true) {
+            return;
+        }
+        Self::cancel_timer(&self.0.hide_timer);
+        // A dead/reloaded frontend must not strand the dock open forever.
+        // Normal choreography is bounded to roughly three seconds even with
+        // the stagger cap, so five seconds is a failure-only escape hatch.
+        let manager = self.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_secs(5), move || {
+            if manager.0.startup_reveal_active.get() {
+                manager.set_startup_complete();
+            }
+        });
+    }
+
+    fn set_startup_complete(&self) {
+        if self.0.startup_reveal_active.replace(false) {
+            self.reconcile();
+        }
+    }
+
     fn schedule_hide(&self) {
         Self::cancel_timer(&self.0.hide_timer);
         if !self.wants_hidden() {
@@ -4000,11 +4154,9 @@ impl DockVisibilityManager {
         }
         let mut delay = self.0.config.borrow().behavior.visibility.hide_delay_ms;
         if self.0.edge_revealed.get() {
-            // The dock just rose off an edge dwell. The strip hole borders
-            // the icon input region directly, so strip-leave and dock-enter
-            // arrive in the same focus recompute — this floor only covers
-            // event-ordering slack, small enough that leaving away from the
-            // dock at zero grace still feels immediate.
+            // Once a failed/abandoned handoff lease expires, retain a small
+            // final grace before retracting. Successful handoffs are held by
+            // pointer_inside and never depend on this timer.
             delay = delay.max(100);
         }
         if self.held_open() {
@@ -4036,7 +4188,10 @@ impl DockVisibilityManager {
             // The dock is staying up on its own merits; retire the
             // edge-reveal bookkeeping (and its hole-mode strip) — unless the
             // pointer is still lingering in the strip, which IS the merit.
-            if !self.0.edge_inside.get() && self.0.edge_revealed.replace(false) {
+            if !self.0.edge_inside.get()
+                && !self.0.edge_handoff_pending.get()
+                && self.0.edge_revealed.replace(false)
+            {
                 self.sync_edge_input();
             }
         }
@@ -4049,6 +4204,8 @@ impl DockVisibilityManager {
             self.0.edge_inside.get()
         ));
         self.0.pointer_inside.set(true);
+        self.0.edge_inside.set(false);
+        self.cancel_edge_handoff();
         // Real crossings mean no drag session is live anymore; drop any drag
         // flags a missed drop-leave could have stranded (they would hold the
         // dock open forever).
@@ -4153,7 +4310,8 @@ impl DockVisibilityManager {
         self.reconcile();
     }
 
-    fn edge_enter(&self) {
+    fn edge_enter(&self, x: f64, y: f64) {
+        self.0.edge_pointer.set(Some((x, y)));
         self.0.edge_inside.set(true);
         if !self.hidden() {
             // Hole-mode strip: the pointer is lingering at the edge beside the
@@ -4176,6 +4334,10 @@ impl DockVisibilityManager {
             return;
         }
         self.arm_reveal_timer();
+    }
+
+    fn edge_motion(&self, x: f64, y: f64) {
+        self.0.edge_pointer.set(Some((x, y)));
     }
 
     /// (Re)start the edge-dwell reveal countdown.
@@ -4236,6 +4398,7 @@ impl DockVisibilityManager {
 
     fn edge_leave(&self) {
         self.0.edge_inside.set(false);
+        self.0.edge_pointer.set(None);
         self.0.hidden_at.set(None);
         Self::cancel_timer(&self.0.reveal_timer);
         if !self.hidden() {

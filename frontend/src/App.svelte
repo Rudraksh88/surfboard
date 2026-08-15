@@ -153,6 +153,7 @@
     },
   });
   let dockHidden = $state(false);
+  let pendingStartupPointer = null;
   let windowPreviewSettings = $state({
     thumbnail_width: 280,
     thumbnail_height: 160,
@@ -293,32 +294,33 @@
       hlog(`host visibility hidden=${Boolean(hidden)} — ${hoverState()}`);
       dockHidden = Boolean(hidden);
       if (dockHidden) {
+        pendingStartupPointer = null;
         hiddenSince = performance.now();
         resetZoomState();
         dismissThumbs();
       } else if (revealDebug) {
         startRevealRecord(hiddenSince ? performance.now() - hiddenSince : 0);
       }
-      syncRevealWarmLoop();
     },
     // SURFBOARD_REVEAL_DEBUG=1 host-side: frame timeline across every reveal.
     setRevealDebug: (on) => {
       revealDebug = Boolean(on);
-    },
-    // SURFBOARD_REVEAL_WARM=1 host-side: keep icon decodes warm while hidden.
-    setRevealWarm: (on) => {
-      revealWarm = Boolean(on);
-      syncRevealWarmLoop();
     },
     // Host-forwarded pointer coords from the GTK enter event: an edge reveal
     // can finish under a stationary pointer, where the compositor replays
     // enter but the page sees no mousemove — magnification would wait for a
     // wiggle. Runs the same path as a real move (hover intent included).
     seedPointer: (x, y) => {
+      const point = { clientX: Number(x) || 0, clientY: Number(y) || 0 };
       hostPointerInside = true;
       hostCrossingsSeen = true;
       hlog(`host enter ${Number(x) || 0},${Number(y) || 0} — ${hoverState()}`);
-      magnify({ clientX: Number(x) || 0, clientY: Number(y) || 0 });
+      if (!startupDone) {
+        pendingStartupPointer = point;
+        suppressStartupHover(point);
+        return;
+      }
+      magnify(point);
     },
     // The pointer left the dock: the host's GDK crossing, or — while a grab holds
     // pointer focus here and the crossing is late — its silhouette test on raw motion.
@@ -328,6 +330,7 @@
     // magnified the whole time. GDK sees every crossing immediately, so this is the
     // trigger that matters and the DOM one is a fallback.
     pointerLeft: () => {
+      pendingStartupPointer = null;
       hostPointerInside = false;
       hostCrossingsSeen = true;
       hlog(`host leave — ${hoverState()}`);
@@ -544,6 +547,20 @@
     startupLayoutSignaled = true;
     requestAnimationFrame(() => toRust({ type: 'startupdone' }));
   }
+  let startupCompletionSignaled = false;
+  function signalStartupComplete() {
+    if (startupCompletionSignaled) return;
+    startupCompletionSignaled = true;
+    toRust({ type: 'startuprevealdone' });
+  }
+  function replayStartupPointer() {
+    const point = pendingStartupPointer;
+    pendingStartupPointer = null;
+    if (!point || !hostPointerInside) return;
+    requestAnimationFrame(() => {
+      if (startupDone && hostPointerInside) magnify(point);
+    });
+  }
   let startupPlateShown = false;
   let startupRevealPending = false;
   let startupRevealTimer = 0;
@@ -649,22 +666,32 @@
     if (startupReveal || startupDone || startupRevealPending || startupRevealRaf) return;
     startupRevealPending = true;
     decodeStartupIcons().finally(() => {
-      if (startupDone || startupReveal) {
+      if (startupDone || startupReveal || dockHidden) {
         startupRevealPending = false;
         return;
       }
       showStartupPlate();
       window.setTimeout(() => {
-        if (startupDone || startupReveal) {
+        if (startupDone || startupReveal || dockHidden) {
           startupRevealPending = false;
           return;
         }
         startupRevealRaf = requestAnimationFrame(() => {
-          startupRevealRaf = 0;
-          requestAnimationFrame(async () => {
+          if (startupDone || startupReveal || dockHidden) {
+            startupRevealRaf = 0;
+            startupRevealPending = false;
+            return;
+          }
+          startupRevealRaf = requestAnimationFrame(async () => {
+            startupRevealRaf = 0;
+            if (startupDone || startupReveal || dockHidden) {
+              startupRevealPending = false;
+              return;
+            }
             const revealKeys = displayTiles.map(keyOf).filter(Boolean);
             startupRevealPending = false;
             startupRevealKeys = revealKeys;
+            toRust({ type: 'startuprevealstarted' });
             startupReveal = true;
             await tick();
             runStartupIconSprings();
@@ -687,6 +714,8 @@
               startupDone = true;
               startupReveal = false;
               startupRevealKeys = null;
+              signalStartupComplete();
+              replayStartupPointer();
               requestAnimationFrame(() => {
                 for (const anim of startupIconAnims) anim.cancel();
                 startupIconAnims = [];
@@ -958,56 +987,6 @@
           `${stalled ? ` STALLED x${stalled}` : ''}`,
       );
     }, 250);
-  }
-  // --- reveal warm probe: decoded-image cold-start hypothesis ---------------------
-  // Residual 2026-08-13 finding: reveals after >=45s hidden hit a ~150ms main-thread
-  // block on the second frame (footprint well under the pressure thresholds, so not
-  // the memory-cap bug). Hypothesis: WebKit drops decoded image data for content it
-  // hasn't painted in a while, and the reveal's first paint re-decodes every icon
-  // synchronously — the block swallows the slide AND the zoom ramp, so both pop.
-  // With SURFBOARD_REVEAL_WARM=1 this re-decodes the icons every 15s while hidden
-  // (async, off the main thread, no visual change). Blocks gone under the flag =
-  // decode confirmed as the cause.
-  let revealWarm = false;
-  let revealWarmTimer = 0;
-  const REVEAL_WARM_INTERVAL_MS = 15000;
-  function warmIconDecodes() {
-    const t0 = performance.now();
-    // Same trick as decodeStartupIcons: a detached Image with the same URL shares
-    // the cached resource, so decode() warms the bitmap the dock's <img>s paint.
-    const srcs = [...new Set(displayTiles.map((g) => g.icon).filter(Boolean))];
-    Promise.allSettled(
-      srcs.map((src) => {
-        const img = new Image();
-        img.decoding = 'async';
-        img.src = src;
-        return img.decode ? img.decode() : Promise.resolve();
-      }),
-    ).then(() => {
-      if (revealDebug) {
-        console.log(
-          `[reveal] warm: ${srcs.length} icons decoded in ${Math.round(performance.now() - t0)}ms`,
-        );
-      }
-    });
-  }
-  function syncRevealWarmLoop() {
-    const want = revealWarm && dockHidden;
-    if (want && !revealWarmTimer) {
-      // First tick 2s after the hide, not immediately and not a full interval out.
-      // Immediate burst froze the hide slide (35-90ms main thread, worst=92@529ms,
-      // 2026-08-14); a 15s first tick left a warm hole that both 2026-08-15
-      // blocked reveals landed in (hidden=12.3s and 15.8s, 189/201ms frame-2
-      // stalls, while every >=23s hide with a tick behind it stayed clean).
-      // 2s is past the 300ms slide but ahead of any purge window.
-      revealWarmTimer = window.setTimeout(() => {
-        warmIconDecodes();
-        revealWarmTimer = window.setInterval(warmIconDecodes, REVEAL_WARM_INTERVAL_MS);
-      }, 2000);
-    } else if (!want && revealWarmTimer) {
-      clearInterval(revealWarmTimer);
-      revealWarmTimer = 0;
-    }
   }
   // --- reveal profiler: the stutter on the first frames after a long hide ---------
   // Armed by the host under SURFBOARD_REVEAL_DEBUG=1 (which also routes console output
@@ -2005,6 +1984,7 @@
     if (displayTiles.length === 0) {
       startupDone = true;
       signalStartupLayout();
+      signalStartupComplete();
       return;
     }
     signalStartupLayout();

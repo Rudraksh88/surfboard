@@ -18,6 +18,11 @@ pub enum Command {
     /// The startup layout settled (row at resting width; the icon reveal
     /// choreography itself waits for visibility).
     StartupDone,
+    /// The frontend is about to start its one-time icon-entry choreography.
+    /// Visibility changes are held until the matching completion message.
+    StartupRevealStarted,
+    /// The one-time icon-entry choreography finished (or there were no icons).
+    StartupRevealDone,
     /// Launch an app by desktop id (used for pinned, not-running apps).
     Launch {
         app_id: String,
@@ -491,6 +496,18 @@ mod tests {
                 h,
                 snap: true
             }) if w == 900.0 && h == 82.0
+        ));
+    }
+
+    #[test]
+    fn startup_choreography_has_distinct_start_and_finish_messages() {
+        assert!(matches!(
+            parse(r#"{"type":"startuprevealstarted"}"#),
+            Some(Command::StartupRevealStarted)
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"startuprevealdone"}"#),
+            Some(Command::StartupRevealDone)
         ));
     }
 

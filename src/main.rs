@@ -4863,6 +4863,31 @@ impl DockVisibilityManager {
         self.0.hidden_at.set(None);
         Self::cancel_timer(&self.0.reveal_timer);
         if !self.hidden() {
+            if self.0.edge_handoff_pending.get() {
+                // The lease exists for a pointer that slid off the strip onto
+                // the icon window and is waiting for its enter, which lands
+                // within a few frames. Leaving the strip without producing
+                // one inside this window means the pointer is gone — do not
+                // let the full lease bound hold the dock open (visible as a
+                // ~600ms stick on a quick reveal-then-leave).
+                let generation = self.0.edge_handoff_generation.get();
+                Self::cancel_timer(&self.0.edge_handoff_timer);
+                let manager = self.clone();
+                *self.0.edge_handoff_timer.borrow_mut() =
+                    Some(glib::timeout_add_local_once(
+                        std::time::Duration::from_millis(150),
+                        move || {
+                            manager.0.edge_handoff_timer.borrow_mut().take();
+                            if manager.0.edge_handoff_generation.get() == generation
+                                && manager.0.edge_handoff_pending.replace(false)
+                            {
+                                manager.0.edge_handoff_hole_open.set(false);
+                                manager.0.edge_handoff_pointer_seeded.set(false);
+                                manager.reconcile();
+                            }
+                        },
+                    ));
+            }
             // Leaving the hole-mode strip ends the edge dwell; fall back to
             // the normal grace-then-hide path.
             self.reconcile();

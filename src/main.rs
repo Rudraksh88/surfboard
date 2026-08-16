@@ -4389,6 +4389,27 @@ impl DockVisibilityManager {
         } else {
             self.sync_edge_input();
         }
+        // An armed zoom whose pointer never arrives: no icon enter, no strip
+        // dwell, and the frontend's last signal was a seed, so it holds the
+        // row magnified at a stale coordinate. Only reachable when the dock
+        // stays up on its own merits (dodge, unobstructed) — when a hide is
+        // due, its instant zoom reset is the right teardown and an eased
+        // pointerLeft first would read as unzoom-then-slide stutter, so the
+        // check defers to wants_hidden. The compositor's enter lands within
+        // a few frames of the region commit; a quarter second of silence
+        // means the pointer is genuinely elsewhere.
+        let manager = self.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
+            if !manager.hidden()
+                && manager.0.reveal_phase.get() == RevealPhase::Idle
+                && !manager.0.pointer_inside.get()
+                && !manager.0.edge_inside.get()
+                && !manager.0.hover_outside.get()
+                && !manager.wants_hidden()
+            {
+                manager.send_pointer_left();
+            }
+        });
     }
 
     fn finish_visibility_hide(&self, generation: u64) {
@@ -4561,7 +4582,12 @@ impl DockVisibilityManager {
             // The dock is staying up on its own merits; retire the
             // edge-reveal bookkeeping (and its hole-mode strip) — unless the
             // pointer is still lingering in the strip, which IS the merit.
-            if !self.0.edge_inside.get() && !self.0.edge_handoff_pending.get() {
+            // Mid-slide, retirement would go inert on the strip and cut the
+            // seed relay while it is the only pointer source; defer to Idle.
+            if !self.0.edge_inside.get()
+                && !self.0.edge_handoff_pending.get()
+                && self.0.reveal_phase.get() == RevealPhase::Idle
+            {
                 self.retire_edge_reveal();
             }
         }

@@ -1412,7 +1412,7 @@
     // timer — the helper's hover events keep it alive if the pointer lands on it
     noteThumbHover(null);
     sendPlateW(restingPlateW);
-    sendInput(restingPlateW, INPUT_REST_H);
+    sendDragAwareInput();
   }
   // `snap` (default: whatever the envelope is doing) tells the plate to take this width
   // as-is instead of easing to it. Its ease is for step changes — a pin landing, a
@@ -2154,7 +2154,7 @@
       scheduleRecompute();
     } else {
       if (startupDone || startupPlateShown) sendPlateW(restingPlateW);
-      sendInput(restingPlateW, INPUT_REST_H);
+      sendDragAwareInput();
     }
 
     // centre the row on the live viewport (== window centre == screen centre, where
@@ -2173,7 +2173,11 @@
 
     // extra headroom above the dock so context menus have room to open upward
     const hoverHeadroomH = restingH + Math.ceil(BUMP * BASE) + TOOLTIP_H + TOOLTIP_GAP + 8 + MENU_HEADROOM;
-    const dragSafeH = DRAG_SAFE_UP + PAD_BOTTOM + BASE + DRAG_EDGE_SLACK;
+    // The lifted follower is larger than its resting icon. Reserve the requested
+    // arc height above the resting centre PLUS its actual lifted half-height, so
+    // the surface never crops it at the top of a valid reorder path.
+    const dragSafeH =
+      DRAG_SAFE_UP + PAD_BOTTOM + BASE / 2 + (BASE * DRAG_FOLLOWER_SCALE) / 2 + DRAG_EDGE_SLACK;
     // + bottomFill extends the window DOWN to the screen edge (the icon window's Rust
     // margin is 0). The window top is unchanged, so top-anchored content doesn't move
     // (ZPR-10). The row is re-floated by .dock's padding-bottom.
@@ -2197,7 +2201,7 @@
     if (hoverActive && dragKey == null && !dropActive && !dropSettling) {
       scheduleRecompute();
     } else {
-      sendInput(restingPlateW, INPUT_REST_H);
+      sendDragAwareInput();
     }
   });
 
@@ -2962,6 +2966,26 @@
   let lastDragY = 0;
   let dragHandoffRaf1 = 0;
   let dragHandoffRaf2 = 0;
+  let reorderDragHeld = false;
+
+  function setReorderDragHeld(on) {
+    if (reorderDragHeld === on) return;
+    reorderDragHeld = on;
+    toRust({ type: 'reorderdrag', on });
+  }
+
+  function dragOwnsInput() {
+    return dragKey != null || dragFalling || dragCommitting;
+  }
+
+  // Reorder is a complete input-region lease, not a one-shot expansion. The
+  // structural layout effect also runs when drag state changes; routing its writes
+  // through here prevents it from immediately replacing the full drag region with
+  // the resting pill. Keep the lease through the landing/fall spring as well.
+  function sendDragAwareInput() {
+    if (dragOwnsInput()) sendInput(winW, winH);
+    else sendInput(restingPlateW, INPUT_REST_H);
+  }
 
   const tileIndex = (key) => displayTiles.findIndex((g) => keyOf(g) === key);
   const pinnedCount = () => displayTiles.reduce((a, g) => a + (g.pinned ? 1 : 0), 0);
@@ -3028,10 +3052,20 @@
     return `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%) scale(${scale})`;
   }
 
+  function boundedFollowerPoint(x, y, scale = dragScale) {
+    const halfW = ((dragIcon?.separator ? SEP_W : BASE) * scale) / 2;
+    const halfH = (BASE * scale) / 2;
+    return {
+      x: Math.max(halfW, Math.min(window.innerWidth - halfW, x)),
+      y: Math.max(halfH, Math.min(window.innerHeight - halfH, y)),
+    };
+  }
+
   function placeFollower(x, y, scale = dragScale) {
-    lastDragX = x;
-    lastDragY = y;
-    if (followerEl) followerEl.style.transform = followerTransform(x, y, scale);
+    const point = boundedFollowerPoint(x, y, scale);
+    lastDragX = point.x;
+    lastDragY = point.y;
+    if (followerEl) followerEl.style.transform = followerTransform(point.x, point.y, scale);
   }
 
   function startDrag(p, e) {
@@ -3043,9 +3077,11 @@
     dragIcon = isSeparator(p.g) ? { separator: true } : { icon: p.g.icon, initial: initial(p.g) };
     dragFalling = false;
     dragScale = DRAG_FOLLOWER_SCALE;
-    dragX = e.clientX;
-    dragY = e.clientY;
+    const start = boundedFollowerPoint(e.clientX, e.clientY, DRAG_FOLLOWER_SCALE);
+    dragX = start.x;
+    dragY = start.y;
     placeFollower(e.clientX, e.clientY, DRAG_FOLLOWER_SCALE);
+    setReorderDragHeld(true);
     // still the row: freeze magnification + tooltip, plate back to rest
     if (hoverIntentTimer) {
       clearTimeout(hoverIntentTimer);
@@ -3063,14 +3099,11 @@
     sendInput(winW, winH);
   }
 
-  // Abandon the moment the dragged icon would clip against the icon-window
-  // surface (which the compositor cuts off at its bounds) rather than after the
-  // cursor has already dragged it past the edge. The follower is centred on the
-  // cursor at scale 1, so it stays fully visible up to half its width from any
-  // edge — release there and let it spring home. There's ample side margin
-  // (the window is wider than the pill), so every slot is still reachable.
+  // Abandon before the cursor leaves the enlarged icon-window surface. The top
+  // threshold uses the lifted footprint, not the resting size, so a valid drag
+  // never presents a follower cropped by the surface boundary.
   function outsideDragZone(x, y) {
-    const m = BASE / 2 + DRAG_EDGE_SLACK;
+    const m = (BASE * DRAG_FOLLOWER_SCALE) / 2 + DRAG_EDGE_SLACK;
     // the interactive dock is the CENTRED pill, not the full-width window — abandon
     // once the cursor leaves the pill band (+ slack) or lifts above it.
     const center = window.innerWidth / 2;
@@ -3233,7 +3266,10 @@
     scales = [];
     cancelZoomRamp();
     sendPlateW(restingPlateW);
-    sendInput(restingPlateW, INPUT_REST_H);
+    // Keep the full drag region until commitDrag's spring hands the visual back
+    // to the real icon. Shrinking here can produce a compositor leave under an
+    // elevated release point, which lets auto-hide retract during the landing.
+    sendDragAwareInput();
   }
 
   function commitDrag(options) {
@@ -3264,6 +3300,7 @@
     dragTargetIndex = -1;
     lastInputKey = '';
     sendInput(restingPlateW, INPUT_REST_H);
+    setReorderDragHeld(false);
     sendMinGeom();
   }
 
@@ -3332,6 +3369,7 @@
     dragTargetIndex = -1;
     lastInputKey = '';
     sendInput(restingPlateW, INPUT_REST_H);
+    setReorderDragHeld(false);
   }
 
   function onWinPointerLeave() {
@@ -3832,25 +3870,31 @@
     <div class="dbg dbg-input" style={`width: ${dbgInputW}px; height: ${dbgInputH}px;`} aria-hidden="true"></div>
     <div class="dbg dbg-strip" style={`width: ${dbgInputW}px; height: ${PAD_BOTTOM + bottomFill}px;`} aria-hidden="true"></div>
   {/if}
-  {#if dragIcon}
-    <div
-      bind:this={followerEl}
-      class="drag-follower"
-      class:sep={dragIcon.separator}
-      class:falling={dragFalling || dragCommitting}
-      style={`transform: ${followerTransform(dragX, dragY, dragScale)};`}
-      aria-hidden="true"
-    >
-      {#if dragIcon.separator}
-        <span class="sep-line" aria-hidden="true"></span>
-      {:else if dragIcon.icon}
-        <img src={dragIcon.icon} alt="" draggable="false" />
-      {:else}
-        <span class="fallback">{dragIcon.initial}</span>
-      {/if}
-    </div>
-  {/if}
 </div>
+
+<!-- Keep the follower OUTSIDE .dock. The streamed visibility slide permanently
+     promotes .dock with will-change:transform, which makes it a containing block for
+     fixed descendants even while its computed transform is none. The drag coordinates
+     and spring frames are viewport client coordinates, so nesting the follower there
+     rebases them and places the visual off-screen. -->
+{#if dragIcon}
+  <div
+    bind:this={followerEl}
+    class="drag-follower"
+    class:sep={dragIcon.separator}
+    class:falling={dragFalling || dragCommitting}
+    style={`--base: ${BASE}px; --sep-w: ${SEP_W}px; --icon-shadow-filter: ${iconShadowFilter}; --drag-follower-lift-filter: ${dragFollowerLiftFilter}; transform: ${followerTransform(dragX, dragY, dragScale)};`}
+    aria-hidden="true"
+  >
+    {#if dragIcon.separator}
+      <span class="sep-line" aria-hidden="true"></span>
+    {:else if dragIcon.icon}
+      <img src={dragIcon.icon} alt="" draggable="false" />
+    {:else}
+      <span class="fallback">{dragIcon.initial}</span>
+    {/if}
+  </div>
+{/if}
 
 <style>
   .dock {
@@ -3872,9 +3916,9 @@
     -webkit-user-select: none;
     user-select: none;
     -webkit-user-drag: none;
-    /* Keep the shown dock at transform:none. A transformed ancestor rebases
-       position:fixed descendants, while the drag follower and its spring
-       keyframes deliberately use viewport clientX/clientY coordinates. */
+    /* Keep the shown dock's actual transform at none. The permanent layer hint
+       below still creates a containing block, so viewport-coordinate overlays
+       such as the drag follower must remain siblings rather than descendants. */
     /* The visibility slide is JS-driven (one clock, streamed to the native
        plate) — a transition here would filter, and lag, the ramp's frames.
        Permanent will-change keeps the layer alive so the slide's end does

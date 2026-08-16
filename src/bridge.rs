@@ -65,6 +65,12 @@ pub enum Command {
     Reorder {
         order: Vec<String>,
     },
+    /// Hold/release dock visibility for the frontend's internal pointer reorder.
+    /// This is distinct from an external Wayland data-device drag, whose surface
+    /// enter/leave events are tracked by the host directly.
+    ReorderDrag {
+        on: bool,
+    },
     /// Add a separator pin (ZPR-26) at `at` (among the pinned entries; None = end).
     AddSeparator {
         #[serde(default)]
@@ -550,6 +556,18 @@ mod tests {
         assert!(matches!(
             parse(r#"{"type":"hidefinished","generation":7}"#),
             Some(Command::HideFinished { generation: 7 })
+        ));
+    }
+
+    #[test]
+    fn reorder_drag_visibility_lease_is_typed() {
+        assert!(matches!(
+            parse(r#"{"type":"reorderdrag","on":true}"#),
+            Some(Command::ReorderDrag { on: true })
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"reorderdrag","on":false}"#),
+            Some(Command::ReorderDrag { on: false })
         ));
     }
 

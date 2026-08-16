@@ -895,6 +895,10 @@ fn build_dock(app: &Application) {
                     visibility_manager.finish_visibility_hide(*generation);
                 }
                 bridge::Command::Ready => {
+                    // A frontend reload cannot preserve an in-progress pointer
+                    // reorder. Release any lease left by the old page before the
+                    // new page publishes its state.
+                    visibility_manager.set_reorder_drag_active(false);
                     // frontend (re)loaded -> it has forgotten all meta; reship it.
                     // It has also forgotten any open thumbnail popup: reap it so a
                     // reload can't leave an orphaned surface up.
@@ -1070,6 +1074,9 @@ fn build_dock(app: &Application) {
                 bridge::Command::Input { w, h } => {
                     let (iw, ih) = (*w as i32, *h as i32);
                     visibility_manager.update_icon_input(iw, ih);
+                }
+                bridge::Command::ReorderDrag { on } => {
+                    visibility_manager.set_reorder_drag_active(*on);
                 }
                 bridge::Command::Tooltip {
                     visible,
@@ -3792,6 +3799,10 @@ struct DockVisibilityInner {
     menu_open: Rc<RefCell<Option<String>>>,
     thumb_session: ThumbSession,
     edit_focus_active: Rc<Cell<bool>>,
+    // Frontend-owned internal pointer reorder. Unlike external DnD there are no
+    // wl_data_device enter/leave events, so the bridge explicitly owns this
+    // visibility lease until the follower's landing/fall spring completes.
+    reorder_drag_active: Cell<bool>,
     settings_session: SettingsSlot,
     hidden: Cell<bool>,
     pointer_inside: Cell<bool>,
@@ -3940,6 +3951,7 @@ impl DockVisibilityManager {
             menu_open,
             thumb_session,
             edit_focus_active,
+            reorder_drag_active: Cell::new(false),
             settings_session,
             hidden: Cell::new(false),
             pointer_inside: Cell::new(false),
@@ -4060,6 +4072,16 @@ impl DockVisibilityManager {
         // The lingering strip's hole follows the latest interactive width,
         // except while its cross-surface commit handoff still owns the region.
         self.sync_edge_input_if_lingering();
+    }
+
+    fn set_reorder_drag_active(&self, active: bool) {
+        if self.0.reorder_drag_active.replace(active) == active {
+            return;
+        }
+        if active {
+            Self::cancel_timer(&self.0.hide_timer);
+        }
+        self.reconcile();
     }
 
     fn edge_hole(&self, edge_width: i32) -> Option<(i32, i32)> {
@@ -4526,6 +4548,13 @@ impl DockVisibilityManager {
 
     fn wants_hidden(&self) -> bool {
         if self.0.pointer_inside.get() {
+            return false;
+        }
+        // An internal reorder remains dock interaction even when its natural
+        // arc leaves the resting silhouette. Do not retract underneath the
+        // follower or its release spring; the frontend releases this lease only
+        // after the real icon has taken the visual back.
+        if self.0.reorder_drag_active.get() && !self.hidden() {
             return false;
         }
         if self.0.edge_handoff_pending.get() && !self.hidden() {

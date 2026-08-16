@@ -235,7 +235,13 @@
     slideDuration = slideDurationMs() * Math.abs(slideTarget - slideFrom);
     if (dockEl) slideTravel = dockEl.offsetHeight + 12;
     lastStreamedSlide = -1;
-    if (!slideRaf) slideRaf = requestAnimationFrame(slideFrame);
+    // Always a fresh schedule. The slot may hold the previous reveal's
+    // deferred finish callback, which self-cancels on generation mismatch
+    // instead of continuing — reusing it would drop this ramp entirely (a
+    // hide landing in that one-frame window left the icons standing while
+    // the plate's stale-stream fallback slid down alone).
+    if (slideRaf) cancelAnimationFrame(slideRaf);
+    slideRaf = requestAnimationFrame(slideFrame);
   }
   function slideFrame() {
     slideRaf = 0;

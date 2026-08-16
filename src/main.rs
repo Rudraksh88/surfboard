@@ -3873,6 +3873,14 @@ struct DockVisibilityInner {
     raw_zone: Cell<i32>,
     hide_timer: RefCell<Option<glib::SourceId>>,
     reveal_timer: RefCell<Option<glib::SourceId>>,
+    // Hover/visibility disagreement watchdog. Hover exits on the silhouette
+    // test the moment motion says outside; visibility (pointer_inside)
+    // deliberately waits for the real GDK crossing — which the compositor can
+    // deliver late or drop while the input region is being replaced every
+    // zoom-out frame under the departing pointer. 250ms of "hover says gone,
+    // crossing never came" is not a state a present pointer can occupy
+    // (presence re-seeds and cancels this), so resolve toward gone.
+    pointer_gone_timer: RefCell<Option<glib::SourceId>>,
     edge_handoff_timer: RefCell<Option<glib::SourceId>>,
     plate_reveal_timer: RefCell<Option<glib::SourceId>>,
     reveal_finish_timer: RefCell<Option<glib::SourceId>>,
@@ -3949,6 +3957,7 @@ impl DockVisibilityManager {
             raw_zone: Cell::new(0),
             hide_timer: RefCell::new(None),
             reveal_timer: RefCell::new(None),
+            pointer_gone_timer: RefCell::new(None),
             edge_handoff_timer: RefCell::new(None),
             plate_reveal_timer: RefCell::new(None),
             reveal_finish_timer: RefCell::new(None),
@@ -4107,10 +4116,15 @@ impl DockVisibilityManager {
             surface.queue_render();
         }
 
-        // Visibility has already settled before this handoff begins. Half a
-        // second is only a bound for a missing compositor crossing, not part
-        // of the reveal animation itself.
-        let timeout_ms = 500u64;
+        // Visibility has already settled before this handoff begins; this
+        // bounds a missing compositor crossing, it is not part of the reveal
+        // animation. While the pointer is still in the strip, edge_leave
+        // shortens the lease when it departs. A strip already empty here (it
+        // left mid-slide, before the handoff existed) gets the short bound
+        // directly: stationary over the dock, its enter lands within a few
+        // frames of the region commit; gone, the full half second held
+        // wants_hidden and read as the dock sticking open.
+        let timeout_ms: u64 = if self.0.edge_inside.get() { 500 } else { 150 };
         let manager = self.clone();
         *self.0.edge_handoff_timer.borrow_mut() = Some(glib::timeout_add_local_once(
             std::time::Duration::from_millis(timeout_ms.into()),
@@ -4615,6 +4629,7 @@ impl DockVisibilityManager {
                 .last_pointer_seed
                 .get()
                 .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(50));
+        Self::cancel_timer(&self.0.pointer_gone_timer);
         self.0.pointer_inside.set(true);
         self.0.edge_inside.set(false);
         self.cancel_edge_handoff();
@@ -4687,6 +4702,7 @@ impl DockVisibilityManager {
     }
 
     fn send_pointer_seed(&self, x: f64, y: f64) {
+        Self::cancel_timer(&self.0.pointer_gone_timer);
         self.0.last_pointer_seed.set(Some(std::time::Instant::now()));
         self.0.hover_outside.set(false);
         let script = format!(
@@ -4706,6 +4722,24 @@ impl DockVisibilityManager {
             None::<&gio::Cancellable>,
             |_| {},
         );
+        Self::cancel_timer(&self.0.pointer_gone_timer);
+        if self.0.pointer_inside.get() {
+            let manager = self.clone();
+            *self.0.pointer_gone_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+                std::time::Duration::from_millis(250),
+                move || {
+                    manager.0.pointer_gone_timer.borrow_mut().take();
+                    if manager.0.hover_outside.get() && manager.0.pointer_inside.get() {
+                        hover_debug(
+                            "visibility watchdog: hover gone 250ms, crossing never came — \
+                             releasing pointer_inside",
+                        );
+                        manager.0.pointer_inside.set(false);
+                        manager.reconcile();
+                    }
+                },
+            ));
+        }
     }
 
     fn pointer_leave(&self) {

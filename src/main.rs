@@ -3725,9 +3725,13 @@ fn edge_geometry_locked(edge_revealed: bool, input_active: bool, handoff_pending
     edge_revealed && (!input_active || handoff_pending)
 }
 
+fn edge_hover_seed_abandoned(pointer_inside: bool, edge_inside: bool, hover_outside: bool) -> bool {
+    !pointer_inside && !edge_inside && !hover_outside
+}
+
 #[cfg(test)]
 mod reveal_state_tests {
-    use super::{edge_geometry_locked, edge_hole_ready, RevealPhase};
+    use super::{edge_geometry_locked, edge_hole_ready, edge_hover_seed_abandoned, RevealPhase};
 
     #[test]
     fn icon_input_stays_locked_until_the_slide_finishes() {
@@ -3758,6 +3762,14 @@ mod reveal_state_tests {
         assert!(!edge_hole_ready(true, true, false));
         assert!(edge_hole_ready(true, true, true));
         assert!(edge_hole_ready(true, false, false));
+    }
+
+    #[test]
+    fn abandoned_edge_seed_requires_both_surfaces_to_be_empty() {
+        assert!(edge_hover_seed_abandoned(false, false, false));
+        assert!(!edge_hover_seed_abandoned(true, false, false));
+        assert!(!edge_hover_seed_abandoned(false, true, false));
+        assert!(!edge_hover_seed_abandoned(false, false, true));
     }
 }
 
@@ -4091,6 +4103,57 @@ impl DockVisibilityManager {
         Self::cancel_timer(&self.0.edge_handoff_timer);
     }
 
+    fn expire_edge_handoff(&self, generation: u64) {
+        if self.0.edge_handoff_generation.get() != generation
+            || !self.0.edge_handoff_pending.replace(false)
+        {
+            return;
+        }
+        self.0.edge_handoff_hole_open.set(false);
+        self.0.edge_handoff_pointer_seeded.set(false);
+        // The reveal seeds magnification before icon input is live. If both
+        // surfaces are empty when the cross-surface lease expires, no later
+        // icon leave can retract that seed. Clear it here instead of leaving
+        // the row pinned at peak until the hide-delay reset happens.
+        if edge_hover_seed_abandoned(
+            self.0.pointer_inside.get(),
+            self.0.edge_inside.get(),
+            self.0.hover_outside.get(),
+        ) {
+            hover_debug("edge handoff expired empty — releasing reveal hover seed");
+            self.send_pointer_left();
+        }
+        self.reconcile();
+    }
+
+    fn arm_empty_edge_exit_check(&self) {
+        let reveal_generation = self.0.reveal_generation.get();
+        let manager = self.clone();
+        // Give a real strip -> icon crossing one frame to land. After that,
+        // neither surface owning the pointer means exit, full stop: release
+        // the handoff so visibility can hide immediately. Magnification is
+        // presentation state and must never gate this decision.
+        glib::timeout_add_local_once(std::time::Duration::from_millis(16), move || {
+            if manager.0.reveal_generation.get() == reveal_generation
+                && !manager.hidden()
+                && manager.0.reveal_phase.get() == RevealPhase::Idle
+                && edge_hover_seed_abandoned(
+                    manager.0.pointer_inside.get(),
+                    manager.0.edge_inside.get(),
+                    manager.0.hover_outside.get(),
+                )
+            {
+                hover_debug("edge empty after input handoff — hiding now");
+                manager.send_pointer_left();
+                if manager.0.edge_handoff_pending.get() {
+                    let handoff_generation = manager.0.edge_handoff_generation.get();
+                    Self::cancel_timer(&manager.0.edge_handoff_timer);
+                    manager.expire_edge_handoff(handoff_generation);
+                }
+            }
+        });
+    }
+
     /// Commit the restored icon input region before the Overlay trigger cuts
     /// its hole. `after-paint` is the first point at which GDK has submitted
     /// the icon surface's staged region; a timeout only bounds the logical
@@ -4130,13 +4193,7 @@ impl DockVisibilityManager {
             std::time::Duration::from_millis(timeout_ms.into()),
             move || {
                 manager.0.edge_handoff_timer.borrow_mut().take();
-                if manager.0.edge_handoff_generation.get() == generation
-                    && manager.0.edge_handoff_pending.replace(false)
-                {
-                    manager.0.edge_handoff_hole_open.set(false);
-                    manager.0.edge_handoff_pointer_seeded.set(false);
-                    manager.reconcile();
-                }
+                manager.expire_edge_handoff(generation);
             },
         ));
     }
@@ -4403,27 +4460,11 @@ impl DockVisibilityManager {
         } else {
             self.sync_edge_input();
         }
-        // An armed zoom whose pointer never arrives: no icon enter, no strip
-        // dwell, and the frontend's last signal was a seed, so it holds the
-        // row magnified at a stale coordinate. Only reachable when the dock
-        // stays up on its own merits (dodge, unobstructed) — when a hide is
-        // due, its instant zoom reset is the right teardown and an eased
-        // pointerLeft first would read as unzoom-then-slide stutter, so the
-        // check defers to wants_hidden. The compositor's enter lands within
-        // a few frames of the region commit; a quarter second of silence
-        // means the pointer is genuinely elsewhere.
-        let manager = self.clone();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
-            if !manager.hidden()
-                && manager.0.reveal_phase.get() == RevealPhase::Idle
-                && !manager.0.pointer_inside.get()
-                && !manager.0.edge_inside.get()
-                && !manager.0.hover_outside.get()
-                && !manager.wants_hidden()
-            {
-                manager.send_pointer_left();
-            }
-        });
+        // An armed zoom whose pointer never arrives has no icon leave to
+        // retract it. Check independently of the visibility handoff: a short
+        // auto-hide grace can otherwise cancel that handoff before its timer
+        // gets a chance to clear the stale frontend seed.
+        self.arm_empty_edge_exit_check();
     }
 
     fn finish_visibility_hide(&self, generation: u64) {
@@ -4561,10 +4602,10 @@ impl DockVisibilityManager {
             return;
         }
         let mut delay = self.0.config.borrow().behavior.visibility.hide_delay_ms;
-        if self.0.edge_revealed.get() {
+        if self.0.edge_revealed.get() && self.0.reveal_phase.get() != RevealPhase::Idle {
             // Once a failed/abandoned handoff lease expires, retain a small
-            // final grace before retracting. Successful handoffs are held by
-            // pointer_inside and never depend on this timer.
+            // grace only while the dock is still travelling. Once reveal is
+            // settled, a configured zero-delay hide must remain zero-delay.
             delay = delay.max(100);
         }
         if self.held_open() {
@@ -4907,20 +4948,24 @@ impl DockVisibilityManager {
                 let generation = self.0.edge_handoff_generation.get();
                 Self::cancel_timer(&self.0.edge_handoff_timer);
                 let manager = self.clone();
-                *self.0.edge_handoff_timer.borrow_mut() =
-                    Some(glib::timeout_add_local_once(
-                        std::time::Duration::from_millis(150),
-                        move || {
-                            manager.0.edge_handoff_timer.borrow_mut().take();
-                            if manager.0.edge_handoff_generation.get() == generation
-                                && manager.0.edge_handoff_pending.replace(false)
-                            {
-                                manager.0.edge_handoff_hole_open.set(false);
-                                manager.0.edge_handoff_pointer_seeded.set(false);
-                                manager.reconcile();
-                            }
-                        },
-                    ));
+                *self.0.edge_handoff_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(150),
+                    move || {
+                        manager.0.edge_handoff_timer.borrow_mut().take();
+                        manager.expire_edge_handoff(generation);
+                    },
+                ));
+            }
+            if self.0.reveal_phase.get() == RevealPhase::Idle
+                && edge_hover_seed_abandoned(
+                    self.0.pointer_inside.get(),
+                    self.0.edge_inside.get(),
+                    self.0.hover_outside.get(),
+                )
+            {
+                // Let a genuine strip -> icon crossing win one frame; if it
+                // does not, visibility hides independently of zoom state.
+                self.arm_empty_edge_exit_check();
             }
             // Leaving the hole-mode strip ends the edge dwell; fall back to
             // the normal grace-then-hide path.

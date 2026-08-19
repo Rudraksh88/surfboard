@@ -662,6 +662,14 @@ fn build_dock(app: &Application) {
     let menu_helper: Rc<RefCell<Option<std::process::Child>>> = Rc::new(RefCell::new(None));
     let menu_open: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     ensure_menu_helper(&webview, &menu_helper, &menu_open);
+    // The native edit dialog (rename / change icon, docs/unified-dialog.md).
+    // Unlike the menu it is NOT spawned here: Qt/Kvantum init (~600ms) is
+    // wasted on a session that never renames a pin, so the first EditPin pays
+    // it lazily and the helper then stays resident like the menu. `dialog_open`
+    // carries the pin id alongside the token because results never reach the
+    // frontend — the host validates and persists them itself.
+    let dialog_helper: Rc<RefCell<Option<std::process::Child>>> = Rc::new(RefCell::new(None));
+    let dialog_open: Rc<RefCell<Option<DialogFlow>>> = Rc::new(RefCell::new(None));
     // the currently-open thumbnail popup helper (docs/thumbnail-popup.md): same
     // one-at-a-time + generation scheme as the menu, but the session keeps the
     // child's stdin open (replacement specs) and streams NDJSON events back.
@@ -678,7 +686,6 @@ fn build_dock(app: &Application) {
     // re-mapped to re-raise it above the plate (a re-map drops the region — ZPR-25).
     let icon_size: Rc<Cell<(i32, i32)>> = Rc::new(Cell::new((0, 0)));
     let last_input: Rc<Cell<(i32, i32)>> = Rc::new(Cell::new((0, 0)));
-    let edit_focus_active = Rc::new(Cell::new(false));
     // The settings page is a lazy related WebView. Keeping only this slot means
     // close drops the page/DOM/window buffers instead of parking them resident.
     let settings_session: SettingsSlot = Rc::new(RefCell::new(None));
@@ -697,7 +704,7 @@ fn build_dock(app: &Application) {
         last_input.clone(),
         menu_open.clone(),
         thumb_session.clone(),
-        edit_focus_active.clone(),
+        dialog_open.clone(),
         settings_session.clone(),
     );
     {
@@ -844,13 +851,14 @@ fn build_dock(app: &Application) {
         let tooltip = tooltip.clone();
         let menu_helper = menu_helper.clone();
         let menu_open = menu_open.clone();
+        let dialog_helper = dialog_helper.clone();
+        let dialog_open = dialog_open.clone();
         let thumb_session = thumb_session.clone();
         let thumb_gen = thumb_gen.clone();
         let anchor = anchor.clone();
         let min_geoms = min_geoms.clone();
         let icon_size = icon_size.clone();
         let last_input = last_input.clone();
-        let edit_focus_active = edit_focus_active.clone();
         let config = config.clone();
         let settings_revision = settings_revision.clone();
         let settings_session = settings_session.clone();
@@ -1232,35 +1240,14 @@ fn build_dock(app: &Application) {
                     let icon_input = icon
                         .as_ref()
                         .map(|icon| (icon.src.as_str(), icon.value.as_str()));
-                    let result = pins::normalize_presentation(name.as_deref(), icon_input)
-                        .and_then(|(name, icon)| {
-                            let (current_icon, app_id) = pins
-                                .borrow()
-                                .iter()
-                                .find(|pin| &pin.id == id)
-                                .map(|pin| {
-                                    (pin.icon.clone(), pin.source.app_id.clone())
-                                })
-                                .ok_or_else(|| "Pin no longer exists".to_string())?;
-                            let derived_name = app_id
-                                .as_deref()
-                                .map(|app_id| resolver.borrow_mut().meta(app_id).0);
-                            let name =
-                                pins::canonicalize_name_override(name, derived_name.as_deref());
-                            if *validate_icon || icon != current_icon {
-                                if let Some(spec) = &icon {
-                                    resolver
-                                        .borrow_mut()
-                                        .resolve_icon_override(spec.src.as_str(), &spec.value)?;
-                                }
-                            }
-                            let mut p = pins.borrow_mut();
-                            let pin = p.iter_mut().find(|pin| &pin.id == id).unwrap();
-                            pin.name = name;
-                            pin.icon = icon;
-                            pins::save(&p);
-                            Ok(())
-                        });
+                    let result = apply_presentation(
+                        &pins,
+                        &resolver,
+                        id,
+                        name.as_deref(),
+                        icon_input,
+                        *validate_icon,
+                    );
                     if result.is_ok() {
                         send_pin_state(
                             &webview,
@@ -1329,35 +1316,25 @@ fn build_dock(app: &Application) {
                     }
                     send_match_result(&webview, id, result.err().as_deref());
                 }
-                bridge::Command::EditFocus { on } => {
-                    edit_focus_active.set(*on);
-                    if *on {
-                        // Acquire focus reliably, then downgrade once JS has focused
-                        // the input so an outside click can take focus and dismiss it.
-                        win.set_keyboard_mode(KeyboardMode::Exclusive);
-                        let webview = webview.clone();
-                        let active = edit_focus_active.clone();
-                        glib::idle_add_local_once(move || {
-                            if !active.get() {
-                                return;
-                            }
-                            webview.grab_focus();
-                            webview.evaluate_javascript(
-                                "window.__dock && window.__dock.editFocusReady && window.__dock.editFocusReady();",
-                                None,
-                                None,
-                                None::<&gio::Cancellable>,
-                                |_| {},
-                            );
-                        });
-                    } else {
-                        win.set_keyboard_mode(KeyboardMode::None);
-                    }
-                }
-                bridge::Command::EditFocusSettled => {
-                    if edit_focus_active.get() {
-                        win.set_keyboard_mode(KeyboardMode::OnDemand);
-                    }
+                bridge::Command::EditPin {
+                    id,
+                    offset_x,
+                    bottom,
+                    focus,
+                } => {
+                    show_native_dialog(
+                        &webview,
+                        &pins,
+                        &resolver,
+                        &last_tasks,
+                        &last_json,
+                        &dialog_helper,
+                        &dialog_open,
+                        id,
+                        *offset_x,
+                        *bottom,
+                        focus,
+                    );
                 }
                 bridge::Command::PinDrop { uris, at } => {
                     let result = {
@@ -3459,6 +3436,420 @@ fn menu_bin_path() -> Option<std::path::PathBuf> {
     paths::helper("surfboard-menu")
 }
 
+/// Validate + persist a pin's name/icon override. Shared by `SetPresentation`
+/// (the frontend's reset-name / reset-icon / reload-icon menu actions, and
+/// legacy callers) and the dialog's `submit` path: `icon_input` is the FINAL
+/// override the caller wants (`None` clears it) — pass the pin's own current
+/// override through to leave it untouched. `validate_icon` forces
+/// resolution even when the icon target is unchanged from the current one;
+/// it always runs when the target genuinely differs, regardless of the flag.
+fn apply_presentation(
+    pins: &Rc<RefCell<Vec<Pin>>>,
+    resolver: &Rc<RefCell<apps::Resolver>>,
+    id: &str,
+    name: Option<&str>,
+    icon_input: Option<(&str, &str)>,
+    validate_icon: bool,
+) -> Result<(), String> {
+    let (name, icon) = pins::normalize_presentation(name, icon_input)?;
+    let (current_icon, app_id) = pins
+        .borrow()
+        .iter()
+        .find(|pin| pin.id == id)
+        .map(|pin| (pin.icon.clone(), pin.source.app_id.clone()))
+        .ok_or_else(|| "Pin no longer exists".to_string())?;
+    let derived_name = app_id
+        .as_deref()
+        .map(|app_id| resolver.borrow_mut().meta(app_id).0);
+    let name = pins::canonicalize_name_override(name, derived_name.as_deref());
+    if validate_icon || icon != current_icon {
+        if let Some(spec) = &icon {
+            resolver
+                .borrow_mut()
+                .resolve_icon_override(spec.src.as_str(), &spec.value)?;
+        }
+    }
+    let mut p = pins.borrow_mut();
+    let pin = p.iter_mut().find(|pin| pin.id == id).unwrap();
+    pin.name = name;
+    pin.icon = icon;
+    pins::save(&p);
+    Ok(())
+}
+
+/// The dialog session currently open: unlike the menu (whose result the
+/// frontend interprets), the host owns the whole validate -> persist loop, so
+/// this also carries which pin is being edited.
+struct DialogFlow {
+    token: String,
+    pin_id: String,
+}
+
+/// Unique per-open token (docs/unified-dialog.md protocol): echoed back on
+/// every helper report so a stale result from a superseded or already-closed
+/// dialog can be told apart from the live one.
+fn next_dialog_token() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0);
+    let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("d-{nanos:x}{counter:x}")
+}
+
+/// Compose the surfboard-dialog spec for editing one pin's presentation. Icon
+/// preview/fallback mirrors `send_pins`: an override wins, a broken override
+/// still shows the derived icon (the raw override itself, valid or not,
+/// still goes out as `override` so the dialog can offer it back).
+fn dialog_spec_for_pin(
+    pins: &[Pin],
+    resolver: &mut apps::Resolver,
+    id: &str,
+    token: &str,
+    offset_x: f64,
+    bottom: f64,
+    focus: &str,
+) -> Option<serde_json::Value> {
+    let pin = pins.iter().find(|pin| pin.id == id)?;
+    let app_id = pin.source.app_id.clone();
+    let (derived_name, derived_icon) = match &app_id {
+        Some(app_id) => resolver.meta(app_id),
+        None => (String::new(), None),
+    };
+    let name_value = pin
+        .name
+        .clone()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| derived_name.clone());
+    let preview = match &pin.icon {
+        Some(ov) => resolver
+            .resolve_icon_override(ov.src.as_str(), &ov.value)
+            .ok()
+            .or_else(|| derived_icon.clone()),
+        None => derived_icon.clone(),
+    };
+    let override_json = match &pin.icon {
+        Some(ov) => serde_json::json!({ "src": ov.src.as_str(), "value": ov.value }),
+        None => serde_json::Value::Null,
+    };
+    Some(serde_json::json!({
+        "token": token,
+        "offsetX": offset_x,
+        "bottom": bottom,
+        "title": format!("Edit \u{201c}{name_value}\u{201d}"),
+        "focus": focus,
+        "okLabel": "Save",
+        "cancelLabel": "Cancel",
+        "fields": [
+            {
+                "type": "text",
+                "id": "name",
+                "label": "Name",
+                "value": name_value,
+                "placeholder": derived_name,
+            },
+            {
+                "type": "icon",
+                "id": "icon",
+                "label": "Icon",
+                "preview": preview,
+                "defaultPreview": derived_icon,
+                "override": override_json,
+            },
+        ],
+    }))
+}
+
+/// Write one control op to the dialog helper's stdin (accept/reject a pending
+/// submit). Mirrors `dismiss_native_menu`'s fire-and-forget write: if the
+/// pipe is already gone the helper died and there is nothing to tell.
+fn send_dialog_op(
+    dialog_helper: &Rc<RefCell<Option<std::process::Child>>>,
+    op: &serde_json::Value,
+) {
+    use std::io::Write;
+    let line = serde_json::to_string(op).unwrap_or_else(|_| "{}".into());
+    if let Some(child) = dialog_helper.borrow_mut().as_mut() {
+        if let Some(stdin) = child.stdin.as_mut() {
+            let _ = writeln!(stdin, "{line}").and_then(|_| stdin.flush());
+        }
+    }
+}
+
+/// Map a dialog `submit` report's `values` onto `apply_presentation`. An
+/// untouched icon field (`{"changed":false}`) echoes the pin's current
+/// override straight through with no revalidation; a real edit (`changed`)
+/// always forces resolution, matching docs/unified-dialog.md's submit
+/// contract.
+fn apply_dialog_submit(
+    pins: &Rc<RefCell<Vec<Pin>>>,
+    resolver: &Rc<RefCell<apps::Resolver>>,
+    pin_id: &str,
+    values: &serde_json::Value,
+) -> Result<(), String> {
+    let name = values.get("name").and_then(|v| v.as_str()).unwrap_or("");
+    let icon_report = values.get("icon");
+    let changed = icon_report
+        .and_then(|v| v.get("changed"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let icon_owned: Option<(String, String)> = if changed {
+        match icon_report.and_then(|v| v.get("icon")) {
+            None | Some(serde_json::Value::Null) => None,
+            Some(icon_value) => {
+                let src = icon_value
+                    .get("src")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let value = icon_value
+                    .get("value")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                Some((src, value))
+            }
+        }
+    } else {
+        pins.borrow()
+            .iter()
+            .find(|pin| pin.id == pin_id)
+            .and_then(|pin| pin.icon.as_ref())
+            .map(|ov| (ov.src.as_str().to_string(), ov.value.clone()))
+    };
+    let icon_input = icon_owned
+        .as_ref()
+        .map(|(src, value)| (src.as_str(), value.as_str()));
+    apply_presentation(pins, resolver, pin_id, Some(name), icon_input, changed)
+}
+
+/// True when a live resident dialog helper (existing or freshly spawned)
+/// holds the slot. Unlike the menu, the helper's reports never reach the
+/// frontend: a "submit" is validated and persisted right here (the same
+/// pipeline `SetPresentation` uses), answered with `{"op":"accept"}` /
+/// `{"op":"reject",...}` on the same pipe, and a "cancel" just clears the
+/// flow. Reports whose token doesn't match the open flow are stale
+/// (superseded or already-closed dialog) and are dropped.
+#[allow(clippy::too_many_arguments)]
+fn ensure_dialog_helper(
+    webview: &WebView,
+    dialog_helper: &Rc<RefCell<Option<std::process::Child>>>,
+    dialog_open: &Rc<RefCell<Option<DialogFlow>>>,
+    pins: &Rc<RefCell<Vec<Pin>>>,
+    resolver: &Rc<RefCell<apps::Resolver>>,
+    last_tasks: &Rc<RefCell<Vec<wl::Task>>>,
+    last_json: &Rc<RefCell<String>>,
+) -> bool {
+    use std::process::Stdio;
+
+    {
+        let mut slot = dialog_helper.borrow_mut();
+        if let Some(child) = slot.as_mut() {
+            match child.try_wait() {
+                Ok(None) => return true,
+                Ok(Some(status)) => {
+                    eprintln!("[dialog] helper exited with {status}; respawning");
+                    *slot = None;
+                }
+                Err(error) => {
+                    eprintln!("[dialog] helper state check failed: {error}; respawning");
+                    if let Some(mut child) = slot.take() {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    }
+                }
+            }
+        }
+    }
+    let Some(path) = dialog_bin_path() else {
+        eprintln!("[dialog] could not locate surfboard-dialog binary");
+        return false;
+    };
+    let mut child = match std::process::Command::new(&path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => {
+            eprintln!("[dialog] spawn {path:?} failed: {error}");
+            return false;
+        }
+    };
+
+    let stdout = child.stdout.take();
+    let (tx, rx) = async_channel::unbounded::<String>();
+    std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader};
+        if let Some(stdout) = stdout {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if tx.send_blocking(line).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    {
+        let webview = webview.clone();
+        let dialog_open = dialog_open.clone();
+        let dialog_helper = dialog_helper.clone();
+        let pins = pins.clone();
+        let resolver = resolver.clone();
+        let last_tasks = last_tasks.clone();
+        let last_json = last_json.clone();
+        glib::spawn_future_local(async move {
+            while let Ok(line) = rx.recv().await {
+                let Ok(report) = serde_json::from_str::<serde_json::Value>(&line) else {
+                    eprintln!("[dialog] unparseable helper report: {line}");
+                    continue;
+                };
+                let token = report
+                    .get("token")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                let action = report
+                    .get("action")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                let pin_id = {
+                    let open = dialog_open.borrow();
+                    match open.as_ref() {
+                        Some(flow) if flow.token == token => Some(flow.pin_id.clone()),
+                        _ => None,
+                    }
+                };
+                let Some(pin_id) = pin_id else {
+                    hover_debug(&format!("stale dialog report action={action} token={token}"));
+                    continue;
+                };
+                match action {
+                    "cancel" => {
+                        *dialog_open.borrow_mut() = None;
+                    }
+                    "submit" => {
+                        let values = report
+                            .get("values")
+                            .cloned()
+                            .unwrap_or(serde_json::Value::Null);
+                        match apply_dialog_submit(&pins, &resolver, &pin_id, &values) {
+                            Ok(()) => {
+                                send_pin_state(
+                                    &webview,
+                                    &mut resolver.borrow_mut(),
+                                    &pins.borrow(),
+                                    &last_tasks.borrow(),
+                                    &last_json,
+                                    false,
+                                );
+                                send_dialog_op(
+                                    &dialog_helper,
+                                    &serde_json::json!({ "op": "accept", "token": token }),
+                                );
+                                *dialog_open.borrow_mut() = None;
+                            }
+                            Err(message) => {
+                                send_dialog_op(
+                                    &dialog_helper,
+                                    &serde_json::json!({
+                                        "op": "reject",
+                                        "token": token,
+                                        "message": message,
+                                    }),
+                                );
+                                // Validation failed: leave the flow open, same
+                                // as the helper leaves its dialog open.
+                            }
+                        }
+                    }
+                    other => eprintln!("[dialog] unknown action {other:?}"),
+                }
+            }
+            // helper gone (EOF): whatever dialog it showed died with it
+            *dialog_open.borrow_mut() = None;
+        });
+    }
+    *dialog_helper.borrow_mut() = Some(child);
+    true
+}
+
+/// Open (or retarget) the edit dialog for one pin: compose its spec from
+/// authoritative pin state and deliver it to the resident helper (respawned
+/// on demand if it died, lazily on the very first call). The helper
+/// supersedes any dialog it already has open.
+#[allow(clippy::too_many_arguments)]
+fn show_native_dialog(
+    webview: &WebView,
+    pins: &Rc<RefCell<Vec<Pin>>>,
+    resolver: &Rc<RefCell<apps::Resolver>>,
+    last_tasks: &Rc<RefCell<Vec<wl::Task>>>,
+    last_json: &Rc<RefCell<String>>,
+    dialog_helper: &Rc<RefCell<Option<std::process::Child>>>,
+    dialog_open: &Rc<RefCell<Option<DialogFlow>>>,
+    id: &str,
+    offset_x: f64,
+    bottom: f64,
+    focus: &str,
+) {
+    use std::io::Write;
+
+    let token = next_dialog_token();
+    let Some(spec) = dialog_spec_for_pin(
+        &pins.borrow(),
+        &mut resolver.borrow_mut(),
+        id,
+        &token,
+        offset_x,
+        bottom,
+        focus,
+    ) else {
+        eprintln!("[dialog] EditPin for unknown pin {id:?}");
+        return;
+    };
+    let spec_line = serde_json::to_string(&spec).unwrap_or_else(|_| "{}".into());
+
+    // A write failure means the helper died since we last checked: drop the
+    // dead handle and retry once on a fresh spawn.
+    for _ in 0..2 {
+        if !ensure_dialog_helper(
+            webview,
+            dialog_helper,
+            dialog_open,
+            pins,
+            resolver,
+            last_tasks,
+            last_json,
+        ) {
+            return; // spawn failure already reported
+        }
+        let delivered = dialog_helper
+            .borrow_mut()
+            .as_mut()
+            .and_then(|child| child.stdin.as_mut())
+            .map(|stdin| writeln!(stdin, "{spec_line}").and_then(|_| stdin.flush()).is_ok())
+            .unwrap_or(false);
+        if delivered {
+            *dialog_open.borrow_mut() = Some(DialogFlow {
+                token,
+                pin_id: id.to_string(),
+            });
+            return;
+        }
+        if let Some(mut child) = dialog_helper.borrow_mut().take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+    eprintln!("[dialog] helper is unreachable; edit dropped");
+}
+
+/// Locate the edit-dialog companion (sibling in dev, libexec when packaged).
+fn dialog_bin_path() -> Option<std::path::PathBuf> {
+    paths::helper("surfboard-dialog")
+}
+
 /// The open thumbnail popup helper: unlike the one-shot menu, its stdin stays
 /// open for replacement specs while its stdout streams NDJSON events.
 struct ThumbChild {
@@ -3707,7 +4098,7 @@ struct DockVisibilityInner {
     last_input: Rc<Cell<(i32, i32)>>,
     menu_open: Rc<RefCell<Option<String>>>,
     thumb_session: ThumbSession,
-    edit_focus_active: Rc<Cell<bool>>,
+    dialog_open: Rc<RefCell<Option<DialogFlow>>>,
     settings_session: SettingsSlot,
     hidden: Cell<bool>,
     pointer_inside: Cell<bool>,
@@ -3781,7 +4172,7 @@ impl DockVisibilityManager {
         last_input: Rc<Cell<(i32, i32)>>,
         menu_open: Rc<RefCell<Option<String>>>,
         thumb_session: ThumbSession,
-        edit_focus_active: Rc<Cell<bool>>,
+        dialog_open: Rc<RefCell<Option<DialogFlow>>>,
         settings_session: SettingsSlot,
     ) -> Self {
         let initial_geometry = {
@@ -3807,7 +4198,7 @@ impl DockVisibilityManager {
             last_input,
             menu_open,
             thumb_session,
-            edit_focus_active,
+            dialog_open,
             settings_session,
             hidden: Cell::new(false),
             pointer_inside: Cell::new(false),
@@ -3949,7 +4340,7 @@ impl DockVisibilityManager {
         held_for_settings
             || self.0.menu_open.borrow().is_some()
             || self.0.thumb_session.borrow().is_some()
-            || self.0.edit_focus_active.get()
+            || self.0.dialog_open.borrow().is_some()
     }
 
     fn wants_hidden(&self) -> bool {

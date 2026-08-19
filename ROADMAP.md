@@ -8,10 +8,11 @@ as items land or shift.
 Improvise beyond the letter of each item where it helps; leave a note in the
 commit when you do.
 
-1. **Preset import/export** _(medium)_
+1. **Preset import/export** _(medium, now unblocked)_
    Export a preset to JSON; import validates shape, checks name collision, and
-   prompts with a prefilled auto-resolved name ("Name (2)"). The prompt wants
-   the shared dialog companion — see item 4; don't build a second dialog path.
+   prompts with a prefilled auto-resolved name ("Name (2)"). The prompt reuses
+   the shipped `surfboard-dialog` helper (docs/unified-dialog.md — field-driven
+   spec, "Preset-import reuse" section); don't build a second dialog path.
    Baseline semantics memory applies: restore = ACTIVE PRESET, keep import from
    silently becoming the active baseline unless the user applies it.
 
@@ -34,19 +35,7 @@ commit when you do.
    exclusive_zone + negative-margin compensation (ZPR-9) becomes unnecessary —
    remove it in the same pass.
 
-4. **Unified rename/change-icon dialog; retire inline editing** _(medium,
-   unblocks 1)_
-   Inline forms are buggy (input randomly dies — likely layer-surface keyboard
-   interactivity/focus, same family as WebKit :hover sticking) and two forms
-   for one concept. One dialog: name + icon picker in a single popup.
-   Dependency decision to make first: user's macdialog (~/dev/macdialog,
-   kdialog-based macOS-style, WIP) vs a shipped `surfboard-dialog` Qt companion
-   following the menu-helper pattern (Kvantum styling + custom paint already
-   proven there; stdin spec / stdout result; resident optional). Leaning
-   shipped companion: no external dependency, packaging stays self-contained —
-   decide with user before building.
-
-5. **Dock position: Top / Bottom / Left / Right** _(meaty — phase it)_
+4. **Dock position: Top / Bottom / Left / Right** _(meaty — phase it)_
    (The old 6a — renaming the mislabeled "Position on screen" control to
    "Dock style" — is done.)
    a. Top: mirror of bottom (anchors, gravity, dodge math, popup/tooltip/menu
@@ -56,7 +45,7 @@ commit when you do.
    Bottom-anchored assumptions live in dock-geometry.js, visibility.rs, plate,
    tooltip, menu margins, thumbnail anchoring.
 
-6. **Survive KWin effects: Overview (Ctrl+W), Grid (Super+G), Present Windows
+5. **Survive KWin effects: Overview (Ctrl+W), Grid (Super+G), Present Windows
    (Ctrl+F9/F10), Show Desktop (Super+D)** _(meaty, research first)_
    The dock (and parked tooltip) flies away with these effects while the Plasma
    panel stays/fades. Panels survive because KWin classifies them as
@@ -152,6 +141,24 @@ commit when you do.
 
 ## Done (recent)
 
+- **Unified rename/change-icon dialog — `surfboard-dialog`** (2026-08-15,
+  design + protocol in [docs/unified-dialog.md](docs/unified-dialog.md)): new
+  shipped Qt/Kvantum companion (`dialog/`, sixth helper) following the
+  menu-helper pattern — lazy-resident, stdin spec / stdout result, its own
+  keyboard-exclusive Overlay layer surface. Replaces the buggy inline in-dock
+  editor entirely: the `EditFocus`/`EditFocusSettled` three-stage GTK keyboard
+  handshake is deleted, not fixed (the "input randomly dies" family was
+  layer-surface keyboard interactivity on the icon window). Native validation
+  loop: submit leaves the dialog pending until the host answers
+  `accept`/`reject` (inline error, no reopen flash); Rust owns the whole
+  validate→persist flow via a new `editpin` bridge command + shared
+  `apply_presentation` (SetPresentation unchanged for menu reset items). Icon
+  field: preview + theme/path/data-URL entry + portal file picker + reset;
+  focus-out cancels except while pending or the file picker is open. Dock
+  stays revealed while the dialog is open (`held_open` checks `dialog_open`).
+  Field-driven spec so preset import (item 1) reuses the helper unchanged.
+  Field test pending: Better Blur DX / Round-Corners user config needs
+  `surfboard-dialog` entries mirroring `surfboard-menu`.
 - **Updates section: real data** (2026-08-14, e52250f): host probes the running
   build vs the source tree it was compiled from (CARGO_PKG_VERSION, binary
   mtime, git HEAD/dirty via CARGO_MANIFEST_DIR) on a worker thread, pushed over

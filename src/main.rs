@@ -74,6 +74,7 @@ impl SettingsSurfaceMask {
         let shape = settings_shape::Shape {
             radius: settings_surface::RADIUS,
             k: settings_surface::CIRCLE_K,
+            flat_bottom: false,
         }
         .normalized();
         let spans = settings_shape::region_spans(width, height, &shape);
@@ -169,6 +170,21 @@ enum SurfaceStatusChannel {
 struct SurfaceStatusEvent {
     channel: SurfaceStatusChannel,
     result: Result<String, String>,
+}
+
+#[derive(Clone)]
+struct SurfaceSyncRequest {
+    settings: config::SurfaceSettings,
+    docked: bool,
+}
+
+impl SurfaceSyncRequest {
+    fn from_config(config: &config::Config) -> Self {
+        Self {
+            settings: config.surfaces.clone(),
+            docked: config.dock_mode == "docked",
+        }
+    }
 }
 
 fn unix_time_ms() -> u64 {
@@ -493,15 +509,15 @@ fn build_dock(app: &Application) {
     // slider is moving. One worker drains queued snapshots before every write,
     // preserving order while naturally coalescing bursts to the newest shape.
     let (surface_status_tx, surface_status_rx) = async_channel::unbounded::<SurfaceStatusEvent>();
-    let (surface_sync_tx, surface_sync_rx) = async_channel::unbounded::<config::SurfaceSettings>();
+    let (surface_sync_tx, surface_sync_rx) = async_channel::unbounded::<SurfaceSyncRequest>();
     {
         let surface_status_tx = surface_status_tx.clone();
         std::thread::spawn(move || {
-            while let Ok(mut settings) = surface_sync_rx.recv_blocking() {
+            while let Ok(mut request) = surface_sync_rx.recv_blocking() {
                 while let Ok(newer) = surface_sync_rx.try_recv() {
-                    settings = newer;
+                    request = newer;
                 }
-                let result = sync_better_blur_settings(&settings).map(|_| {
+                let result = sync_better_blur_settings(&request.settings, request.docked).map(|_| {
                     "KConfig matches the canonical surfaces and KWin accepted the effect reconfigure."
                         .into()
                 });
@@ -525,7 +541,7 @@ fn build_dock(app: &Application) {
             run_better_blur_preview_worker(surface_preview_rx, surface_status_tx)
         });
     }
-    let _ = surface_sync_tx.try_send(config.borrow().surfaces.clone());
+    let _ = surface_sync_tx.try_send(SurfaceSyncRequest::from_config(&config.borrow()));
     let _ = surface_preview_tx.try_send(config.borrow().surfaces.clone());
 
     // --- icon window: transparent webview on the Top layer, same as the plate, so
@@ -1151,6 +1167,8 @@ fn build_dock(app: &Application) {
                     let mode = config::normalized_dock_mode(mode);
                     config.borrow_mut().dock_mode = mode.clone();
                     config::save(&config.borrow());
+                    let _ =
+                        surface_sync_tx.try_send(SurfaceSyncRequest::from_config(&config.borrow()));
                     surface_send(&plate, &format!("mode {mode}"));
                     send_dock_mode(&webview, &mode);
                     visibility_manager.refresh_obstruction();
@@ -2082,7 +2100,7 @@ fn open_settings(
     plate: &SurfaceChild,
     tooltip: &SurfaceChild,
     surface_preview_tx: &async_channel::Sender<config::SurfaceSettings>,
-    surface_sync_tx: &async_channel::Sender<config::SurfaceSettings>,
+    surface_sync_tx: &async_channel::Sender<SurfaceSyncRequest>,
     resolver: &Rc<RefCell<apps::Resolver>>,
     pins: &Rc<RefCell<Vec<Pin>>>,
     last_ids: &Rc<RefCell<Vec<String>>>,
@@ -2398,6 +2416,8 @@ fn open_settings(
                 bridge::SettingsCommand::DockMode { mode } => {
                     let mode = config::normalized_dock_mode(&mode);
                     config.borrow_mut().dock_mode = mode.clone();
+                    let _ =
+                        surface_sync_tx.try_send(SurfaceSyncRequest::from_config(&config.borrow()));
                     send_dock_mode(&dock_webview, &mode);
                     surface_send(&plate, &format!("mode {mode}"));
                     visibility_manager.refresh_obstruction();
@@ -2435,6 +2455,8 @@ fn open_settings(
                     let baseline = config.borrow().baseline_settings();
                     let mode = baseline.dock_mode;
                     config.borrow_mut().dock_mode = mode.clone();
+                    let _ =
+                        surface_sync_tx.try_send(SurfaceSyncRequest::from_config(&config.borrow()));
                     apply_behavior_settings(
                         baseline.behavior,
                         &config,
@@ -2523,8 +2545,8 @@ fn open_settings(
                 bridge::SettingsCommand::SavePreset { name } => {
                     if config.borrow_mut().save_preset(&name).is_some() {
                         config::save(&config.borrow());
-                        let surfaces = config.borrow().surfaces.clone();
-                        let _ = surface_sync_tx.try_send(surfaces);
+                        let _ = surface_sync_tx
+                            .try_send(SurfaceSyncRequest::from_config(&config.borrow()));
                         settings_changed(&slot, &revision, &config.borrow());
                         surface_preview_dirty.set(false);
                         layout_preview_dirty.set(false);
@@ -2587,7 +2609,8 @@ fn open_settings(
                     push_advanced_status(&webview, &advanced_status.borrow());
                     let surfaces = config.borrow().surfaces.clone();
                     let _ = surface_preview_tx.try_send(surfaces.clone());
-                    let _ = surface_sync_tx.try_send(surfaces);
+                    let _ =
+                        surface_sync_tx.try_send(SurfaceSyncRequest::from_config(&config.borrow()));
                 }
                 bridge::SettingsCommand::ReloadDock => {
                     dock_webview.evaluate_javascript(
@@ -2952,7 +2975,7 @@ fn apply_complete_dock_settings(
     plate: &SurfaceChild,
     tooltip: &SurfaceChild,
     surface_preview_tx: &async_channel::Sender<config::SurfaceSettings>,
-    surface_sync_tx: &async_channel::Sender<config::SurfaceSettings>,
+    surface_sync_tx: &async_channel::Sender<SurfaceSyncRequest>,
     settings_slot: &SettingsSlot,
     revision: &Cell<u64>,
     visibility_manager: &DockVisibilityManager,
@@ -2969,7 +2992,7 @@ fn apply_complete_dock_settings(
     sync_layout_helper(plate, &current.layout);
     surface_send(plate, &format!("mode {}", current.dock_mode));
     let _ = surface_preview_tx.try_send(current.surfaces.clone());
-    let _ = surface_sync_tx.try_send(current.surfaces.clone());
+    let _ = surface_sync_tx.try_send(SurfaceSyncRequest::from_config(&current));
     push_surface_settings(dock_webview, &current.surfaces);
     push_layout_settings(dock_webview, &current.layout);
     push_behavior_settings(dock_webview, &current.behavior);
@@ -3004,11 +3027,14 @@ fn apply_surface_settings(
 
 fn persist_surface_settings(
     config: &Rc<RefCell<config::Config>>,
-    surface_sync_tx: &async_channel::Sender<config::SurfaceSettings>,
+    surface_sync_tx: &async_channel::Sender<SurfaceSyncRequest>,
     settings: &config::SurfaceSettings,
 ) {
     config::save(&config.borrow());
-    let _ = surface_sync_tx.try_send(settings.clone());
+    let _ = surface_sync_tx.try_send(SurfaceSyncRequest {
+        settings: settings.clone(),
+        docked: config.borrow().dock_mode == "docked",
+    });
 }
 
 fn apply_layout_settings(
@@ -5390,7 +5416,10 @@ fn sync_layout_helper(plate: &SurfaceChild, settings: &config::LayoutSettings) {
     );
 }
 
-fn sync_better_blur_settings(settings: &config::SurfaceSettings) -> Result<(), String> {
+fn sync_better_blur_settings(
+    settings: &config::SurfaceSettings,
+    docked: bool,
+) -> Result<(), String> {
     let t = &settings.tooltip;
     let values = [
         ("SquircleExponent", settings.plate.squircle_exponent()),
@@ -5433,7 +5462,7 @@ fn sync_better_blur_settings(settings: &config::SurfaceSettings) -> Result<(), S
         return Err(format!("kreadconfig6 exited with {}", output.status));
     }
     let current = String::from_utf8_lossy(&output.stdout);
-    let overrides = update_dock_blur_overrides(&current, settings.plate.blur_radius);
+    let overrides = update_dock_blur_overrides(&current, settings.plate.blur_radius, docked);
     run_checked(
         "kwriteconfig6",
         &[
@@ -5547,7 +5576,10 @@ fn run_better_blur_preview_worker(
 /// follows the popup's tooltip-style arrow.
 const THUMB_POPUP_RADIUS: f64 = 10.0;
 
-fn update_dock_blur_overrides(current: &str, radius: f64) -> String {
+fn update_dock_blur_overrides(current: &str, radius: f64, docked: bool) -> String {
+    // Better Blur owns the fractional final-composite boundary. The exact-size
+    // docked plate therefore needs a distinct mask whose lower radii are zero.
+    let plate_mask = if docked { "squircle-flat" } else { "squircle" };
     let mut plate_found = false;
     let mut settings_found = false;
     let mut thumbs_found = false;
@@ -5559,7 +5591,7 @@ fn update_dock_blur_overrides(current: &str, radius: f64) -> String {
                 Some("surfboard-plate") => {
                     fields.resize(6, String::new());
                     fields[1] = radius.to_string();
-                    fields[5] = "squircle".to_string();
+                    fields[5] = plate_mask.to_string();
                     plate_found = true;
                 }
                 Some("surfboard-settings-surface") => {
@@ -5582,7 +5614,7 @@ fn update_dock_blur_overrides(current: &str, radius: f64) -> String {
         })
         .collect();
     if !plate_found {
-        lines.push(format!("surfboard-plate\t{}\t\t\t\tsquircle", radius));
+        lines.push(format!("surfboard-plate\t{}\t\t\t\t{}", radius, plate_mask));
     }
     if !settings_found {
         lines.push(format!(
@@ -5621,7 +5653,7 @@ mod surface_settings_tests {
         let current = "zed-editor\t10\t84\t\t\n\
 surfboard-plate\t32\t\t130\t\tsquircle\n\
 surfboard-tooltip\t\t\t\t\t";
-        let updated = update_dock_blur_overrides(current, 27.5);
+        let updated = update_dock_blur_overrides(current, 27.5, false);
         assert_eq!(
             updated,
             "zed-editor\t10\t84\t\t\n\
@@ -5636,13 +5668,26 @@ surfboard-thumbnailer\t10\t\t\t\tpointed"
     fn settings_override_is_normalized_without_touching_other_fields() {
         let current = "surfboard-settings-surface\t7\t91\t88\t77\tsquircle\n\
 surfboard-plate\t32\t\t\t\tsquircle";
-        let updated = update_dock_blur_overrides(current, 30.0);
+        let updated = update_dock_blur_overrides(current, 30.0, false);
         assert_eq!(
             updated,
             "surfboard-settings-surface\t20\t91\t88\t77\t\n\
 surfboard-plate\t30\t\t\t\tsquircle\n\
 surfboard-thumbnailer\t10\t\t\t\tpointed"
         );
+    }
+
+    #[test]
+    fn docked_override_flattens_only_the_plate_mask() {
+        let current = "surfboard-plate\t32\t\t\t\tsquircle\n\
+surfboard-thumbnailer\t10\t\t\t\tpointed";
+        let docked = update_dock_blur_overrides(current, 32.0, true);
+        assert!(docked.contains("surfboard-plate\t32\t\t\t\tsquircle-flat"));
+        assert!(docked.contains("surfboard-thumbnailer\t10\t\t\t\tpointed"));
+
+        let floating = update_dock_blur_overrides(&docked, 32.0, false);
+        assert!(floating.contains("surfboard-plate\t32\t\t\t\tsquircle\n"));
+        assert!(!floating.contains("squircle-flat"));
     }
 
     #[test]

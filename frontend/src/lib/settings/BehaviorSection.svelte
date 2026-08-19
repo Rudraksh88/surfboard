@@ -78,7 +78,7 @@
     </header>
     <section class="group" aria-label="Dock style and launch feedback">
       <PopupRow
-        label="Position on screen"
+        label="Dock style"
         hint="Relationship to the bottom edge"
         value={dockMode}
         options={[

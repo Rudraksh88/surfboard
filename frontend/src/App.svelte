@@ -639,10 +639,10 @@
   };
   // ZPR-9: dock float mode. Floating = the MARGIN_BOTTOM gap (the icon window sits at
   // the screen edge and the row re-floats via bottom padding — that gap is also the
-  // ZPR-10 hit strip). Docked (Catalina) = flush to the edge (float 0); the plate is
-  // pushed off-screen at the bottom so only its top corners show. `bottomFill` is the
-  // one reactive value every gap-keyed geometry reads: icon float, input region, zone,
-  // tooltip/menu bottom, drag rest-Y, edge strip.
+  // ZPR-10 hit strip). Docked (Catalina) = an exact-size plate flush to the edge with
+  // square lower corners. `bottomFill` is the one reactive value every gap-keyed
+  // geometry reads: icon float, input region, zone, tooltip/menu bottom, drag rest-Y,
+  // edge strip.
   let dockMode = $state('floating'); // 'floating' | 'docked'
   const bottomFill = $derived(dockMode === 'docked' ? 0 : MARGIN_BOTTOM);
   const INPUT_REST_H = $derived(PLATE_H + bottomFill); // rest input reaches the screen edge
@@ -2556,7 +2556,7 @@
 
   // ZPR-9: switch dock float mode. The reactive `bottomFill` re-drives the icon
   // window/input/zone via the layout effect; the plate is told directly so it can
-  // reposition (flush + bottom-off-screen for docked).
+  // reposition and switch its lower-corner geometry.
   function setDockMode(m) {
     if ((m !== 'floating' && m !== 'docked') || m === dockMode) return;
     dockMode = m;

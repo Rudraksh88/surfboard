@@ -122,7 +122,7 @@ test('docked mode also keeps zero top clearance flush', () => {
     topClearance: 0,
   });
   assert.equal(zone, 74);
-  // The helper's docked margin/radius compensation preserves this invariant:
+  // The helper folds its docked zero-margin deviation into the raw zone:
   // effective boundary = raw zone + configured floating margin.
   assert.equal(zone + 8, 82);
 });

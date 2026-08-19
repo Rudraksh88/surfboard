@@ -39,6 +39,11 @@ const EDGE_BLEED: i32 = 0;
 const DEFAULT_WINDOW_MARGIN_BOTTOM: i32 = 8;
 const UNMAPPED_SIZE: i32 = 1;
 const STARTUP_PLATE_Y_OFFSET: i32 = 24;
+const PLATE_WINDOW_CSS: &str = "window, window.background, window.csd, window.solid-csd { \
+     background-color: transparent; background-image: none; \
+     box-shadow: none; border: none; outline: none; border-radius: 0; }\n\
+     decoration { background: transparent; border: none; box-shadow: none; \
+     border-radius: 0; }";
 
 enum Msg {
     /// width, height, snap. `snap` means the width is already a frame of the
@@ -46,7 +51,7 @@ enum Msg {
     /// below is for STEP changes only.
     Size(i32, i32, bool),
     Zone(i32),
-    /// Dock float mode (ZPR-9): true = docked (flush, bottom pushed off-screen).
+    /// Dock float mode (ZPR-9): true = exact-size, flush, flat-bottom docked style.
     Mode(bool),
     Margin(i32),
     Reserve(bool),
@@ -231,49 +236,33 @@ struct SizeAnim {
     last_slide_at: Option<std::time::Instant>,
 }
 
-fn shape_radius_px(shape: &shape::Shape) -> i32 {
-    shape.radius.round().max(0.0) as i32
-}
-
-fn resting_margin(docked: bool, shape: &shape::Shape, floating_margin: i32) -> i32 {
+fn resting_margin(docked: bool, floating_margin: i32) -> i32 {
     if docked {
-        -shape_radius_px(shape)
+        0
     } else {
         floating_margin
     }
 }
 
-fn applied_height(height: i32, docked: bool, shape: &shape::Shape) -> i32 {
-    height + if docked { shape_radius_px(shape) } else { 0 }
+/// KWin reserves `exclusive_zone + bottom_margin`. The frontend's raw zone is
+/// expressed relative to the configured floating margin, so fold the active
+/// style's margin deviation back into the zone. Docked now uses margin zero;
+/// unlike the old offscreen extension, no radius compensation remains.
+fn applied_zone(zone: i32, docked: bool, floating_margin: i32) -> i32 {
+    zone + floating_margin - resting_margin(docked, floating_margin)
 }
 
-fn applied_zone(zone: i32, docked: bool, shape: &shape::Shape, floating_margin: i32) -> i32 {
-    zone + floating_margin - resting_margin(docked, shape, floating_margin)
-}
-
-fn visibility_margin(
-    hidden: bool,
-    height: i32,
-    docked: bool,
-    shape: &shape::Shape,
-    floating_margin: i32,
-) -> i32 {
+fn visibility_margin(hidden: bool, height: i32, docked: bool, floating_margin: i32) -> i32 {
     if hidden {
-        -applied_height(height, docked, shape) - 2
+        -height - 2
     } else {
-        resting_margin(docked, shape, floating_margin)
+        resting_margin(docked, floating_margin)
     }
 }
 
-fn effective_zone(
-    reserve_space: bool,
-    zone: i32,
-    docked: bool,
-    shape: &shape::Shape,
-    floating_margin: i32,
-) -> i32 {
+fn effective_zone(reserve_space: bool, zone: i32, docked: bool, floating_margin: i32) -> i32 {
     if reserve_space {
-        applied_zone(zone, docked, shape, floating_margin)
+        applied_zone(zone, docked, floating_margin)
     } else {
         0
     }
@@ -354,8 +343,13 @@ fn paint_plus_lighter_pairs(
             let mask = gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, height);
             mask.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 1.0);
             mask.add_color_stop_rgba(fade, 1.0, 1.0, 1.0, 0.0);
-            mask.add_color_stop_rgba(1.0 - fade, 1.0, 1.0, 1.0, 0.0);
-            mask.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 1.0);
+            if !shape.flat_bottom {
+                // The flush plate has no visible lower contour. Retaining the
+                // rounded plate's bottom light band would create a false glow
+                // exactly where the removed offscreen extension used to be.
+                mask.add_color_stop_rgba(1.0 - fade, 1.0, 1.0, 1.0, 0.0);
+                mask.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 1.0);
+            }
             lcr.set_operator(gtk4::cairo::Operator::DestIn);
             let _ = lcr.set_source(&mask);
             let _ = lcr.paint();
@@ -469,12 +463,12 @@ fn build(app: &Application) {
     let plate_style = Rc::new(RefCell::new(PlateStyle::default()));
     let plate_outline = Rc::new(RefCell::new(PlateOutline::default()));
     let provider = gtk4::CssProvider::new();
-    provider.load_from_data(
-        "window, window.background, window.csd, window.solid-csd { \
-         background-color: transparent; background-image: none; \
-         box-shadow: none; border: none; outline: none; }\n\
-         decoration { background: transparent; border: none; box-shadow: none; }",
-    );
+    // GTK themes may round the toplevel node even when its background and
+    // border are transparent (Breeze uses 5px for `window.csd`). GTK then
+    // clips the DrawingArea snapshot, independently of our Cairo path and the
+    // compositor blur mask. Keep the helper surface rectangular and let the
+    // canonical plate geometry own every visible corner.
+    provider.load_from_data(PLATE_WINDOW_CSS);
     if let Some(display) = gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(
             &display,
@@ -934,8 +928,15 @@ fn build(app: &Application) {
                     let radius = it.next().and_then(|s| s.parse().ok());
                     let k = it.next().and_then(|s| s.parse().ok());
                     if let (Some(radius), Some(k)) = (radius, k) {
-                        let _ =
-                            tx.send_blocking(Msg::Shape(shape::Shape { radius, k }.normalized()));
+                        // Dock mode owns flat_bottom; the receiver preserves it.
+                        let _ = tx.send_blocking(Msg::Shape(
+                            shape::Shape {
+                                radius,
+                                k,
+                                flat_bottom: false,
+                            }
+                            .normalized(),
+                        ));
                     }
                 }
                 Some("style") => {
@@ -1026,46 +1027,32 @@ fn build(app: &Application) {
     glib::spawn_future_local(async move {
         let mut current_zone = 60;
         let mut plate_presented = false;
-        // ZPR-9 float mode. In docked mode the plate is grown by its corner radius
-        // and its margin set negative so the rounded bottom corners fall below the
-        // screen edge (flush bottom, rounded top). `last_h` is the frontend's logical
-        // plate height, so a mode flip can recompute the applied height.
+        // ZPR-9 float mode. Docked uses the frontend's exact logical size at
+        // margin zero and squares the canonical shape's bottom corners. The old
+        // +radius height/-radius margin extension let compositor blur sample
+        // offscreen black and darken the visible edge.
         let mut docked = false;
         let mut floating_margin = DEFAULT_WINDOW_MARGIN_BOTTOM;
         let mut last_h = UNMAPPED_SIZE;
         let mut reserve_space = true;
         let mut hidden = false;
-        // KWin's reserved strut (and where it pushes the zero-zone tooltip surface above
-        // the plate) is `exclusive_zone + bottom_margin`. Docked mode's negative margin
-        // (-r, the off-screen-corner trick) would shrink both by r — letting windows
-        // overlap the plate and dragging the tooltip r lower. Add the margin's deviation
-        // from the normal +MARGIN_BOTTOM back into the exclusive zone so the effective
-        // boundary stays `raw zone + floating margin` in both modes. The frontend offsets
-        // that margin when zero top clearance should sit flush with the plate. ZPR-9.
+        // KWin's reserved boundary is `exclusive_zone + bottom_margin`.
+        // Compensate docked's zero margin in the zone so windows and zero-zone
+        // helper surfaces stay at the same effective boundary. ZPR-9.
         while let Ok(msg) = rx.recv().await {
             match msg {
                 Msg::Size(w, h, snap) => {
                     last_h = h.max(1);
-                    let next = (
-                        w.max(1),
-                        applied_height(last_h, docked, &plate_shape.borrow()),
-                    );
+                    let next = (w.max(1), last_h);
                     if !plate_presented {
                         // A hidden cold start (dodge under a maximized window,
                         // auto-hide) must map directly off-screen — presenting
                         // at the startup-slide position and animating down
                         // would flash the plate's top edge.
                         let start_margin = if hidden {
-                            visibility_margin(
-                                hidden,
-                                last_h,
-                                docked,
-                                &plate_shape.borrow(),
-                                floating_margin,
-                            )
+                            visibility_margin(hidden, last_h, docked, floating_margin)
                         } else {
-                            resting_margin(docked, &plate_shape.borrow(), floating_margin)
-                                - STARTUP_PLATE_Y_OFFSET
+                            resting_margin(docked, floating_margin) - STARTUP_PLATE_Y_OFFSET
                         };
                         {
                             let mut s = size.borrow_mut();
@@ -1073,13 +1060,8 @@ fn build(app: &Application) {
                             s.target = s.current;
                             s.applied = next;
                             s.bottom_current = start_margin as f64;
-                            s.bottom_target = visibility_margin(
-                                hidden,
-                                last_h,
-                                docked,
-                                &plate_shape.borrow(),
-                                floating_margin,
-                            ) as f64;
+                            s.bottom_target =
+                                visibility_margin(hidden, last_h, docked, floating_margin) as f64;
                             s.bottom_applied = start_margin;
                             s.startup_slide_started = true;
                         }
@@ -1153,39 +1135,43 @@ fn build(app: &Application) {
                         reserve_space,
                         z,
                         docked,
-                        &plate_shape.borrow(),
                         floating_margin,
                     ));
                 }
                 Msg::Mode(d) => {
                     docked = d;
+                    plate_shape.borrow_mut().flat_bottom = d;
                     // the compensation depends on the (now-changed) margin, so reapply
                     window.set_exclusive_zone(effective_zone(
                         reserve_space,
                         current_zone,
                         docked,
-                        &plate_shape.borrow(),
                         floating_margin,
                     ));
                     if plate_presented {
                         // Snap (don't ease) so the plate stays aligned with the icon
-                        // row, which repositions instantly on the frontend. The extra
-                        // `r` of height in docked mode lives below the screen edge, so
-                        // the visible height is unchanged — only the top edge shifts.
+                        // row, which repositions instantly on the frontend. Surface
+                        // height is mode-independent; only the resting margin changes.
                         let mut s = size.borrow_mut();
-                        s.target.1 = applied_height(last_h, docked, &plate_shape.borrow()) as f64;
-                        s.current.1 = s.target.1;
-                        s.bottom_target = visibility_margin(
-                            hidden,
-                            last_h,
-                            docked,
-                            &plate_shape.borrow(),
-                            floating_margin,
-                        ) as f64;
+                        s.bottom_target =
+                            visibility_margin(hidden, last_h, docked, floating_margin) as f64;
                         if !s.slide_streamed {
                             s.bottom_current = s.bottom_target;
                         }
+                        // Size no longer changes on a mode switch, so explicitly
+                        // refresh every region consumer of the canonical shape.
+                        if let Some(mask) = plate_mask.borrow().as_ref() {
+                            mask.apply(
+                                s.applied.0 + EDGE_BLEED * 2,
+                                s.applied.1,
+                                &plate_shape.borrow(),
+                                plate_outline.borrow().blur_mask_inset(),
+                            );
+                        }
                     }
+                    // Both the protocol mask and margin are committed with a
+                    // surface update; guarantee one even at a constant size.
+                    plate_canvas.queue_draw();
                 }
                 Msg::Margin(margin) => {
                     floating_margin = margin.clamp(0, 48);
@@ -1193,17 +1179,11 @@ fn build(app: &Application) {
                         reserve_space,
                         current_zone,
                         docked,
-                        &plate_shape.borrow(),
                         floating_margin,
                     ));
                     if plate_presented {
-                        let next_margin = visibility_margin(
-                            hidden,
-                            last_h,
-                            docked,
-                            &plate_shape.borrow(),
-                            floating_margin,
-                        ) as f64;
+                        let next_margin =
+                            visibility_margin(hidden, last_h, docked, floating_margin) as f64;
                         let mut s = size.borrow_mut();
                         // The icon row moves on the same canonical update. Snap the
                         // native glass with it so the two surfaces never drift.
@@ -1219,7 +1199,6 @@ fn build(app: &Application) {
                         reserve_space,
                         current_zone,
                         docked,
-                        &plate_shape.borrow(),
                         floating_margin,
                     ));
                 }
@@ -1247,13 +1226,8 @@ fn build(app: &Application) {
                     if plate_presented {
                         let mut s = size.borrow_mut();
                         s.visibility_motion = true;
-                        s.bottom_target = visibility_margin(
-                            hidden,
-                            last_h,
-                            docked,
-                            &plate_shape.borrow(),
-                            floating_margin,
-                        ) as f64;
+                        s.bottom_target =
+                            visibility_margin(hidden, last_h, docked, floating_margin) as f64;
                         // Going off screen with a width ease still in flight strands it:
                         // the frame clock all but stops out there, so the surface would
                         // keep the half-shrunk width until some tick hundreds of ms later
@@ -1274,28 +1248,21 @@ fn build(app: &Application) {
                 Msg::Animation(duration) => {
                     visibility_animation_ms.set(duration.min(1_000));
                 }
-                Msg::Shape(next_shape) => {
+                Msg::Shape(mut next_shape) => {
+                    // Shape updates carry tunables; dock mode remains the owner
+                    // of the per-corner presentation state.
+                    next_shape.flat_bottom = docked;
                     *plate_shape.borrow_mut() = next_shape;
                     window.set_exclusive_zone(effective_zone(
                         reserve_space,
                         current_zone,
                         docked,
-                        &plate_shape.borrow(),
                         floating_margin,
                     ));
                     if plate_presented {
-                        let next_height =
-                            applied_height(last_h, docked, &plate_shape.borrow()) as f64;
-                        let next_margin = visibility_margin(
-                            hidden,
-                            last_h,
-                            docked,
-                            &plate_shape.borrow(),
-                            floating_margin,
-                        ) as f64;
+                        let next_margin =
+                            visibility_margin(hidden, last_h, docked, floating_margin) as f64;
                         let mut s = size.borrow_mut();
-                        s.target.1 = next_height;
-                        s.current.1 = next_height;
                         s.bottom_target = next_margin;
                         if !s.slide_streamed {
                             s.bottom_current = next_margin;
@@ -1303,7 +1270,7 @@ fn build(app: &Application) {
                         if let Some(mask) = plate_mask.borrow().as_ref() {
                             mask.apply(
                                 s.applied.0 + EDGE_BLEED * 2,
-                                next_height.round() as i32,
+                                s.applied.1,
                                 &plate_shape.borrow(),
                                 plate_outline.borrow().blur_mask_inset(),
                             );
@@ -1333,15 +1300,9 @@ fn build(app: &Application) {
                 Msg::Slide(p, travel) => {
                     if plate_presented && p.is_finite() {
                         let p = p.clamp(0.0, 1.0);
-                        let (shown, off) = {
-                            let shape = plate_shape.borrow();
-                            (
-                                visibility_margin(false, last_h, docked, &shape, floating_margin)
-                                    as f64,
-                                visibility_margin(true, last_h, docked, &shape, floating_margin)
-                                    as f64,
-                            )
-                        };
+                        let shown =
+                            visibility_margin(false, last_h, docked, floating_margin) as f64;
+                        let off = visibility_margin(true, last_h, docked, floating_margin) as f64;
                         let mut s = size.borrow_mut();
                         if !s.slide_streamed {
                             vis_debug(&format!(
@@ -1417,22 +1378,33 @@ mod layout_tests {
     use super::*;
 
     #[test]
-    fn floating_margin_and_docked_compensation_share_one_runtime_value() {
-        let shape = shape::Shape::default();
-        assert_eq!(resting_margin(false, &shape, 18), 18);
-        assert_eq!(applied_zone(100, false, &shape, 18), 100);
-        assert_eq!(resting_margin(true, &shape, 18), -28);
-        assert_eq!(applied_zone(100, true, &shape, 18), 146);
+    fn docked_zero_margin_preserves_the_effective_reserved_boundary() {
+        assert_eq!(resting_margin(false, 18), 18);
+        assert_eq!(applied_zone(100, false, 18), 100);
+        assert_eq!(resting_margin(true, 18), 0);
+        assert_eq!(applied_zone(100, true, 18), 118);
+        assert_eq!(
+            applied_zone(100, false, 18) + resting_margin(false, 18),
+            118
+        );
+        assert_eq!(applied_zone(100, true, 18) + resting_margin(true, 18), 118);
     }
 
     #[test]
     fn visibility_controls_reservation_and_moves_the_plate_offscreen() {
-        let shape = shape::Shape::default();
-        assert_eq!(effective_zone(true, 100, false, &shape, 8), 100);
-        assert_eq!(effective_zone(false, 100, false, &shape, 8), 0);
-        assert_eq!(visibility_margin(false, 70, false, &shape, 8), 8);
-        assert_eq!(visibility_margin(true, 70, false, &shape, 8), -72);
-        assert_eq!(visibility_margin(true, 70, true, &shape, 8), -100);
+        assert_eq!(effective_zone(true, 100, false, 8), 100);
+        assert_eq!(effective_zone(true, 100, true, 8), 108);
+        assert_eq!(effective_zone(false, 100, false, 8), 0);
+        assert_eq!(visibility_margin(false, 70, false, 8), 8);
+        assert_eq!(visibility_margin(false, 70, true, 8), 0);
+        assert_eq!(visibility_margin(true, 70, false, 8), -72);
+        assert_eq!(visibility_margin(true, 70, true, 8), -72);
+    }
+
+    #[test]
+    fn plate_css_neutralizes_theme_owned_toplevel_rounding() {
+        assert!(PLATE_WINDOW_CSS.contains("window.csd"));
+        assert!(PLATE_WINDOW_CSS.contains("border-radius: 0"));
     }
 
     #[test]

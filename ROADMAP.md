@@ -11,21 +11,11 @@ commit when you do.
 1. **Preset import/export** _(medium)_
    Export a preset to JSON; import validates shape, checks name collision, and
    prompts with a prefilled auto-resolved name ("Name (2)"). The prompt wants
-   the shared dialog companion — see item 3; don't build a second dialog path.
+   the shared dialog companion — see item 2; don't build a second dialog path.
    Baseline semantics memory applies: restore = ACTIVE PRESET, keep import from
    silently becoming the active baseline unless the user applies it.
 
-2. **Docked style: kill the offscreen-extension blur artifact** _(medium,
-   gotcha-laden)_
-   The flush style extends the plate offscreen to fake 0-radius bottom corners;
-   the blur layer samples black offscreen pixels and darkens near the edge.
-   Proper fix: per-corner radius in the plate's SDF shape (bottom corners 0
-   when docked) + exact-size surface, no offscreen slack. Mind: better-blur-dx
-   blurs whole surface geometry (wayland-helper-teardown-blur memory), KWin
-   exclusive_zone + negative-margin compensation (ZPR-9) becomes unnecessary —
-   remove it in the same pass.
-
-3. **Unified rename/change-icon dialog; retire inline editing** _(medium,
+2. **Unified rename/change-icon dialog; retire inline editing** _(medium,
    unblocks 1; WIP parked in user stashes 2026-08-15 — "somewhat macdialog by
    claude" has the full dialog/ helper + host wiring, deprioritized)_
    Inline forms are buggy (input randomly dies — likely layer-surface keyboard
@@ -38,9 +28,8 @@ commit when you do.
    shipped companion: no external dependency, packaging stays self-contained —
    decide with user before building.
 
-4. **Dock position: Top / Bottom / Left / Right** _(meaty — phase it)_
-   (The old 6a — renaming the mislabeled "Position on screen" control to
-   "Dock style" — is done.)
+3. **Dock position: Top / Bottom / Left / Right** _(meaty — phase it)_
+   (The formerly mislabeled "Position on screen" control is now "Dock style".)
    a. Top: mirror of bottom (anchors, gravity, dodge math, popup/tooltip/menu
       anchoring flip).
    b. Left/Right: real work — magnification axis, plate geometry, row layout,
@@ -48,7 +37,7 @@ commit when you do.
    Bottom-anchored assumptions live in dock-geometry.js, visibility.rs, plate,
    tooltip, menu margins, thumbnail anchoring.
 
-5. **Survive KWin effects: Overview (Ctrl+W), Grid (Super+G), Present Windows
+4. **Survive KWin effects: Overview (Ctrl+W), Grid (Super+G), Present Windows
    (Ctrl+F9/F10), Show Desktop (Super+D)** _(meaty, research first)_
    The dock (and parked tooltip) flies away with these effects while the Plasma
    panel stays/fades. Panels survive because KWin classifies them as
@@ -61,54 +50,16 @@ commit when you do.
 
 ## Backlog
 
-1. **Dock behaviour modes** _(meaty)_
-   Dodge-windows, always-on-top, auto-hide, fixed (current). Plus edge-trigger
-   to reveal the dock when auto-hidden (a thin always-present hot strip).
+1. **Typed dock/visibility modes** _(small refactor)_
+   Load-time normalization already keeps unknown values out of persisted state,
+   but `dock_mode` and `behavior.visibility.mode` remain strings throughout the
+   host. Replace them with serde-backed enums before dock position adds more
+   branches; unknown/missing values still fall back to the current defaults.
 
-2. **Settings UI** _(meaty; accepted architecture in
-   [docs/settings-ui.md](docs/settings-ui.md))_
-   Custom blurred Svelte window to configure the tunables/knobs (sizes, gaps,
-   radius, blur, behaviour mode, etc.) and persist them.
-   - Includes the **launch-bounce A/C toggle** (already wired as `bounceVariant`
-     + `.dock.b-*`, just needs a control).
-   - Persistence store already seeded: `~/.config/surfboard/config.json`
-     (`Config` in src/config.rs: `dock_mode`, `recent_files`,
-     `thumb_single_window`, and the live native/compositor `surfaces` contract);
-     extend it here.
-   - The dock menu (ZPR-11) already hosts quick toggles (dock style, launch bounce,
-     hit-bounds, Recent Files, single-window previews); the full UI mirrors them
-     and wires the disabled `Settings…` item.
-   - **Top-clearance knob:** expose the reserved gap above the plate (how far
-     windows stay off the dock — the layer-shell exclusive-zone strut). Today it's
-     a fixed `WINDOW_MARGIN_BOTTOM` (8px) of slack folded into the exclusive zone
-     in `surfboard-plate.rs`; make it a configurable tunable.
-   - **Reactive dock geometry contract:** expose semantic inputs such as resting
-     icon size, top/bottom padding, indicator bottom offset, tile gap, side
-     padding, and
-     float margin; do not expose or persist companion width/height offsets. Extend
-     `frontend/src/lib/dock-geometry.js` to accept the settings object and make its
-     result a Svelte `$derived`, then route plate size, input region, exclusive
-     zone, tooltip position, minimize targets, drag homes, and popup anchors
-     through it. Persist only the inputs in `config.json`. Plate IPC now dedupes
-     width and height together, so preserve that behavior when geometry becomes
-     reactive and padding-only changes update the native plate. The plate now
-     stays unmapped at a 1x1 sentinel until the frontend sends its authoritative
-     derived height; preserve that contract when settings become reactive.
-   - **Normalize `dock_mode` as an enum:** it's currently a `String` persisted
-     verbatim (`main.rs` DockMode handler). Invalid input is benign today (plate +
-     frontend both fall back to floating, so no visual desync) but `config.json`
-     can end up holding a value that disagrees with the render. Deserialize/clamp
-     to a known enum (unknown/missing → Floating) so the store is always valid —
-     matters once the UI reads the mode back or a third mode is added.
-   - **Window matching editor:** keep match-rule authoring out of the dock
-     surface. The full UI should expose app/window identity samples, rule
-     validation, priority, mode, and launch timeout with room for richer controls;
-     the dock itself keeps only lightweight name/icon overrides.
-   - **Recent Files controls:** the provider/config already support a global
-     gate, a 1–10 hard-clamped limit, and sparse per-app overrides. Add the
-     numeric slider and per-app inherit/show/hide controls here; the dock menu
-     already exposes the quick global toggle.
-
+2. **Window matching editor** _(meaty)_
+   Keep match-rule authoring in the full Settings window, not the dock surface.
+   Expose live app/window identity samples, rule validation, priority, match
+   mode, and launch timeout; retain lightweight name/icon overrides in the dock.
 
 ## Far Future / On Demand
 
@@ -144,6 +95,32 @@ commit when you do.
 
 ## Done (recent)
 
+- **Docked style: offscreen blur extension removed** (2026-08-19): docked mode
+  now presents the plate at its exact logical height and margin zero; its
+  canonical path has rounded top corners and square lower corners, shared by
+  Cairo paint, input, protocol blur, and hit regions. The old +radius height /
+  -radius margin and radius-based exclusive-zone compensation are gone while
+  the effective work-area boundary remains unchanged. Better Blur DX recognizes
+  a `squircle-flat` override, applies KWin's TL/TR/BR/BL radius order correctly,
+  and keeps the bottom edge uninset even for Glass. Mode-aware durable-sync
+  messages rewrite the plate override and reconfigure the effect on every style
+  change. The plate helper explicitly clears GTK's theme-owned toplevel radius
+  so Breeze's `window.csd` clip cannot round the client color and outlines a
+  second time while leaving the compositor blur square. Unit/build verification
+  is complete and the result is live-verified in both outline styles.
+- **Dock behaviour modes** (2026-07-18): Always visible, Windows go below,
+  Dodge windows, and Auto hide are implemented with a thin edge-trigger surface,
+  configurable reveal/hide timing and span, obstruction tracking, synchronized
+  plate/icon slides, and Settings controls. Later drag-to-pin and crossing fixes
+  completed the hidden-dock interaction paths.
+- **Settings UI** (2026-07-14–19; architecture in
+  [docs/settings-ui.md](docs/settings-ui.md)): the lazy related WebView, normal
+  frameless blurred window, live typed preview/commit pipeline, persistence,
+  responsive shell, and Appearance, Layout, Behavior, Window Previews, Files
+  and Menus, Presets, Updates, and Advanced sections are implemented. Semantic
+  geometry, top clearance, launch animation, recent-file overrides, and all
+  current visibility controls are exposed. Match-rule authoring remains its own
+  backlog item rather than keeping this completed UI epic open.
 - **Per-desktop app/window management** (2026-08-19): new
   `behavior.current_desktop_only` toggle (Settings → Behavior → Windows;
   default off = all desktops, today's behavior). The filter is one pure
@@ -354,22 +331,22 @@ commit when you do.
   auto-migrate on load (order preserved, rewritten once). Reorder + storage key by
   `id`; `keyOf` keeps `app_id` for app tiles so pin/unpin stays continuous.
   Behaviour-preserving. Design + remaining phases in [docs/pin-model.md](docs/pin-model.md).
-- Dock float modes — Floating / Docked (ZPR-9): a stylistic toggle (dock menu
-  radio now; Settings UI later). Floating = current (8px gap above the screen
-  edge). Docked = Catalina/flush: the whole dock drops to the edge (`bottomFill`
-  0) and the plate is pushed off-screen at the bottom by its corner radius `r`
-  (height `+r`, margin `-r`) so only its top corners show — flush bottom, rounded
-  top. One reactive `bottomFill` drives all gap-keyed frontend geometry (icon
+- Dock float modes — Floating / Docked (ZPR-9): a stylistic toggle in both the
+  dock menu and Settings. Floating keeps the 8px gap above the screen edge.
+  Docked is Catalina/flush: the whole dock drops to the edge (`bottomFill` 0),
+  with an exact-size plate whose lower corners are square and top corners retain
+  the configured squircle. One reactive `bottomFill` drives all gap-keyed
+  frontend geometry (icon
   float, input region, exclusive zone, tooltip/menu bottom, drag rest-Y, edge
   strip). The plate takes a `mode` command; the mode persists to
   `~/.config/surfboard/config.json` and is restored before the plate's first
   frame (no floating flash). Mode switch snaps (plate + icons move together;
   animating across the two-process split isn't worth it for a rare toggle). KWin's
-  reserved strut / tooltip push is `exclusive_zone + margin`, so docked's negative
-  margin is compensated back into the exclusive zone (floating unchanged) to keep
-  windows off the plate and the tooltip tracking the icon.
+  reserved strut / tooltip push is `exclusive_zone + margin`, so docked's zero
+  margin is folded into the exclusive zone (floating unchanged) to keep windows
+  off the plate and the tooltip tracking the icon.
   - _Deferred polish:_ the Floating↔Docked switch is an instant snap. A synced
-    cross-process transition (ease the icon-row float + the plate margin/height +
+    cross-process transition (ease the icon-row float + the plate margin +
     the exclusive zone in lockstep off one clock, icon window pinned at max height
     so only the input region + plate move) would make it glide, but the two-surface
     / two-process split makes lockstep fiddly — do it only if the polish is wanted.

@@ -18,6 +18,9 @@ The source geometry lives in `src/bin/surfboard_plate/shape.rs`:
 - cubic handle factor: `0.8 * radius`
 - four cubic Bezier corners joined by straight edges
 - radius clamped to half the available width and height for small surfaces
+- `flat_bottom` for docked mode: preserve both top curves, extend the vertical
+  sides to the allocation edge, and place the bottom path leg just beyond the
+  clip so the flush style has no lower outline
 
 `append_path()` emits the exact Cairo path used for the plate fill and both
 outlines. `region_spans()` samples the same cubic curve, scan-converts it into
@@ -76,8 +79,17 @@ it has no logical default height or independent runtime margin.
 
 The previous nested GTK boxes and rounded CSS borders were removed because GTK
 rounded rectangles cannot express this cubic shape. The plate still uses its
-existing width animation and docked-mode height/margin offset; every applied
-size queues a redraw and updates the matching regions.
+existing width animation; every applied size queues a redraw and updates the
+matching regions. Docked mode uses the exact logical plate height at bottom
+margin zero and switches the canonical geometry to `flat_bottom`. It no longer
+grows the surface by one radius and moves that extension offscreen.
+
+The helper also forces `border-radius: 0` on GTK's toplevel and decoration CSS
+nodes. This does not square the plate itself; it prevents the desktop GTK theme
+(Breeze currently supplies a `5px` radius for `window.csd`) from clipping the
+already-shaped Cairo buffer a second time. Without the reset, docked client
+color and outlines acquire small rounded lower corners even though the separate
+compositor blur mask is flat.
 
 ## Surface regions
 
@@ -117,7 +129,7 @@ solve this at the compositor's final composite stage.
 For `surfboard-plate`, configure:
 
 - corner radius: `28px` (the same value as `shape::RADIUS`)
-- Squircle corner shape: enabled
+- mask kind: `squircle` while floating, `squircle-flat` while docked
 
 This override deliberately transfers fractional boundary ownership from the
 binary client region to Better Blur. The effect uses the full undecorated
@@ -127,6 +139,12 @@ plate-mask inset alongside the radius and exponent, allowing that SDF to match
 a thin Glass outline instead of relying on a thick outline to cover excess
 blur. Its exponent `3.1` closely approximates the plate's `K=0.8` cubic and its
 `1.5` feather strengthens edge coverage without moving the geometric boundary.
+The flat variant passes KWin radii in their native TL/TR/BR/BL order with both
+lower values zero. It uses a one-sided vertical inset: Glass can still inset the
+top and sides to its outer stroke without pulling blur away from the screen
+edge. The host includes dock mode in its durable compositor-sync request, so a
+style switch rewrites this override before asking KWin to reconfigure the
+effect; live radius previews retain the currently applied corner mode.
 
 The SDF runs only for windows whose override selects Squircle. It adds a small
 amount of fragment work to the final plate composite, but does not add blur
@@ -272,6 +290,9 @@ also confirm:
 - the plate and tooltips remain layer-shell surfaces
 - all four blur corners follow the visible path
 - the dual outlines remain intact during width breathing
-- docked mode hides only the intended lower portion
+- docked mode has unchanged top corners, square lower corners, side strokes to
+  the screen edge, no lower outline, and no dark blur band near that edge
+- changing the GTK theme cannot add a second radius to the client-color layer
+- Floating ↔ Docked preserves the effective work-area and helper-surface shelf
 - no layer-shell or "blur mask unavailable" warnings appear
 - resizing does not introduce visible stalls or stale blur rectangles

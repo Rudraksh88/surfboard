@@ -137,7 +137,7 @@ pub enum Command {
     /// Open or raise the lazy related Settings WebView.
     OpenSettings,
     /// Dock float mode (ZPR-9): "floating" | "docked". Forwarded to the plate so it
-    /// repositions (docked = flush + bottom off-screen); the frontend geometry keys
+    /// repositions (docked = flush + flat lower corners); the frontend geometry keys
     /// off it too.
     DockMode {
         mode: String,

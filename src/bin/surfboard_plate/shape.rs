@@ -10,6 +10,10 @@ const CORNER_STEPS: usize = 12;
 pub struct Shape {
     pub radius: f64,
     pub k: f64,
+    /// Square bottom corners for the flush dock style. The bottom edge is
+    /// emitted just beyond the allocation so fills reach the last pixel while
+    /// outline strokes are clipped at the screen edge.
+    pub flat_bottom: bool,
 }
 
 impl Default for Shape {
@@ -17,6 +21,7 @@ impl Default for Shape {
         Self {
             radius: DEFAULT_RADIUS,
             k: DEFAULT_K,
+            flat_bottom: false,
         }
     }
 }
@@ -37,16 +42,36 @@ fn finite_or(value: f64, fallback: f64) -> f64 {
     }
 }
 
+fn corner_geometry(
+    left: f64,
+    top: f64,
+    right: f64,
+    height: f64,
+    inset: f64,
+    shape: &Shape,
+) -> (f64, f64) {
+    let nominal_bottom = (height - inset).max(top);
+    let radius = shape
+        .radius
+        .min((right - left) / 2.0)
+        .min((nominal_bottom - top) / 2.0)
+        .max(0.0);
+    // Keep the radius clamp tied to the nominal allocation so switching dock
+    // style cannot alter the top corners. The extra pixel puts a flat bottom
+    // stroke wholly beyond the clip while the vertical sides remain visible.
+    let bottom = if shape.flat_bottom {
+        height + inset + 1.0
+    } else {
+        nominal_bottom
+    };
+    (radius, bottom)
+}
+
 pub fn append_path(cr: &cairo::Context, width: f64, height: f64, inset: f64, shape: &Shape) {
     let left = inset;
     let top = inset;
     let right = (width - inset).max(left);
-    let bottom = (height - inset).max(top);
-    let radius = shape
-        .radius
-        .min((right - left) / 2.0)
-        .min((bottom - top) / 2.0)
-        .max(0.0);
+    let (radius, bottom) = corner_geometry(left, top, right, height, inset, shape);
     let handle = shape.k * radius;
 
     cr.new_sub_path();
@@ -60,24 +85,29 @@ pub fn append_path(cr: &cairo::Context, width: f64, height: f64, inset: f64, sha
         right,
         top + radius,
     );
-    cr.line_to(right, bottom - radius);
-    cr.curve_to(
-        right,
-        bottom - radius + handle,
-        right - radius + handle,
-        bottom,
-        right - radius,
-        bottom,
-    );
-    cr.line_to(left + radius, bottom);
-    cr.curve_to(
-        left + radius - handle,
-        bottom,
-        left,
-        bottom - radius + handle,
-        left,
-        bottom - radius,
-    );
+    if shape.flat_bottom {
+        cr.line_to(right, bottom);
+        cr.line_to(left, bottom);
+    } else {
+        cr.line_to(right, bottom - radius);
+        cr.curve_to(
+            right,
+            bottom - radius + handle,
+            right - radius + handle,
+            bottom,
+            right - radius,
+            bottom,
+        );
+        cr.line_to(left + radius, bottom);
+        cr.curve_to(
+            left + radius - handle,
+            bottom,
+            left,
+            bottom - radius + handle,
+            left,
+            bottom - radius,
+        );
+    }
     cr.line_to(left, top + radius);
     cr.curve_to(
         left,
@@ -94,17 +124,11 @@ pub fn region_spans(width: i32, height: i32, shape: &Shape) -> Vec<SpanRect> {
     region_spans_inset(width, height, shape, 0.0)
 }
 
-pub fn region_spans_inset(
-    width: i32,
-    height: i32,
-    shape: &Shape,
-    inset: f64,
-) -> Vec<SpanRect> {
+pub fn region_spans_inset(width: i32, height: i32, shape: &Shape, inset: f64) -> Vec<SpanRect> {
     if width <= 0 || height <= 0 {
         return Vec::new();
     }
-    let inset = finite_or(inset, 0.0)
-        .clamp(0.0, (width.min(height) as f64 / 2.0).max(0.0));
+    let inset = finite_or(inset, 0.0).clamp(0.0, (width.min(height) as f64 / 2.0).max(0.0));
     let points = sampled_outline(width as f64, height as f64, inset, shape);
     let mut rows = Vec::with_capacity(height as usize);
 
@@ -156,12 +180,7 @@ fn sampled_outline(width: f64, height: f64, inset: f64, shape: &Shape) -> Vec<(f
     let left = inset;
     let top = inset;
     let right = (width - inset).max(left);
-    let bottom = (height - inset).max(top);
-    let radius = shape
-        .radius
-        .min((right - left) / 2.0)
-        .min((bottom - top) / 2.0)
-        .max(0.0);
+    let (radius, bottom) = corner_geometry(left, top, right, height, inset, shape);
     let handle = shape.k * radius;
     let mut points = vec![((left + right) / 2.0, top), (right - radius, top)];
     append_cubic(
@@ -171,22 +190,27 @@ fn sampled_outline(width: f64, height: f64, inset: f64, shape: &Shape) -> Vec<(f
         (right, top + radius - handle),
         (right, top + radius),
     );
-    points.push((right, bottom - radius));
-    append_cubic(
-        &mut points,
-        (right, bottom - radius),
-        (right, bottom - radius + handle),
-        (right - radius + handle, bottom),
-        (right - radius, bottom),
-    );
-    points.push((left + radius, bottom));
-    append_cubic(
-        &mut points,
-        (left + radius, bottom),
-        (left + radius - handle, bottom),
-        (left, bottom - radius + handle),
-        (left, bottom - radius),
-    );
+    if shape.flat_bottom {
+        points.push((right, bottom));
+        points.push((left, bottom));
+    } else {
+        points.push((right, bottom - radius));
+        append_cubic(
+            &mut points,
+            (right, bottom - radius),
+            (right, bottom - radius + handle),
+            (right - radius + handle, bottom),
+            (right - radius, bottom),
+        );
+        points.push((left + radius, bottom));
+        append_cubic(
+            &mut points,
+            (left + radius, bottom),
+            (left + radius - handle, bottom),
+            (left, bottom - radius + handle),
+            (left, bottom - radius),
+        );
+    }
     points.push((left, top + radius));
     append_cubic(
         &mut points,
@@ -244,14 +268,39 @@ mod tests {
     }
 
     #[test]
+    fn flat_bottom_changes_only_the_lower_corners() {
+        let flat = Shape {
+            flat_bottom: true,
+            ..Shape::default()
+        };
+        let flat_spans = region_spans(300, 74, &flat);
+        let round_spans = region_spans(300, 74, &Shape::default());
+
+        assert_eq!(flat_spans.iter().map(|r| r.height).sum::<i32>(), 74);
+        assert!(flat_spans
+            .iter()
+            .any(|r| r.y + r.height == 74 && r.x == 0 && r.width == 300));
+        assert!(flat_spans.iter().all(|r| !(r.y == 0 && r.x == 0)));
+
+        let top_rows = |spans: &[SpanRect]| {
+            spans
+                .iter()
+                .filter(|r| r.y < 20)
+                .map(|r| (r.x, r.y, r.width, r.height))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(top_rows(&flat_spans), top_rows(&round_spans));
+    }
+
+    #[test]
     fn inset_region_stays_inside_the_canonical_plate() {
         let full = region_spans(300, 74, &Shape::default());
         let inset = region_spans_inset(300, 74, &Shape::default(), 1.5);
         assert!(!inset.is_empty());
-        assert!(inset.iter().map(|r| r.height).sum::<i32>()
-            < full.iter().map(|r| r.height).sum::<i32>());
-        assert!(inset
-            .iter()
-            .all(|r| r.x >= 1 && r.x + r.width <= 299));
+        assert!(
+            inset.iter().map(|r| r.height).sum::<i32>()
+                < full.iter().map(|r| r.height).sum::<i32>()
+        );
+        assert!(inset.iter().all(|r| r.x >= 1 && r.x + r.width <= 299));
     }
 }

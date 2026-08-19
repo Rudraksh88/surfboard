@@ -16,8 +16,10 @@ commit when you do.
    silently becoming the active baseline unless the user applies it.
 
 2. **Unified rename/change-icon dialog; retire inline editing** _(medium,
-   unblocks 1; WIP parked in user stashes 2026-08-15 — "somewhat macdialog by
-   claude" has the full dialog/ helper + host wiring, deprioritized)_
+   unblocks 1; UNPARKED 2026-08-20 on branch `dialog` — the 2026-08-15 stash is
+   restored, merged onto master, and the review round is in: icon slot, portal
+   picker, borderless actions, "i" tips, one text column. Awaiting the user's
+   live pass on the full host flow)_
    Inline forms are buggy (input randomly dies — likely layer-surface keyboard
    interactivity/focus, same family as WebKit :hover sticking) and two forms
    for one concept. One dialog: name + icon picker in a single popup.

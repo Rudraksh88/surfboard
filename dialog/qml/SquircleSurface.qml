@@ -79,7 +79,10 @@ Item {
         layer.effect: ShaderEffect {
             property variant source
             property real intensity: root.rimIntensity
-            fragmentShader: Qt.resolvedUrl("shaders/additive.frag.qsb")
+            // Pinned to the resource, not resolved beside this file: the compiled
+            // .qsb only exists in the binary, and the card can be loaded from the
+            // source tree (SURFBOARD_DIALOG_QML_DIR).
+            fragmentShader: "qrc:/qml/shaders/additive.frag.qsb"
         }
 
         ShapePath {

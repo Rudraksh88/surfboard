@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Dialogs
+import QtQuick.Effects
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.layershell as LayerShell
@@ -65,7 +66,6 @@ Window {
 
     property bool shown: false
     property bool leaving: false
-    property bool seenActive: false
     property bool filePickerOpen: false
     property bool kbNav: false
     readonly property bool showFocusRing: kbNav
@@ -79,6 +79,9 @@ Window {
     property string initialIconText: ""
     property bool iconTouched: false
     property bool iconReset: false
+    // Icon-input tips, disclosed from the help affordance. The card grows for
+    // them because the user asked for them; a rejection message must not.
+    property bool helpOpen: false
 
     readonly property int buttonSpacing: 8
     readonly property real rowButtonWidth:
@@ -88,10 +91,16 @@ Window {
         return widest > 0 && widest + 32 <= rowButtonWidth
     }
 
+    readonly property string tipsText: qsTr(
+        "Enter an icon theme name (firefox), an absolute file path, or a "
+        + "data:image/… URI. SVG, PNG, JPEG and WebP are supported, up to "
+        + "8 MiB. Resolved icons are cached — after editing the source file, "
+        + "use Reload Icon in the tile's menu.")
+
     readonly property string previewValue: {
         if (!hasIcon)
             return ""
-        if (iconReset)
+        if (iconReset || (iconTouched && iconEntry.text.trim() === ""))
             return iconSpec.defaultPreview || ""
         if (iconTouched)
             return iconEntry.text
@@ -107,12 +116,33 @@ Window {
     LayerShell.Window.layer: LayerShell.Window.LayerOverlay
     LayerShell.Window.anchors:
         LayerShell.Window.AnchorTop | LayerShell.Window.AnchorLeft
+    // Placement, plus whatever the user has dragged the card to. A layer
+    // surface has no compositor-side interactive move, so dragging is margin
+    // arithmetic: see `dragBy()` for why measuring in surface-local coordinates
+    // is exact rather than a feedback loop.
+    property real dragOffsetX: 0
+    property real dragOffsetY: 0
+    property bool dragging: false
+    readonly property int restingLeft: snapNear((Screen.width - width) / 2)
+    readonly property int restingTop: snapNear(
+        (Screen.height - height) / 2 - Math.round(Screen.height * 0.16))
+    // Whole pixels while dragging so the card tracks the pointer smoothly; the
+    // 4px grid — which is about keeping the shadow and stroke crisp at rest —
+    // reapplies the moment the button comes up.
+    readonly property int placedLeft: Math.max(0, Math.min(
+        Screen.width - width,
+        dragging ? Math.round(restingLeft + dragOffsetX)
+                 : snapNear(restingLeft + dragOffsetX)))
+    readonly property int placedTop: Math.max(0, Math.min(
+        Screen.height - height,
+        dragging ? Math.round(restingTop + dragOffsetY)
+                 : snapNear(restingTop + dragOffsetY)))
+
     LayerShell.Window.margins: ({
         "right": 0,
         "bottom": 0,
-        "left": Math.max(0, snapNear((Screen.width - width) / 2)),
-        "top": Math.max(0, snapNear(
-            (Screen.height - height) / 2 - Math.round(Screen.height * 0.16)))
+        "left": placedLeft,
+        "top": placedTop
     })
     LayerShell.Window.keyboardInteractivity:
         LayerShell.Window.KeyboardInteractivityExclusive
@@ -159,7 +189,9 @@ Window {
         errorState = false
         errorField = ""
         kbNav = false
-        seenActive = false
+        helpOpen = false
+        dragOffsetX = 0
+        dragOffsetY = 0
         filePickerOpen = false
         leaving = false
         shown = false
@@ -209,14 +241,15 @@ Window {
         if (hasText)
             values[String(textSpec.id)] = nameEntry.text
         if (hasIcon) {
+            const iconText = iconEntry.text.trim()
             const result = ({ "changed": iconTouched })
             if (iconTouched) {
-                if (iconReset) {
+                if (iconReset || iconText === "") {
                     result.icon = null
                 } else {
                     result.icon = ({
-                        "src": iconSource(iconEntry.text),
-                        "value": iconEntry.text
+                        "src": iconSource(iconText),
+                        "value": iconText
                     })
                 }
             }
@@ -244,6 +277,7 @@ Window {
             candidates.push(iconEntry)
             candidates.push(chooseButton)
             candidates.push(resetButton)
+            candidates.push(helpButton)
         }
         candidates.push(cancelButton)
         candidates.push(saveButton)
@@ -295,7 +329,30 @@ Window {
         if (awaitingVerdict)
             return
         filePickerOpen = true
+        // The card is an Overlay-layer surface, so it floats over the portal's
+        // chooser and would swallow every click inside its own bounds. Unmap it
+        // for the duration; `shown` stays true, so coming back is instant and
+        // does not replay the entrance. The dim stays up and keeps the modal
+        // reading.
+        dialogBridge.setBlurPolygon([])
+        visible = false
+        // The dim is an Overlay layer surface and the chooser is an ordinary
+        // window: it would open underneath. Take the backdrop down with the
+        // card and bring both back together.
+        dialogBridge.setBackdrop(false)
         iconPicker.open()
+    }
+
+    function restoreAfterPicker(selectEntry) {
+        filePickerOpen = false
+        if (leaving)
+            return
+        visible = true
+        dialogBridge.setBackdrop(true)
+        updateBlurRegion()
+        dialogBridge.refreshBlurSoon()
+        requestActivate()
+        iconEntry.takeFocus(selectEntry)
     }
 
     function resetIcon() {
@@ -307,6 +364,17 @@ Window {
         if (errorField === String(iconSpec.id || "icon"))
             errorState = false
         iconEntry.takeFocus(false)
+    }
+
+    // The pointer reports positions in SURFACE-local coordinates, and the
+    // surface is what we are moving, so a naive `offset += delta` double-counts.
+    // Applying the delta from the press point against the CURRENT offset is
+    // exact: with s the offset, p the pointer on screen and l = p - s the local
+    // reading, s_new = s + (l - l0) = p - l0 = s0 + (p - p0). The lag of an
+    // in-flight commit corrects itself on the next event instead of drifting.
+    function dragBy(dx, dy) {
+        dragOffsetX += dx
+        dragOffsetY += dy
     }
 
     function updateBlurRegion() {
@@ -340,20 +408,6 @@ Window {
         if (visible && !shown)
             settleTimer.restart()
     }
-    onActiveChanged: {
-        if (active) {
-            seenActive = true
-        } else if (seenActive && visible && !leaving && !awaitingVerdict
-                   && !filePickerOpen && !dialogBridge.noFocusDismiss) {
-            Qt.callLater(function() {
-                if (!root.active && !root.filePickerOpen && !root.leaving
-                    && !root.awaitingVerdict) {
-                    root.cancelDialog()
-                }
-            })
-        }
-    }
-
     onAwaitingVerdictChanged: {
         if (awaitingVerdict) {
             busyTimer.restart()
@@ -397,7 +451,7 @@ Window {
         title: qsTr("Choose Icon")
         fileMode: FileDialog.OpenFile
         nameFilters: [
-            qsTr("Images (*.png *.jpg *.jpeg *.webp *.svg *.svgz *.bmp *.gif *.ico)"),
+            qsTr("Images (*.png *.jpg *.jpeg *.webp *.svg)"),
             qsTr("All files (*)")
         ]
         onAccepted: {
@@ -405,19 +459,9 @@ Window {
             root.iconTouched = true
             root.iconReset = false
             iconEntry.text = path
-            root.filePickerOpen = false
-            if (!root.leaving) {
-                root.requestActivate()
-                iconEntry.takeFocus(true)
-            }
+            root.restoreAfterPicker(true)
         }
-        onRejected: {
-            root.filePickerOpen = false
-            if (!root.leaving) {
-                root.requestActivate()
-                iconEntry.takeFocus(false)
-            }
-        }
+        onRejected: root.restoreAfterPicker(false)
     }
 
     // Hidden copies keep the row/stack decision tied to precisely the same font
@@ -477,7 +521,126 @@ Window {
         Keys.onReturnPressed: root.submitDialog()
         Keys.onEnterPressed: root.submitDialog()
 
-        TapHandler { onTapped: root.kbNav = false }
+        // Help affordance, top-right (macdialog Plate.qml:832). Marked with
+        // "i" rather than "?" — it discloses input rules, it does not open a
+        // help browser.
+        Rectangle {
+            id: helpButton
+
+            property bool blocked: root.awaitingVerdict
+            readonly property bool hasActiveFocus: activeFocus
+            readonly property bool navEnabled: visible && !blocked
+
+            function takeFocus() { forceActiveFocus() }
+
+            visible: root.hasIcon
+            width: 28
+            height: 28
+            radius: height / 2
+            color: "transparent"
+            anchors.top: parent.top
+            anchors.right: parent.right
+            anchors.topMargin: 16 + root.cardPadTop
+            anchors.rightMargin: 16
+            activeFocusOnTab: true
+            opacity: blocked ? 0.4 : 1
+            Behavior on opacity { NumberAnimation { duration: 140 } }
+            z: 3
+
+            Keys.onSpacePressed: if (!blocked) root.helpOpen = !root.helpOpen
+            Keys.onReturnPressed: if (!blocked) root.helpOpen = !root.helpOpen
+            Keys.onEnterPressed: if (!blocked) root.helpOpen = !root.helpOpen
+            Keys.onPressed: (event) => {
+                switch (event.key) {
+                case Qt.Key_Tab:
+                case Qt.Key_Down:
+                case Qt.Key_Right:
+                    root.navigate(1)
+                    event.accepted = true
+                    break
+                case Qt.Key_Backtab:
+                case Qt.Key_Up:
+                case Qt.Key_Left:
+                    root.navigate(-1)
+                    event.accepted = true
+                    break
+                }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                radius: parent.radius
+                antialiasing: true
+                color: root.helpOpen ? "#FFFFFFFF" : "#08FFFFFF"
+                opacity: root.helpOpen ? 1.0 : (helpHover.hovered ? 0.25 : 0.15)
+                Behavior on opacity { NumberAnimation { duration: 90 } }
+
+                layer.enabled: visible && !root.helpOpen
+                layer.smooth: true
+                layer.samples: 4
+                layer.effect: MultiEffect {
+                    brightness: 10
+                    contrast: 6
+                    saturation: 1.0
+                }
+            }
+
+            Text {
+                anchors.centerIn: parent
+                text: "?"
+                color: root.helpOpen ? "#FF000000" : Qt.rgba(1, 1, 1, 0.92)
+                font.family: "Inter Variable"
+                font.weight: Font.DemiBold
+                font.variableAxes: ({ "wght": Font.DemiBold })
+                font.features: ({ "cpsp": 1, "ss04": 1, "cv03": 1, "cv04": 1 })
+                font.pixelSize: 15
+                font.letterSpacing: -0.2
+            }
+
+            FocusRing {
+                ringWidth: root.focusRingWidth
+                gap: root.focusRingGap
+                ringColor: Qt.rgba(root.accent.r, root.accent.g, root.accent.b,
+                                   root.focusRingAlpha)
+                active: root.showFocusRing && helpButton.activeFocus
+                        && !helpButton.blocked
+            }
+
+            HoverHandler {
+                id: helpHover
+                enabled: !helpButton.blocked
+                cursorShape: Qt.PointingHandCursor
+            }
+            TapHandler {
+                enabled: !helpButton.blocked
+                onTapped: root.helpOpen = !root.helpOpen
+            }
+        }
+
+        MouseArea {
+            id: cardDrag
+
+            property real pressX: 0
+            property real pressY: 0
+
+            anchors.fill: parent
+            z: 1
+            cursorShape: Qt.ArrowCursor
+            acceptedButtons: Qt.LeftButton
+            onPressed: (mouse) => {
+                pressX = mouse.x
+                pressY = mouse.y
+                root.kbNav = false
+                root.dragging = true
+            }
+            onPositionChanged: (mouse) => {
+                if (!pressed)
+                    return
+                root.dragBy(mouse.x - pressX, mouse.y - pressY)
+            }
+            onReleased: root.dragging = false
+            onCanceled: root.dragging = false
+        }
 
         SquircleSurface {
             anchors.fill: parent
@@ -502,16 +665,61 @@ Window {
             spacing: 0
             z: 2
 
+            // The subject's icon leads the card (macdialog's Plate order:
+            // icon, headline, body), and it is the primary way to change it —
+            // clicking opens the picker. The icon row below carries no second
+            // preview of the same thing.
+            Item {
+                id: iconSlot
+                visible: root.hasIcon
+                Layout.preferredWidth: 64
+                Layout.preferredHeight: 64
+                Layout.topMargin: 6
+                Layout.leftMargin: 6
+                Layout.bottomMargin: 22
+                scale: iconTap.pressed ? 0.94 : (iconHover.hovered ? 1.08 : 1)
+                Behavior on scale {
+                    NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+                }
+
+                Kirigami.Icon {
+                    anchors.fill: parent
+                    visible: root.previewKind === "theme" && root.previewValue !== ""
+                    source: root.previewValue
+                    roundToIconSize: false
+                }
+
+                Image {
+                    anchors.fill: parent
+                    visible: root.previewKind !== "theme" && root.previewValue !== ""
+                    source: visible ? root.previewValue : ""
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                    cache: false
+                }
+
+                HoverHandler {
+                    id: iconHover
+                    enabled: !root.awaitingVerdict
+                    cursorShape: Qt.PointingHandCursor
+                }
+                TapHandler {
+                    id: iconTap
+                    enabled: !root.awaitingVerdict
+                    onTapped: root.chooseIcon()
+                }
+            }
+
             MacWhiteLabel {
                 Layout.fillWidth: true
-                Layout.leftMargin: 5
-                Layout.rightMargin: 5
+                Layout.leftMargin: 6
+                Layout.rightMargin: 12
                 text: root.dialogSpec.title || ""
                 variant: "main"
                 font.pixelSize: 15
                 wrapMode: Text.WordWrap
                 lineHeight: 1.1
-                Layout.topMargin: 5
+                Layout.topMargin: root.hasIcon ? 0 : 5
                 Layout.bottomMargin: 18
             }
 
@@ -523,7 +731,7 @@ Window {
 
                 MacWhiteLabel {
                     Layout.fillWidth: true
-                    Layout.leftMargin: 2
+                    Layout.leftMargin: 6
                     text: root.textSpec ? (root.textSpec.label || "Name") : "Name"
                     variant: "sub"
                     font.pixelSize: 13
@@ -549,109 +757,107 @@ Window {
                 visible: root.hasIcon
                 Layout.fillWidth: true
                 spacing: 6
-                Layout.bottomMargin: 14
+                Layout.bottomMargin: 8
 
                 MacWhiteLabel {
                     Layout.fillWidth: true
-                    Layout.leftMargin: 2
+                    Layout.leftMargin: 6
                     text: root.iconSpec ? (root.iconSpec.label || "Icon") : "Icon"
                     variant: "sub"
                     font.pixelSize: 13
                 }
 
+                EntryField {
+                    id: iconEntry
+                    Layout.fillWidth: true
+                    placeholder: qsTr("Theme name, /path, or data:image/…")
+                    accent: root.accent
+                    busy: root.busy
+                    errorActive: root.errorState
+                                 && root.hasIcon
+                                 && root.errorField === String(root.iconSpec.id || "icon")
+                    onAccepted: root.submitDialog()
+                    onEdited: (text) => {
+                        root.iconReset = false
+                        root.iconTouched = text !== root.initialIconText
+                        if (errorActive)
+                            root.errorState = false
+                    }
+                    onNavigate: (delta) => root.navigate(delta)
+                }
+
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 10
+                    Layout.leftMargin: 1
+                    Layout.topMargin: 2
+                    spacing: 2
 
-                    Rectangle {
-                        Layout.preferredWidth: 48
-                        Layout.preferredHeight: 48
-                        Layout.alignment: Qt.AlignTop
-                        radius: 12
-                        color: Qt.rgba(0, 0, 0, 0.20)
-                        border.width: 1
-                        border.color: Qt.rgba(1, 1, 1, 0.08)
+                    TextButton {
+                        id: chooseButton
+                        text: qsTr("Choose File…")
+                        blocked: root.awaitingVerdict
+                        showFocusRing: root.showFocusRing
+                        accent: root.accent
+                        onActivated: root.chooseIcon()
+                        onNavigate: (delta) => root.navigate(delta)
+                    }
+                    TextButton {
+                        id: resetButton
+                        text: qsTr("Reset")
+                        blocked: root.awaitingVerdict
+                        showFocusRing: root.showFocusRing
+                        accent: root.accent
+                        onActivated: root.resetIcon()
+                        onNavigate: (delta) => root.navigate(delta)
+                    }
+                    Item { Layout.fillWidth: true }
+                }
 
-                        Kirigami.Icon {
-                            anchors.fill: parent
-                            anchors.margins: 3
-                            visible: root.previewKind === "theme"
-                            source: root.previewValue
-                            roundToIconSize: false
-                        }
-                        Image {
-                            anchors.fill: parent
-                            anchors.margins: 3
-                            visible: root.previewKind !== "theme"
-                            source: visible ? root.previewValue : ""
-                            fillMode: Image.PreserveAspectFit
-                            asynchronous: true
-                            cache: false
-                        }
+                // Disclosed tips. `clip` keeps the text from spilling while the
+                // slot animates, and the card height follows the layout.
+                Item {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 6
+                    Layout.rightMargin: 6
+                    Layout.preferredHeight: root.helpOpen ? tips.implicitHeight + 6 : 0
+                    visible: Layout.preferredHeight > 0.5
+                    clip: true
+
+                    Behavior on Layout.preferredHeight {
+                        NumberAnimation { duration: 170; easing.type: Easing.OutCubic }
                     }
 
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 6
-
-                        EntryField {
-                            id: iconEntry
-                            Layout.fillWidth: true
-                            placeholder: qsTr("Theme name, /path, or data:image/…")
-                            accent: root.accent
-                            busy: root.busy
-                            errorActive: root.errorState
-                                         && root.hasIcon
-                                         && root.errorField === String(root.iconSpec.id || "icon")
-                            onAccepted: root.submitDialog()
-                            onEdited: (text) => {
-                                root.iconTouched = true
-                                root.iconReset = false
-                                if (errorActive)
-                                    root.errorState = false
-                            }
-                            onNavigate: (delta) => root.navigate(delta)
-                        }
-
-                        RowLayout {
-                            spacing: 6
-                            PillButton {
-                                id: chooseButton
-                                text: qsTr("Choose File…")
-                                compact: true
-                                blocked: root.awaitingVerdict
-                                showFocusRing: root.showFocusRing
-                                accent: root.accent
-                                onActivated: root.chooseIcon()
-                                onNavigate: (delta) => root.navigate(delta)
-                            }
-                            PillButton {
-                                id: resetButton
-                                text: qsTr("Reset")
-                                compact: true
-                                blocked: root.awaitingVerdict
-                                showFocusRing: root.showFocusRing
-                                accent: root.accent
-                                onActivated: root.resetIcon()
-                                onNavigate: (delta) => root.navigate(delta)
-                            }
-                            Item { Layout.fillWidth: true }
-                        }
+                    MacWhiteLabel {
+                        id: tips
+                        width: parent.width
+                        y: parent.height - implicitHeight
+                        text: root.tipsText
+                        variant: "sub"
+                        font.pixelSize: 12
+                        lineHeight: 1.25
+                        wrapMode: Text.WordWrap
+                        opacity: root.helpOpen ? 1 : 0
+                        Behavior on opacity { NumberAnimation { duration: 140 } }
                     }
                 }
             }
 
-            // A fixed slot means a rejection replaces the prior message rather
-            // than appending another row or changing the card's geometry.
+            // One line is always reserved so the common single-line rejection
+            // never moves the card; a longer message takes a second line and
+            // the card grows by exactly that line. A rejection still REPLACES
+            // the previous message rather than appending.
             Item {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 34
-                Layout.bottomMargin: 10
+                Layout.preferredHeight: Math.max(17, errorLabel.implicitHeight)
+                Layout.bottomMargin: visible && errorLabel.visible ? 20 : 0
 
                 MacWhiteLabel {
-                    anchors.fill: parent
-                    anchors.leftMargin: 5
-                    anchors.rightMargin: 5
+                    id: errorLabel
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.leftMargin: 6
+                    anchors.rightMargin: 6
                     text: root.bodyOverride
                     visible: text.length > 0
                     variant: "sub"
@@ -659,6 +865,10 @@ Window {
                     wrapMode: Text.WordWrap
                     maximumLineCount: 2
                     elide: Text.ElideRight
+                }
+
+                Behavior on Layout.bottomMargin {
+                    NumberAnimation { duration: 170; easing.type: Easing.OutCubic }
                 }
             }
 

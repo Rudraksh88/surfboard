@@ -18,6 +18,7 @@ set(DIALOG_QML
     qml/Spinner.qml
     qml/SquircleGeometry.js
     qml/SquircleSurface.qml
+    qml/TextButton.qml
 )
 
 qt_add_executable(surfboard-dialog main.cpp)

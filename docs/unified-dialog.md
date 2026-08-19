@@ -74,7 +74,7 @@ shape as `ensure_menu_helper` (src/main.rs:3314). Stdin EOF ⇒ exit.
 - Cancel: `{"token":"d-…","action":"cancel"}` — on Esc, Cancel button,
   focus-out, dismiss op, or superseded-by-new-spec.
 
-## Presentation — full macdialog look (v2, replaces the v1 Kvantum widgets)
+## Presentation — full macdialog look (v3; v2 replaced the v1 Kvantum widgets)
 
 The card is a port of the user's `~/dev/macdialog` visual system into this
 repo: **pure QtQuick/QML** (like `thumbnailer/`), no QtWidgets, no Kvantum.
@@ -93,6 +93,17 @@ executable path, so blurred card + unblurred backdrop cannot share a binary):
   so the dim always maps BEFORE the card with no cold-start lag. Card→dim
   stdin lines: `show` / `hide`; dim→card stdout line `tap` when the backdrop
   is clicked (card treats it as cancel). Dim exits on stdin EOF.
+
+**Placement is draggable.** A layer surface has no compositor-side interactive
+move, so dragging is margin arithmetic: a MouseArea under the content (it only
+sees presses the fields and buttons did not take) applies the pointer delta
+measured from the press point against the CURRENT offset. That is exact rather
+than a feedback loop — with `s` the offset, `p` the pointer and `l = p - s` the
+surface-local reading the pointer reports, `s + (l - l0) = s0 + (p - p0)` — and
+an in-flight commit corrects itself on the next event instead of drifting.
+Margins move the surface 1:1 with logical pixels (measured). Whole pixels while
+dragging, back onto the 4px grid on release, clamped to the screen; each open
+starts centred again.
 
 **Card composition** (macdialog `Plate.qml` language, adapted to a form):
 - Squircle: one cubic Bézier per corner, `k = 0.757`, radius 32 — factor the
@@ -117,13 +128,38 @@ executable path, so blurred card + unblurred backdrop cannot share a binary):
   Label wrapper = soft glyphs; load-bearing, documented in macdialog), 2.2×
   flat `layer.textureSize`. Do NOT port `additive-text.frag` (orphaned;
   shipped text is MultiEffect brightness/contrast).
-- Layout top-to-bottom: headline (MacWhiteLabel `main`, 15px, the spec
-  `title`); name entry; icon row (48px preview — `Kirigami.Icon` for theme
-  names, `Image` for data-URIs/paths — + entry + small secondary pills
-  `Choose File…` / `Reset`); error line (macdialog `bodyOverride` pattern:
-  REPLACES, never appends, so the card doesn't grow per failure); button row
-  (pill buttons, radius 50, height 34, primary = accent Save on the right,
-  row/stack fit test with hidden measure copies).
+- Layout top-to-bottom (v3, 2026-08-20 — the parked v2 card was reviewed and
+  revised here): **64px icon slot** (macdialog `Plate.qml:886` position —
+  `Kirigami.Icon` for theme names, `Image` for data-URIs/paths), which is the
+  live preview of the pending icon AND the primary way to change it (click =
+  picker, hover 1.05 / press 0.94); headline (MacWhiteLabel `main`, 15px, the
+  spec `title`); name entry; icon entry; the `Choose File…` / `Reset` actions
+  as **borderless text buttons** (`TextButton.qml`: label 85% → 100% on
+  hover/focus, button-sized padding kept) so they read as secondary to
+  Cancel/Save; the disclosed tips block; error line (macdialog `bodyOverride`
+  pattern: REPLACES, never appends); button row (pill buttons, radius 50,
+  height 34, primary = accent Save on the right, row/stack fit test with
+  hidden measure copies).
+  - There is exactly ONE icon preview, in the header slot. v2 also carried a
+    48px tile beside the icon entry — the same picture twice, and the header
+    slot macdialog reserves for it stood empty.
+  - **One text column**: headline, both field labels, the tips, the error line
+    and the text buttons' labels all sit on the entry's own text inset
+    (content margin 20 + field inset 12 = 32 from the card edge). Field plates
+    and Cancel/Save span the full content width, so the plates hang 12px wider
+    on each side of that column.
+  - **Error slot** reserves ONE line (17px), not two. A single-line rejection —
+    which is all of them today — never moves the card; a two-line message grows
+    it by exactly that line.
+- **Help disclosure**: 28px round affordance on the card's top-right (macdialog
+  `Plate.qml:832` geometry), marked **"i"**, not "?" — it discloses input rules
+  rather than opening help. Tapping expands a tips block under the icon field
+  (170ms OutCubic, card height follows); it sits in the tab round after
+  `Reset`, and starts collapsed on every open. The copy states what
+  `resolve_icon_override` actually accepts: theme name, absolute path, or
+  `data:image/…`; SVG/PNG/JPEG/WebP; 8 MiB; resolved icons cached until Reload
+  Icon. The FileDialog name filters were narrowed to those four formats — v2
+  offered `*.bmp *.gif *.ico`, which the host rejects on submit.
 - Entry fields: macdialog `inputBox` adapted to text mode (no mask, no
   reveal eye): recessed `Qt.rgba(0,0,0,0.28)` radius-9 rectangle, 1px border
   swapped out for the FocusRing when focused (field ring shows on ANY focus,
@@ -138,7 +174,51 @@ executable path, so blurred card + unblurred backdrop cannot share a binary):
   OutBack overshoot 2.2 + opacity 180ms OutCubic in; scale→0.94 150ms
   InCubic out, opacity held longer than scale so the 1-bit blur region never
   outlives the card. Blur polygon re-derived per animation frame.
-- QtQuick FileDialog (portal) for Choose File…, image name filters.
+- Choose File… is the **desktop's own chooser, out of process**: the helper
+  sets `QT_QPA_PLATFORMTHEME=xdgdesktopportal` (unless already set) before
+  `QGuiApplication`, so QtQuick's FileDialog delegates to
+  xdg-desktop-portal-kde. Without a platform theme Qt falls back to its own
+  bundled QML dialog, which lands as a second window of THIS application —
+  unstyled, and frosted by the card's blur rule because KWin keys blur on the
+  resourceClass. That fallback was the "blurred file picker with wrong
+  colours".
+- The **backdrop comes down with the card** for the duration
+  (`dialogBridge.setBackdrop(false)`): the dim is an Overlay layer surface and
+  the chooser is an ordinary window, so it opens UNDERNEATH — dimmed, and
+  blurred by the compositor's force-blur on the dim's class. That stacking, not
+  the styling, is most of what made the picker look broken.
+- While the chooser is up the card **unmaps** (`visible = false`, blur polygon
+  cleared, `shown` left true so the return is instant and replays no entrance):
+  an Overlay-layer surface floats above the portal window and would swallow
+  every click inside its own bounds. `restoreAfterPicker()` re-maps, re-derives
+  the region, and re-runs the post-map ladder via
+  `dialogBridge.refreshBlurSoon()`. The dim stays up throughout.
+
+## Previewing the card standalone
+
+`scripts/dialog-preview.sh` runs the helper with no dock, no cargo and no
+makepkg: it cmake-builds `dialog/` into `build/dialog` (~5s cold, ~1s warm),
+sends a demo spec, and answers the protocol the way the host would — a submit
+is accepted, or rejected with `--reject "message"` to exercise the error line
+and the shake. Focus-out dismissal is off, so screenshotting or alt-tabbing
+does not close the card.
+
+```sh
+scripts/dialog-preview.sh                    # build + show
+scripts/dialog-preview.sh --no-build         # QML-only edit: just re-run
+scripts/dialog-preview.sh --reject "Theme icon 'foo' was not found"
+scripts/dialog-preview.sh --icon /path/to.png --name "My Firefox" --focus icon
+scripts/dialog-preview.sh --spec my-spec.json   # exact host wire line
+```
+
+**QML loads from disk**, not from the resource: `SURFBOARD_DIALOG_QML_DIR`
+(the script points it at `dialog/qml`) makes `main.cpp` load `Dialog.qml` /
+`Dim.qml` as local files, so a cosmetic change is a re-run rather than a
+rebuild. Only `main.cpp`, the shader, or adding a new `.qml` to CMakeLists
+needs the build step. The shader is deliberately pinned to `qrc:` in
+`SquircleSurface.qml` — the compiled `.qsb` only exists inside the binary —
+and `--no-live` runs the shipped resource path when you want to check exactly
+what ships. Unset, the env var changes nothing: packaged runs stay on `qrc:`.
 
 **State mapping onto the protocol** (this is macdialog's retry mode, which
 is convergently the same design):
@@ -151,9 +231,20 @@ is convergently the same design):
 - host `accept` → exit animation, then report nothing further.
 - cancel paths: Esc, Cancel pill, dim `tap`, `{"op":"dismiss"}`, superseded
   spec → emit `action:"cancel"`, exit animation, dim `hide`.
-- Icon `changed` flag semantics unchanged from v1 (untouched ⇒ false;
-  prefill-equal text counts as untouched).
-- `SURFBOARD_DIALOG_NO_FOCUS_DISMISS=1` test hook retained where relevant.
+- Icon `changed` flag: untouched ⇒ false, and prefill-equal text counts as
+  untouched (`text !== initialIconText` — v2 declared this but did not
+  implement it: any keystroke set the flag).
+- An **emptied icon entry submits as a reset** (`icon: null`) and previews the
+  default, instead of earning the "cannot be empty" rejection listed as known
+  polish. Clearing the field is the same request Reset makes.
+- **Nothing outside the card dismisses it.** Focus-out cancellation and the
+  backdrop `tap` → cancel path are both gone (2026-08-20): losing keyboard
+  focus — another surface taking it, a click on the dim, the portal chooser
+  opening — is not an answer to the dialog. Save, Cancel, Esc and the host's
+  `{"op":"dismiss"}` are the only ways out, so the
+  `SURFBOARD_DIALOG_NO_FOCUS_DISMISS` hook and the `seenActive` bookkeeping it
+  needed are deleted. The dim still reports `tap`; the card drains and ignores
+  it.
 
 **KWin effect rules** (layer-shell surfaces report as `managed +
 normalWindow`; same traps macdialog documents): new

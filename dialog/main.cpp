@@ -156,13 +156,10 @@ private:
 class DialogBridge final : public QObject
 {
     Q_OBJECT
-    Q_PROPERTY(bool noFocusDismiss READ noFocusDismiss CONSTANT)
 
 public:
     explicit DialogBridge(QObject *parent = nullptr)
         : QObject(parent)
-        , m_noFocusDismiss(
-              qEnvironmentVariableIntValue("SURFBOARD_DIALOG_NO_FOCUS_DISMISS") != 0)
     {
         connect(qApp, &QCoreApplication::aboutToQuit, this, [this]() {
             if (!m_dim)
@@ -175,8 +172,6 @@ public:
             m_dim = nullptr;
         });
     }
-
-    bool noFocusDismiss() const { return m_noFocusDismiss; }
 
     void setRoot(QObject *root, QQuickWindow *window)
     {
@@ -244,6 +239,25 @@ public:
     Q_INVOKABLE QString localFilePath(const QUrl &url) const
     {
         return url.isLocalFile() ? url.toLocalFile() : url.toString();
+    }
+
+    /// Show or hide the backdrop mid-session. The chooser is an ordinary
+    /// window, so it stacks BELOW the dim's Overlay layer surface: left up, it
+    /// would dim and (with force-blur on the class) blur the chooser out of
+    /// legibility, which is exactly how the file picker looked "broken".
+    Q_INVOKABLE void setBackdrop(bool on)
+    {
+        if (m_session && !m_session->closing)
+            sendDim(on ? "show\n" : "hide\n");
+    }
+
+    /// Re-run the post-map blur ladder. QML calls this after the card is
+    /// re-mapped (the file chooser unmaps it), where a single region write can
+    /// land before the compositor has the new surface.
+    Q_INVOKABLE void refreshBlurSoon()
+    {
+        if (m_session && !m_session->closing)
+            scheduleBlurRetries(m_session->serial);
     }
 
     Q_INVOKABLE void setBlurPolygon(const QVariantList &points)
@@ -481,8 +495,10 @@ private:
              newline = m_dimOutput.indexOf('\n')) {
             const QByteArray line = m_dimOutput.first(newline).trimmed();
             m_dimOutput.remove(0, newline + 1);
-            if (line == "tap" && m_session && !m_session->closing)
-                beginClose(true);
+            // A tap on the backdrop is deliberately inert: this dialog closes
+            // on Save, Cancel, Esc, or a host dismiss — never on a stray click
+            // outside it. The line is still drained so the pipe cannot fill.
+            Q_UNUSED(line);
         }
     }
 
@@ -494,7 +510,6 @@ private:
     std::optional<QJsonObject> m_queued;
     QRegion m_applied;
     bool m_everApplied = false;
-    bool m_noFocusDismiss = false;
     quint64 m_serial = 0;
 };
 
@@ -505,6 +520,15 @@ private:
 int main(int argc, char **argv)
 {
     qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("wayland"));
+#ifndef SURFBOARD_DIALOG_DIM
+    // Route QtQuick's FileDialog through xdg-desktop-portal so "Choose File…"
+    // is the desktop's own file chooser in its own process. Without a platform
+    // theme Qt falls back to its bundled QML dialog, which lands as a second
+    // window of THIS application: unstyled, and — because KWin keys blur on
+    // the resourceClass — frosted by the card's own blur rule.
+    if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORMTHEME"))
+        qputenv("QT_QPA_PLATFORMTHEME", QByteArrayLiteral("xdgdesktopportal"));
+#endif
     QGuiApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
 
@@ -515,10 +539,21 @@ int main(int argc, char **argv)
 
     QQmlApplicationEngine engine;
 
+    // Cosmetic iteration loop: with SURFBOARD_DIALOG_QML_DIR pointing at
+    // dialog/qml, the card loads its QML from disk, so a layout tweak is a
+    // restart rather than a rebuild. Unset (the shipped path) it runs from the
+    // compiled resource. scripts/dialog-preview.sh drives this.
+    const QString qmlDir = qEnvironmentVariable("SURFBOARD_DIALOG_QML_DIR");
+    const auto qmlUrl = [&qmlDir](const char *name) {
+        return qmlDir.isEmpty()
+            ? QUrl(QStringLiteral("qrc:/qml/%1").arg(QLatin1String(name)))
+            : QUrl::fromLocalFile(QDir(qmlDir).filePath(QLatin1String(name)));
+    };
+
 #ifdef SURFBOARD_DIALOG_DIM
     DimBridge bridge;
     engine.rootContext()->setContextProperty(QStringLiteral("dimBridge"), &bridge);
-    engine.load(QUrl(QStringLiteral("qrc:/qml/Dim.qml")));
+    engine.load(qmlUrl("Dim.qml"));
     if (engine.rootObjects().isEmpty()) {
         qWarning("surfboard-dialog-dim: Dim.qml failed to load");
         return 65;
@@ -529,7 +564,7 @@ int main(int argc, char **argv)
 #else
     DialogBridge bridge;
     engine.rootContext()->setContextProperty(QStringLiteral("dialogBridge"), &bridge);
-    engine.load(QUrl(QStringLiteral("qrc:/qml/Dialog.qml")));
+    engine.load(qmlUrl("Dialog.qml"));
     if (engine.rootObjects().isEmpty()) {
         qWarning("surfboard-dialog: Dialog.qml failed to load");
         return 65;

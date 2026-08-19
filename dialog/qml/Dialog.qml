@@ -107,6 +107,15 @@ Window {
         return iconSpec.preview || ""
     }
     readonly property string previewKind: iconSource(previewValue)
+    // Never hand Image a bare path: see DialogBridge::fileUrl. A data: URI is
+    // already absolute, so base resolution cannot touch it.
+    readonly property url previewSource: {
+        if (previewValue === "")
+            return ""
+        if (previewKind === "path")
+            return dialogBridge.fileUrl(previewValue)
+        return previewValue
+    }
 
     visible: false
     color: "transparent"
@@ -682,20 +691,47 @@ Window {
                     NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
                 }
 
+                // `applicable` is deliberately independent of `status`: binding
+                // visibility straight into source would loop through the
+                // loader's own status.
                 Kirigami.Icon {
+                    id: themePreview
+
+                    readonly property bool applicable:
+                        root.previewKind === "theme" && root.previewValue !== ""
+
                     anchors.fill: parent
-                    visible: root.previewKind === "theme" && root.previewValue !== ""
-                    source: root.previewValue
+                    visible: applicable && status !== Kirigami.Icon.Error
+                    source: applicable ? root.previewValue : ""
+                    // The shared placeholder below speaks for every unresolved
+                    // value, so this must report the failure rather than quietly
+                    // substituting its own fallback art.
+                    fallback: ""
                     roundToIconSize: false
                 }
 
                 Image {
+                    id: filePreview
+
+                    readonly property bool applicable:
+                        root.previewKind !== "theme" && root.previewValue !== ""
+
                     anchors.fill: parent
-                    visible: root.previewKind !== "theme" && root.previewValue !== ""
-                    source: visible ? root.previewValue : ""
+                    visible: applicable && status !== Image.Error
+                    source: applicable ? root.previewSource : ""
                     fillMode: Image.PreserveAspectFit
                     asynchronous: true
                     cache: false
+                }
+
+                // A name, path, or URI that resolves to nothing reads as the
+                // unknown icon — never as an empty hole, which looks like the
+                // dialog lost the icon rather than the value being wrong.
+                Kirigami.Icon {
+                    anchors.fill: parent
+                    visible: !themePreview.visible && !filePreview.visible
+                    source: "unknown"
+                    roundToIconSize: false
                 }
 
                 HoverHandler {

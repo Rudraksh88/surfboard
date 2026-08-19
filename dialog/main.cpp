@@ -241,6 +241,17 @@ public:
         return url.isLocalFile() ? url.toLocalFile() : url.toString();
     }
 
+    /// Turn a filesystem path into a file:// URL for Image.source. A bare
+    /// "/home/…" assigned to a url property is resolved against the QML
+    /// component's base URL: harmless when the card is loaded from a directory
+    /// (SURFBOARD_DIALOG_QML_DIR), but from the shipped resource it becomes
+    /// "qrc:/home/…" and the preview silently goes blank — which is why this
+    /// only ever broke in packaged builds. Also percent-encodes spaces and '#'.
+    Q_INVOKABLE QUrl fileUrl(const QString &path) const
+    {
+        return QUrl::fromLocalFile(path);
+    }
+
     /// Show or hide the backdrop mid-session. The chooser is an ordinary
     /// window, so it stacks BELOW the dim's Overlay layer surface: left up, it
     /// would dim and (with force-blur on the class) blur the chooser out of

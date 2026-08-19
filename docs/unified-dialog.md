@@ -140,6 +140,20 @@ starts centred again.
   pattern: REPLACES, never appends); button row (pill buttons, radius 50,
   height 34, primary = accent Save on the right, row/stack fit test with
   hidden measure copies).
+  - **Never hand `Image.source` a bare path.** A `/home/…` string assigned to
+    a `url` property is resolved against the QML component's base URL: from a
+    directory (`SURFBOARD_DIALOG_QML_DIR`) it becomes `file:///home/…` and
+    works, from the shipped resource it becomes `qrc:/home/…` and the preview
+    goes silently blank. This is why the live icon only ever broke in packaged
+    builds while the preview script looked fine. `DialogBridge::fileUrl()`
+    (`QUrl::fromLocalFile`, which also percent-encodes spaces and `#`) is the
+    single conversion point; data URIs are absolute and pass through untouched.
+  - A value that resolves to nothing — bad theme name, missing file, malformed
+    URI — renders the theme's **`unknown` icon**, never an empty hole, which
+    reads as the dialog losing the icon rather than the value being wrong. The
+    two loaders expose `applicable` independently of `status` so visibility
+    never binds back into `source`, and `Kirigami.Icon.fallback` is cleared so
+    the shared placeholder speaks for both.
   - There is exactly ONE icon preview, in the header slot. v2 also carried a
     48px tile beside the icon entry — the same picture twice, and the header
     slot macdialog reserves for it stood empty.

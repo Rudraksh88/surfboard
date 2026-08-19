@@ -30,11 +30,11 @@ check() {
 
 package() {
   cd "$startdir/.."
-  # One public binary; the five companions live in libexec (src/paths.rs
+  # One public binary; the six companions live in libexec (src/paths.rs
   # resolves siblings first for dev trees, then /usr/lib/surfboard).
   install -Dm755 target/release/surfboard "$pkgdir/usr/bin/surfboard"
   local helper
-  for helper in plate tooltip menu thumbnailer klauncher; do
+  for helper in plate tooltip menu thumbnailer klauncher dialog; do
     install -Dm755 "target/release/surfboard-$helper" \
       "$pkgdir/usr/lib/surfboard/surfboard-$helper"
   done

@@ -102,14 +102,14 @@ pub enum Command {
         #[serde(default)]
         match_spec: Option<crate::pins::MatchSpec>,
     },
-    /// Enable/release on-demand keyboard focus for an in-dock text edit. The
-    /// layer-shell surface is keyboard-inert outside this short-lived mode.
-    EditFocus {
-        on: bool,
+    /// Open the native edit dialog for a pinned tile. Host composes the dialog
+    /// spec from authoritative pin state and owns the validate→persist loop.
+    EditPin {
+        id: String,
+        offset_x: f64,
+        bottom: f64,
+        focus: String,
     },
-    /// The frontend input has received focus; release exclusivity while retaining
-    /// on-demand keyboard interaction so click-away can move focus elsewhere.
-    EditFocusSettled,
     /// Open the native (Qt/Kvantum) right-click context menu. `spec` (offsetX /
     /// bottom / items) is forwarded verbatim to the surfboard-menu helper; the
     /// chosen action id comes back via window.__dock.menuResult.

@@ -28,6 +28,7 @@ fn main() {
     build_helper("menu", "surfboard-menu");
     build_helper("thumbnailer", "surfboard-thumbnailer");
     build_helper("klauncher", "surfboard-klauncher");
+    build_helper("dialog", "surfboard-dialog");
 }
 
 /// CMake-build `<subdir>/` and copy its `<bin>` next to the cargo binaries.

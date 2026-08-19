@@ -69,6 +69,7 @@ const IGNORED_APP_IDS: &[&str] = &[
     "org.surfboard.plate",
     "org.surfboard.tooltip",
     "surfboard",
+    "surfboard-dialog",
     "surfboard-menu",
     "surfboard-plate",
     "surfboard-tooltip",

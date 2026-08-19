@@ -347,7 +347,6 @@
         finishDropLanding(displayTiles);
       }
     },
-    editFocusReady: () => focusPresentationEditor(),
     presentationResult: (result) => finishPresentationSave(result),
     // the native context menu closed: `id` = chosen action ('' if dismissed)
     menuResult: (id, token) => runMenuAction(id, token),
@@ -682,8 +681,6 @@
   // envelope only moves near the ends, where it moves faster than any quantum. The
   // region is sent exactly now, which matters because that edge bounds clicks on the
   // plate and is the keep-zone edge the host tests motion against.
-  const EDITOR_INPUT_W = 420;
-  const EDITOR_INPUT_H = 88;
   // The context menu is now a separate native (Qt) surface, so the icon window
   // no longer needs extra upward headroom to host a DOM menu.
   const MENU_HEADROOM = 0;
@@ -1366,7 +1363,7 @@
       suppressStartupHover(e);
       return;
     }
-    if (dragKey || dropActive || dropSettling || editing) return; // frozen while drag/ext-drop/edit
+    if (dragKey || dropActive || dropSettling) return; // frozen while drag/ext-drop
     // A move the host has already ruled out of the dock. This is not a stale event:
     // under a pointer grab (a context menu is one) the compositor keeps feeding this
     // surface motion from wherever the pointer went, and `.dock`'s box is the whole
@@ -1396,7 +1393,7 @@
     if (hoverIntentTimer || hoverActive) return;
     hoverIntentTimer = window.setTimeout(() => {
       hoverIntentTimer = 0;
-      if (!startupDone || !hoverInside || dragKey != null || dropActive || dropSettling || editing || displayTiles.length === 0) return;
+      if (!startupDone || !hoverInside || dragKey != null || dropActive || dropSettling || displayTiles.length === 0) return;
       hoverActive = true;
       setZoomTarget(1);
       scheduleRecompute();
@@ -1480,7 +1477,7 @@
       suppressStartupHover();
       return;
     }
-    if (dragKey != null || dragFalling || dragCommitting || dropActive || dropSettling || editing) {
+    if (dragKey != null || dragFalling || dragCommitting || dropActive || dropSettling) {
       tooltipVisible = false;
       scales = [];
       cancelZoomRamp();
@@ -2309,6 +2306,15 @@
   // host, which pops a real QMenu and reports back the chosen action id.
   // The dock keeps handling hover/tooltip/magnification while the menu is open;
   // clicks back into the dock surface dismiss the native menu first. ---
+  function menuAnchor(index) {
+    return {
+      // icon centre as px offset from the (screen-centred) icon window centre
+      offsetX: restRow(displayTiles).centers[index] ?? 0,
+      // menu bottom sits just above the raised icon
+      bottom: bottomFill + ENVELOPE_H + 8,
+    };
+  }
+
   async function openMenu(g, e) {
     e.preventDefault();
     if (dragKey != null || dragFalling || dropActive) return;
@@ -2350,10 +2356,7 @@
       type: 'menu',
       spec: {
         token,
-        // icon centre as px offset from the (screen-centred) icon window centre
-        offsetX: restRow(displayTiles).centers[currentIdx] ?? 0,
-        // menu bottom sits just above the raised icon
-        bottom: bottomFill + ENVELOPE_H + 8,
+        ...menuAnchor(currentIdx),
         name: currentGroup.name,
         items: appMenuItems(currentGroup, { desktops, players, places, recents, menuSettings }), // composed in lib/menu-spec.js
       },
@@ -2408,7 +2411,7 @@
       if (key === thumbs.key) return; // already showing this group
     }
     if (!thumbEligible(g)) return;
-    if (menu || dragKey != null || dropActive || dropSettling || editing) return;
+    if (menu || dragKey != null || dropActive || dropSettling) return;
     thumbDwellTimer = window.setTimeout(() => {
       thumbDwellTimer = 0;
       openThumbs(key, true);
@@ -2426,7 +2429,7 @@
   }
 
   function openThumbs(key, viaHover = true) {
-    if (!startupDone || menu || dragKey != null || dropActive || dropSettling || editing) return;
+    if (!startupDone || menu || dragKey != null || dropActive || dropSettling) return;
     if (thumbHoverKey !== key) return; // cursor moved on during the dwell
     const idx = displayTiles.findIndex((t) => keyOf(t) === key);
     const g = idx >= 0 ? displayTiles[idx] : null;
@@ -2807,9 +2810,21 @@
         if (toggle) toRust({ type: 'windowstate', uuid: w.uuid, state: toggle[0], on: !toggle[1] });
       }
     } else if (id === 'pin:rename') {
-      if (currentPinG) startEdit(currentPinG, 'name');
+      if (currentPinG) {
+        const currentPinIdx = displayTiles.findIndex((tile) => keyOf(tile) === keyOf(currentPinG));
+        if (currentPinIdx >= 0) {
+          const { offsetX, bottom } = menuAnchor(currentPinIdx);
+          toRust({ type: 'editpin', id: currentPinG.id, offset_x: offsetX, bottom, focus: 'name' });
+        }
+      }
     } else if (id === 'pin:icon') {
-      if (currentPinG) startEdit(currentPinG, 'icon');
+      if (currentPinG) {
+        const currentPinIdx = displayTiles.findIndex((tile) => keyOf(tile) === keyOf(currentPinG));
+        if (currentPinIdx >= 0) {
+          const { offsetX, bottom } = menuAnchor(currentPinIdx);
+          toRust({ type: 'editpin', id: currentPinG.id, offset_x: offsetX, bottom, focus: 'icon' });
+        }
+      }
     } else if (id === 'pin:reset-name') {
       if (currentPinG) savePresentation(currentPinG, { name: null });
     } else if (id === 'pin:reload-icon') {
@@ -2819,8 +2834,6 @@
     }
   }
 
-  let editing = $state(null);
-  let editInput = $state();
   let presentationNotice = $state('');
   let presentationNoticeTimer = 0;
 
@@ -2835,82 +2848,7 @@
     toRust({ type: 'setpresentation', id: g.id, name, icon, validate_icon: false });
   }
 
-  function startEdit(g, field) {
-    if (!g?.id) return;
-    resetZoomState();
-    editing = {
-      id: g.id,
-      field,
-      value: field === 'name' ? g.name_override ?? '' : g.icon_override?.value ?? '',
-      placeholder: field === 'name' ? g.name ?? '' : 'application-x-executable',
-      nameOverride: g.name_override ?? null,
-      iconOverride: g.icon_override ? { ...g.icon_override } : null,
-      pending: false,
-      error: field === 'icon' ? g.icon_error ?? '' : '',
-    };
-    lastInputKey = '';
-    sendInput(Math.max(restingPlateW, EDITOR_INPUT_W), Math.max(INPUT_REST_H, EDITOR_INPUT_H));
-    toRust({ type: 'editfocus', on: true });
-  }
-
-  async function focusPresentationEditor() {
-    if (!editing) return;
-    await tick();
-    if (!editing || !editInput) return;
-    editInput.focus();
-    editInput.select();
-    toRust({ type: 'editfocussettled' });
-  }
-
-  function commitEdit() {
-    if (!editing || editing.pending) return;
-    const { id, field, value, nameOverride, iconOverride } = editing;
-    const v = value.trim();
-    let name = nameOverride;
-    let icon = iconOverride;
-    if (field === 'name') {
-      name = v || null;
-    } else if (v) {
-      const src = v.startsWith('data:') ? 'dataurl' : v.startsWith('/') ? 'path' : 'theme';
-      icon = { src, value: v };
-    } else {
-      icon = null;
-    }
-    editing.pending = true;
-    editing.error = '';
-    toRust({
-      type: 'setpresentation',
-      id,
-      name,
-      icon,
-      validate_icon: field === 'icon',
-    });
-  }
-
-  function closeEdit() {
-    if (!editing) return;
-    editing = null;
-    toRust({ type: 'editfocus', on: false });
-    lastInputKey = '';
-    resetZoomState();
-  }
-
-  function cancelEdit() {
-    if (editing?.pending) return;
-    closeEdit();
-  }
-
   function finishPresentationSave(result) {
-    if (editing?.id === result?.id && editing.pending) {
-      if (result.error) {
-        editing.pending = false;
-        editing.error = result.error;
-        toRust({ type: 'editfocus', on: true });
-      } else {
-        closeEdit();
-      }
-      return;
-    }
     if (result?.error) showPresentationNotice(result.error);
   }
 
@@ -2921,20 +2859,6 @@
       presentationNoticeTimer = 0;
       presentationNotice = '';
     }, 3200);
-  }
-
-  function editBlur() {
-    if (!editing?.pending) cancelEdit();
-  }
-
-  function editKeydown(e) {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      commitEdit();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      cancelEdit();
-    }
   }
 
   // --- drag to reorder pinned icons (pointer drag + compositor slot shifts) ---
@@ -3404,11 +3328,6 @@
 
   function onKeydown(e) {
     if (e.key !== 'Escape') return;
-    if (editing) {
-      e.preventDefault();
-      cancelEdit();
-      return;
-    }
     if (menu?.pending) {
       e.preventDefault();
       dismissNativeMenu();
@@ -3832,46 +3751,8 @@
       <span class="tooltip-label">{tooltipName}</span>
     </div>
   </div>
-  {#if editing}
-    <div class="edit-overlay">
-      <div class="edit-bar">
-        <span class="edit-hint">{editing.field === 'name' ? 'Name' : 'Icon'}</span>
-        <input
-          bind:this={editInput}
-          class="edit-input"
-          type="text"
-          spellcheck="false"
-          autocomplete="off"
-          disabled={editing.pending}
-          aria-invalid={Boolean(editing.error)}
-          bind:value={editing.value}
-          placeholder={editing.placeholder}
-          onkeydown={editKeydown}
-          onblur={editBlur}
-        />
-        <button
-          class="edit-action"
-          type="button"
-          aria-label="Save"
-          disabled={editing.pending}
-          onpointerdown={(e) => e.preventDefault()}
-          onclick={commitEdit}
-        >✓</button>
-        <button
-          class="edit-action"
-          type="button"
-          aria-label="Cancel"
-          disabled={editing.pending}
-          onpointerdown={(e) => e.preventDefault()}
-          onclick={cancelEdit}
-        >✗</button>
-        {#if editing.error}
-          <span class="edit-error" role="status">{editing.error}</span>
-        {/if}
-      </div>
-    </div>
-  {:else if presentationNotice}
-    <div class="edit-overlay" aria-live="polite">
+  {#if presentationNotice}
+    <div class="presentation-notice-overlay" aria-live="polite">
       <div class="presentation-notice">{presentationNotice}</div>
     </div>
   {/if}
@@ -4036,7 +3917,7 @@
   .tooltip.visible {
     opacity: 0;
   }
-  .edit-overlay {
+  .presentation-notice-overlay {
     position: fixed;
     z-index: 6;
     left: 50%;
@@ -4047,81 +3928,6 @@
     align-items: center;
     transform: translateX(-50%);
     pointer-events: none;
-  }
-  .edit-bar {
-    pointer-events: auto;
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) 30px 30px;
-    align-items: center;
-    gap: 9px;
-    width: 100%;
-    min-height: 38px;
-    padding: 5px 5px 5px 13px;
-    box-sizing: border-box;
-    border-radius: 10px;
-    corner-shape: superellipse(3);
-    background: rgba(0, 0, 0, .95);
-    box-shadow:
-      0 10px 34px rgba(0, 0, 0, 0.5),
-      inset 0 0 0 1px rgba(255, 255, 255, 0.15);
-  }
-  .edit-hint {
-    font-size: 12px;
-    font-weight: 680;
-    letter-spacing: 1px;
-    text-transform: uppercase;
-    color: rgba(255, 255, 255, 0.42);
-  }
-  .edit-input {
-    all: unset;
-    box-sizing: border-box;
-    width: 100%;
-    min-width: 0;
-    cursor: text;
-    font-size: 14px;
-    font-weight: 560;
-    letter-spacing: 0;
-    color: rgba(255, 255, 255, 0.94);
-    caret-color: #4c8dff;
-    user-select: text;
-    -webkit-user-select: text;
-    white-space: nowrap;
-  }
-  .edit-input:disabled {
-    opacity: 0.58;
-  }
-  .edit-input::placeholder {
-    color: rgba(255, 255, 255, 0.3);
-  }
-  .edit-action {
-    display: grid;
-    width: 30px;
-    height: 30px;
-    place-items: center;
-    padding: 0;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
-    color: rgba(255, 255, 255, 0.8);
-    font: 600 18px/1 'JetBrains Mono', 'JetBrainsMono Nerd Font', 'SF Mono', monospace;
-  }
-  .edit-action:hover,
-  .edit-action:focus-visible {
-    background: rgba(35, 35, 35, .8);
-    color: white;
-    outline: none;
-  }
-  .edit-action:disabled {
-    opacity: 0.35;
-  }
-  .edit-error {
-    grid-column: 2 / -1;
-    overflow: hidden;
-    color: #ff9c9c;
-    font-size: 11px;
-    line-height: 15px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .presentation-notice {
     max-width: min(396px, calc(100vw - 24px));
@@ -4371,7 +4177,7 @@
     object-fit: contain;
     transform: translateX(-50%) scale(var(--ico-scale, 1));
     transform-origin: center bottom;
-    /* Only for the abrupt resets (drag start, hide, editing) that zero `scales` in
+    /* Only for the abrupt resets (drag start, hide) that zero `scales` in
        one frame; the magnification itself is the JS envelope. See .dock.magnifying. */
     transition: transform 110ms ease-out;
     will-change: transform;

@@ -1,0 +1,547 @@
+// surfboard-dialog — resident QtQuick card and backdrop harnesses.
+//
+// This source is deliberately compiled into two real executables. KWin uses
+// the executable path as a layer-shell window's resourceClass, so one binary
+// cannot represent both the blurred card and the unblurred dim surface.
+
+#include <cerrno>
+#include <cstdio>
+#include <functional>
+#include <optional>
+#include <string>
+#include <utility>
+
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
+#include <QMetaObject>
+#include <QObject>
+#include <QPointF>
+#include <QPolygon>
+#include <QProcess>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickWindow>
+#include <QRegion>
+#include <QSocketNotifier>
+#include <QTimer>
+#include <QUrl>
+#include <QVariant>
+#include <QVariantList>
+#include <QVariantMap>
+#include <QtMath>
+
+#ifndef SURFBOARD_DIALOG_DIM
+#include <KWindowEffects>
+#endif
+
+namespace {
+
+void writeRawLine(const QByteArray &line)
+{
+    std::fwrite(line.constData(), 1, static_cast<size_t>(line.size()), stdout);
+    std::fputc('\n', stdout);
+    std::fflush(stdout);
+}
+
+void writeJsonLine(const QJsonObject &object)
+{
+    writeRawLine(QJsonDocument(object).toJson(QJsonDocument::Compact));
+}
+
+class StdinLines final : public QObject
+{
+public:
+    using LineHandler = std::function<void(const QByteArray &)>;
+    using EofHandler = std::function<void()>;
+
+    StdinLines(LineHandler lineHandler, EofHandler eofHandler, QObject *parent)
+        : QObject(parent)
+        , m_lineHandler(std::move(lineHandler))
+        , m_eofHandler(std::move(eofHandler))
+    {
+        const int flags = ::fcntl(STDIN_FILENO, F_GETFL);
+        if (flags >= 0)
+            ::fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK);
+
+        m_notifier = new QSocketNotifier(STDIN_FILENO, QSocketNotifier::Read, this);
+        connect(m_notifier, &QSocketNotifier::activated, this,
+                [this]() { readAvailable(); });
+    }
+
+private:
+    void readAvailable()
+    {
+        char chunk[4096];
+        for (;;) {
+            const ssize_t count = ::read(STDIN_FILENO, chunk, sizeof(chunk));
+            if (count > 0) {
+                m_buffer.append(chunk, count);
+                continue;
+            }
+            if (count < 0 && errno == EINTR)
+                continue;
+            if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+                break;
+
+            m_notifier->setEnabled(false);
+            if (m_eofHandler)
+                m_eofHandler();
+            return;
+        }
+
+        for (qsizetype newline = m_buffer.indexOf('\n'); newline >= 0;
+             newline = m_buffer.indexOf('\n')) {
+            const QByteArray line = m_buffer.first(newline);
+            m_buffer.remove(0, newline + 1);
+            if (!line.trimmed().isEmpty() && m_lineHandler)
+                m_lineHandler(line);
+        }
+    }
+
+    QSocketNotifier *m_notifier = nullptr;
+    QByteArray m_buffer;
+    LineHandler m_lineHandler;
+    EofHandler m_eofHandler;
+};
+
+#ifdef SURFBOARD_DIALOG_DIM
+
+class DimBridge final : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit DimBridge(QObject *parent = nullptr)
+        : QObject(parent)
+    {
+    }
+
+    void setRoot(QObject *root) { m_root = root; }
+
+    void handleLine(const QByteArray &line)
+    {
+        if (!m_root)
+            return;
+        const QByteArray command = line.trimmed();
+        if (command == "show")
+            QMetaObject::invokeMethod(m_root, "showBackdrop", Qt::DirectConnection);
+        else if (command == "hide")
+            QMetaObject::invokeMethod(m_root, "hideBackdrop", Qt::DirectConnection);
+    }
+
+    void handleEof()
+    {
+        if (!m_root
+            || !QMetaObject::invokeMethod(m_root, "beginExit", Qt::DirectConnection)) {
+            QCoreApplication::quit();
+        }
+    }
+
+    Q_INVOKABLE void reportTap() { writeRawLine(QByteArrayLiteral("tap")); }
+
+private:
+    QObject *m_root = nullptr;
+};
+
+#else
+
+class DialogBridge final : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(bool noFocusDismiss READ noFocusDismiss CONSTANT)
+
+public:
+    explicit DialogBridge(QObject *parent = nullptr)
+        : QObject(parent)
+        , m_noFocusDismiss(
+              qEnvironmentVariableIntValue("SURFBOARD_DIALOG_NO_FOCUS_DISMISS") != 0)
+    {
+        connect(qApp, &QCoreApplication::aboutToQuit, this, [this]() {
+            if (!m_dim)
+                return;
+            // Let the child observe EOF and play its own fade. Detaching the
+            // QProcess object prevents its destructor from killing the child
+            // during QCoreApplication teardown.
+            m_dim->closeWriteChannel();
+            m_dim->setParent(nullptr);
+            m_dim = nullptr;
+        });
+    }
+
+    bool noFocusDismiss() const { return m_noFocusDismiss; }
+
+    void setRoot(QObject *root, QQuickWindow *window)
+    {
+        m_root = root;
+        m_window = window;
+    }
+
+    void handleRequestLine(const QByteArray &line)
+    {
+        QJsonParseError error;
+        const QJsonDocument document = QJsonDocument::fromJson(line, &error);
+        if (error.error != QJsonParseError::NoError || !document.isObject()) {
+            qWarning("surfboard-dialog: ignoring malformed JSON input: %s",
+                     qPrintable(error.errorString()));
+            return;
+        }
+
+        const QJsonObject request = document.object();
+        const QString operation = request.value(QStringLiteral("op")).toString();
+        if (operation == QLatin1String("dismiss")) {
+            dismissAll();
+            return;
+        }
+        if (operation == QLatin1String("accept")) {
+            hostAccept(request.value(QStringLiteral("token")).toString());
+            return;
+        }
+        if (operation == QLatin1String("reject")) {
+            hostReject(request.value(QStringLiteral("token")).toString(),
+                       request.value(QStringLiteral("message")).toString());
+            return;
+        }
+        showRequest(request);
+    }
+
+    Q_INVOKABLE bool submit(const QVariantMap &values)
+    {
+        if (!m_session || !m_session->presented || m_session->pending
+            || m_session->closing) {
+            return false;
+        }
+
+        m_session->pending = true;
+        writeJsonLine(QJsonObject{
+            {QStringLiteral("token"), m_session->token},
+            {QStringLiteral("action"), QStringLiteral("submit")},
+            {QStringLiteral("values"), QJsonObject::fromVariantMap(values)},
+        });
+        return true;
+    }
+
+    Q_INVOKABLE void cancel()
+    {
+        if (m_session && !m_session->closing)
+            beginClose(true);
+    }
+
+    Q_INVOKABLE void animationFinished()
+    {
+        if (!m_session || !m_session->closing)
+            return;
+        finishClosedSession();
+    }
+
+    Q_INVOKABLE QString localFilePath(const QUrl &url) const
+    {
+        return url.isLocalFile() ? url.toLocalFile() : url.toString();
+    }
+
+    Q_INVOKABLE void setBlurPolygon(const QVariantList &points)
+    {
+        QPointF centre;
+        for (const QVariant &point : points)
+            centre += point.toPointF();
+        if (!points.isEmpty())
+            centre /= points.size();
+
+        QPolygon polygon;
+        polygon.reserve(points.size());
+        for (const QVariant &point : points) {
+            const QPointF p = point.toPointF();
+            polygon << QPoint(p.x() < centre.x() ? qCeil(p.x()) : qFloor(p.x()),
+                              p.y() < centre.y() ? qCeil(p.y()) : qFloor(p.y()));
+        }
+
+        const QRegion region = polygon.isEmpty() ? QRegion() : QRegion(polygon);
+        if (!m_window || (m_everApplied && m_applied == region))
+            return;
+
+        m_applied = region;
+        m_everApplied = true;
+        if (region.isEmpty()) {
+            m_window->setMask(QRegion());
+            KWindowEffects::enableBlurBehind(m_window, false, QRegion());
+            KWindowEffects::enableBackgroundContrast(
+                m_window, false, 1.0, 1.0, 1.0, QRegion());
+            return;
+        }
+
+        m_window->setMask(region);
+        KWindowEffects::enableBlurBehind(m_window, true, region);
+        KWindowEffects::enableBackgroundContrast(
+            m_window, true, 1.0, 1.0, 1.0, region);
+    }
+
+private:
+    struct Session {
+        QJsonObject spec;
+        QString token;
+        bool pending = false;
+        bool closing = false;
+        bool presented = false;
+        quint64 serial = 0;
+    };
+
+    void showRequest(const QJsonObject &request)
+    {
+        if (m_queued) {
+            reportCancel(m_queued->value(QStringLiteral("token")).toString());
+            m_queued.reset();
+        }
+
+        if (m_session) {
+            if (!m_session->closing)
+                beginClose(true);
+            m_queued = request;
+            return;
+        }
+
+        startSession(request);
+    }
+
+    void startSession(const QJsonObject &spec)
+    {
+        const bool coldDim = ensureDim();
+        sendDim("show\n");
+
+        Session session;
+        session.spec = spec;
+        session.token = spec.value(QStringLiteral("token")).toString();
+        session.serial = ++m_serial;
+        m_session = std::move(session);
+
+        // On first use, let the separately-started QML client map before the
+        // already-resident card. Thereafter the dim is loaded and maps at once;
+        // Dialog.qml's own 32 ms settle gate keeps ordering deterministic.
+        const int delay = coldDim ? 160 : 0;
+        const quint64 serial = m_session->serial;
+        QTimer::singleShot(delay, this, [this, serial]() {
+            if (!m_session || m_session->serial != serial || m_session->closing)
+                return;
+            presentCurrent();
+        });
+    }
+
+    void presentCurrent()
+    {
+        if (!m_session || !m_root)
+            return;
+
+        const QVariant spec = m_session->spec.toVariantMap();
+        if (!QMetaObject::invokeMethod(m_root, "presentDialog", Qt::DirectConnection,
+                                       Q_ARG(QVariant, spec))) {
+            qWarning("surfboard-dialog: QML presentDialog() is unavailable");
+            beginClose(true);
+            return;
+        }
+        m_session->presented = true;
+        scheduleBlurRetries(m_session->serial);
+    }
+
+    void scheduleBlurRetries(quint64 serial)
+    {
+        for (const int delay : {0, 32, 120, 350}) {
+            QTimer::singleShot(delay, this, [this, serial]() {
+                if (!m_root || !m_session || m_session->serial != serial
+                    || m_session->closing) {
+                    return;
+                }
+                QMetaObject::invokeMethod(m_root, "updateBlurRegion",
+                                          Qt::DirectConnection);
+            });
+        }
+    }
+
+    void beginClose(bool report)
+    {
+        if (!m_session || m_session->closing)
+            return;
+
+        if (report)
+            reportCancel(m_session->token);
+        m_session->closing = true;
+        m_session->pending = false;
+        sendDim("hide\n");
+
+        if (!m_session->presented || !m_root
+            || !QMetaObject::invokeMethod(m_root, "beginClose",
+                                          Qt::DirectConnection)) {
+            QTimer::singleShot(0, this, [this]() { finishClosedSession(); });
+        }
+    }
+
+    void finishClosedSession()
+    {
+        if (!m_session || !m_session->closing)
+            return;
+        m_session.reset();
+        if (!m_queued)
+            return;
+        const QJsonObject next = *m_queued;
+        m_queued.reset();
+        QTimer::singleShot(0, this, [this, next]() { startSession(next); });
+    }
+
+    void dismissAll()
+    {
+        if (m_queued) {
+            reportCancel(m_queued->value(QStringLiteral("token")).toString());
+            m_queued.reset();
+        }
+        if (m_session && !m_session->closing)
+            beginClose(true);
+    }
+
+    void hostAccept(const QString &token)
+    {
+        if (!m_session || m_session->token != token || !m_session->pending
+            || m_session->closing) {
+            return;
+        }
+        beginClose(false);
+    }
+
+    void hostReject(const QString &token, const QString &message)
+    {
+        if (!m_session || m_session->token != token || !m_session->pending
+            || m_session->closing || !m_root) {
+            return;
+        }
+        m_session->pending = false;
+        QMetaObject::invokeMethod(m_root, "rejectDialog", Qt::DirectConnection,
+                                  Q_ARG(QVariant, QVariant(message)));
+    }
+
+    static void reportCancel(const QString &token)
+    {
+        writeJsonLine(QJsonObject{
+            {QStringLiteral("token"), token},
+            {QStringLiteral("action"), QStringLiteral("cancel")},
+        });
+    }
+
+    bool ensureDim()
+    {
+        if (m_dim && m_dim->state() != QProcess::NotRunning)
+            return false;
+        if (m_dim) {
+            m_dim->deleteLater();
+            m_dim = nullptr;
+        }
+
+        auto *process = new QProcess(this);
+        process->setProgram(QDir(QCoreApplication::applicationDirPath())
+                                .filePath(QStringLiteral("surfboard-dialog-dim")));
+        process->setProcessChannelMode(QProcess::SeparateChannels);
+        connect(process, &QProcess::readyReadStandardOutput, this,
+                [this, process]() { readDimOutput(process); });
+        connect(process, &QProcess::errorOccurred, this,
+                [](QProcess::ProcessError error) {
+                    qWarning("surfboard-dialog: backdrop process error %d",
+                             static_cast<int>(error));
+                });
+        connect(process,
+                qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+                [this, process](int, QProcess::ExitStatus) {
+                    if (m_dim == process)
+                        m_dim = nullptr;
+                    process->deleteLater();
+                });
+        process->start();
+        if (!process->waitForStarted(1000)) {
+            qWarning("surfboard-dialog: failed to start sibling backdrop: %s",
+                     qPrintable(process->errorString()));
+            process->deleteLater();
+            return false;
+        }
+        m_dim = process;
+        return true;
+    }
+
+    void sendDim(const char *line)
+    {
+        if (m_dim && m_dim->state() == QProcess::Running)
+            m_dim->write(line);
+    }
+
+    void readDimOutput(QProcess *process)
+    {
+        m_dimOutput.append(process->readAllStandardOutput());
+        for (qsizetype newline = m_dimOutput.indexOf('\n'); newline >= 0;
+             newline = m_dimOutput.indexOf('\n')) {
+            const QByteArray line = m_dimOutput.first(newline).trimmed();
+            m_dimOutput.remove(0, newline + 1);
+            if (line == "tap" && m_session && !m_session->closing)
+                beginClose(true);
+        }
+    }
+
+    QObject *m_root = nullptr;
+    QQuickWindow *m_window = nullptr;
+    QProcess *m_dim = nullptr;
+    QByteArray m_dimOutput;
+    std::optional<Session> m_session;
+    std::optional<QJsonObject> m_queued;
+    QRegion m_applied;
+    bool m_everApplied = false;
+    bool m_noFocusDismiss = false;
+    quint64 m_serial = 0;
+};
+
+#endif
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+    qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("wayland"));
+    QGuiApplication app(argc, argv);
+    app.setQuitOnLastWindowClosed(false);
+
+    const QString executableName =
+        QFileInfo(QCoreApplication::applicationFilePath()).fileName();
+    app.setApplicationName(executableName);
+    app.setDesktopFileName(executableName);
+
+    QQmlApplicationEngine engine;
+
+#ifdef SURFBOARD_DIALOG_DIM
+    DimBridge bridge;
+    engine.rootContext()->setContextProperty(QStringLiteral("dimBridge"), &bridge);
+    engine.load(QUrl(QStringLiteral("qrc:/qml/Dim.qml")));
+    if (engine.rootObjects().isEmpty()) {
+        qWarning("surfboard-dialog-dim: Dim.qml failed to load");
+        return 65;
+    }
+    bridge.setRoot(engine.rootObjects().constFirst());
+    StdinLines input([&bridge](const QByteArray &line) { bridge.handleLine(line); },
+                     [&bridge]() { bridge.handleEof(); }, &app);
+#else
+    DialogBridge bridge;
+    engine.rootContext()->setContextProperty(QStringLiteral("dialogBridge"), &bridge);
+    engine.load(QUrl(QStringLiteral("qrc:/qml/Dialog.qml")));
+    if (engine.rootObjects().isEmpty()) {
+        qWarning("surfboard-dialog: Dialog.qml failed to load");
+        return 65;
+    }
+    QObject *root = engine.rootObjects().constFirst();
+    bridge.setRoot(root, qobject_cast<QQuickWindow *>(root));
+    StdinLines input(
+        [&bridge](const QByteArray &line) { bridge.handleRequestLine(line); },
+        [&app]() { app.quit(); }, &app);
+#endif
+
+    return app.exec();
+}
+
+#include "main.moc"

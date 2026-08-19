@@ -94,16 +94,21 @@ executable path, so blurred card + unblurred backdrop cannot share a binary):
   stdin lines: `show` / `hide`; dim→card stdout line `tap` when the backdrop
   is clicked (card treats it as cancel). Dim exits on stdin EOF.
 
-**Placement is draggable.** A layer surface has no compositor-side interactive
-move, so dragging is margin arithmetic: a MouseArea under the content (it only
-sees presses the fields and buttons did not take) applies the pointer delta
-measured from the press point against the CURRENT offset. That is exact rather
-than a feedback loop — with `s` the offset, `p` the pointer and `l = p - s` the
-surface-local reading the pointer reports, `s + (l - l0) = s0 + (p - p0)` — and
-an in-flight commit corrects itself on the next event instead of drifting.
-Margins move the surface 1:1 with logical pixels (measured). Whole pixels while
-dragging, back onto the 4px grid on release, clamped to the screen; each open
-starts centred again.
+**Placement is draggable, and the surface does not move.** The card's layer
+surface covers the whole output; the card is an Item placed inside it, and
+`QWindow::setMask` — the input region on Wayland, already computed for the blur
+— confines input to the card's squircle so clicks outside still reach the
+backdrop. Dragging is then plain arithmetic on `x`/`y`.
+
+The first attempt moved the surface via layer-shell margins and was unusable:
+pointer positions are surface-local, and motion events arrive faster than the
+compositor applies a margin change, so each event re-applied a delta measured
+against a stale position and the card bolted across the screen. No amount of
+correction math fixes that from inside the surface — the fix is for the surface
+to hold still. Whole pixels while dragging, back onto the 4px grid on release,
+clamped so the card itself stays on the output (its shadow may run off), and
+each open starts centred again. The mask and blur region track `card.x/y`, so
+they follow the drag.
 
 **Card composition** (macdialog `Plate.qml` language, adapted to a form):
 - Squircle: one cubic Bézier per corner, `k = 0.757`, radius 32 — factor the

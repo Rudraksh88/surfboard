@@ -119,40 +119,43 @@ Window {
 
     visible: false
     color: "transparent"
-    width: cardWidth + shadowMargin * 2
-    height: cardHeight + shadowMargin * 2
+    // The surface covers the output and the card is placed INSIDE it. Moving
+    // the surface itself is what made dragging unusable: pointer positions are
+    // surface-local and arrive faster than the compositor applies a margin
+    // change, so every event re-applied a stale delta and the card bolted. A
+    // stationary surface makes the drag plain arithmetic on an Item's x/y.
+    // Input is confined to the card by the same QRegion that drives the blur
+    // (QWindow::setMask is the input region on Wayland), so clicks outside it
+    // still reach the backdrop rather than being swallowed here.
+    width: Screen.width
+    height: Screen.height
 
     LayerShell.Window.layer: LayerShell.Window.LayerOverlay
-    LayerShell.Window.anchors:
-        LayerShell.Window.AnchorTop | LayerShell.Window.AnchorLeft
-    // Placement, plus whatever the user has dragged the card to. A layer
-    // surface has no compositor-side interactive move, so dragging is margin
-    // arithmetic: see `dragBy()` for why measuring in surface-local coordinates
-    // is exact rather than a feedback loop.
+    LayerShell.Window.anchors: (LayerShell.Window.AnchorTop
+                                | LayerShell.Window.AnchorBottom
+                                | LayerShell.Window.AnchorLeft
+                                | LayerShell.Window.AnchorRight)
+    // Where the card sits inside the surface, plus whatever the user dragged.
     property real dragOffsetX: 0
     property real dragOffsetY: 0
     property bool dragging: false
-    readonly property int restingLeft: snapNear((Screen.width - width) / 2)
+    readonly property int restingLeft: snapNear((Screen.width - cardWidth) / 2)
     readonly property int restingTop: snapNear(
-        (Screen.height - height) / 2 - Math.round(Screen.height * 0.16))
-    // Whole pixels while dragging so the card tracks the pointer smoothly; the
+        (Screen.height - cardHeight) / 2 - Math.round(Screen.height * 0.16))
+    // Whole pixels while dragging so the card tracks the pointer exactly; the
     // 4px grid — which is about keeping the shadow and stroke crisp at rest —
-    // reapplies the moment the button comes up.
+    // reapplies the moment the button comes up. The clamp keeps the card
+    // itself on the output; its shadow may run off the edge.
     readonly property int placedLeft: Math.max(0, Math.min(
-        Screen.width - width,
+        Screen.width - cardWidth,
         dragging ? Math.round(restingLeft + dragOffsetX)
                  : snapNear(restingLeft + dragOffsetX)))
     readonly property int placedTop: Math.max(0, Math.min(
-        Screen.height - height,
+        Screen.height - cardHeight,
         dragging ? Math.round(restingTop + dragOffsetY)
                  : snapNear(restingTop + dragOffsetY)))
 
-    LayerShell.Window.margins: ({
-        "right": 0,
-        "bottom": 0,
-        "left": placedLeft,
-        "top": placedTop
-    })
+    LayerShell.Window.margins: ({ "left": 0, "top": 0, "right": 0, "bottom": 0 })
     LayerShell.Window.keyboardInteractivity:
         LayerShell.Window.KeyboardInteractivityExclusive
     LayerShell.Window.exclusionZone: -1
@@ -375,17 +378,6 @@ Window {
         iconEntry.takeFocus(false)
     }
 
-    // The pointer reports positions in SURFACE-local coordinates, and the
-    // surface is what we are moving, so a naive `offset += delta` double-counts.
-    // Applying the delta from the press point against the CURRENT offset is
-    // exact: with s the offset, p the pointer on screen and l = p - s the local
-    // reading, s_new = s + (l - l0) = p - l0 = s0 + (p - p0). The lag of an
-    // in-flight commit corrects itself on the next event instead of drifting.
-    function dragBy(dx, dy) {
-        dragOffsetX += dx
-        dragOffsetY += dy
-    }
-
     function updateBlurRegion() {
         if (!visible || cardWidth <= 0 || cardHeight <= 0
             || (leaving && card.opacity < 0.06)) {
@@ -394,15 +386,15 @@ Window {
         }
 
         const scale = card.scale
-        const centreX = shadowMargin + cardWidth / 2
-        const centreY = shadowMargin + cardHeight / 2
+        const centreX = card.x + cardWidth / 2
+        const centreY = card.y + cardHeight / 2
         const points = Squircle.flattenedPoints(
             cardWidth, cardHeight, radius, squircleK, 0, 24)
         const output = []
         for (let i = 0; i < points.length; ++i) {
             output.push(Qt.point(
-                centreX + (points[i].x + shadowMargin - centreX) * scale,
-                centreY + (points[i].y + shadowMargin - centreY) * scale))
+                centreX + (points[i].x + card.x - centreX) * scale,
+                centreY + (points[i].y + card.y - centreY) * scale))
         }
         dialogBridge.setBlurPolygon(output)
     }
@@ -501,8 +493,8 @@ Window {
 
     Item {
         id: card
-        x: root.shadowMargin
-        y: root.shadowMargin
+        x: root.placedLeft
+        y: root.placedTop
         width: root.cardWidth
         height: root.cardHeight
         opacity: root.shown ? 1 : 0
@@ -525,6 +517,10 @@ Window {
         }
         onScaleChanged: root.updateBlurRegion()
         onOpacityChanged: if (root.leaving) root.updateBlurRegion()
+        onXChanged: root.updateBlurRegion()
+        onYChanged: root.updateBlurRegion()
+        onWidthChanged: root.updateBlurRegion()
+        onHeightChanged: root.updateBlurRegion()
 
         Keys.onEscapePressed: root.cancelDialog()
         Keys.onReturnPressed: root.submitDialog()
@@ -645,7 +641,10 @@ Window {
             onPositionChanged: (mouse) => {
                 if (!pressed)
                     return
-                root.dragBy(mouse.x - pressX, mouse.y - pressY)
+                // Surface-local coordinates are stable now, so this is the
+                // real pointer delta since the press.
+                root.dragOffsetX += mouse.x - pressX
+                root.dragOffsetY += mouse.y - pressY
             }
             onReleased: root.dragging = false
             onCanceled: root.dragging = false

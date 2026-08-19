@@ -136,11 +136,11 @@ pub enum Command {
     Inspector,
     /// Open or raise the lazy related Settings WebView.
     OpenSettings,
-    /// Dock float mode (ZPR-9): "floating" | "docked". Forwarded to the plate so it
-    /// repositions (docked = flush + flat lower corners); the frontend geometry keys
-    /// off it too.
+    /// Dock float mode (ZPR-9). Forwarded to the plate so it repositions
+    /// (docked = flush + flat lower corners); the frontend geometry keys off
+    /// it too.
     DockMode {
-        mode: String,
+        mode: crate::config::DockMode,
     },
     /// Local paths or file URIs dropped onto the dock from another app. The host
     /// validates them through the same pipeline as its D-Bus control endpoint.
@@ -352,7 +352,7 @@ pub enum SettingsCommand {
     },
     ResetLayout,
     DockMode {
-        mode: String,
+        mode: crate::config::DockMode,
     },
     BehaviorPreview {
         patch: crate::config::BehaviorSettingsPatch,
@@ -648,7 +648,7 @@ mod tests {
         ));
         assert!(matches!(
             parse_settings(r#"{"type":"dockmode","mode":"docked"}"#),
-            Some(SettingsCommand::DockMode { mode }) if mode == "docked"
+            Some(SettingsCommand::DockMode { mode }) if mode == crate::config::DockMode::Docked
         ));
         assert!(
             parse_settings(r#"{"type":"behaviorcommit","patch":{"unknown_timing":1}}"#).is_none()

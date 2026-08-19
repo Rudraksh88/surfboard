@@ -6,10 +6,139 @@ use std::collections::HashMap;
 
 pub const RECENT_FILES_LIMIT_MAX: u8 = 10;
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+/// Floating versus flush presentation (ZPR-9). Persisted as its lowercase key;
+/// unknown or missing keys fall back to the default instead of failing the
+/// whole load, which is the contract the old `String` + normalization had.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DockMode {
+    #[default]
+    Floating,
+    Docked,
+}
+
+impl DockMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Floating => "floating",
+            Self::Docked => "docked",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "floating" => Some(Self::Floating),
+            "docked" => Some(Self::Docked),
+            _ => None,
+        }
+    }
+
+    pub const fn is_docked(self) -> bool {
+        matches!(self, Self::Docked)
+    }
+}
+
+/// Window-management visibility policy. Independent from [`DockMode`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VisibilityMode {
+    #[default]
+    AlwaysVisible,
+    OnTop,
+    AutoHide,
+    DodgeWindows,
+}
+
+impl VisibilityMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AlwaysVisible => "always_visible",
+            Self::OnTop => "on_top",
+            Self::AutoHide => "auto_hide",
+            Self::DodgeWindows => "dodge_windows",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "always_visible" => Some(Self::AlwaysVisible),
+            "on_top" => Some(Self::OnTop),
+            "auto_hide" => Some(Self::AutoHide),
+            "dodge_windows" => Some(Self::DodgeWindows),
+            _ => None,
+        }
+    }
+
+    /// Only the always-visible policy asks the compositor for a strut.
+    pub const fn reserves_space(self) -> bool {
+        matches!(self, Self::AlwaysVisible)
+    }
+
+    pub const fn can_hide(self) -> bool {
+        matches!(self, Self::AutoHide | Self::DodgeWindows)
+    }
+}
+
+/// Launch feedback variant. The keys are the frontend's animation ids, kept
+/// verbatim so persisted configs and the settings wire format are unchanged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LaunchAnimation {
+    /// "Double hop".
+    #[default]
+    DoubleHop,
+    /// "Elastic".
+    Elastic,
+}
+
+impl LaunchAnimation {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::DoubleHop => "a",
+            Self::Elastic => "c",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "a" => Some(Self::DoubleHop),
+            "c" => Some(Self::Elastic),
+            _ => None,
+        }
+    }
+}
+
+/// Persist these enums as their stable string keys, and read them leniently:
+/// a hand-edited or stale value must degrade to the default rather than kill
+/// the config load. Load-time normalization used to do this by hand.
+macro_rules! key_string_enum_serde {
+    ($ty:ty) => {
+        impl std::fmt::Display for $ty {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(self.as_str())
+            }
+        }
+
+        impl serde::Serialize for $ty {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.as_str())
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $ty {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let key = <String as serde::Deserialize>::deserialize(deserializer)?;
+                Ok(Self::from_key(&key).unwrap_or_default())
+            }
+        }
+    };
+}
+
+key_string_enum_serde!(DockMode);
+key_string_enum_serde!(VisibilityMode);
+key_string_enum_serde!(LaunchAnimation);
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Config {
-    #[serde(default = "default_dock_mode")]
-    pub dock_mode: String,
+    #[serde(default)]
+    pub dock_mode: DockMode,
     #[serde(default)]
     pub recent_files: RecentFilesConfig,
     /// Thumbnail hover popup also on single-window tiles (default: groups only).
@@ -134,8 +263,8 @@ pub struct IconShadowSettings {
 /// The complete user-visible dock contract stored by a named preset.
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
 pub struct DockSettings {
-    #[serde(default = "default_dock_mode")]
-    pub dock_mode: String,
+    #[serde(default)]
+    pub dock_mode: DockMode,
     #[serde(default)]
     pub recent_files: RecentFilesConfig,
     #[serde(default)]
@@ -213,8 +342,8 @@ pub struct LayoutSettingsPatch {
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
 pub struct BehaviorSettings {
-    #[serde(default = "default_launch_animation")]
-    pub launch_animation: String,
+    #[serde(default)]
+    pub launch_animation: LaunchAnimation,
     #[serde(default = "default_hover_delay_ms")]
     pub hover_delay_ms: u32,
     #[serde(default = "default_thumbnail_dwell_ms")]
@@ -241,7 +370,7 @@ pub struct BehaviorSettings {
 #[serde(deny_unknown_fields)]
 pub struct BehaviorSettingsPatch {
     #[serde(default)]
-    pub launch_animation: Option<String>,
+    pub launch_animation: Option<LaunchAnimation>,
     #[serde(default)]
     pub hover_delay_ms: Option<u32>,
     #[serde(default)]
@@ -260,8 +389,8 @@ pub struct BehaviorSettingsPatch {
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
 pub struct DockVisibilitySettings {
-    #[serde(default = "default_visibility_mode")]
-    pub mode: String,
+    #[serde(default)]
+    pub mode: VisibilityMode,
     /// Width of the centred bottom-edge activation strip.
     #[serde(default = "default_edge_span_px")]
     pub edge_span_px: u32,
@@ -290,7 +419,7 @@ pub struct DockVisibilitySettings {
 #[serde(deny_unknown_fields)]
 pub struct DockVisibilitySettingsPatch {
     #[serde(default)]
-    pub mode: Option<String>,
+    pub mode: Option<VisibilityMode>,
     #[serde(default)]
     pub edge_span_px: Option<u32>,
     #[serde(default)]
@@ -765,9 +894,6 @@ impl LayoutSettings {
 
 impl BehaviorSettings {
     pub fn normalize(&mut self) {
-        if self.launch_animation != "a" && self.launch_animation != "c" {
-            self.launch_animation = default_launch_animation();
-        }
         self.hover_delay_ms = self.hover_delay_ms.min(500);
         self.thumbnail_dwell_ms = self.thumbnail_dwell_ms.min(1_500);
         self.thumbnail_grace_ms = self.thumbnail_grace_ms.min(1_000);
@@ -776,8 +902,8 @@ impl BehaviorSettings {
     }
 
     pub fn apply_patch(&mut self, patch: &BehaviorSettingsPatch) {
-        if let Some(value) = &patch.launch_animation {
-            self.launch_animation = value.clone();
+        if let Some(value) = patch.launch_animation {
+            self.launch_animation = value;
         }
         if let Some(value) = patch.hover_delay_ms {
             self.hover_delay_ms = value;
@@ -806,7 +932,6 @@ impl BehaviorSettings {
 
 impl DockVisibilitySettings {
     pub fn normalize(&mut self) {
-        self.mode = normalized_visibility_mode(&self.mode);
         self.edge_span_px = self.edge_span_px.clamp(64, 8_192);
         self.edge_sensitivity_px = self.edge_sensitivity_px.clamp(1, 64);
         self.reveal_delay_ms = self.reveal_delay_ms.min(2_000);
@@ -816,8 +941,8 @@ impl DockVisibilitySettings {
     }
 
     pub fn apply_patch(&mut self, patch: &DockVisibilitySettingsPatch) {
-        if let Some(value) = &patch.mode {
-            self.mode = value.clone();
+        if let Some(value) = patch.mode {
+            self.mode = value;
         }
         if let Some(value) = patch.edge_span_px {
             self.edge_span_px = value;
@@ -847,11 +972,11 @@ impl DockVisibilitySettings {
     }
 
     pub fn reserves_space(&self) -> bool {
-        self.mode == "always_visible"
+        self.mode.reserves_space()
     }
 
     pub fn can_hide(&self) -> bool {
-        matches!(self.mode.as_str(), "auto_hide" | "dodge_windows")
+        self.mode.can_hide()
     }
 }
 
@@ -997,7 +1122,7 @@ impl Default for LayoutSettings {
 impl Default for BehaviorSettings {
     fn default() -> Self {
         Self {
-            launch_animation: default_launch_animation(),
+            launch_animation: LaunchAnimation::default(),
             hover_delay_ms: default_hover_delay_ms(),
             thumbnail_dwell_ms: default_thumbnail_dwell_ms(),
             thumbnail_grace_ms: default_thumbnail_grace_ms(),
@@ -1012,7 +1137,7 @@ impl Default for BehaviorSettings {
 impl Default for DockVisibilitySettings {
     fn default() -> Self {
         Self {
-            mode: default_visibility_mode(),
+            mode: VisibilityMode::default(),
             edge_span_px: default_edge_span_px(),
             edge_span_dynamic: false,
             edge_sensitivity_px: default_edge_sensitivity_px(),
@@ -1090,24 +1215,6 @@ impl Default for RecentFilesConfig {
     }
 }
 
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            dock_mode: default_dock_mode(),
-            recent_files: RecentFilesConfig::default(),
-            thumb_single_window: false,
-            surfaces: SurfaceSettings::default(),
-            layout: LayoutSettings::default(),
-            behavior: BehaviorSettings::default(),
-            window_previews: WindowPreviewSettings::default(),
-            menus: MenuSettings::default(),
-            settings_window: SettingsWindowSettings::default(),
-            presets: Vec::new(),
-            active_preset: None,
-        }
-    }
-}
-
 impl Default for DockSettings {
     fn default() -> Self {
         let config = Config::default();
@@ -1118,7 +1225,7 @@ impl Default for DockSettings {
 impl From<&Config> for DockSettings {
     fn from(config: &Config) -> Self {
         Self {
-            dock_mode: config.dock_mode.clone(),
+            dock_mode: config.dock_mode,
             recent_files: config.recent_files.clone(),
             thumb_single_window: config.thumb_single_window,
             surfaces: config.surfaces.clone(),
@@ -1132,7 +1239,6 @@ impl From<&Config> for DockSettings {
 
 impl DockSettings {
     pub fn normalize(&mut self) {
-        self.dock_mode = normalized_dock_mode(&self.dock_mode);
         self.recent_files.normalize();
         self.surfaces.normalize();
         self.layout.normalize();
@@ -1141,7 +1247,7 @@ impl DockSettings {
     }
 
     pub fn apply_to(&self, config: &mut Config) {
-        config.dock_mode = self.dock_mode.clone();
+        config.dock_mode = self.dock_mode;
         config.recent_files = self.recent_files.clone();
         config.thumb_single_window = self.thumb_single_window;
         config.surfaces = self.surfaces.clone();
@@ -1208,7 +1314,6 @@ impl Config {
     }
 
     pub fn normalize(&mut self) {
-        self.dock_mode = normalized_dock_mode(&self.dock_mode);
         self.recent_files.normalize();
         self.surfaces.normalize();
         self.layout.normalize();
@@ -1312,9 +1417,6 @@ fn default_reserved_top_clearance() -> f64 {
     0.0
 }
 
-fn default_launch_animation() -> String {
-    "a".to_string()
-}
 fn default_hover_delay_ms() -> u32 {
     0
 }
@@ -1325,9 +1427,6 @@ fn default_thumbnail_grace_ms() -> u32 {
     250
 }
 
-fn default_visibility_mode() -> String {
-    "always_visible".to_string()
-}
 fn default_edge_span_px() -> u32 {
     640
 }
@@ -1351,13 +1450,6 @@ fn default_settings_reveal() -> bool {
 }
 fn default_tooltip_enabled() -> bool {
     true
-}
-
-pub fn normalized_visibility_mode(mode: &str) -> String {
-    match mode {
-        "always_visible" | "on_top" | "auto_hide" | "dodge_windows" => mode.to_string(),
-        _ => default_visibility_mode(),
-    }
 }
 
 fn default_thumbnail_width() -> f64 {
@@ -1485,17 +1577,6 @@ fn default_true() -> bool {
 
 fn default_recent_files_limit() -> u8 {
     RECENT_FILES_LIMIT_MAX
-}
-
-fn default_dock_mode() -> String {
-    "floating".to_string()
-}
-
-pub fn normalized_dock_mode(mode: &str) -> String {
-    match mode {
-        "floating" | "docked" => mode.to_string(),
-        _ => default_dock_mode(),
-    }
 }
 
 fn path() -> std::path::PathBuf {
@@ -1783,14 +1864,14 @@ mod tests {
     }
 
     #[test]
-    fn behavior_patch_is_sparse_and_rejects_invalid_animation_names() {
+    fn behavior_patch_is_sparse_and_clamps_out_of_range_timings() {
         let mut settings = BehaviorSettings::default();
         settings.apply_patch(&BehaviorSettingsPatch {
-            launch_animation: Some("unknown".into()),
+            launch_animation: Some(LaunchAnimation::Elastic),
             hover_delay_ms: Some(900),
             ..Default::default()
         });
-        assert_eq!(settings.launch_animation, "a");
+        assert_eq!(settings.launch_animation, LaunchAnimation::Elastic);
         assert_eq!(settings.hover_delay_ms, 500);
         assert_eq!(settings.thumbnail_dwell_ms, 350);
         assert_eq!(settings.visibility, DockVisibilitySettings::default());
@@ -1800,14 +1881,13 @@ mod tests {
             ..Default::default()
         });
         assert!(settings.current_desktop_only);
-        assert_eq!(normalized_dock_mode("unknown"), "floating");
     }
 
     #[test]
     fn visibility_patch_is_sparse_and_normalized() {
         let mut settings = DockVisibilitySettings::default();
         settings.apply_patch(&DockVisibilitySettingsPatch {
-            mode: Some("dodge_windows".into()),
+            mode: Some(VisibilityMode::DodgeWindows),
             edge_span_px: Some(2),
             edge_span_dynamic: Some(true),
             edge_sensitivity_px: Some(500),
@@ -1817,7 +1897,7 @@ mod tests {
             animation_ms: Some(4_000),
             settings_reveal: Some(false),
         });
-        assert_eq!(settings.mode, "dodge_windows");
+        assert_eq!(settings.mode, VisibilityMode::DodgeWindows);
         assert_eq!(settings.edge_span_px, 64);
         assert!(settings.edge_span_dynamic);
         assert_eq!(settings.edge_sensitivity_px, 64);
@@ -1827,11 +1907,50 @@ mod tests {
         assert_eq!(settings.animation_ms, 1_000);
         assert!(!settings.settings_reveal);
 
-        settings.mode = "unknown".into();
-        settings.normalize();
-        assert_eq!(settings.mode, "always_visible");
+        assert!(!settings.reserves_space());
+        assert!(settings.can_hide());
+
+        settings.mode = VisibilityMode::AlwaysVisible;
         assert!(settings.reserves_space());
         assert!(!settings.can_hide());
+    }
+
+    #[test]
+    fn unknown_mode_keys_degrade_to_defaults_without_failing_the_load() {
+        // Hand-edited or stale config values used to be repaired by
+        // load-time normalization; the lenient enum Deserialize owns it now,
+        // so no caller can observe an invalid mode in the first place.
+        let config: Config = serde_json::from_str(
+            r#"{"dock_mode":"sideways","behavior":{"visibility":{"mode":"nope"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(config.dock_mode, DockMode::Floating);
+        assert_eq!(config.behavior.visibility.mode, VisibilityMode::AlwaysVisible);
+
+        let behavior: BehaviorSettings =
+            serde_json::from_str(r#"{"launch_animation":"z"}"#).unwrap();
+        assert_eq!(behavior.launch_animation, LaunchAnimation::DoubleHop);
+
+        assert_eq!(DockMode::from_key("unknown"), None);
+        assert_eq!(VisibilityMode::from_key("unknown"), None);
+        assert_eq!(LaunchAnimation::from_key("unknown"), None);
+    }
+
+    #[test]
+    fn modes_persist_as_their_stable_string_keys() {
+        let mut config = Config {
+            dock_mode: DockMode::Docked,
+            ..Default::default()
+        };
+        config.behavior.visibility.mode = VisibilityMode::AutoHide;
+        let json = serde_json::to_string(&config).unwrap();
+        assert!(json.contains(r#""dock_mode":"docked""#));
+        assert!(json.contains(r#""mode":"auto_hide""#));
+        assert!(json.contains(r#""launch_animation":"a""#));
+
+        let round_tripped: Config = serde_json::from_str(&json).unwrap();
+        assert_eq!(round_tripped.dock_mode, DockMode::Docked);
+        assert_eq!(round_tripped.behavior.visibility.mode, VisibilityMode::AutoHide);
     }
 
     #[test]

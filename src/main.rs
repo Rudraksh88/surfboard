@@ -182,7 +182,7 @@ impl SurfaceSyncRequest {
     fn from_config(config: &config::Config) -> Self {
         Self {
             settings: config.surfaces.clone(),
-            docked: config.dock_mode == "docked",
+            docked: config.dock_mode.is_docked(),
         }
     }
 }
@@ -934,7 +934,7 @@ fn build_dock(app: &Application) {
                         &last_json,
                         true,
                     );
-                    send_dock_mode(&webview, &config.borrow().dock_mode);
+                    send_dock_mode(&webview, config.borrow().dock_mode);
                     push_recent_files_config(&webview, &config.borrow().recent_files);
                     push_menu_settings(&webview, &config.borrow().menus);
                     push_thumbs_config(&webview, &config.borrow());
@@ -1164,13 +1164,13 @@ fn build_dock(app: &Application) {
                     );
                 }
                 bridge::Command::DockMode { mode } => {
-                    let mode = config::normalized_dock_mode(mode);
-                    config.borrow_mut().dock_mode = mode.clone();
+                    let mode = *mode;
+                    config.borrow_mut().dock_mode = mode;
                     config::save(&config.borrow());
                     let _ =
                         surface_sync_tx.try_send(SurfaceSyncRequest::from_config(&config.borrow()));
                     surface_send(&plate, &format!("mode {mode}"));
-                    send_dock_mode(&webview, &mode);
+                    send_dock_mode(&webview, mode);
                     visibility_manager.refresh_obstruction();
                     settings_changed(&settings_session, &settings_revision, &config.borrow());
                 }
@@ -2414,11 +2414,10 @@ fn open_settings(
                     layout_preview_dirty.set(false);
                 }
                 bridge::SettingsCommand::DockMode { mode } => {
-                    let mode = config::normalized_dock_mode(&mode);
-                    config.borrow_mut().dock_mode = mode.clone();
+                    config.borrow_mut().dock_mode = mode;
                     let _ =
                         surface_sync_tx.try_send(SurfaceSyncRequest::from_config(&config.borrow()));
-                    send_dock_mode(&dock_webview, &mode);
+                    send_dock_mode(&dock_webview, mode);
                     surface_send(&plate, &format!("mode {mode}"));
                     visibility_manager.refresh_obstruction();
                     config::save(&config.borrow());
@@ -2454,7 +2453,7 @@ fn open_settings(
                 bridge::SettingsCommand::ResetBehavior => {
                     let baseline = config.borrow().baseline_settings();
                     let mode = baseline.dock_mode;
-                    config.borrow_mut().dock_mode = mode.clone();
+                    config.borrow_mut().dock_mode = mode;
                     let _ =
                         surface_sync_tx.try_send(SurfaceSyncRequest::from_config(&config.borrow()));
                     apply_behavior_settings(
@@ -2465,7 +2464,7 @@ fn open_settings(
                         &revision,
                         &visibility_manager,
                     );
-                    send_dock_mode(&dock_webview, &mode);
+                    send_dock_mode(&dock_webview, mode);
                     surface_send(&plate, &format!("mode {mode}"));
                     persist_behavior_settings(&config);
                     behavior_preview_dirty.set(false);
@@ -2999,7 +2998,7 @@ fn apply_complete_dock_settings(
     push_thumbs_config(dock_webview, &current);
     push_recent_files_config(dock_webview, &current.recent_files);
     push_menu_settings(dock_webview, &current.menus);
-    send_dock_mode(dock_webview, &current.dock_mode);
+    send_dock_mode(dock_webview, current.dock_mode);
     visibility_manager.apply_settings();
     config::save(&current);
     settings_changed(settings_slot, revision, &current);
@@ -3033,7 +3032,7 @@ fn persist_surface_settings(
     config::save(&config.borrow());
     let _ = surface_sync_tx.try_send(SurfaceSyncRequest {
         settings: settings.clone(),
-        docked: config.borrow().dock_mode == "docked",
+        docked: config.borrow().dock_mode.is_docked(),
     });
 }
 
@@ -4600,10 +4599,12 @@ impl DockVisibilityManager {
         if (self.0.drag_in_strip.get() || self.0.drag_in_dock.get()) && !self.hidden() {
             return false;
         }
-        match self.0.config.borrow().behavior.visibility.mode.as_str() {
-            "auto_hide" => true,
-            "dodge_windows" => self.0.obstructed.get() || !self.dodge_ready(),
-            _ => false,
+        match self.0.config.borrow().behavior.visibility.mode {
+            config::VisibilityMode::AutoHide => true,
+            config::VisibilityMode::DodgeWindows => {
+                self.0.obstructed.get() || !self.dodge_ready()
+            }
+            config::VisibilityMode::AlwaysVisible | config::VisibilityMode::OnTop => false,
         }
     }
 
@@ -5214,7 +5215,7 @@ impl DockVisibilityManager {
                 },
                 self.0.plate_size.get(),
                 config.layout.floating_margin.round() as i32,
-                config.dock_mode == "docked",
+                config.dock_mode.is_docked(),
             );
             Some(visibility::is_obstructed(
                 &self.0.tasks.borrow(),
@@ -5727,7 +5728,8 @@ surfboard-thumbnailer\t10\t\t\t\tpointed";
 }
 
 /// Restore the persisted dock float mode in the frontend (ZPR-9).
-fn send_dock_mode(webview: &WebView, mode: &str) {
-    let script = format!("window.__dock && window.__dock.setMode({mode:?});");
+fn send_dock_mode(webview: &WebView, mode: config::DockMode) {
+    let key = mode.as_str();
+    let script = format!("window.__dock && window.__dock.setMode({key:?});");
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }

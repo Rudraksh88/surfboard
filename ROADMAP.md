@@ -50,13 +50,7 @@ commit when you do.
 
 ## Backlog
 
-1. **Typed dock/visibility modes** _(small refactor)_
-   Load-time normalization already keeps unknown values out of persisted state,
-   but `dock_mode` and `behavior.visibility.mode` remain strings throughout the
-   host. Replace them with serde-backed enums before dock position adds more
-   branches; unknown/missing values still fall back to the current defaults.
-
-2. **Window matching editor** _(meaty)_
+1. **Window matching editor** _(meaty)_
    Keep match-rule authoring in the full Settings window, not the dock surface.
    Expose live app/window identity samples, rule validation, priority, match
    mode, and launch timeout; retain lightweight name/icon overrides in the dock.
@@ -94,6 +88,23 @@ commit when you do.
   synchronization from those traces rather than adding another timing handshake.
 
 ## Done (recent)
+
+- **Typed dock/visibility modes** (2026-08-20): `dock_mode` and
+  `behavior.visibility.mode` are now `DockMode` / `VisibilityMode` enums
+  (config.rs) instead of strings passed around the host, so dock position can
+  add branches against exhaustive matches. Improvised beyond the item:
+  `behavior.launch_animation` had the same shape (`"a"`/`"c"` plus a hand-rolled
+  validity check) and became `LaunchAnimation`. Leniency moved from load-time
+  normalization into a shared `key_string_enum_serde!` macro — Serialize writes
+  the same stable key, Deserialize maps an unknown key to the default rather
+  than failing the load, so hand-edited configs behave exactly as before while
+  no caller can hold an invalid mode. `normalized_dock_mode` /
+  `normalized_visibility_mode` and the string compares they guarded are gone;
+  the bridge's two `DockMode` commands carry the enum, `reserves_space()` /
+  `can_hide()` moved onto `VisibilityMode`, and `wants_hidden` matches
+  exhaustively. Wire and on-disk formats are byte-identical (verified against
+  the live config and `--dump-settings-snapshot`), so the frontend is
+  untouched.
 
 - **Docked style: offscreen blur extension removed** (2026-08-19): docked mode
   now presents the plate at its exact logical height and margin zero; its

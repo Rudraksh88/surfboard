@@ -227,6 +227,10 @@ pub struct BehaviorSettings {
     /// to the host's fixed 10px baseline. Positive moves the tooltip up.
     #[serde(default)]
     pub tooltip_offset_px: i32,
+    /// Only surface windows from the current virtual desktop. Pinned tiles
+    /// always keep their slot; off (default) shows every desktop's windows.
+    #[serde(default)]
+    pub current_desktop_only: bool,
     /// Window-management visibility policy. This is independent from
     /// `dock_mode`, which only controls floating versus flush presentation.
     #[serde(default)]
@@ -248,6 +252,8 @@ pub struct BehaviorSettingsPatch {
     pub tooltip_enabled: Option<bool>,
     #[serde(default)]
     pub tooltip_offset_px: Option<i32>,
+    #[serde(default)]
+    pub current_desktop_only: Option<bool>,
     #[serde(default)]
     pub visibility: Option<DockVisibilitySettingsPatch>,
 }
@@ -788,6 +794,9 @@ impl BehaviorSettings {
         if let Some(value) = patch.tooltip_offset_px {
             self.tooltip_offset_px = value;
         }
+        if let Some(value) = patch.current_desktop_only {
+            self.current_desktop_only = value;
+        }
         if let Some(visibility) = &patch.visibility {
             self.visibility.apply_patch(visibility);
         }
@@ -994,6 +1003,7 @@ impl Default for BehaviorSettings {
             thumbnail_grace_ms: default_thumbnail_grace_ms(),
             tooltip_enabled: default_tooltip_enabled(),
             tooltip_offset_px: 0,
+            current_desktop_only: false,
             visibility: DockVisibilitySettings::default(),
         }
     }
@@ -1784,6 +1794,12 @@ mod tests {
         assert_eq!(settings.hover_delay_ms, 500);
         assert_eq!(settings.thumbnail_dwell_ms, 350);
         assert_eq!(settings.visibility, DockVisibilitySettings::default());
+        assert!(!settings.current_desktop_only);
+        settings.apply_patch(&BehaviorSettingsPatch {
+            current_desktop_only: Some(true),
+            ..Default::default()
+        });
+        assert!(settings.current_desktop_only);
         assert_eq!(normalized_dock_mode("unknown"), "floating");
     }
 

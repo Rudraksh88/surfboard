@@ -1,3 +1,14 @@
+// Per-desktop window filter. Mirrors Rust's visibility::task_is_on_current_desktop:
+// empty membership means "on every desktop" (protocol semantics), and an unknown
+// current desktop fails open so a missing/absent desktop list never hides windows.
+export function tasksOnCurrentDesktop(tasks, currentDesktopId) {
+  if (!currentDesktopId) return tasks;
+  const visible = tasks.filter(
+    (w) => w.on_all_desktops || !w.desktops?.length || w.desktops.includes(currentDesktopId),
+  );
+  return visible.length === tasks.length ? tasks : visible;
+}
+
 export function buildTaskGroups(tasks, pins, appMeta) {
   const windowsByPin = new Map();
   const unmatched = new Map();

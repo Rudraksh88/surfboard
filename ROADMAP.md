@@ -11,20 +11,11 @@ commit when you do.
 1. **Preset import/export** _(medium)_
    Export a preset to JSON; import validates shape, checks name collision, and
    prompts with a prefilled auto-resolved name ("Name (2)"). The prompt wants
-   the shared dialog companion — see item 4; don't build a second dialog path.
+   the shared dialog companion — see item 3; don't build a second dialog path.
    Baseline semantics memory applies: restore = ACTIVE PRESET, keep import from
    silently becoming the active baseline unless the user applies it.
 
-2. **Per-desktop app/window management** _(medium)_
-   Filter task windows by current virtual desktop (window desktops + current
-   desktop are already in the plasma-window-management data; slice-2 menu code
-   reads them). Setting: show windows from current desktop vs all (default
-   all = today's behavior). Pinned tiles always visible; indicator/count,
-   thumbnail popup, and window-cycling must honor the same filter. Watch the
-   one-tile-group-per-app_id invariant when a group's windows are all
-   elsewhere.
-
-3. **Docked style: kill the offscreen-extension blur artifact** _(medium,
+2. **Docked style: kill the offscreen-extension blur artifact** _(medium,
    gotcha-laden)_
    The flush style extends the plate offscreen to fake 0-radius bottom corners;
    the blur layer samples black offscreen pixels and darkens near the edge.
@@ -34,8 +25,9 @@ commit when you do.
    exclusive_zone + negative-margin compensation (ZPR-9) becomes unnecessary —
    remove it in the same pass.
 
-4. **Unified rename/change-icon dialog; retire inline editing** _(medium,
-   unblocks 1)_
+3. **Unified rename/change-icon dialog; retire inline editing** _(medium,
+   unblocks 1; WIP parked in user stashes 2026-08-15 — "somewhat macdialog by
+   claude" has the full dialog/ helper + host wiring, deprioritized)_
    Inline forms are buggy (input randomly dies — likely layer-surface keyboard
    interactivity/focus, same family as WebKit :hover sticking) and two forms
    for one concept. One dialog: name + icon picker in a single popup.
@@ -46,7 +38,7 @@ commit when you do.
    shipped companion: no external dependency, packaging stays self-contained —
    decide with user before building.
 
-5. **Dock position: Top / Bottom / Left / Right** _(meaty — phase it)_
+4. **Dock position: Top / Bottom / Left / Right** _(meaty — phase it)_
    (The old 6a — renaming the mislabeled "Position on screen" control to
    "Dock style" — is done.)
    a. Top: mirror of bottom (anchors, gravity, dodge math, popup/tooltip/menu
@@ -56,7 +48,7 @@ commit when you do.
    Bottom-anchored assumptions live in dock-geometry.js, visibility.rs, plate,
    tooltip, menu margins, thumbnail anchoring.
 
-6. **Survive KWin effects: Overview (Ctrl+W), Grid (Super+G), Present Windows
+5. **Survive KWin effects: Overview (Ctrl+W), Grid (Super+G), Present Windows
    (Ctrl+F9/F10), Show Desktop (Super+D)** _(meaty, research first)_
    The dock (and parked tooltip) flies away with these effects while the Plasma
    panel stays/fades. Panels survive because KWin classifies them as
@@ -152,6 +144,26 @@ commit when you do.
 
 ## Done (recent)
 
+- **Per-desktop app/window management** (2026-08-19): new
+  `behavior.current_desktop_only` toggle (Settings → Behavior → Windows;
+  default off = all desktops, today's behavior). The filter is one pure
+  frontend step: `tasksOnCurrentDesktop` (lib/task-groups.js) applied to
+  `tasks` before `buildTaskGroups`, mirroring visibility.rs semantics — empty
+  membership / on_all_desktops = everywhere, unknown current desktop fails
+  open. Because every consumer reads the already-filtered group, indicator,
+  count badge, scroll-cycling, thumbnail popup, and context menus honor the
+  filter with zero per-consumer changes; `sendMinGeom` and `refreshThumbSpec`
+  re-fire off `displayTiles` reactivity on a desktop switch. Pinned tiles keep
+  their slot (groups come from pins — an all-elsewhere pinned app shows idle;
+  click launches, which for single-instance apps focuses the existing window),
+  unpinned groups leave with their windows; the one-group-per-app_id invariant
+  is untouched since tasks are filtered, not groups. No new host traffic: per-
+  task `desktops[]` + `on_all_desktops` and the `setDesktops` push (whose
+  `current` flag flips on every switch) already carried everything. Setting
+  rides the existing behavior patch channel, preset/baseline carry, and
+  changed-dot. Accepted quirks: minimize-geometry targets only cover visible
+  windows, and a launch that opens on another desktop keeps its bounce until
+  the pin's launch timeout.
 - **Updates section: real data** (2026-08-14, e52250f): host probes the running
   build vs the source tree it was compiled from (CARGO_PKG_VERSION, binary
   mtime, git HEAD/dirty via CARGO_MANIFEST_DIR) on a worker thread, pushed over

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { buildTaskGroups } from './task-groups.js';
+import { buildTaskGroups, tasksOnCurrentDesktop } from './task-groups.js';
 
 const pin = (id, appId) => ({
   id,
@@ -129,4 +129,52 @@ test('missing assignment field falls back to legacy app-id matching', () => {
   }];
   const groups = buildTaskGroups(tasks, pins, {});
   assert.deepEqual(groups[0].windows, tasks);
+});
+
+// --- per-desktop window filter -------------------------------------------
+
+const win = (uuid, desktops, extra = {}) => ({
+  uuid,
+  app_id: 'org.example.App',
+  title: uuid,
+  on_all_desktops: false,
+  desktops,
+  ...extra,
+});
+
+test('filter keeps only windows on the current desktop', () => {
+  const tasks = [win('w1', ['vd-1']), win('w2', ['vd-2']), win('w3', ['vd-1', 'vd-2'])];
+  const visible = tasksOnCurrentDesktop(tasks, 'vd-1');
+  assert.deepEqual(visible.map((w) => w.uuid), ['w1', 'w3']);
+});
+
+test('filter keeps on-all-desktops and empty-membership windows everywhere', () => {
+  const tasks = [win('w1', ['vd-2'], { on_all_desktops: true }), win('w2', [])];
+  assert.equal(tasksOnCurrentDesktop(tasks, 'vd-1'), tasks);
+});
+
+test('filter fails open without a known current desktop', () => {
+  const tasks = [win('w1', ['vd-2'])];
+  assert.equal(tasksOnCurrentDesktop(tasks, null), tasks);
+  assert.equal(tasksOnCurrentDesktop(tasks, undefined), tasks);
+});
+
+test('filter preserves array identity when nothing is filtered', () => {
+  const tasks = [win('w1', ['vd-1'])];
+  assert.equal(tasksOnCurrentDesktop(tasks, 'vd-1'), tasks);
+});
+
+test('filtered tasks still fold into their pin (pinned tile stays, empty)', () => {
+  const pins = [pin('app-pin', 'org.example.App')];
+  const tasks = [win('w1', ['vd-2'], { matched_pin_id: 'app-pin' })];
+  const groups = buildTaskGroups(tasksOnCurrentDesktop(tasks, 'vd-1'), pins, {});
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].pinned, true);
+  assert.deepEqual(groups[0].windows, []);
+});
+
+test('unpinned group whose windows are all elsewhere disappears entirely', () => {
+  const tasks = [win('w1', ['vd-2'])];
+  const groups = buildTaskGroups(tasksOnCurrentDesktop(tasks, 'vd-1'), [], {});
+  assert.equal(groups.length, 0);
 });

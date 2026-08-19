@@ -18,6 +18,7 @@
   const dockChanged = $derived(
     behavior.launch_animation !== baseline.launch_animation || dockMode !== baselineDockMode,
   );
+  const windowsChanged = $derived(behavior.current_desktop_only !== baseline.current_desktop_only);
   const TIMING_FIELDS = ['hover_delay_ms', 'thumbnail_dwell_ms', 'thumbnail_grace_ms'];
   const timingChanged = $derived(TIMING_FIELDS.some((f) => behavior[f] !== baseline[f]));
   function restoreDockGroup() {
@@ -100,6 +101,19 @@
       />
     </section>
     <p class="group-footnote">Floating keeps a detached plate above the screen edge; Docked sits flush against it.</p>
+  </div>
+
+  <div class="group-block">
+    <header class="group-head">
+      <div class="group-title"><h2>Windows</h2></div>
+      <button class="ghost-button" disabled={!windowsChanged} onclick={() => channel.commitPatch({ current_desktop_only: baseline.current_desktop_only })} use:tip={windowsChanged ? 'Restore windows baseline' : 'Windows matches the preset baseline'} aria-label="Restore windows baseline">
+        <RotateCcw aria-hidden="true" />
+      </button>
+    </header>
+    <section class="group" aria-label="Window filtering">
+      <ToggleRow label="Current desktop only" hint="Show only windows on the active virtual desktop" checked={behavior.current_desktop_only} changed={windowsChanged} baseline={baseline.current_desktop_only} onchange={(v) => channel.commit('current_desktop_only', v)} />
+    </section>
+    <p class="group-footnote">Pinned apps keep their place. Windows on other desktops leave the dock until you switch back.</p>
   </div>
 
   <div class="group-block">

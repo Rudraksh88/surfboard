@@ -2,7 +2,7 @@
   import { flushSync, tick, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
   import { dockExclusiveZone, dockGeometry } from './lib/dock-geometry.js';
-  import { buildTaskGroups } from './lib/task-groups.js';
+  import { buildTaskGroups, tasksOnCurrentDesktop } from './lib/task-groups.js';
   import { appMenuItems, dockMenuItems } from './lib/menu-spec.js';
   import appIconUrl from './assets/app-icon.png';
   import {
@@ -66,7 +66,8 @@
   // burst never re-marshals icons across the bridge. tiles join tasks -> meta.
   let appMeta = $state({});
   // virtual desktops [{ id, name, position, current }] for the context menu's
-  // "Move to Desktop"; the host pushes it only when the list changes.
+  // "Move to Desktop" and the per-desktop window filter; the host pushes it
+  // only when the list changes (a desktop switch flips `current`, so it counts).
   let desktops = $state([]);
   // MPRIS players [{ bus_name, identity, desktop_entry, pid, status, can_* }]
   // for the context menu's media section; change-only pushes like desktops.
@@ -140,6 +141,7 @@
     thumbnail_grace_ms: 250,
     tooltip_enabled: true,
     tooltip_offset_px: 0,
+    current_desktop_only: false,
     visibility: {
       mode: 'always_visible',
       edge_span_px: 640,
@@ -561,7 +563,16 @@
   $effect(() => toRust({ type: 'ready' }));
 
   // Merge pinned apps with running windows into the displayed tile list.
-  let tiles = $derived(buildTaskGroups(tasks, pins, appMeta));
+  // With the per-desktop filter on, groups only see windows from the current
+  // virtual desktop: pinned tiles keep their slot (they come from pins, so the
+  // one-group-per-app_id keying never changes), unpinned groups whose windows
+  // are all elsewhere leave the dock, and indicator/count/cycling/previews/menus
+  // all read the already-filtered group.
+  let currentDesktopId = $derived(desktops.find((d) => d.current)?.id ?? null);
+  let visibleTasks = $derived(
+    behaviorSettings.current_desktop_only ? tasksOnCurrentDesktop(tasks, currentDesktopId) : tasks,
+  );
+  let tiles = $derived(buildTaskGroups(visibleTasks, pins, appMeta));
 
   // Render/animation identity. Ordinary app tiles key by app_id (stable across
   // pin/unpin, so pinning a running app doesn't re-key and flip). Explicit-match

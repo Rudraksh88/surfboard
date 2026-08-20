@@ -8,29 +8,16 @@ as items land or shift.
 Improvise beyond the letter of each item where it helps; leave a note in the
 commit when you do.
 
-1. **Preset import/export** _(medium)_
+1. **Preset import/export** _(medium, now unblocked)_
    Export a preset to JSON; import validates shape, checks name collision, and
-   prompts with a prefilled auto-resolved name ("Name (2)"). The prompt wants
-   the shared dialog companion — see item 2; don't build a second dialog path.
-   Baseline semantics memory applies: restore = ACTIVE PRESET, keep import from
-   silently becoming the active baseline unless the user applies it.
+   prompts with a prefilled auto-resolved name ("Name (2)"). The prompt is a
+   `surfboard-dialog` spec — one text field, `okLabel: "Import"`, a new host
+   flow variant, helper unchanged (docs/unified-dialog.md, "Preset-import
+   reuse"); don't build a second dialog path. Baseline semantics memory
+   applies: restore = ACTIVE PRESET, keep import from silently becoming the
+   active baseline unless the user applies it.
 
-2. **Unified rename/change-icon dialog; retire inline editing** _(medium,
-   unblocks 1; UNPARKED 2026-08-20 on branch `dialog` — the 2026-08-15 stash is
-   restored, merged onto master, and the review round is in: icon slot, portal
-   picker, borderless actions, "i" tips, one text column. Awaiting the user's
-   live pass on the full host flow)_
-   Inline forms are buggy (input randomly dies — likely layer-surface keyboard
-   interactivity/focus, same family as WebKit :hover sticking) and two forms
-   for one concept. One dialog: name + icon picker in a single popup.
-   Dependency decision to make first: user's macdialog (~/dev/macdialog,
-   kdialog-based macOS-style, WIP) vs a shipped `surfboard-dialog` Qt companion
-   following the menu-helper pattern (Kvantum styling + custom paint already
-   proven there; stdin spec / stdout result; resident optional). Leaning
-   shipped companion: no external dependency, packaging stays self-contained —
-   decide with user before building.
-
-3. **Dock position: Top / Bottom / Left / Right** _(meaty — phase it)_
+2. **Dock position: Top / Bottom / Left / Right** _(meaty — phase it)_
    (The formerly mislabeled "Position on screen" control is now "Dock style".)
    a. Top: mirror of bottom (anchors, gravity, dodge math, popup/tooltip/menu
       anchoring flip).
@@ -39,7 +26,7 @@ commit when you do.
    Bottom-anchored assumptions live in dock-geometry.js, visibility.rs, plate,
    tooltip, menu margins, thumbnail anchoring.
 
-4. **Survive KWin effects: Overview (Ctrl+W), Grid (Super+G), Present Windows
+3. **Survive KWin effects: Overview (Ctrl+W), Grid (Super+G), Present Windows
    (Ctrl+F9/F10), Show Desktop (Super+D)** _(meaty, research first)_
    The dock (and parked tooltip) flies away with these effects while the Plasma
    panel stays/fades. Panels survive because KWin classifies them as
@@ -90,6 +77,35 @@ commit when you do.
   synchronization from those traces rather than adding another timing handshake.
 
 ## Done (recent)
+
+- **Unified rename/change-icon dialog** (2026-08-20, contract in
+  [docs/unified-dialog.md](docs/unified-dialog.md)): `surfboard-dialog` — a
+  lazy-resident QtQuick card on its own keyboard-exclusive layer surface, with
+  a sibling `surfboard-dialog-dim` backdrop — replaces the inline in-dock
+  editors, so the whole `EditFocus`/`EditFocusSettled` handshake and the
+  "input randomly dies" bug family are deleted rather than fixed. The host
+  composes the spec from authoritative pin state and owns validate→persist:
+  the card submits, disables itself, and waits for `accept`/`reject`. The
+  2026-08-15 WIP was parked for a review round; unparked and revised
+  2026-08-20. The card leads with the subject's 64px icon (one live preview,
+  and the click target for the picker), borderless secondary actions, an "i"
+  disclosure that states what the icon field accepts, one text column, and a
+  single reserved error line. It is draggable — the surface covers the output
+  and stays put while the card moves inside it, input confined by the same
+  QRegion that drives the blur; moving the surface by layer-shell margins
+  jumped erratically because pointer positions are surface-local and lag the
+  commit. Only Save/Cancel/Esc/host-dismiss close it. "Choose File…" is the
+  desktop's own portal chooser (`QT_QPA_PLATFORMTHEME=xdgdesktopportal`), with
+  the card AND the dim taken down for its duration — the chooser is an
+  ordinary window and was opening underneath both. Iterate without building
+  the dock: `scripts/dialog-preview.sh` builds `dialog/` alone and plays host,
+  and `SURFBOARD_DIALOG_QML_DIR` loads QML from the source tree so cosmetic
+  edits need no compile. Trap worth remembering: a bare `/path` in
+  `Image.source` resolves against the component's base URL, so it works from a
+  directory and silently blanks from `qrc:` — packaged builds only.
+  `scripts/install-dialog-kwin-rules.sh` is required per machine, not
+  optional: without it better-blur-dx force-blurs the whole rectangular
+  surface (shadow margin included) and kinetic_scale animates it.
 
 - **Typed dock/visibility modes** (2026-08-20): `dock_mode` and
   `behavior.visibility.mode` are now `DockMode` / `VisibilityMode` enums

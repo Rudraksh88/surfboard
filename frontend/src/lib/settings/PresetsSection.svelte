@@ -1,9 +1,9 @@
 <script>
   import Check from '@lucide/svelte/icons/check';
-  import Trash2 from '@lucide/svelte/icons/trash-2';
+  import Trash from '@lucide/svelte/icons/trash';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
-  import Share from '@lucide/svelte/icons/share';
-  import Import from '@lucide/svelte/icons/import';
+  import ArrowDownLeft from '@lucide/svelte/icons/arrow-down-left';
+  import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
   import { fade } from 'svelte/transition';
   import { tip } from './tooltip.js';
 
@@ -21,6 +21,19 @@
   } = $props();
 
   let presetName = $state('');
+
+  // Middle elision: CSS can only ellipsize an end, so the line is split into a
+  // head that shrinks and a tail that never does. The tail is the file name —
+  // the half of a path worth keeping when there isn't room for both.
+  const noticeParts = $derived.by(() => {
+    const text = notice?.text ?? '';
+    const cut = text.lastIndexOf('/');
+    // The separator rides with the tail, so a cut line reads ".../<name>"
+    // rather than running the ellipsis straight into the file name.
+    return cut < 0
+      ? { head: text, tail: '' }
+      : { head: text.slice(0, cut), tail: text.slice(cut) };
+  });
 
   function save() {
     const name = presetName.trim();
@@ -49,7 +62,7 @@
           {/if}
         </span>
         <button class="push-button" onclick={() => onexportpreset(null)} use:tip={'Write the settings the dock is running right now to a file'}>
-          <Share aria-hidden="true" />
+          <ArrowUpRight aria-hidden="true" />
           Export…
         </button>
         <button class="push-button" onclick={onloaddefaults}>
@@ -78,8 +91,14 @@
 
   <div class="group-block">
     <header class="group-head">
-      <div class="group-title"><h2>Saved presets</h2></div>
-      <span class="preset-count">{presets.length} {presets.length === 1 ? 'preset' : 'presets'}</span>
+      <div class="group-title">
+        <h2>Saved presets</h2>
+        <span class="preset-count">{presets.length}</span>
+      </div>
+      <button class="push-button" onclick={onimportpreset}>
+        <ArrowDownLeft aria-hidden="true" />
+        Import preset…
+      </button>
     </header>
     <section class="group" aria-label="Saved presets">
       {#each presets as preset (preset.name)}
@@ -93,26 +112,22 @@
           </span>
           <button class="push-button" disabled={preset.name === activePreset && !changed} onclick={() => onloadpreset(preset.name)}>Load</button>
           <button class="icon-button" aria-label={`Export ${preset.name}`} use:tip={`Export “${preset.name}” to a file`} onclick={() => onexportpreset(preset.name)}>
-            <Share aria-hidden="true" />
+            <ArrowUpRight aria-hidden="true" />
           </button>
           <button class="icon-button danger" aria-label={`Delete ${preset.name}`} onclick={() => ondeletepreset(preset.name)}>
-            <Trash2 aria-hidden="true" />
+            <Trash aria-hidden="true" />
           </button>
         </div>
       {:else}
         <div class="empty-state">No saved presets yet</div>
       {/each}
-      <div class="action-row">
-        <button class="push-button" onclick={onimportpreset}>
-          <Import aria-hidden="true" />
-          Import preset…
-        </button>
-        {#if notice}
-          <span class="notice" class:error={notice.tone === 'error'} use:tip={notice.text} in:fade={{ duration: 150 }} out:fade={{ duration: 250 }}>{notice.text}</span>
-        {/if}
-      </div>
     </section>
     <p class="group-footnote">An imported preset only joins this list — your current settings and the baseline stay as they are until you load it.</p>
+    {#if notice}
+      <p class="notice" class:error={notice.tone === 'error'} use:tip={notice.text} in:fade={{ duration: 150 }} out:fade={{ duration: 250 }}>
+        <span class="notice-head">{noticeParts.head}</span><span class="notice-tail">{noticeParts.tail}</span>
+      </p>
+    {/if}
   </div>
 </div>
 
@@ -127,16 +142,7 @@
   }
   .baseline-row { grid-template-columns: minmax(0, 1fr) auto auto auto; }
   .preset-row { grid-template-columns: 18px minmax(0, 1fr) auto 26px 26px; }
-  :global(.group > *) + .preset-row,
-  :global(.group > *) + .action-row { border-top: 1px solid var(--hairline); }
-  .action-row {
-    min-height: 44px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 7px 12px 7px 14px;
-  }
+  :global(.group > *) + .preset-row { border-top: 1px solid var(--hairline); }
   .preset-row.active { background: rgba(90, 200, 250, 0.035); }
   .row-copy { min-width: 0; display: grid; gap: 2px; }
   strong {
@@ -153,7 +159,8 @@
   .match-icon :global(svg) { width: 14px; height: 14px; stroke-width: 2.2; }
   .preset-mark { width: 16px; height: 16px; display: grid; place-items: center; color: #5ac8fa; }
   .preset-mark :global(svg) { width: 13px; height: 13px; stroke-width: 2.2; }
-  .preset-count { color: var(--ink-lo); font-size: 11px; font-weight: 510; }
+  /* Reads as part of the heading, one shade back: same size and weight. */
+  .preset-count { color: var(--ink-lo); font-size: 13px; font-weight: 600; }
 
   .save-row {
     display: grid;
@@ -213,15 +220,28 @@
 
   /* One shared result line for the answers with no dialog to land in: a
      finished export or import, an unreadable file, a payload that is not ours.
-     It rides in the action row so a result never re-flows the section. */
+     It sits below the footnote, on the same inset, as the last line of the
+     section — so however long it runs, nothing above it moves. */
   .notice {
+    display: flex;
+    /* Grid items size to min-content by default, and the tail is nowrap —
+       without this the line would widen the whole 580px column (and push the
+       group's own header off the right edge) instead of eliding. */
     min-width: 0;
     overflow: hidden;
+    margin: 4px 0 0;
+    padding: 0 3px;
     color: var(--ink);
     font-size: 11px;
-    line-height: 14px;
+    line-height: 1.45;
+  }
+  .notice.error { color: #ff8a8d; }
+  .notice-head {
+    min-width: 0;
+    overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .notice.error { color: #ff8a8d; }
+  /* The file name is what the user is looking for: it never shrinks. */
+  .notice-tail { flex: 0 0 auto; white-space: nowrap; }
 </style>

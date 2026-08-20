@@ -149,7 +149,7 @@ button:focus { outline: none; }
   position: fixed;
   z-index: 2000;
   pointer-events: none;
-  max-width: 260px;
+  max-width: 320px;
   padding: 3px 8px;
   border-radius: 5px;
   background: rgba(30, 30, 30, 0.72);
@@ -160,7 +160,11 @@ button:focus { outline: none; }
   font-size: 11px;
   font-weight: 500;
   line-height: 1.35;
-  white-space: nowrap;
+  /* Wrap rather than nowrap: with a max-width, nowrap text runs straight out of
+     the bubble — the background stops at 320px while the glyphs carry on to the
+     window edge. Long file paths have no spaces to break at, hence `anywhere`. */
+  white-space: normal;
+  overflow-wrap: anywhere;
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.15),
     0 0 0 0.5px rgba(0, 0, 0, 0.4),

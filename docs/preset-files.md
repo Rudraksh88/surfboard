@@ -46,8 +46,23 @@ is only cleared for presets that actually reached disk, so an unwritable
 directory leaves the old config intact for the next start to retry.
 
 Measured on a real config: 21.3 KB → 2.2 KB on disk, and the Settings snapshot
-15.2 KB → 4.7 KB, of which presets are now 108 bytes of names instead of 12 KB
-of settings.
+15.2 KB → 4.7 KB, of which presets are now a few hundred bytes of rows instead
+of 12 KB of settings.
+
+### What the page gets
+
+One row per preset — `{ name, saved_ms, version }` — never a preset's settings,
+which the page has no use for. `saved_ms` is the file's mtime and `version` the
+`app_version` in it, rendered by `frontend/src/lib/preset-label.js` as
+"Saved yesterday · v0.1.0" (a weekday inside the last week, a date beyond it).
+The active preset's row shows its state instead, because for that one the live
+question is whether it still matches.
+
+Plus the baseline: the active preset's settings, cached per session because a
+snapshot goes out on every preview tick. That cache has two halves with
+different rules — the rows are refreshed by whatever writes the store, while
+the baseline re-reads itself whenever `active_preset` changes, since loading a
+preset or restoring defaults moves the baseline without touching the store.
 
 ## The file format
 

@@ -24,6 +24,9 @@ const FORMAT_KEY: &str = "surfboard_preset";
 pub struct ImportedPreset {
     pub name: String,
     pub settings: DockSettings,
+    /// The app version that wrote the file, when it says. Empty for a
+    /// hand-written one — it is provenance, not a compatibility gate.
+    pub app_version: String,
 }
 
 /// Serialize one preset. Pretty-printed: the file is a thing people put in a
@@ -63,12 +66,18 @@ pub fn decode(raw: &str) -> Result<ImportedPreset, String> {
     let mut settings: DockSettings = serde_json::from_value(settings.clone())
         .map_err(|_| "That preset file is damaged.".to_string())?;
     settings.normalize();
-    let name = object
-        .get("name")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    Ok(ImportedPreset { name, settings })
+    let text_field = |key: &str| {
+        object
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    Ok(ImportedPreset {
+        name: text_field("name"),
+        app_version: text_field("app_version"),
+        settings,
+    })
 }
 
 /// Suggested chooser filename. `.surfboard.json` keeps the double-click
@@ -108,6 +117,7 @@ mod tests {
         let text = encode("Night", &sample());
         let decoded = decode(&text).unwrap();
         assert_eq!(decoded.name, "Night");
+        assert_eq!(decoded.app_version, env!("CARGO_PKG_VERSION"));
         assert_eq!(decoded.settings, sample());
         assert!(text.ends_with('\n'));
     }

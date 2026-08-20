@@ -55,9 +55,33 @@ struct SettingsSession {
     runtime: Rc<RefCell<AdvancedRuntimeStatus>>,
     /// The part of the snapshot that comes from the preset store, cached.
     /// `settings_changed` runs on every preview tick — a slider drag would
-    /// otherwise re-read the presets directory per frame. Only the preset
-    /// handlers refresh this, through `preset_state_changed`.
+    /// otherwise re-read the presets directory per frame.
     presets: RefCell<PresetView>,
+    /// Kept so the cached baseline can re-read itself; see `sync_baseline`.
+    preset_store: Rc<RefCell<presets::Store>>,
+}
+
+impl SettingsSession {
+    /// Re-read the baseline when the active preset changed under us.
+    ///
+    /// The list of names only changes when a handler touches the store, and
+    /// those all go through `preset_state_changed`. The BASELINE also moves
+    /// when a preset is merely loaded or defaults restored — paths that run
+    /// through `apply_complete_dock_settings` and have no business knowing
+    /// about a cache. Leaving that to "remember to call the right helper" is
+    /// how loading a preset left every changed-value dot lit against the
+    /// previous baseline. One string compare per push, and a file read only
+    /// when the answer actually changed.
+    fn sync_baseline(&self, config: &config::Config) {
+        if !self.presets.borrow().baseline_is_stale(config) {
+            return;
+        }
+        let baseline =
+            presets::baseline_settings(config, &mut self.preset_store.borrow_mut());
+        let mut view = self.presets.borrow_mut();
+        view.baseline = baseline;
+        view.baseline_for = config.active_preset.clone();
+    }
 }
 
 /// Preset names for the list, plus the settings the changed-value dots measure
@@ -65,18 +89,43 @@ struct SettingsSession {
 /// preset's own settings — which it never asks for.
 #[derive(Default)]
 struct PresetView {
-    names: Vec<String>,
+    /// One row each: name, when it was saved, which build wrote it. Never a
+    /// preset's settings — the page has no use for those and shipping them is
+    /// what made this payload 80% presets when they lived in the config.
+    rows: Vec<serde_json::Value>,
     baseline: config::DockSettings,
+    /// Which active preset `baseline` was read for, so a push can tell whether
+    /// it still describes the config it is about to ship.
+    baseline_for: Option<String>,
     /// Shown in the Settings page: the folder is the list now, so where it is
     /// stops being an implementation detail.
     dir: String,
 }
 
 impl PresetView {
+    /// Whether `baseline` still describes this config. The baseline is a
+    /// preset's contents, so it moves whenever the ACTIVE PRESET changes —
+    /// loading one, restoring defaults, or deleting the active one — not only
+    /// when the store is written.
+    fn baseline_is_stale(&self, config: &config::Config) -> bool {
+        self.baseline_for != config.active_preset
+    }
+
     fn build(config: &config::Config, store: &mut presets::Store) -> Self {
         Self {
-            names: store.names(),
+            rows: store
+                .entries()
+                .iter()
+                .map(|entry| {
+                    serde_json::json!({
+                        "name": entry.name,
+                        "saved_ms": entry.saved_ms,
+                        "version": entry.app_version,
+                    })
+                })
+                .collect(),
             baseline: presets::baseline_settings(config, store),
+            baseline_for: config.active_preset.clone(),
             dir: display_path(store.dir()),
         }
     }
@@ -2393,19 +2442,9 @@ fn open_settings(
             match command {
                 bridge::SettingsCommand::Ready => {
                     settings_overlay_open.set(false);
-                    // The window just scanned the store; rebuild the cache so
-                    // a folder changed while it was closed shows up now.
+                    // Rebuild the cache from the scan this window did on open,
+                    // then push — one snapshot, carrying the current folder.
                     preset_state_changed(&slot, &revision, &config.borrow(), &preset_store);
-                    push_settings_snapshot(
-                        &webview,
-                        revision.get(),
-                        &config.borrow(),
-                        &advanced_status.borrow(),
-                        &PresetView::build(
-                            &config.borrow(),
-                            &mut preset_store.borrow_mut(),
-                        ),
-                    );
                     push_settings_catalog(&webview, &settings_applications);
                     spawn_updates_probe(&webview);
                 }
@@ -2950,6 +2989,7 @@ fn open_settings(
             &config.borrow(),
             &mut preset_store.borrow_mut(),
         )),
+        preset_store: preset_store.clone(),
     });
     settings_window.present();
     // GtkWindow's first `present()` reapplies the GtkApplication id while it
@@ -2999,7 +3039,7 @@ fn settings_snapshot_json(
         // Names only: the page lists them and never reads a preset's settings.
         // Shipping the whole store here is what made this payload 80% presets
         // back when they lived in the config.
-        "presets": presets.names,
+        "presets": presets.rows,
         "presets_dir": presets.dir,
         "baseline": presets.baseline,
         "runtime": runtime,
@@ -3257,6 +3297,7 @@ fn settings_changed(slot: &SettingsSlot, revision: &Cell<u64>, config: &config::
     let next = revision.get().wrapping_add(1).max(1);
     revision.set(next);
     if let Some(session) = slot.borrow().as_ref() {
+        session.sync_baseline(config);
         push_settings_snapshot(
             &session.webview,
             next,
@@ -3278,10 +3319,10 @@ fn baseline_of(
     presets::baseline_settings(&config, &mut store.borrow_mut())
 }
 
-/// A change to the presets themselves — the list, or which one is the baseline.
-/// Re-reads the store into the session's cache, then pushes like any other
-/// change. Every preset handler goes through this; a plain `settings_changed`
-/// after touching the store would leave the page showing the old list.
+/// A change to the preset LIST: something was saved, imported, deleted, or the
+/// folder was re-scanned. Rebuilds the cache and pushes. The baseline half
+/// heals itself in `SettingsSession::sync_baseline`, so forgetting this call
+/// costs a stale list, never stale changed-value dots.
 fn preset_state_changed(
     slot: &SettingsSlot,
     revision: &Cell<u64>,
@@ -4711,6 +4752,46 @@ fn edge_geometry_locked(edge_revealed: bool, input_active: bool, handoff_pending
 
 fn edge_hover_seed_abandoned(pointer_inside: bool, edge_inside: bool, hover_outside: bool) -> bool {
     !pointer_inside && !edge_inside && !hover_outside
+}
+
+#[cfg(test)]
+mod preset_view_tests {
+    use super::*;
+
+    /// The bug this predicate exists for: delete the active preset (baseline
+    /// becomes factory defaults), then load another one. The names list is
+    /// refreshed by the delete, but nothing tells the cache that the BASELINE
+    /// moved — so every changed-value dot stayed lit against defaults, the
+    /// baseline row claimed "Current settings contain changes", and the loaded
+    /// row read "Active · modified", until the window was reopened.
+    #[test]
+    fn a_baseline_read_for_another_preset_is_stale() {
+        let mut config = config::Config {
+            active_preset: Some("Night".into()),
+            ..Default::default()
+        };
+        let view = PresetView {
+            baseline_for: config.active_preset.clone(),
+            ..Default::default()
+        };
+        assert!(!view.baseline_is_stale(&config));
+
+        // deleting the active preset drops the baseline to defaults...
+        config.active_preset = None;
+        assert!(view.baseline_is_stale(&config));
+
+        // ...and loading any preset moves it again
+        config.active_preset = Some("Day".into());
+        assert!(view.baseline_is_stale(&config));
+
+        // a live-settings edit does not: same preset, same baseline
+        let view = PresetView {
+            baseline_for: Some("Day".into()),
+            ..Default::default()
+        };
+        config.layout.icon_size = 72.0;
+        assert!(!view.baseline_is_stale(&config));
+    }
 }
 
 #[cfg(test)]

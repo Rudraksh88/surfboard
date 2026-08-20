@@ -7,10 +7,11 @@
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import { fade } from 'svelte/transition';
   import { tip } from './tooltip.js';
+  import { presetSubtitle } from '../preset-label.js';
 
   let {
-    /// Names only — a preset's settings live in its file and the page never
-    /// needs them.
+    /// One row each: `{ name, saved_ms, version }`. A preset's settings live in
+    /// its file and the page never needs them.
     presets = [],
     presetsDir = '',
     activePreset = null,
@@ -111,20 +112,25 @@
       </span>
     </header>
     <section class="group" aria-label="Saved presets">
-      {#each presets as preset (preset)}
-        <div class="preset-row" class:active={preset === activePreset}>
+      {#each presets as preset (preset.name)}
+        {@const active = preset.name === activePreset}
+        <div class="preset-row" class:active>
           <span class="preset-mark" aria-hidden="true">
-            {#if preset === activePreset}<Check />{/if}
+            {#if active}<Check />{/if}
           </span>
           <span class="row-copy">
-            <strong>{preset}</strong>
-            <small>{preset === activePreset ? (changed ? 'Active · modified' : 'Active') : 'Full dock settings'}</small>
+            <strong>{preset.name}</strong>
+            <!-- For the active preset the live question is whether it still
+                 matches; for the others it is where they came from. -->
+            <small>{active
+              ? (changed ? 'Active · modified' : 'Active')
+              : presetSubtitle(preset)}</small>
           </span>
-          <button class="push-button" disabled={preset === activePreset && !changed} onclick={() => onloadpreset(preset)}>Load</button>
-          <button class="icon-button" aria-label={`Export ${preset}`} use:tip={`Export “${preset}” to a file`} onclick={() => onexportpreset(preset)}>
+          <button class="push-button" disabled={active && !changed} onclick={() => onloadpreset(preset.name)}>Load</button>
+          <button class="icon-button" aria-label={`Export ${preset.name}`} use:tip={`Export “${preset.name}” to a file`} onclick={() => onexportpreset(preset.name)}>
             <ArrowUpRight aria-hidden="true" />
           </button>
-          <button class="icon-button danger" aria-label={`Delete ${preset}`} onclick={() => ondeletepreset(preset)}>
+          <button class="icon-button danger" aria-label={`Delete ${preset.name}`} onclick={() => ondeletepreset(preset.name)}>
             <Trash aria-hidden="true" />
           </button>
         </div>

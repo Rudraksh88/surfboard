@@ -34,6 +34,12 @@ const SUFFIX: &str = ".surfboard.json";
 pub struct Entry {
     pub name: String,
     pub path: PathBuf,
+    /// When the file was last written, as epoch milliseconds — what the
+    /// Settings list shows as "Saved yesterday". `None` if the filesystem
+    /// won't say.
+    pub saved_ms: Option<i64>,
+    /// The app version recorded in the file. Empty when it carries none.
+    pub app_version: String,
 }
 
 /// Why a write could not happen. `Display` is the exact user-facing sentence —
@@ -116,7 +122,17 @@ impl Store {
             let name = normalized_preset_name(&imported.name)
                 .or_else(|| normalized_preset_name(&stem_name(&path)))
                 .unwrap_or_else(|| "Preset".into());
-            found.push(Entry { name, path });
+            let saved_ms = std::fs::metadata(&path)
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|since| since.as_millis() as i64);
+            found.push(Entry {
+                name,
+                path,
+                saved_ms,
+                app_version: imported.app_version,
+            });
         }
         // Two files can claim one name (a hand-copied file, or names that only
         // differ by case). First by file name wins, deterministically.
@@ -138,7 +154,8 @@ impl Store {
         &self.entries
     }
 
-    pub fn names(&mut self) -> Vec<String> {
+    #[cfg(test)]
+    fn names(&mut self) -> Vec<String> {
         self.entries().iter().map(|e| e.name.clone()).collect()
     }
 

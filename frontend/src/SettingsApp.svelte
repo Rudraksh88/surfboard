@@ -33,6 +33,7 @@
   let sectionScroller = $state(null);
   let runtimeStatus = $state(null);
   let updatesStatus = $state(null);
+  let presetNotice = $state(null);
   let viewportWidth = $state(window.innerWidth);
   let viewportHeight = $state(window.innerHeight);
   let chromeHovered = $state(false);
@@ -98,7 +99,17 @@
     applyUpdatesStatus: (next) => {
       updatesStatus = next && typeof next === 'object' ? next : updatesStatus;
     },
+    // File-chooser results that never reached a dialog (a finished export, an
+    // unreadable or foreign file). Self-clearing: it reports one action, and a
+    // stale line beside the buttons reads as current state.
+    applyPresetNotice: (next) => {
+      clearTimeout(noticeTimer);
+      presetNotice = next && typeof next === 'object' ? next : null;
+      if (presetNotice) noticeTimer = setTimeout(() => { presetNotice = null; }, 9000);
+    },
   };
+
+  let noticeTimer = 0;
 
   $effect(() => {
     window.__settings = hostApi;
@@ -294,6 +305,9 @@
         onloadpreset={(name) => send({ type: 'loadpreset', name })}
         ondeletepreset={(name) => send({ type: 'deletepreset', name })}
         onloaddefaults={() => send({ type: 'loaddefaults' })}
+        onexportpreset={(name) => send(name ? { type: 'exportpreset', name } : { type: 'exportpreset' })}
+        onimportpreset={() => send({ type: 'importpreset' })}
+        notice={presetNotice}
       />
     {:else if selectedSection === 'updates'}
       <UpdatesSection

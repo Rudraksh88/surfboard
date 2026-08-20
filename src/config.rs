@@ -1291,10 +1291,68 @@ impl Config {
             name: name.clone(),
             settings,
         });
-        self.presets
-            .sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        self.sort_presets();
         self.active_preset = Some(name.clone());
         Some(name)
+    }
+
+    /// True when a preset already answers to this name. Case-insensitive, to
+    /// match `save_preset`'s replace-in-place rule: "night" and "Night" are the
+    /// same slot, so an import must not be able to create the second one.
+    pub fn preset_name_taken(&self, name: &str) -> bool {
+        self.presets
+            .iter()
+            .any(|preset| preset.name.eq_ignore_ascii_case(name))
+    }
+
+    /// The name an import should arrive prefilled with: `wanted` if it is free,
+    /// otherwise the first free "Name (2)", "Name (3)", … The 48-char bound is
+    /// preserved by trimming the base, never the suffix — a truncated name is
+    /// still recognisable, a truncated "(2)" would collide again.
+    pub fn unique_preset_name(&self, wanted: &str) -> String {
+        let base = normalized_preset_name(wanted).unwrap_or_else(|| "Imported preset".into());
+        if !self.preset_name_taken(&base) {
+            return base;
+        }
+        for n in 2..1000 {
+            let suffix = format!(" ({n})");
+            let room = PRESET_NAME_MAX.saturating_sub(suffix.chars().count());
+            let stem: String = base.chars().take(room).collect();
+            let candidate = format!("{}{suffix}", stem.trim_end());
+            if !self.preset_name_taken(&candidate) {
+                return candidate;
+            }
+        }
+        base
+    }
+
+    /// Insert an imported preset. Deliberately *not* `save_preset`: that one
+    /// captures live settings and claims the baseline, while an import only
+    /// joins the list — `active_preset` is left alone so the changed-value dots
+    /// keep measuring against whatever the user is actually running, and the
+    /// imported look does not apply until it is loaded.
+    pub fn add_preset(
+        &mut self,
+        raw_name: &str,
+        mut settings: DockSettings,
+    ) -> Result<String, AddPresetError> {
+        let name = normalized_preset_name(raw_name).ok_or(AddPresetError::InvalidName)?;
+        if self.preset_name_taken(&name) {
+            return Err(AddPresetError::NameTaken(name));
+        }
+        settings.normalize();
+        self.presets.push(SettingsPreset {
+            name: name.clone(),
+            settings,
+        });
+        self.sort_presets();
+        Ok(name)
+    }
+
+    /// Presets are shown in one list, so they live in one order: by name,
+    /// case-insensitively.
+    fn sort_presets(&mut self) {
+        self.presets.sort_by_key(|preset| preset.name.to_lowercase());
     }
 
     pub fn preset_settings(&self, name: &str) -> Option<DockSettings> {
@@ -1332,8 +1390,7 @@ impl Config {
         let mut seen = std::collections::HashSet::new();
         self.presets
             .retain(|preset| seen.insert(preset.name.to_lowercase()));
-        self.presets
-            .sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        self.sort_presets();
         if self
             .active_preset
             .as_ref()
@@ -1377,8 +1434,21 @@ fn color_rgb(value: &str) -> Option<(f64, f64, f64)> {
     Some((channel(0..2)?, channel(2..4)?, channel(4..6)?))
 }
 
+/// Longest preset name the Settings entry (and the import dialog) accepts.
+pub const PRESET_NAME_MAX: usize = 48;
+
+/// Why an imported preset could not join the list.
+#[derive(Debug, PartialEq, Eq)]
+pub enum AddPresetError {
+    /// Empty, whitespace-only, or control characters.
+    InvalidName,
+    /// A preset already holds this name (carries it, normalized, for the message).
+    NameTaken(String),
+}
+
 fn normalized_preset_name(value: &str) -> Option<String> {
-    let name: String = value.trim().chars().take(48).collect();
+    let name: String = value.trim().chars().take(PRESET_NAME_MAX).collect();
+    let name = name.trim_end().to_string();
     (!name.is_empty() && !name.chars().any(char::is_control)).then_some(name)
 }
 
@@ -1989,5 +2059,54 @@ mod tests {
         assert!(config.delete_preset("Night"));
         assert_eq!(config.active_preset, None);
         assert_eq!(config.baseline_settings(), DockSettings::default());
+    }
+
+    #[test]
+    fn an_import_joins_the_list_without_touching_the_baseline() {
+        let mut config = Config::default();
+        config.layout.icon_size = 80.0;
+        config.save_preset("Night").unwrap();
+        assert_eq!(config.active_preset.as_deref(), Some("Night"));
+
+        let mut imported = DockSettings::default();
+        imported.layout.icon_size = 30.0;
+        assert_eq!(config.add_preset("Day", imported), Ok("Day".into()));
+        assert_eq!(config.presets.len(), 2);
+        // sorted, and the live look plus its baseline are untouched
+        assert_eq!(config.presets[0].name, "Day");
+        assert_eq!(config.active_preset.as_deref(), Some("Night"));
+        assert_eq!(config.layout.icon_size, 80.0);
+        assert_eq!(config.baseline_settings().layout.icon_size, 80.0);
+    }
+
+    #[test]
+    fn imports_refuse_to_overwrite_and_auto_resolve_the_name_instead() {
+        let mut config = Config::default();
+        config.save_preset("Night").unwrap();
+        assert_eq!(
+            config.add_preset("night", DockSettings::default()),
+            Err(AddPresetError::NameTaken("night".into()))
+        );
+        assert_eq!(
+            config.add_preset("  ", DockSettings::default()),
+            Err(AddPresetError::InvalidName)
+        );
+
+        assert_eq!(config.unique_preset_name("Day"), "Day");
+        assert_eq!(config.unique_preset_name("night"), "night (2)");
+        assert_eq!(config.unique_preset_name(""), "Imported preset");
+        config.add_preset("Night (2)", DockSettings::default()).unwrap();
+        assert_eq!(config.unique_preset_name("Night"), "Night (3)");
+    }
+
+    #[test]
+    fn auto_resolved_names_stay_within_the_name_bound() {
+        let mut config = Config::default();
+        let long = "x".repeat(PRESET_NAME_MAX);
+        config.save_preset(&long).unwrap();
+        let resolved = config.unique_preset_name(&long);
+        assert!(resolved.chars().count() <= PRESET_NAME_MAX);
+        assert!(resolved.ends_with(" (2)"));
+        assert!(!config.preset_name_taken(&resolved));
     }
 }

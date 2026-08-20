@@ -8,6 +8,8 @@ mod mpris;
 mod pinning;
 mod pins;
 mod places;
+mod portal;
+mod preset_file;
 mod process;
 mod recents;
 mod paths;
@@ -393,6 +395,77 @@ fn main() -> glib::ExitCode {
         return glib::ExitCode::SUCCESS;
     }
 
+    // Preset-file probe: with a path, decode it and report what would be
+    // imported; without one, encode the live settings the way Export would.
+    // Together they are a headless round trip: --check-preset > f && --check-preset f
+    if let Some(pos) = args.iter().position(|a| a == "--check-preset") {
+        let config = config::load();
+        match args.get(pos + 1) {
+            None => print!(
+                "{}",
+                preset_file::encode(
+                    config.active_preset.as_deref().unwrap_or("Current settings"),
+                    &config.dock_settings(),
+                )
+            ),
+            Some(path) => match std::fs::read_to_string(path) {
+                Err(error) => println!("unreadable: {error}"),
+                Ok(raw) => match preset_file::decode(&raw) {
+                    Err(message) => println!("rejected: {message}"),
+                    Ok(imported) => {
+                        let source = if imported.name.trim().is_empty() {
+                            preset_name_from_path(std::path::Path::new(path))
+                        } else {
+                            imported.name.clone()
+                        };
+                        println!(
+                            "accepted: name={:?} -> would save as {:?}\n  icon_size={} zoom={} mode={:?}",
+                            imported.name,
+                            config.unique_preset_name(&source),
+                            imported.settings.layout.icon_size,
+                            imported.settings.layout.max_zoom,
+                            imported.settings.dock_mode,
+                        );
+                        println!(
+                            "  round trip stable: {}",
+                            preset_file::decode(&preset_file::encode(&source, &imported.settings))
+                                .map(|again| again.settings == imported.settings)
+                                .unwrap_or(false)
+                        );
+                    }
+                },
+            },
+        }
+        return glib::ExitCode::SUCCESS;
+    }
+
+    // Portal file-chooser probe: exercises the D-Bus round trip preset
+    // import/export rides on without starting a dock.
+    // Example: --check-portal save Night.surfboard.json | --check-portal open
+    if let Some(pos) = args.iter().position(|a| a == "--check-portal") {
+        let mode = args.get(pos + 1).map(String::as_str).unwrap_or("open");
+        let request = if mode == "save" {
+            portal::Request::Save {
+                title: "Export preset".into(),
+                suggested: args
+                    .get(pos + 2)
+                    .cloned()
+                    .unwrap_or_else(|| "Preset.surfboard.json".into()),
+            }
+        } else {
+            portal::Request::Open {
+                title: "Import preset".into(),
+            }
+        };
+        match portal::choose_file(request).recv_blocking() {
+            Ok(portal::Outcome::Picked(path)) => println!("picked {path:?}"),
+            Ok(portal::Outcome::Cancelled) => println!("cancelled"),
+            Ok(portal::Outcome::Failed(message)) => println!("failed: {message}"),
+            Err(error) => println!("channel closed: {error}"),
+        }
+        return glib::ExitCode::SUCCESS;
+    }
+
     // Headless Recent Files probe: the same guarded, exact-first query the
     // app menu uses. Example: --check-recents org.kde.dolphin org.kde.gwenview
     if let Some(pos) = args.iter().position(|a| a == "--check-recents") {
@@ -682,9 +755,10 @@ fn build_dock(app: &Application) {
     // Unlike the menu it is NOT spawned here: Qt/Kvantum init (~600ms) is
     // wasted on a session that never renames a pin, so the first EditPin pays
     // it lazily and the helper then stays resident like the menu. `dialog_open`
-    // carries the pin id alongside the token because results never reach the
-    // frontend — the host validates and persists them itself.
-    let dialog_helper: Rc<RefCell<Option<std::process::Child>>> = Rc::new(RefCell::new(None));
+    // carries the flow (which pin, or which preset payload) alongside the token
+    // because results never reach the frontend — the host validates and
+    // persists them itself. It is separate from `DialogHost` below because the
+    // visibility manager reads it to hold the dock open.
     let dialog_open: Rc<RefCell<Option<DialogFlow>>> = Rc::new(RefCell::new(None));
     // the currently-open thumbnail popup helper (docs/thumbnail-popup.md): same
     // one-at-a-time + generation scheme as the menu, but the session keeps the
@@ -705,6 +779,20 @@ fn build_dock(app: &Application) {
     // The settings page is a lazy related WebView. Keeping only this slot means
     // close drops the page/DOM/window buffers instead of parking them resident.
     let settings_session: SettingsSlot = Rc::new(RefCell::new(None));
+    // Both pages open dialogs (pin edits from the dock, preset imports from
+    // Settings), so the helper and the state its flows validate against live in
+    // one handle both script-message closures clone.
+    let dialog_host = DialogHost::new(
+        dialog_open.clone(),
+        webview.clone(),
+        pins.clone(),
+        resolver.clone(),
+        last_tasks.clone(),
+        last_json.clone(),
+        config.clone(),
+        settings_session.clone(),
+        settings_revision.clone(),
+    );
     let visibility_settings = config.borrow().behavior.visibility.clone();
     let (edge_window, edge_target) = create_edge_trigger(app, &visibility_settings);
     let visibility_manager = DockVisibilityManager::new(
@@ -869,8 +957,7 @@ fn build_dock(app: &Application) {
         let tooltip = tooltip.clone();
         let menu_helper = menu_helper.clone();
         let menu_open = menu_open.clone();
-        let dialog_helper = dialog_helper.clone();
-        let dialog_open = dialog_open.clone();
+        let dialog_host = dialog_host.clone();
         let thumb_session = thumb_session.clone();
         let thumb_gen = thumb_gen.clone();
         let anchor = anchor.clone();
@@ -1169,6 +1256,7 @@ fn build_dock(app: &Application) {
                         &last_ids,
                         &advanced_status,
                         &visibility_manager,
+                        &dialog_host,
                     );
                 }
                 bridge::Command::DockMode { mode } => {
@@ -1359,19 +1447,7 @@ fn build_dock(app: &Application) {
                     bottom,
                     focus,
                 } => {
-                    show_native_dialog(
-                        &webview,
-                        &pins,
-                        &resolver,
-                        &last_tasks,
-                        &last_json,
-                        &dialog_helper,
-                        &dialog_open,
-                        id,
-                        *offset_x,
-                        *bottom,
-                        focus,
-                    );
+                    dialog_host.open_pin_edit(id, *offset_x, *bottom, focus);
                 }
                 bridge::Command::PinDrop { uris, at } => {
                     let result = {
@@ -1602,6 +1678,7 @@ fn build_dock(app: &Application) {
             &last_ids,
             &advanced_status,
             &visibility_manager,
+            &dialog_host,
         );
     }
 
@@ -2083,6 +2160,7 @@ fn open_settings(
     last_ids: &Rc<RefCell<Vec<String>>>,
     advanced_status: &Rc<RefCell<AdvancedRuntimeStatus>>,
     visibility_manager: &DockVisibilityManager,
+    dialog_host: &DialogHost,
 ) {
     if let Some(session) = slot.borrow().as_ref() {
         session.window.present();
@@ -2259,6 +2337,7 @@ fn open_settings(
         let user_resize = user_resize.clone();
         let settings_overlay_open = settings_overlay_open.clone();
         let visibility_manager = visibility_manager.clone();
+        let dialog_host = dialog_host.clone();
         content.connect_script_message_received(Some("settings"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(command) = bridge::parse_settings(&raw) else {
@@ -2559,6 +2638,116 @@ fn open_settings(
                         config::save(&config.borrow());
                         settings_changed(&slot, &revision, &config.borrow());
                     }
+                }
+                bridge::SettingsCommand::ExportPreset { name } => {
+                    let payload = {
+                        let config = config.borrow();
+                        match &name {
+                            // A saved preset exports what it holds, not what the
+                            // dock currently looks like.
+                            Some(name) => config
+                                .preset_settings(name)
+                                .map(|settings| (name.clone(), settings)),
+                            // No name: the live settings. They borrow the
+                            // baseline's name only while they still ARE it —
+                            // once the user has changed something, a file called
+                            // "Night" would be a different dock than the Night
+                            // preset sitting next to it.
+                            None => {
+                                let live = config.dock_settings();
+                                let label = match &config.active_preset {
+                                    Some(name) if config.baseline_settings() == live => {
+                                        name.clone()
+                                    }
+                                    _ => "Current settings".into(),
+                                };
+                                Some((label, live))
+                            }
+                        }
+                    };
+                    let Some((label, settings)) = payload else {
+                        return;
+                    };
+                    let text = preset_file::encode(&label, &settings);
+                    let chooser = portal::choose_file(portal::Request::Save {
+                        title: format!("Export \u{201c}{label}\u{201d}"),
+                        suggested: preset_file::suggested_file_name(&label),
+                    });
+                    let slot = slot.clone();
+                    glib::spawn_future_local(async move {
+                        match chooser.recv().await {
+                            Ok(portal::Outcome::Picked(path)) => match std::fs::write(&path, text) {
+                                Ok(()) => push_preset_notice(
+                                    &slot,
+                                    "ok",
+                                    &format!("Exported to {}", display_path(&path)),
+                                ),
+                                Err(error) => push_preset_notice(
+                                    &slot,
+                                    "error",
+                                    &format!("Could not write that file: {error}"),
+                                ),
+                            },
+                            Ok(portal::Outcome::Failed(message)) => {
+                                push_preset_notice(&slot, "error", &message)
+                            }
+                            // Cancelled, or the host is shutting down: no news.
+                            _ => {}
+                        }
+                    });
+                }
+                bridge::SettingsCommand::ImportPreset => {
+                    let chooser = portal::choose_file(portal::Request::Open {
+                        title: "Import preset".into(),
+                    });
+                    let slot = slot.clone();
+                    let config = config.clone();
+                    let dialog_host = dialog_host.clone();
+                    glib::spawn_future_local(async move {
+                        let path = match chooser.recv().await {
+                            Ok(portal::Outcome::Picked(path)) => path,
+                            Ok(portal::Outcome::Failed(message)) => {
+                                push_preset_notice(&slot, "error", &message);
+                                return;
+                            }
+                            _ => return,
+                        };
+                        // A preset is a few KB of JSON. Size-check before
+                        // reading so picking a disk image loads a message
+                        // rather than the disk image.
+                        let oversized = std::fs::metadata(&path)
+                            .map(|meta| meta.len() > MAX_PRESET_FILE_BYTES)
+                            .unwrap_or(false);
+                        if oversized {
+                            push_preset_notice(
+                                &slot,
+                                "error",
+                                "That file is far too large to be a preset.",
+                            );
+                            return;
+                        }
+                        let Ok(raw) = std::fs::read_to_string(&path) else {
+                            push_preset_notice(&slot, "error", "That file could not be read.");
+                            return;
+                        };
+                        // Envelope failures never reach the dialog: there is
+                        // nothing to name yet, so they are reported where the
+                        // Import button is.
+                        let imported = match preset_file::decode(&raw) {
+                            Ok(imported) => imported,
+                            Err(message) => {
+                                push_preset_notice(&slot, "error", &message);
+                                return;
+                            }
+                        };
+                        let source = if imported.name.trim().is_empty() {
+                            preset_name_from_path(&path)
+                        } else {
+                            imported.name.clone()
+                        };
+                        let prefilled = config.borrow().unique_preset_name(&source);
+                        dialog_host.open_preset_import(&source, &prefilled, imported.settings);
+                    });
                 }
                 bridge::SettingsCommand::LoadDefaults => {
                     apply_complete_dock_settings(
@@ -2932,6 +3121,46 @@ fn push_settings_catalog(webview: &WebView, applications: &[SettingsApplication]
         "window.__settings && window.__settings.applyCatalog && window.__settings.applyCatalog({json});"
     );
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+/// Ceiling on a file the import flow will read into memory. Real presets are
+/// single-digit KB; this only exists so picking the wrong file is a message.
+const MAX_PRESET_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// A one-line result for the Settings page's Presets section. Used for the
+/// answers that have no dialog to land in: a file that could not be read, a
+/// payload that is not ours, or a finished export.
+fn push_preset_notice(slot: &SettingsSlot, tone: &str, text: &str) {
+    let Some(session) = slot.borrow().as_ref().map(|session| session.webview.clone()) else {
+        return;
+    };
+    let payload = serde_json::json!({ "tone": tone, "text": text });
+    let script = format!(
+        "window.__settings && window.__settings.applyPresetNotice && window.__settings.applyPresetNotice({payload});"
+    );
+    session.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+/// Shorten a path for a notice line the way a shell prompt would.
+fn display_path(path: &std::path::Path) -> String {
+    let text = path.display().to_string();
+    match std::env::var_os("HOME").map(std::path::PathBuf::from) {
+        Some(home) => match path.strip_prefix(&home) {
+            Ok(rest) => format!("~/{}", rest.display()),
+            Err(_) => text,
+        },
+        None => text,
+    }
+}
+
+/// Fallback preset name for a file whose envelope carries none: its stem,
+/// minus the `.surfboard` half of the double extension we suggest on export.
+fn preset_name_from_path(path: &std::path::Path) -> String {
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default();
+    stem.strip_suffix(".surfboard").unwrap_or(stem).to_string()
 }
 
 fn settings_changed(slot: &SettingsSlot, revision: &Cell<u64>, config: &config::Config) {
@@ -3522,10 +3751,26 @@ fn apply_presentation(
 
 /// The dialog session currently open: unlike the menu (whose result the
 /// frontend interprets), the host owns the whole validate -> persist loop, so
-/// this also carries which pin is being edited.
+/// this also carries what the open card is deciding.
 struct DialogFlow {
     token: String,
-    pin_id: String,
+    kind: DialogKind,
+}
+
+/// Which flow the open card belongs to. The helper is one field-driven
+/// surface (docs/unified-dialog.md) and stays unaware of these; only the
+/// host's submit handling differs per variant.
+#[derive(Clone)]
+enum DialogKind {
+    /// Editing one pin's name and icon.
+    EditPin { pin_id: String },
+    /// Naming a preset being imported from a file. The payload is already
+    /// decoded and normalized — only its name is still in question, so it
+    /// rides along until the user commits to one. Boxed: a whole
+    /// `DockSettings` inline would make every `DialogFlow` that big.
+    ImportPreset {
+        settings: Box<config::DockSettings>,
+    },
 }
 
 /// Unique per-open token (docs/unified-dialog.md protocol): echoed back on
@@ -3605,22 +3850,6 @@ fn dialog_spec_for_pin(
     }))
 }
 
-/// Write one control op to the dialog helper's stdin (accept/reject a pending
-/// submit). Mirrors `dismiss_native_menu`'s fire-and-forget write: if the
-/// pipe is already gone the helper died and there is nothing to tell.
-fn send_dialog_op(
-    dialog_helper: &Rc<RefCell<Option<std::process::Child>>>,
-    op: &serde_json::Value,
-) {
-    use std::io::Write;
-    let line = serde_json::to_string(op).unwrap_or_else(|_| "{}".into());
-    if let Some(child) = dialog_helper.borrow_mut().as_mut() {
-        if let Some(stdin) = child.stdin.as_mut() {
-            let _ = writeln!(stdin, "{line}").and_then(|_| stdin.flush());
-        }
-    }
-}
-
 /// Map a dialog `submit` report's `values` onto `apply_presentation`. An
 /// untouched icon field (`{"changed":false}`) echoes the pin's current
 /// override straight through with no revalidation; a real edit (`changed`)
@@ -3668,224 +3897,354 @@ fn apply_dialog_submit(
     apply_presentation(pins, resolver, pin_id, Some(name), icon_input, changed)
 }
 
-/// True when a live resident dialog helper (existing or freshly spawned)
-/// holds the slot. Unlike the menu, the helper's reports never reach the
-/// frontend: a "submit" is validated and persisted right here (the same
-/// pipeline `SetPresentation` uses), answered with `{"op":"accept"}` /
-/// `{"op":"reject",...}` on the same pipe, and a "cancel" just clears the
-/// flow. Reports whose token doesn't match the open flow are stale
-/// (superseded or already-closed dialog) and are dropped.
-#[allow(clippy::too_many_arguments)]
-fn ensure_dialog_helper(
-    webview: &WebView,
-    dialog_helper: &Rc<RefCell<Option<std::process::Child>>>,
-    dialog_open: &Rc<RefCell<Option<DialogFlow>>>,
-    pins: &Rc<RefCell<Vec<Pin>>>,
-    resolver: &Rc<RefCell<apps::Resolver>>,
-    last_tasks: &Rc<RefCell<Vec<wl::Task>>>,
-    last_json: &Rc<RefCell<String>>,
-) -> bool {
-    use std::process::Stdio;
+/// The resident dialog helper plus everything its flows validate against.
+///
+/// Bundled rather than passed around because two script-message closures open
+/// dialogs (the dock page edits pins, the settings page imports presets) and
+/// one reader thread has to serve every flow from a single place. The helper
+/// itself is lazy: Qt/Kvantum init (~600ms) is wasted on a session that never
+/// opens a dialog, so the first `present` pays it and the child then stays
+/// resident like the menu's.
+#[derive(Clone)]
+struct DialogHost(Rc<DialogHostInner>);
 
-    {
-        let mut slot = dialog_helper.borrow_mut();
-        if let Some(child) = slot.as_mut() {
-            match child.try_wait() {
-                Ok(None) => return true,
-                Ok(Some(status)) => {
-                    eprintln!("[dialog] helper exited with {status}; respawning");
-                    *slot = None;
-                }
-                Err(error) => {
-                    eprintln!("[dialog] helper state check failed: {error}; respawning");
-                    if let Some(mut child) = slot.take() {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                    }
-                }
-            }
-        }
-    }
-    let Some(path) = dialog_bin_path() else {
-        eprintln!("[dialog] could not locate surfboard-dialog binary");
-        return false;
-    };
-    let mut child = match std::process::Command::new(&path)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-    {
-        Ok(child) => child,
-        Err(error) => {
-            eprintln!("[dialog] spawn {path:?} failed: {error}");
-            return false;
-        }
-    };
-
-    let stdout = child.stdout.take();
-    let (tx, rx) = async_channel::unbounded::<String>();
-    std::thread::spawn(move || {
-        use std::io::{BufRead, BufReader};
-        if let Some(stdout) = stdout {
-            for line in BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
-                if tx.send_blocking(line).is_err() {
-                    break;
-                }
-            }
-        }
-    });
-    {
-        let webview = webview.clone();
-        let dialog_open = dialog_open.clone();
-        let dialog_helper = dialog_helper.clone();
-        let pins = pins.clone();
-        let resolver = resolver.clone();
-        let last_tasks = last_tasks.clone();
-        let last_json = last_json.clone();
-        glib::spawn_future_local(async move {
-            while let Ok(line) = rx.recv().await {
-                let Ok(report) = serde_json::from_str::<serde_json::Value>(&line) else {
-                    eprintln!("[dialog] unparseable helper report: {line}");
-                    continue;
-                };
-                let token = report
-                    .get("token")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default();
-                let action = report
-                    .get("action")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default();
-                let pin_id = {
-                    let open = dialog_open.borrow();
-                    match open.as_ref() {
-                        Some(flow) if flow.token == token => Some(flow.pin_id.clone()),
-                        _ => None,
-                    }
-                };
-                let Some(pin_id) = pin_id else {
-                    hover_debug(&format!("stale dialog report action={action} token={token}"));
-                    continue;
-                };
-                match action {
-                    "cancel" => {
-                        *dialog_open.borrow_mut() = None;
-                    }
-                    "submit" => {
-                        let values = report
-                            .get("values")
-                            .cloned()
-                            .unwrap_or(serde_json::Value::Null);
-                        match apply_dialog_submit(&pins, &resolver, &pin_id, &values) {
-                            Ok(()) => {
-                                send_pin_state(
-                                    &webview,
-                                    &mut resolver.borrow_mut(),
-                                    &pins.borrow(),
-                                    &last_tasks.borrow(),
-                                    &last_json,
-                                    false,
-                                );
-                                send_dialog_op(
-                                    &dialog_helper,
-                                    &serde_json::json!({ "op": "accept", "token": token }),
-                                );
-                                *dialog_open.borrow_mut() = None;
-                            }
-                            Err(message) => {
-                                send_dialog_op(
-                                    &dialog_helper,
-                                    &serde_json::json!({
-                                        "op": "reject",
-                                        "token": token,
-                                        "message": message,
-                                    }),
-                                );
-                                // Validation failed: leave the flow open, same
-                                // as the helper leaves its dialog open.
-                            }
-                        }
-                    }
-                    other => eprintln!("[dialog] unknown action {other:?}"),
-                }
-            }
-            // helper gone (EOF): whatever dialog it showed died with it
-            *dialog_open.borrow_mut() = None;
-        });
-    }
-    *dialog_helper.borrow_mut() = Some(child);
-    true
+struct DialogHostInner {
+    helper: RefCell<Option<std::process::Child>>,
+    /// Shared with the visibility manager, which holds the dock open while a
+    /// dialog is up.
+    open: Rc<RefCell<Option<DialogFlow>>>,
+    /// The dock page: a committed pin edit pushes new pin state to it.
+    webview: WebView,
+    pins: Rc<RefCell<Vec<Pin>>>,
+    resolver: Rc<RefCell<apps::Resolver>>,
+    last_tasks: Rc<RefCell<Vec<wl::Task>>>,
+    last_json: Rc<RefCell<String>>,
+    config: Rc<RefCell<config::Config>>,
+    settings_slot: SettingsSlot,
+    settings_revision: Rc<Cell<u64>>,
 }
 
-/// Open (or retarget) the edit dialog for one pin: compose its spec from
-/// authoritative pin state and deliver it to the resident helper (respawned
-/// on demand if it died, lazily on the very first call). The helper
-/// supersedes any dialog it already has open.
-#[allow(clippy::too_many_arguments)]
-fn show_native_dialog(
-    webview: &WebView,
-    pins: &Rc<RefCell<Vec<Pin>>>,
-    resolver: &Rc<RefCell<apps::Resolver>>,
-    last_tasks: &Rc<RefCell<Vec<wl::Task>>>,
-    last_json: &Rc<RefCell<String>>,
-    dialog_helper: &Rc<RefCell<Option<std::process::Child>>>,
-    dialog_open: &Rc<RefCell<Option<DialogFlow>>>,
-    id: &str,
-    offset_x: f64,
-    bottom: f64,
-    focus: &str,
-) {
-    use std::io::Write;
-
-    let token = next_dialog_token();
-    let Some(spec) = dialog_spec_for_pin(
-        &pins.borrow(),
-        &mut resolver.borrow_mut(),
-        id,
-        &token,
-        offset_x,
-        bottom,
-        focus,
-    ) else {
-        eprintln!("[dialog] EditPin for unknown pin {id:?}");
-        return;
-    };
-    let spec_line = serde_json::to_string(&spec).unwrap_or_else(|_| "{}".into());
-
-    // A write failure means the helper died since we last checked: drop the
-    // dead handle and retry once on a fresh spawn.
-    for _ in 0..2 {
-        if !ensure_dialog_helper(
+impl DialogHost {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        open: Rc<RefCell<Option<DialogFlow>>>,
+        webview: WebView,
+        pins: Rc<RefCell<Vec<Pin>>>,
+        resolver: Rc<RefCell<apps::Resolver>>,
+        last_tasks: Rc<RefCell<Vec<wl::Task>>>,
+        last_json: Rc<RefCell<String>>,
+        config: Rc<RefCell<config::Config>>,
+        settings_slot: SettingsSlot,
+        settings_revision: Rc<Cell<u64>>,
+    ) -> Self {
+        Self(Rc::new(DialogHostInner {
+            helper: RefCell::new(None),
+            open,
             webview,
-            dialog_helper,
-            dialog_open,
             pins,
             resolver,
             last_tasks,
             last_json,
-        ) {
-            return; // spawn failure already reported
-        }
-        let delivered = dialog_helper
-            .borrow_mut()
-            .as_mut()
-            .and_then(|child| child.stdin.as_mut())
-            .map(|stdin| writeln!(stdin, "{spec_line}").and_then(|_| stdin.flush()).is_ok())
-            .unwrap_or(false);
-        if delivered {
-            *dialog_open.borrow_mut() = Some(DialogFlow {
-                token,
-                pin_id: id.to_string(),
-            });
+            config,
+            settings_slot,
+            settings_revision,
+        }))
+    }
+
+    /// Open (or retarget) the edit dialog for one pin, composing its spec from
+    /// authoritative pin state.
+    fn open_pin_edit(&self, id: &str, offset_x: f64, bottom: f64, focus: &str) {
+        let token = next_dialog_token();
+        let Some(spec) = dialog_spec_for_pin(
+            &self.0.pins.borrow(),
+            &mut self.0.resolver.borrow_mut(),
+            id,
+            &token,
+            offset_x,
+            bottom,
+            focus,
+        ) else {
+            eprintln!("[dialog] EditPin for unknown pin {id:?}");
             return;
+        };
+        self.present(
+            token,
+            spec,
+            DialogKind::EditPin {
+                pin_id: id.to_string(),
+            },
+        );
+    }
+
+    /// Ask what to call a preset that was just decoded from a file. `prefilled`
+    /// is the auto-resolved free name; `source` is what the file itself asked
+    /// for, kept as the placeholder so a collision is legible ("this wanted to
+    /// be Night; Night is taken").
+    fn open_preset_import(&self, source: &str, prefilled: &str, settings: config::DockSettings) {
+        let token = next_dialog_token();
+        let spec = dialog_spec_for_preset_import(&token, source, prefilled);
+        self.present(
+            token,
+            spec,
+            DialogKind::ImportPreset {
+                settings: Box::new(settings),
+            },
+        );
+    }
+
+    /// Deliver a spec to the helper, spawning or respawning it as needed. A
+    /// write failure means the helper died since the health check, so the dead
+    /// handle is dropped and the spec retried once on a fresh spawn.
+    fn present(&self, token: String, spec: serde_json::Value, kind: DialogKind) {
+        use std::io::Write;
+
+        let line = serde_json::to_string(&spec).unwrap_or_else(|_| "{}".into());
+        for _ in 0..2 {
+            if !self.ensure() {
+                return; // spawn failure already reported
+            }
+            let delivered = self
+                .0
+                .helper
+                .borrow_mut()
+                .as_mut()
+                .and_then(|child| child.stdin.as_mut())
+                .map(|stdin| writeln!(stdin, "{line}").and_then(|_| stdin.flush()).is_ok())
+                .unwrap_or(false);
+            if delivered {
+                *self.0.open.borrow_mut() = Some(DialogFlow { token, kind });
+                return;
+            }
+            if let Some(mut child) = self.0.helper.borrow_mut().take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         }
-        if let Some(mut child) = dialog_helper.borrow_mut().take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        eprintln!("[dialog] helper is unreachable; dialog dropped");
+    }
+
+    /// True when a live resident helper (existing or freshly spawned) holds the
+    /// slot. Unlike the menu, the helper's reports never reach the frontend:
+    /// they are validated and persisted here and answered on the same pipe.
+    fn ensure(&self) -> bool {
+        use std::process::Stdio;
+
+        {
+            let mut slot = self.0.helper.borrow_mut();
+            if let Some(child) = slot.as_mut() {
+                match child.try_wait() {
+                    Ok(None) => return true,
+                    Ok(Some(status)) => {
+                        eprintln!("[dialog] helper exited with {status}; respawning");
+                        *slot = None;
+                    }
+                    Err(error) => {
+                        eprintln!("[dialog] helper state check failed: {error}; respawning");
+                        if let Some(mut child) = slot.take() {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                        }
+                    }
+                }
+            }
+        }
+        let Some(path) = dialog_bin_path() else {
+            eprintln!("[dialog] could not locate surfboard-dialog binary");
+            return false;
+        };
+        let mut child = match std::process::Command::new(&path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) => {
+                eprintln!("[dialog] spawn {path:?} failed: {error}");
+                return false;
+            }
+        };
+
+        let stdout = child.stdout.take();
+        let (tx, rx) = async_channel::unbounded::<String>();
+        std::thread::spawn(move || {
+            use std::io::{BufRead, BufReader};
+            if let Some(stdout) = stdout {
+                for line in BufReader::new(stdout).lines() {
+                    let Ok(line) = line else { break };
+                    if tx.send_blocking(line).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        {
+            let host = self.clone();
+            glib::spawn_future_local(async move {
+                while let Ok(line) = rx.recv().await {
+                    host.handle_report(&line);
+                }
+                // helper gone (EOF): whatever dialog it showed died with it
+                *host.0.open.borrow_mut() = None;
+            });
+        }
+        *self.0.helper.borrow_mut() = Some(child);
+        true
+    }
+
+    /// One helper report. Reports whose token doesn't match the open flow are
+    /// stale (superseded or already-closed dialog) and are dropped.
+    fn handle_report(&self, line: &str) {
+        let Ok(report) = serde_json::from_str::<serde_json::Value>(line) else {
+            eprintln!("[dialog] unparseable helper report: {line}");
+            return;
+        };
+        let token = report
+            .get("token")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let action = report
+            .get("action")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let kind = {
+            let open = self.0.open.borrow();
+            match open.as_ref() {
+                Some(flow) if flow.token == token => Some(flow.kind.clone()),
+                _ => None,
+            }
+        };
+        let Some(kind) = kind else {
+            hover_debug(&format!("stale dialog report action={action} token={token}"));
+            return;
+        };
+        match action {
+            "cancel" => {
+                *self.0.open.borrow_mut() = None;
+            }
+            "submit" => {
+                let values = report
+                    .get("values")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
+                let result = match &kind {
+                    DialogKind::EditPin { pin_id } => self.submit_pin_edit(pin_id, &values),
+                    DialogKind::ImportPreset { settings } => {
+                        self.submit_preset_import(settings, &values)
+                    }
+                };
+                match result {
+                    Ok(()) => {
+                        self.send_op(&serde_json::json!({ "op": "accept", "token": token }));
+                        *self.0.open.borrow_mut() = None;
+                    }
+                    Err(message) => {
+                        self.send_op(&serde_json::json!({
+                            "op": "reject",
+                            "token": token,
+                            "message": message,
+                        }));
+                        // Validation failed: leave the flow open, same as the
+                        // helper leaves its dialog open.
+                    }
+                }
+            }
+            other => eprintln!("[dialog] unknown action {other:?}"),
         }
     }
-    eprintln!("[dialog] helper is unreachable; edit dropped");
+
+    fn submit_pin_edit(&self, pin_id: &str, values: &serde_json::Value) -> Result<(), String> {
+        apply_dialog_submit(&self.0.pins, &self.0.resolver, pin_id, values)?;
+        send_pin_state(
+            &self.0.webview,
+            &mut self.0.resolver.borrow_mut(),
+            &self.0.pins.borrow(),
+            &self.0.last_tasks.borrow(),
+            &self.0.last_json,
+            false,
+        );
+        Ok(())
+    }
+
+    /// Commit an imported preset under the name the user settled on. It only
+    /// joins the list: `active_preset` and the live settings are untouched, so
+    /// an import can never become the baseline the changed-value dots measure
+    /// against until it is explicitly loaded.
+    fn submit_preset_import(
+        &self,
+        settings: &config::DockSettings,
+        values: &serde_json::Value,
+    ) -> Result<(), String> {
+        let name = values.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let added = self.0.config.borrow_mut().add_preset(name, settings.clone());
+        match added {
+            Ok(name) => {
+                config::save(&self.0.config.borrow());
+                settings_changed(
+                    &self.0.settings_slot,
+                    &self.0.settings_revision,
+                    &self.0.config.borrow(),
+                );
+                // The card is already animating out; the list it joined says so
+                // quietly, next to the button that started this.
+                push_preset_notice(
+                    &self.0.settings_slot,
+                    "ok",
+                    &format!("Imported \u{201c}{name}\u{201d}"),
+                );
+                Ok(())
+            }
+            Err(config::AddPresetError::InvalidName) => Err("Enter a name for the preset.".into()),
+            Err(config::AddPresetError::NameTaken(name)) => {
+                Err(format!("A preset named \u{201c}{name}\u{201d} already exists."))
+            }
+        }
+    }
+
+    /// Write one control op to the helper's stdin (accept/reject a pending
+    /// submit). Mirrors `dismiss_native_menu`'s fire-and-forget write: if the
+    /// pipe is already gone the helper died and there is nothing to tell.
+    fn send_op(&self, op: &serde_json::Value) {
+        use std::io::Write;
+        let line = serde_json::to_string(op).unwrap_or_else(|_| "{}".into());
+        if let Some(child) = self.0.helper.borrow_mut().as_mut() {
+            if let Some(stdin) = child.stdin.as_mut() {
+                let _ = writeln!(stdin, "{line}").and_then(|_| stdin.flush());
+            }
+        }
+    }
+}
+
+/// The import-name prompt: one text field, no icon, `okLabel: "Import"`
+/// (docs/unified-dialog.md, "Preset-import reuse"). `offsetX`/`bottom` are
+/// required by the protocol and ignored by the centred card.
+fn dialog_spec_for_preset_import(
+    token: &str,
+    source: &str,
+    prefilled: &str,
+) -> serde_json::Value {
+    let title = if source.trim().is_empty() {
+        "Import preset".to_string()
+    } else {
+        format!("Import \u{201c}{source}\u{201d}")
+    };
+    serde_json::json!({
+        "token": token,
+        "offsetX": 0.0,
+        "bottom": 0.0,
+        "title": title,
+        "focus": "name",
+        "okLabel": "Import",
+        "cancelLabel": "Cancel",
+        "fields": [
+            {
+                "type": "text",
+                "id": "name",
+                "label": "Save as",
+                "value": prefilled,
+                "placeholder": source,
+            },
+        ],
+    })
 }
 
 /// Locate the edit-dialog companion (sibling in dev, libexec when packaged).

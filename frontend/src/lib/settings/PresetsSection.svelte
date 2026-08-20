@@ -2,16 +2,22 @@
   import Check from '@lucide/svelte/icons/check';
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
+  import Share from '@lucide/svelte/icons/share';
+  import Import from '@lucide/svelte/icons/import';
   import { fade } from 'svelte/transition';
+  import { tip } from './tooltip.js';
 
   let {
     presets = [],
     activePreset = null,
     changed = false,
+    notice = null,
     onsavepreset,
     onloadpreset,
     ondeletepreset,
     onloaddefaults,
+    onexportpreset,
+    onimportpreset,
   } = $props();
 
   let presetName = $state('');
@@ -42,6 +48,10 @@
             <span class="match-icon" in:fade={{ duration: 150 }} out:fade={{ duration: 200 }}><Check aria-hidden="true" /></span>
           {/if}
         </span>
+        <button class="push-button" onclick={() => onexportpreset(null)} use:tip={'Write the settings the dock is running right now to a file'}>
+          <Share aria-hidden="true" />
+          Export…
+        </button>
         <button class="push-button" onclick={onloaddefaults}>
           <RotateCcw aria-hidden="true" />
           Restore defaults
@@ -82,6 +92,9 @@
             <small>{preset.name === activePreset ? (changed ? 'Active · modified' : 'Active') : 'Full dock settings'}</small>
           </span>
           <button class="push-button" disabled={preset.name === activePreset && !changed} onclick={() => onloadpreset(preset.name)}>Load</button>
+          <button class="icon-button" aria-label={`Export ${preset.name}`} use:tip={`Export “${preset.name}” to a file`} onclick={() => onexportpreset(preset.name)}>
+            <Share aria-hidden="true" />
+          </button>
           <button class="icon-button danger" aria-label={`Delete ${preset.name}`} onclick={() => ondeletepreset(preset.name)}>
             <Trash2 aria-hidden="true" />
           </button>
@@ -89,7 +102,17 @@
       {:else}
         <div class="empty-state">No saved presets yet</div>
       {/each}
+      <div class="action-row">
+        <button class="push-button" onclick={onimportpreset}>
+          <Import aria-hidden="true" />
+          Import preset…
+        </button>
+        {#if notice}
+          <span class="notice" class:error={notice.tone === 'error'} use:tip={notice.text} in:fade={{ duration: 150 }} out:fade={{ duration: 250 }}>{notice.text}</span>
+        {/if}
+      </div>
     </section>
+    <p class="group-footnote">An imported preset only joins this list — your current settings and the baseline stay as they are until you load it.</p>
   </div>
 </div>
 
@@ -102,8 +125,18 @@
     gap: 10px;
     padding: 7px 12px 7px 14px;
   }
-  .preset-row { grid-template-columns: 18px minmax(0, 1fr) auto 26px; }
-  :global(.group > *) + .preset-row { border-top: 1px solid var(--hairline); }
+  .baseline-row { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+  .preset-row { grid-template-columns: 18px minmax(0, 1fr) auto 26px 26px; }
+  :global(.group > *) + .preset-row,
+  :global(.group > *) + .action-row { border-top: 1px solid var(--hairline); }
+  .action-row {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 12px 7px 14px;
+  }
   .preset-row.active { background: rgba(90, 200, 250, 0.035); }
   .row-copy { min-width: 0; display: grid; gap: 2px; }
   strong {
@@ -177,4 +210,18 @@
   .icon-button :global(svg) { width: 13px; height: 13px; }
   .icon-button.danger:hover { color: #ff696e; background: rgba(255, 92, 96, 0.12); }
   .empty-state { min-height: 54px; display: grid; place-items: center; color: var(--ink-lo); font-size: 12px; }
+
+  /* One shared result line for the answers with no dialog to land in: a
+     finished export or import, an unreadable file, a payload that is not ours.
+     It rides in the action row so a result never re-flows the section. */
+  .notice {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--ink);
+    font-size: 11px;
+    line-height: 14px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .notice.error { color: #ff8a8d; }
 </style>

@@ -8,16 +8,7 @@ as items land or shift.
 Improvise beyond the letter of each item where it helps; leave a note in the
 commit when you do.
 
-1. **Preset import/export** _(medium, now unblocked)_
-   Export a preset to JSON; import validates shape, checks name collision, and
-   prompts with a prefilled auto-resolved name ("Name (2)"). The prompt is a
-   `surfboard-dialog` spec — one text field, `okLabel: "Import"`, a new host
-   flow variant, helper unchanged (docs/unified-dialog.md, "Preset-import
-   reuse"); don't build a second dialog path. Baseline semantics memory
-   applies: restore = ACTIVE PRESET, keep import from silently becoming the
-   active baseline unless the user applies it.
-
-2. **Dock position: Top / Bottom / Left / Right** _(meaty — phase it)_
+1. **Dock position: Top / Bottom / Left / Right** _(meaty — phase it)_
    (The formerly mislabeled "Position on screen" control is now "Dock style".)
    a. Top: mirror of bottom (anchors, gravity, dodge math, popup/tooltip/menu
       anchoring flip).
@@ -26,7 +17,7 @@ commit when you do.
    Bottom-anchored assumptions live in dock-geometry.js, visibility.rs, plate,
    tooltip, menu margins, thumbnail anchoring.
 
-3. **Survive KWin effects: Overview (Ctrl+W), Grid (Super+G), Present Windows
+2. **Survive KWin effects: Overview (Ctrl+W), Grid (Super+G), Present Windows
    (Ctrl+F9/F10), Show Desktop (Super+D)** _(meaty, research first)_
    The dock (and parked tooltip) flies away with these effects while the Plasma
    panel stays/fades. Panels survive because KWin classifies them as
@@ -77,6 +68,28 @@ commit when you do.
   synchronization from those traces rather than adding another timing handshake.
 
 ## Done (recent)
+
+- **Preset import/export** (2026-08-20, [docs/preset-files.md](docs/preset-files.md)):
+  a preset (or the live settings) exports to
+  `<Name>.surfboard.json` — the envelope plus exactly what `SettingsPreset`
+  already serializes, so there is no second schema to keep in step. Import
+  validates the *envelope* only: `DockSettings` is `#[serde(default)]`
+  throughout with enum keys that degrade to defaults, and `normalize()` clamps
+  the rest, so hand-edited and older files load rather than being rejected by a
+  schema walk the dock itself doesn't apply. Naming reuses `surfboard-dialog`
+  as planned — one text field, `okLabel: "Import"`, helper untouched — and the
+  prompt is shown on *every* import, not just collisions, so the user always
+  sees what is arriving. `Config::add_preset` only appends: `active_preset` and
+  the live settings are left alone (settings-baseline semantics), and a taken
+  name is a dialog `reject`, never a silent overwrite. Improvised beyond the
+  item: the Current baseline row exports the live settings too, labelled
+  `Current settings` once they differ from the active preset, so an exported
+  file is never a different dock than the preset it is named after. Two pieces
+  of new plumbing: `src/portal.rs` (the desktop's own file chooser over
+  `org.freedesktop.portal.FileChooser`, the same one the edit card's "Choose
+  File…" opens — probe it with `--check-portal`), and `DialogHost`, which
+  replaces the free-function dialog helpers so the dock page and the Settings
+  page can both open flows through one resident child and one reader.
 
 - **Unified rename/change-icon dialog** (2026-08-20, contract in
   [docs/unified-dialog.md](docs/unified-dialog.md)): `surfboard-dialog` — a

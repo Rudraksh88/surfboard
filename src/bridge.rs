@@ -391,6 +391,15 @@ pub enum SettingsCommand {
     DeletePreset {
         name: String,
     },
+    /// Write one saved preset - or the live settings, when `name` is absent -
+    /// to a JSON file the user picks through the desktop's file chooser.
+    ExportPreset {
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Pick a preset file, validate its envelope, then prompt (in the shared
+    /// surfboard-dialog) for the name it should join the list under.
+    ImportPreset,
     LoadDefaults,
     ResyncBetterBlur,
     ReloadDock,
@@ -633,6 +642,19 @@ mod tests {
         assert!(matches!(
             parse_settings(r#"{"type":"savepreset","name":"Work"}"#),
             Some(SettingsCommand::SavePreset { name }) if name == "Work"
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"exportpreset","name":"Work"}"#),
+            Some(SettingsCommand::ExportPreset { name: Some(name) }) if name == "Work"
+        ));
+        // no name = export whatever the dock is running right now
+        assert!(matches!(
+            parse_settings(r#"{"type":"exportpreset"}"#),
+            Some(SettingsCommand::ExportPreset { name: None })
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"importpreset"}"#),
+            Some(SettingsCommand::ImportPreset)
         ));
         assert!(matches!(
             parse_settings(r#"{"type":"loaddefaults"}"#),

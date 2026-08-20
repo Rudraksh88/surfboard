@@ -350,8 +350,47 @@ EditPin { id: String, offset_x: f64, bottom: f64, focus: String },
   KF6 KWindowSystem, Kirigami QML plugin — all already present on a Plasma 6
   system.
 
-## Preset-import reuse (roadmap item 1, later)
+## Preset-import reuse (roadmap item 1) — SHIPPED 2026-08-20
 
-The name-collision prompt is a spec with `title`, one text field (prefilled
-auto-resolved "Name (2)"), no icon field, `okLabel: "Import"`. Host-side flow
-enum gains a variant; helper unchanged.
+The helper is unchanged, as planned: the import prompt is just a spec with one
+text field and no icon field, and `hasText`/`hasIcon` already gate the icon
+slot, the icon entry, the secondary actions and the tab order. What it looks
+like: `title` = `Import “<name from the file>”`, one field labelled **Save as**
+prefilled with the auto-resolved free name (`Night (2)`) and placeholded with
+the name the file asked for, `okLabel: "Import"`.
+
+Host side:
+
+- `DialogFlow` gained a `kind`: `DialogKind::EditPin { pin_id }` |
+  `DialogKind::ImportPreset { settings }`. The decoded, already-normalized
+  `DockSettings` rides in the flow — only the name is still in question.
+- `ensure_dialog_helper` / `show_native_dialog` / `send_dialog_op` became
+  `DialogHost` (`src/main.rs`), one `Rc` holding the child, the open-flow slot
+  and everything the flows validate against. Both script-message closures (the
+  dock page opens pin edits, the Settings page opens imports) clone that one
+  handle, and the single reader dispatches submits per variant.
+- Import submit → `Config::add_preset`, which is deliberately NOT
+  `save_preset`: it only appends and sorts, leaving `active_preset` and the
+  live settings alone. A name that is taken comes back as a `reject`, so
+  importing can never overwrite a preset silently (settings-baseline
+  semantics).
+- `offsetX`/`bottom` are sent as 0 and ignored, like every other spec — the
+  card centres itself. The dim covers the output, so the prompt dims the
+  Settings window it was launched from; that is the price of one dialog path.
+
+Failures *before* there is anything to name (unreadable file, foreign JSON, a
+newer format version) never open the card. They go to the Presets section's own
+result line via `window.__settings.applyPresetNotice`.
+
+Preview it standalone with a hand-written spec:
+
+```sh
+scripts/dialog-preview.sh --spec /tmp/import-spec.json   # see docs/preset-files.md
+```
+
+**Screenshot trap:** grabbing a shot while this card is up can make it submit on
+its own (an empty-name submit arrives with no user input). The card is a
+keyboard-exclusive layer surface and the screenshot tool's focus grab/release
+can hand it a stray Return. It is an artifact of screenshotting, not of the
+spec — with no screenshot the card sits untouched indefinitely. Use `--keep` so
+one stray submit does not end the preview session.

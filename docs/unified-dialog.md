@@ -388,9 +388,9 @@ Host side:
   and everything the flows validate against. Both script-message closures (the
   dock page opens pin edits, the Settings page opens imports) clone that one
   handle, and the single reader dispatches submits per variant.
-- Import submit → `Config::add_preset`, which is deliberately NOT
-  `save_preset`: it only appends and sorts, leaving `active_preset` and the
-  live settings alone. A name that is taken comes back as a `reject`, so
+- Import submit → `presets::Store::add`, which is deliberately NOT `save`: it
+  refuses a taken name instead of replacing that preset's file, and leaves
+  `active_preset` and the live settings alone. A name that is taken comes back as a `reject`, so
   importing can never overwrite a preset silently (settings-baseline
   semantics).
 - `offsetX`/`bottom` are sent as 0 and ignored, like every other spec — the

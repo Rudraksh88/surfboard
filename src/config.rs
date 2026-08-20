@@ -164,11 +164,15 @@ pub struct Config {
     /// Last normal (non-maximized) Settings toplevel allocation.
     #[serde(default)]
     pub settings_window: SettingsWindowSettings,
-    /// Named snapshots of every dock-facing option. Settings-window chrome is
-    /// intentionally excluded so loading a visual preset never moves/resizes UI.
-    #[serde(default)]
-    pub presets: Vec<SettingsPreset>,
-    /// The preset used as the changed-value baseline. Missing means defaults.
+    /// Presets that still live inline, from before each became its own file
+    /// (crate::presets). Read so they can be migrated out, and written back
+    /// only if that migration could not complete — a current config carries no
+    /// such key at all.
+    #[serde(default, rename = "presets", skip_serializing_if = "Vec::is_empty")]
+    pub legacy_presets: Vec<SettingsPreset>,
+    /// The preset used as the changed-value baseline: a name, not a path. The
+    /// store resolves it, and a name with no file behind it falls back to
+    /// factory defaults wherever the baseline is read.
     #[serde(default)]
     pub active_preset: Option<String>,
 }
@@ -1263,114 +1267,6 @@ impl Config {
         DockSettings::from(self)
     }
 
-    pub fn baseline_settings(&self) -> DockSettings {
-        self.active_preset
-            .as_deref()
-            .and_then(|active| {
-                self.presets
-                    .iter()
-                    .find(|preset| preset.name == active)
-                    .map(|preset| preset.settings.clone())
-            })
-            .unwrap_or_default()
-    }
-
-    pub fn save_preset(&mut self, raw_name: &str) -> Option<String> {
-        let name = normalized_preset_name(raw_name)?;
-        let settings = self.dock_settings();
-        if let Some(preset) = self
-            .presets
-            .iter_mut()
-            .find(|preset| preset.name.eq_ignore_ascii_case(&name))
-        {
-            preset.settings = settings;
-            self.active_preset = Some(preset.name.clone());
-            return self.active_preset.clone();
-        }
-        self.presets.push(SettingsPreset {
-            name: name.clone(),
-            settings,
-        });
-        self.sort_presets();
-        self.active_preset = Some(name.clone());
-        Some(name)
-    }
-
-    /// True when a preset already answers to this name. Case-insensitive, to
-    /// match `save_preset`'s replace-in-place rule: "night" and "Night" are the
-    /// same slot, so an import must not be able to create the second one.
-    pub fn preset_name_taken(&self, name: &str) -> bool {
-        self.presets
-            .iter()
-            .any(|preset| preset.name.eq_ignore_ascii_case(name))
-    }
-
-    /// The name an import should arrive prefilled with: `wanted` if it is free,
-    /// otherwise the first free "Name (2)", "Name (3)", … The 48-char bound is
-    /// preserved by trimming the base, never the suffix — a truncated name is
-    /// still recognisable, a truncated "(2)" would collide again.
-    pub fn unique_preset_name(&self, wanted: &str) -> String {
-        let base = normalized_preset_name(wanted).unwrap_or_else(|| "Imported preset".into());
-        if !self.preset_name_taken(&base) {
-            return base;
-        }
-        for n in 2..1000 {
-            let suffix = format!(" ({n})");
-            let room = PRESET_NAME_MAX.saturating_sub(suffix.chars().count());
-            let stem: String = base.chars().take(room).collect();
-            let candidate = format!("{}{suffix}", stem.trim_end());
-            if !self.preset_name_taken(&candidate) {
-                return candidate;
-            }
-        }
-        base
-    }
-
-    /// Insert an imported preset. Deliberately *not* `save_preset`: that one
-    /// captures live settings and claims the baseline, while an import only
-    /// joins the list — `active_preset` is left alone so the changed-value dots
-    /// keep measuring against whatever the user is actually running, and the
-    /// imported look does not apply until it is loaded.
-    pub fn add_preset(
-        &mut self,
-        raw_name: &str,
-        mut settings: DockSettings,
-    ) -> Result<String, AddPresetError> {
-        let name = normalized_preset_name(raw_name).ok_or(AddPresetError::InvalidName)?;
-        if self.preset_name_taken(&name) {
-            return Err(AddPresetError::NameTaken(name));
-        }
-        settings.normalize();
-        self.presets.push(SettingsPreset {
-            name: name.clone(),
-            settings,
-        });
-        self.sort_presets();
-        Ok(name)
-    }
-
-    /// Presets are shown in one list, so they live in one order: by name,
-    /// case-insensitively.
-    fn sort_presets(&mut self) {
-        self.presets.sort_by_key(|preset| preset.name.to_lowercase());
-    }
-
-    pub fn preset_settings(&self, name: &str) -> Option<DockSettings> {
-        self.presets
-            .iter()
-            .find(|preset| preset.name == name)
-            .map(|preset| preset.settings.clone())
-    }
-
-    pub fn delete_preset(&mut self, name: &str) -> bool {
-        let before = self.presets.len();
-        self.presets.retain(|preset| preset.name != name);
-        if self.active_preset.as_deref() == Some(name) {
-            self.active_preset = None;
-        }
-        self.presets.len() != before
-    }
-
     pub fn normalize(&mut self) {
         self.recent_files.normalize();
         self.surfaces.normalize();
@@ -1379,7 +1275,12 @@ impl Config {
         self.window_previews.normalize();
         self.settings_window.normalize();
 
-        self.presets.retain_mut(|preset| {
+        // Only the not-yet-migrated inline list is normalized here; presets on
+        // disk are normalized as they are decoded. `active_preset` is NOT
+        // pruned against the store — that would force a directory scan into
+        // every config load, including the dock's, which otherwise never reads
+        // a preset at all.
+        self.legacy_presets.retain_mut(|preset| {
             let Some(name) = normalized_preset_name(&preset.name) else {
                 return false;
             };
@@ -1388,16 +1289,8 @@ impl Config {
             true
         });
         let mut seen = std::collections::HashSet::new();
-        self.presets
+        self.legacy_presets
             .retain(|preset| seen.insert(preset.name.to_lowercase()));
-        self.sort_presets();
-        if self
-            .active_preset
-            .as_ref()
-            .is_some_and(|active| !self.presets.iter().any(|preset| &preset.name == active))
-        {
-            self.active_preset = None;
-        }
     }
 }
 
@@ -1437,16 +1330,7 @@ fn color_rgb(value: &str) -> Option<(f64, f64, f64)> {
 /// Longest preset name the Settings entry (and the import dialog) accepts.
 pub const PRESET_NAME_MAX: usize = 48;
 
-/// Why an imported preset could not join the list.
-#[derive(Debug, PartialEq, Eq)]
-pub enum AddPresetError {
-    /// Empty, whitespace-only, or control characters.
-    InvalidName,
-    /// A preset already holds this name (carries it, normalized, for the message).
-    NameTaken(String),
-}
-
-fn normalized_preset_name(value: &str) -> Option<String> {
+pub(crate) fn normalized_preset_name(value: &str) -> Option<String> {
     let name: String = value.trim().chars().take(PRESET_NAME_MAX).collect();
     let name = name.trim_end().to_string();
     (!name.is_empty() && !name.chars().any(char::is_control)).then_some(name)
@@ -1690,6 +1574,12 @@ pub fn load() -> Config {
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
     config.normalize();
+    // Split any inline presets into the store, then drop them from the file.
+    // Done here rather than at first store access so every entry point — dock,
+    // probes, snapshot dumps — leaves one consistent shape behind.
+    if crate::presets::migrate_inline(&mut config) {
+        save(&config);
+    }
     config
 }
 
@@ -2033,80 +1923,40 @@ mod tests {
             .app_overrides
             .insert("org.example.App".into(), false);
 
-        assert_eq!(
-            config.save_preset("  Large icons  ").as_deref(),
-            Some("Large icons")
-        );
         let saved = config.dock_settings();
-        assert_eq!(config.baseline_settings(), saved);
-
         config.layout.icon_size = 42.0;
-        assert_ne!(config.dock_settings(), config.baseline_settings());
-        let preset = config.preset_settings("Large icons").unwrap();
-        preset.apply_to(&mut config);
+        assert_ne!(config.dock_settings(), saved);
+        // A preset is a whole DockSettings applied back over the config; the
+        // storage of them lives in crate::presets, which owns those tests.
+        saved.apply_to(&mut config);
         assert_eq!(config.dock_settings(), saved);
     }
 
     #[test]
-    fn preset_names_are_bounded_deduplicated_and_active_delete_falls_back_to_defaults() {
+    fn inline_presets_are_normalized_for_migration_and_the_baseline_name_is_kept() {
         let mut config = Config::default();
-        assert!(config.save_preset("\n").is_none());
-        config.save_preset("Night").unwrap();
-        config.layout.icon_size = 80.0;
-        assert_eq!(config.save_preset("night").as_deref(), Some("Night"));
-        assert_eq!(config.presets.len(), 1);
-        assert_eq!(config.baseline_settings().layout.icon_size, 80.0);
-        assert!(config.delete_preset("Night"));
-        assert_eq!(config.active_preset, None);
-        assert_eq!(config.baseline_settings(), DockSettings::default());
+        config.legacy_presets = vec![
+            SettingsPreset {
+                name: "  Night  ".into(),
+                settings: DockSettings::default(),
+            },
+            SettingsPreset {
+                name: "night".into(),
+                settings: DockSettings::default(),
+            },
+            SettingsPreset {
+                name: "\n".into(),
+                settings: DockSettings::default(),
+            },
+        ];
+        config.active_preset = Some("Nowhere".into());
+        config.normalize();
+
+        assert_eq!(config.legacy_presets.len(), 1, "trimmed, deduped case-insensitively");
+        assert_eq!(config.legacy_presets[0].name, "Night");
+        // Not pruned against the store: resolving it would mean a directory
+        // scan on every load, and a dangling name already reads as defaults.
+        assert_eq!(config.active_preset.as_deref(), Some("Nowhere"));
     }
 
-    #[test]
-    fn an_import_joins_the_list_without_touching_the_baseline() {
-        let mut config = Config::default();
-        config.layout.icon_size = 80.0;
-        config.save_preset("Night").unwrap();
-        assert_eq!(config.active_preset.as_deref(), Some("Night"));
-
-        let mut imported = DockSettings::default();
-        imported.layout.icon_size = 30.0;
-        assert_eq!(config.add_preset("Day", imported), Ok("Day".into()));
-        assert_eq!(config.presets.len(), 2);
-        // sorted, and the live look plus its baseline are untouched
-        assert_eq!(config.presets[0].name, "Day");
-        assert_eq!(config.active_preset.as_deref(), Some("Night"));
-        assert_eq!(config.layout.icon_size, 80.0);
-        assert_eq!(config.baseline_settings().layout.icon_size, 80.0);
-    }
-
-    #[test]
-    fn imports_refuse_to_overwrite_and_auto_resolve_the_name_instead() {
-        let mut config = Config::default();
-        config.save_preset("Night").unwrap();
-        assert_eq!(
-            config.add_preset("night", DockSettings::default()),
-            Err(AddPresetError::NameTaken("night".into()))
-        );
-        assert_eq!(
-            config.add_preset("  ", DockSettings::default()),
-            Err(AddPresetError::InvalidName)
-        );
-
-        assert_eq!(config.unique_preset_name("Day"), "Day");
-        assert_eq!(config.unique_preset_name("night"), "night (2)");
-        assert_eq!(config.unique_preset_name(""), "Imported preset");
-        config.add_preset("Night (2)", DockSettings::default()).unwrap();
-        assert_eq!(config.unique_preset_name("Night"), "Night (3)");
-    }
-
-    #[test]
-    fn auto_resolved_names_stay_within_the_name_bound() {
-        let mut config = Config::default();
-        let long = "x".repeat(PRESET_NAME_MAX);
-        config.save_preset(&long).unwrap();
-        let resolved = config.unique_preset_name(&long);
-        assert!(resolved.chars().count() <= PRESET_NAME_MAX);
-        assert!(resolved.ends_with(" (2)"));
-        assert!(!config.preset_name_taken(&resolved));
-    }
 }

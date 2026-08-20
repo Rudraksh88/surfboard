@@ -69,6 +69,23 @@ commit when you do.
 
 ## Done (recent)
 
+- **Presets are files** (2026-08-21, [docs/preset-files.md](docs/preset-files.md)):
+  each preset is its own `~/.config/surfboard/presets/*.surfboard.json` — the
+  export format — instead of an entry inline in `config.json`. The directory is
+  the list; there is no index, because one would be a second source of truth
+  (two writes per save, with a crash window that leaves a dangling reference)
+  and would need reconciling against every file added or removed behind our
+  back. `config::load` migrates any inline presets out once, idempotently, and
+  only clears the ones that reached disk. The store scans lazily and only the
+  Settings window ever asks it anything, so the dock does no preset I/O at all;
+  the window re-scans on open, with a refresh button beside Import for a folder
+  that changed while it was up. Measured on a real config: 21.3 KB → 2.2 KB of
+  config, and the settings snapshot — pushed on every preview tick, i.e. per
+  frame of a slider drag — 15.2 KB → 4.7 KB, since the page needs preset names
+  and never their settings. Names are not file names (a slug plus a `-2` on
+  collision; the real name lives inside the file), writes are temp+rename, and
+  foreign JSON in the folder is skipped rather than adopted.
+
 - **Preset import/export** (2026-08-20, [docs/preset-files.md](docs/preset-files.md)):
   a preset (or the live settings) exports to
   `<Name>.surfboard.json` — the envelope plus exactly what `SettingsPreset`

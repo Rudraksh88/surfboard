@@ -298,7 +298,8 @@
       />
     {:else if selectedSection === 'presets'}
       <PresetsSection
-        presets={config.presets ?? []}
+        presets={snapshot.presets ?? []}
+        presetsDir={snapshot.presets_dir ?? ''}
         activePreset={config.active_preset ?? null}
         changed={sectionChanges.presets ?? false}
         onsavepreset={(name) => send({ type: 'savepreset', name })}
@@ -307,6 +308,7 @@
         onloaddefaults={() => send({ type: 'loaddefaults' })}
         onexportpreset={(name) => send(name ? { type: 'exportpreset', name } : { type: 'exportpreset' })}
         onimportpreset={() => send({ type: 'importpreset' })}
+        onrescanpresets={() => send({ type: 'rescanpresets' })}
         notice={presetNotice}
       />
     {:else if selectedSection === 'updates'}

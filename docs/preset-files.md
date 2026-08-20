@@ -1,10 +1,55 @@
-# Preset import / export
+# Presets on disk — storage, import, export
 
-Presets already capture the whole user-visible dock contract (`DockSettings`,
-config.rs). This makes one of them a file you can hand to someone else, and
-takes one back.
+Presets capture the whole user-visible dock contract (`DockSettings`,
+config.rs). Each one is a file: the same file you can hand to someone else,
+take back, or drop into the folder yourself.
 
-## The file
+## The store (`src/presets.rs`)
+
+`~/.config/surfboard/presets/*.surfboard.json`, one preset per file, in exactly
+the format below — a stored preset and an exported one are the same thing, so
+"export" is a re-encode and "import" is a write.
+
+**The directory is the list. There is no index anywhere.** A list in
+`config.json` would be a second source of truth: saving would become two writes
+(file, then config) with a window where a crash leaves a dangling reference,
+and any file added or removed behind our back would need reconciling. Scanning
+has neither problem, and makes dropping a file in a working install.
+
+- **Lazy.** Only the Settings window ever asks the store anything — the dock
+  itself never reads a preset — so a session that never opens Settings does no
+  preset I/O at all.
+- **Re-scanned** when the Settings window opens, and from the refresh button in
+  the Saved presets header, which is what keeps files changed outside the app
+  from going stale. There is no file watcher.
+- **Names are not file names.** A preset name may hold anything up to 48
+  characters; the file name is a lossy slug of it, with a `-2` suffix when two
+  names slug the same, and the authoritative name lives *inside* the file.
+  Renaming is therefore a rewrite, and two files claiming one name resolve
+  deterministically (first by file name) on scan.
+- **Writes are atomic** (temp + same-directory rename), like `config::save`, so
+  no scan ever sees half a preset.
+- Foreign JSON in the folder is skipped, not adopted: no envelope, not a preset.
+
+`active_preset` stays in `config.json` — a name, not a path. It is never pruned
+against the store: resolving it would force a directory scan into every config
+load, and a name with no file behind it already reads as factory defaults
+wherever the baseline is taken.
+
+### Migration
+
+Before 2026-08-21 presets lived inline in `config.json` (~90% of that file, and
+~80% of the settings snapshot pushed on every preview tick). `config::load`
+splits any it still finds into the store and rewrites the file without them.
+It is idempotent — a name already in the store is skipped — and the inline list
+is only cleared for presets that actually reached disk, so an unwritable
+directory leaves the old config intact for the next start to retry.
+
+Measured on a real config: 21.3 KB → 2.2 KB on disk, and the Settings snapshot
+15.2 KB → 4.7 KB, of which presets are now 108 bytes of names instead of 12 KB
+of settings.
+
+## The file format
 
 ```json
 {
@@ -51,12 +96,13 @@ otherwise the first free `Name (2)`, `Name (3)`, … The prompt is shown on
 *every* import, not just collisions — it is the one place the user sees what is
 arriving and can name it.
 
-`Config::add_preset` appends and re-sorts, and that is all: `active_preset` and
-the live settings are untouched, so an import never becomes the baseline the
+`Store::add` writes a new file, and that is all: `active_preset` and the live
+settings are untouched, so an import never becomes the baseline the
 changed-value dots measure against until it is loaded. A name that is already
 taken comes back as a dialog `reject` rather than an overwrite — unlike
-`save_preset`, whose replace-in-place is a deliberate choice the user makes by
-typing an existing name.
+`Store::save` (the Save preset button), whose replace-in-place is a deliberate
+choice the user makes by typing a name they know, and which reuses that
+preset's existing file.
 
 **Delete** asks first — the one destructive action in the Settings window, and
 the only thing there that cannot be restored from a baseline. The confirmation

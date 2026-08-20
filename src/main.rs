@@ -9,6 +9,7 @@ mod pinning;
 mod pins;
 mod places;
 mod portal;
+mod presets;
 mod preset_file;
 mod process;
 mod recents;
@@ -52,6 +53,33 @@ struct SettingsSession {
     webview: WebView,
     _surface_mask: Option<Rc<SettingsSurfaceMask>>,
     runtime: Rc<RefCell<AdvancedRuntimeStatus>>,
+    /// The part of the snapshot that comes from the preset store, cached.
+    /// `settings_changed` runs on every preview tick — a slider drag would
+    /// otherwise re-read the presets directory per frame. Only the preset
+    /// handlers refresh this, through `preset_state_changed`.
+    presets: RefCell<PresetView>,
+}
+
+/// Preset names for the list, plus the settings the changed-value dots measure
+/// against. Everything the Settings page needs about presets that is not a
+/// preset's own settings — which it never asks for.
+#[derive(Default)]
+struct PresetView {
+    names: Vec<String>,
+    baseline: config::DockSettings,
+    /// Shown in the Settings page: the folder is the list now, so where it is
+    /// stops being an implementation detail.
+    dir: String,
+}
+
+impl PresetView {
+    fn build(config: &config::Config, store: &mut presets::Store) -> Self {
+        Self {
+            names: store.names(),
+            baseline: presets::baseline_settings(config, store),
+            dir: display_path(store.dir()),
+        }
+    }
 }
 
 type SettingsSlot = Rc<RefCell<Option<SettingsSession>>>;
@@ -373,7 +401,12 @@ fn main() -> glib::ExitCode {
         let config = config::load();
         println!(
             "{}",
-            settings_snapshot_json(1, &config, &AdvancedRuntimeStatus::new())
+            settings_snapshot_json(
+                1,
+                &config,
+                &AdvancedRuntimeStatus::new(),
+                &PresetView::build(&config, &mut presets::Store::open()),
+            )
         );
         return glib::ExitCode::SUCCESS;
     }
@@ -421,7 +454,7 @@ fn main() -> glib::ExitCode {
                         println!(
                             "accepted: name={:?} -> would save as {:?}\n  icon_size={} zoom={} mode={:?}",
                             imported.name,
-                            config.unique_preset_name(&source),
+                            presets::Store::open().unique_name(&source),
                             imported.settings.layout.icon_size,
                             imported.settings.layout.max_zoom,
                             imported.settings.dock_mode,
@@ -779,11 +812,17 @@ fn build_dock(app: &Application) {
     // The settings page is a lazy related WebView. Keeping only this slot means
     // close drops the page/DOM/window buffers instead of parking them resident.
     let settings_session: SettingsSlot = Rc::new(RefCell::new(None));
+    // The preset store scans its directory lazily and only the Settings window
+    // ever asks it anything, so a session that never opens Settings does no
+    // preset I/O. It re-scans whenever that window opens, which is what keeps
+    // files added or removed outside the app from going stale.
+    let preset_store = Rc::new(RefCell::new(presets::Store::open()));
     // Both pages open dialogs (pin edits from the dock, preset imports from
     // Settings), so the helper and the state its flows validate against live in
     // one handle both script-message closures clone.
     let dialog_host = DialogHost::new(
         dialog_open.clone(),
+        preset_store.clone(),
         webview.clone(),
         pins.clone(),
         resolver.clone(),
@@ -958,6 +997,7 @@ fn build_dock(app: &Application) {
         let menu_helper = menu_helper.clone();
         let menu_open = menu_open.clone();
         let dialog_host = dialog_host.clone();
+        let preset_store = preset_store.clone();
         let thumb_session = thumb_session.clone();
         let thumb_gen = thumb_gen.clone();
         let anchor = anchor.clone();
@@ -1257,6 +1297,7 @@ fn build_dock(app: &Application) {
                         &advanced_status,
                         &visibility_manager,
                         &dialog_host,
+                        &preset_store,
                     );
                 }
                 bridge::Command::DockMode { mode } => {
@@ -1679,6 +1720,7 @@ fn build_dock(app: &Application) {
             &advanced_status,
             &visibility_manager,
             &dialog_host,
+            &preset_store,
         );
     }
 
@@ -2161,11 +2203,15 @@ fn open_settings(
     advanced_status: &Rc<RefCell<AdvancedRuntimeStatus>>,
     visibility_manager: &DockVisibilityManager,
     dialog_host: &DialogHost,
+    preset_store: &Rc<RefCell<presets::Store>>,
 ) {
     if let Some(session) = slot.borrow().as_ref() {
         session.window.present();
         return;
     }
+    // Fresh listing for a fresh window: the folder is the list, and anything
+    // may have happened to it since the last time this window was up.
+    preset_store.borrow_mut().rescan();
 
     let content = UserContentManager::new();
     content.register_script_message_handler("settings", None);
@@ -2338,6 +2384,7 @@ fn open_settings(
         let settings_overlay_open = settings_overlay_open.clone();
         let visibility_manager = visibility_manager.clone();
         let dialog_host = dialog_host.clone();
+        let preset_store = preset_store.clone();
         content.connect_script_message_received(Some("settings"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(command) = bridge::parse_settings(&raw) else {
@@ -2346,11 +2393,18 @@ fn open_settings(
             match command {
                 bridge::SettingsCommand::Ready => {
                     settings_overlay_open.set(false);
+                    // The window just scanned the store; rebuild the cache so
+                    // a folder changed while it was closed shows up now.
+                    preset_state_changed(&slot, &revision, &config.borrow(), &preset_store);
                     push_settings_snapshot(
                         &webview,
                         revision.get(),
                         &config.borrow(),
                         &advanced_status.borrow(),
+                        &PresetView::build(
+                            &config.borrow(),
+                            &mut preset_store.borrow_mut(),
+                        ),
                     );
                     push_settings_catalog(&webview, &settings_applications);
                     spawn_updates_probe(&webview);
@@ -2407,7 +2461,7 @@ fn open_settings(
                 }
                 bridge::SettingsCommand::ResetSurface { target } => {
                     let mut next = config.borrow().surfaces.clone();
-                    let baseline = config.borrow().baseline_settings().surfaces;
+                    let baseline = baseline_of(&config, &preset_store).surfaces;
                     match target {
                         bridge::SurfaceTarget::Plate => next.plate = baseline.plate,
                         bridge::SurfaceTarget::Tooltip => next.tooltip = baseline.tooltip,
@@ -2457,7 +2511,7 @@ fn open_settings(
                     layout_preview_dirty.set(false);
                 }
                 bridge::SettingsCommand::ResetLayout => {
-                    let baseline = config.borrow().baseline_settings().layout;
+                    let baseline = baseline_of(&config, &preset_store).layout;
                     apply_layout_settings(
                         baseline,
                         &config,
@@ -2507,7 +2561,7 @@ fn open_settings(
                     behavior_preview_dirty.set(false);
                 }
                 bridge::SettingsCommand::ResetBehavior => {
-                    let baseline = config.borrow().baseline_settings();
+                    let baseline = baseline_of(&config, &preset_store);
                     let mode = baseline.dock_mode;
                     config.borrow_mut().dock_mode = mode;
                     let _ =
@@ -2545,7 +2599,7 @@ fn open_settings(
                     settings_changed(&slot, &revision, &config.borrow());
                 }
                 bridge::SettingsCommand::ResetPreviewSettings => {
-                    let baseline = config.borrow().baseline_settings();
+                    let baseline = baseline_of(&config, &preset_store);
                     config.borrow_mut().thumb_single_window = baseline.thumb_single_window;
                     apply_window_preview_settings(
                         baseline.window_previews,
@@ -2588,7 +2642,7 @@ fn open_settings(
                     settings_changed(&slot, &revision, &config.borrow());
                 }
                 bridge::SettingsCommand::ResetFilesMenu => {
-                    let baseline = config.borrow().baseline_settings();
+                    let baseline = baseline_of(&config, &preset_store);
                     config.borrow_mut().recent_files = baseline.recent_files;
                     config.borrow_mut().menus = baseline.menus;
                     push_recent_files_config(&dock_webview, &config.borrow().recent_files);
@@ -2598,20 +2652,36 @@ fn open_settings(
                     files_menu_dirty.set(false);
                 }
                 bridge::SettingsCommand::SavePreset { name } => {
-                    if config.borrow_mut().save_preset(&name).is_some() {
-                        config::save(&config.borrow());
-                        let _ = surface_sync_tx
-                            .try_send(SurfaceSyncRequest::from_config(&config.borrow()));
-                        settings_changed(&slot, &revision, &config.borrow());
-                        surface_preview_dirty.set(false);
-                        layout_preview_dirty.set(false);
-                        behavior_preview_dirty.set(false);
-                        window_preview_dirty.set(false);
-                        files_menu_dirty.set(false);
+                    let settings = config.borrow().dock_settings();
+                    match preset_store.borrow_mut().save(&name, &settings) {
+                        Ok(saved) => {
+                            // Saving claims the baseline, as it always has: the
+                            // dots now measure against what was just captured.
+                            config.borrow_mut().active_preset = Some(saved);
+                            config::save(&config.borrow());
+                            let _ = surface_sync_tx
+                                .try_send(SurfaceSyncRequest::from_config(&config.borrow()));
+                            preset_state_changed(
+                                &slot,
+                                &revision,
+                                &config.borrow(),
+                                &preset_store,
+                            );
+                            surface_preview_dirty.set(false);
+                            layout_preview_dirty.set(false);
+                            behavior_preview_dirty.set(false);
+                            window_preview_dirty.set(false);
+                            files_menu_dirty.set(false);
+                        }
+                        // Writing a preset can fail now that it is a file of
+                        // its own; saying so beats a button that does nothing.
+                        Err(error) => {
+                            push_preset_notice(&slot, "error", &error.to_string())
+                        }
                     }
                 }
                 bridge::SettingsCommand::LoadPreset { name } => {
-                    let preset = { config.borrow().preset_settings(&name) };
+                    let preset = preset_store.borrow_mut().settings(&name);
                     if let Some(settings) = preset {
                         apply_complete_dock_settings(
                             settings,
@@ -2636,21 +2706,23 @@ fn open_settings(
                 bridge::SettingsCommand::DeletePreset { name } => {
                     // Confirm first; the delete itself happens when the dialog
                     // comes back accepted (DialogKind::DeletePreset).
-                    // Exact match, not `preset_name_taken`'s case-insensitive
-                    // one: `delete_preset` removes by exact name, so anything
-                    // looser would confirm a delete that then finds nothing.
-                    if config.borrow().preset_settings(&name).is_some() {
+                    // Exact match, not the case-insensitive one: `remove`
+                    // takes an exact name, so anything looser would confirm a
+                    // delete that then finds nothing.
+                    if preset_store.borrow_mut().contains(&name) {
                         dialog_host.open_preset_delete(&name);
                     }
                 }
                 bridge::SettingsCommand::ExportPreset { name } => {
+                    let baseline = baseline_of(&config, &preset_store);
                     let payload = {
                         let config = config.borrow();
                         match &name {
                             // A saved preset exports what it holds, not what the
                             // dock currently looks like.
-                            Some(name) => config
-                                .preset_settings(name)
+                            Some(name) => preset_store
+                                .borrow_mut()
+                                .settings(name)
                                 .map(|settings| (name.clone(), settings)),
                             // No name: the live settings. They borrow the
                             // baseline's name only while they still ARE it —
@@ -2660,7 +2732,7 @@ fn open_settings(
                             None => {
                                 let live = config.dock_settings();
                                 let label = match &config.active_preset {
-                                    Some(name) if config.baseline_settings() == live => {
+                                    Some(name) if baseline == live => {
                                         name.clone()
                                     }
                                     _ => "Current settings".into(),
@@ -2700,13 +2772,17 @@ fn open_settings(
                         }
                     });
                 }
+                bridge::SettingsCommand::RescanPresets => {
+                    preset_store.borrow_mut().rescan();
+                    preset_state_changed(&slot, &revision, &config.borrow(), &preset_store);
+                }
                 bridge::SettingsCommand::ImportPreset => {
                     let chooser = portal::choose_file(portal::Request::Open {
                         title: "Import preset".into(),
                     });
                     let slot = slot.clone();
-                    let config = config.clone();
                     let dialog_host = dialog_host.clone();
+                    let preset_store = preset_store.clone();
                     glib::spawn_future_local(async move {
                         let path = match chooser.recv().await {
                             Ok(portal::Outcome::Picked(path)) => path,
@@ -2749,7 +2825,7 @@ fn open_settings(
                         } else {
                             imported.name.clone()
                         };
-                        let prefilled = config.borrow().unique_preset_name(&source);
+                        let prefilled = preset_store.borrow_mut().unique_name(&source);
                         dialog_host.open_preset_import(&source, &prefilled, imported.settings);
                     });
                 }
@@ -2870,6 +2946,10 @@ fn open_settings(
         webview: settings_webview,
         _surface_mask: settings_mask,
         runtime: advanced_status.clone(),
+        presets: RefCell::new(PresetView::build(
+            &config.borrow(),
+            &mut preset_store.borrow_mut(),
+        )),
     });
     settings_window.present();
     // GtkWindow's first `present()` reapplies the GtkApplication id while it
@@ -2894,8 +2974,9 @@ fn push_settings_snapshot(
     revision: u64,
     config: &config::Config,
     runtime: &AdvancedRuntimeStatus,
+    presets: &PresetView,
 ) {
-    let json = settings_snapshot_json(revision, config, runtime);
+    let json = settings_snapshot_json(revision, config, runtime, presets);
     let script = format!(
         "window.__settings && window.__settings.applySnapshot && window.__settings.applySnapshot({json});"
     );
@@ -2908,14 +2989,19 @@ fn settings_snapshot_json(
     revision: u64,
     config: &config::Config,
     runtime: &AdvancedRuntimeStatus,
+    presets: &PresetView,
 ) -> String {
     let plate = &config.surfaces.plate;
     let tooltip = &config.surfaces.tooltip;
-    let baseline = config.baseline_settings();
     let payload = serde_json::json!({
         "revision": revision,
         "config": config,
-        "baseline": baseline,
+        // Names only: the page lists them and never reads a preset's settings.
+        // Shipping the whole store here is what made this payload 80% presets
+        // back when they lived in the config.
+        "presets": presets.names,
+        "presets_dir": presets.dir,
+        "baseline": presets.baseline,
         "runtime": runtime,
         "settings_surface": {
             "width": config.settings_window.width,
@@ -3171,8 +3257,41 @@ fn settings_changed(slot: &SettingsSlot, revision: &Cell<u64>, config: &config::
     let next = revision.get().wrapping_add(1).max(1);
     revision.set(next);
     if let Some(session) = slot.borrow().as_ref() {
-        push_settings_snapshot(&session.webview, next, config, &session.runtime.borrow());
+        push_settings_snapshot(
+            &session.webview,
+            next,
+            config,
+            &session.runtime.borrow(),
+            &session.presets.borrow(),
+        );
     }
+}
+
+/// The active preset's settings, read through the store. A free function
+/// because both handles are `RefCell`s and the borrows must not overlap the
+/// caller's own.
+fn baseline_of(
+    config: &Rc<RefCell<config::Config>>,
+    store: &Rc<RefCell<presets::Store>>,
+) -> config::DockSettings {
+    let config = config.borrow();
+    presets::baseline_settings(&config, &mut store.borrow_mut())
+}
+
+/// A change to the presets themselves — the list, or which one is the baseline.
+/// Re-reads the store into the session's cache, then pushes like any other
+/// change. Every preset handler goes through this; a plain `settings_changed`
+/// after touching the store would leave the page showing the old list.
+fn preset_state_changed(
+    slot: &SettingsSlot,
+    revision: &Cell<u64>,
+    config: &config::Config,
+    store: &Rc<RefCell<presets::Store>>,
+) {
+    if let Some(session) = slot.borrow().as_ref() {
+        *session.presets.borrow_mut() = PresetView::build(config, &mut store.borrow_mut());
+    }
+    settings_changed(slot, revision, config);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3920,6 +4039,8 @@ struct DialogHostInner {
     /// Shared with the visibility manager, which holds the dock open while a
     /// dialog is up.
     open: Rc<RefCell<Option<DialogFlow>>>,
+    /// Imports land here, and deletes are taken from here.
+    presets: Rc<RefCell<presets::Store>>,
     /// The dock page: a committed pin edit pushes new pin state to it.
     webview: WebView,
     pins: Rc<RefCell<Vec<Pin>>>,
@@ -3935,6 +4056,7 @@ impl DialogHost {
     #[allow(clippy::too_many_arguments)]
     fn new(
         open: Rc<RefCell<Option<DialogFlow>>>,
+        presets: Rc<RefCell<presets::Store>>,
         webview: WebView,
         pins: Rc<RefCell<Vec<Pin>>>,
         resolver: Rc<RefCell<apps::Resolver>>,
@@ -3947,6 +4069,7 @@ impl DialogHost {
         Self(Rc::new(DialogHostInner {
             helper: RefCell::new(None),
             open,
+            presets,
             webview,
             pins,
             resolver,
@@ -4199,15 +4322,10 @@ impl DialogHost {
         values: &serde_json::Value,
     ) -> Result<(), String> {
         let name = values.get("name").and_then(|v| v.as_str()).unwrap_or("");
-        let added = self.0.config.borrow_mut().add_preset(name, settings.clone());
+        let added = self.0.presets.borrow_mut().add(name, settings);
         match added {
             Ok(name) => {
-                config::save(&self.0.config.borrow());
-                settings_changed(
-                    &self.0.settings_slot,
-                    &self.0.settings_revision,
-                    &self.0.config.borrow(),
-                );
+                self.push_settings_snapshot();
                 // The card is already animating out; the list it joined says so
                 // quietly, next to the button that started this.
                 push_preset_notice(
@@ -4217,10 +4335,7 @@ impl DialogHost {
                 );
                 Ok(())
             }
-            Err(config::AddPresetError::InvalidName) => Err("Enter a name for the preset.".into()),
-            Err(config::AddPresetError::NameTaken(name)) => {
-                Err(format!("A preset named \u{201c}{name}\u{201d} already exists."))
-            }
+            Err(error) => Err(error.to_string()),
         }
     }
 
@@ -4230,15 +4345,18 @@ impl DialogHost {
     /// changed-value dots measure against back to factory defaults.
     fn submit_preset_delete(&self, name: &str) -> Result<(), String> {
         let was_active = self.0.config.borrow().active_preset.as_deref() == Some(name);
-        if !self.0.config.borrow_mut().delete_preset(name) {
-            return Err("That preset is already gone.".into());
+        match self.0.presets.borrow_mut().remove(name) {
+            Ok(true) => {}
+            Ok(false) => return Err("That preset is already gone.".into()),
+            Err(error) => return Err(error.to_string()),
         }
-        config::save(&self.0.config.borrow());
-        settings_changed(
-            &self.0.settings_slot,
-            &self.0.settings_revision,
-            &self.0.config.borrow(),
-        );
+        if was_active {
+            // The baseline follows the preset out: nothing left to measure
+            // changed-value dots against but factory defaults.
+            self.0.config.borrow_mut().active_preset = None;
+            config::save(&self.0.config.borrow());
+        }
+        self.push_settings_snapshot();
         let text = if was_active {
             format!("Deleted \u{201c}{name}\u{201d} — the baseline is factory defaults again.")
         } else {
@@ -4246,6 +4364,17 @@ impl DialogHost {
         };
         push_preset_notice(&self.0.settings_slot, "ok", &text);
         Ok(())
+    }
+
+    /// Push a fresh settings snapshot, if the Settings window is open — both
+    /// preset flows change the list it is showing.
+    fn push_settings_snapshot(&self) {
+        preset_state_changed(
+            &self.0.settings_slot,
+            &self.0.settings_revision,
+            &self.0.config.borrow(),
+            &self.0.presets,
+        );
     }
 
     /// Write one control op to the helper's stdin (accept/reject a pending

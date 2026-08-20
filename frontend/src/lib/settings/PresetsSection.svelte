@@ -4,11 +4,15 @@
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import ArrowDownLeft from '@lucide/svelte/icons/arrow-down-left';
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
+  import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import { fade } from 'svelte/transition';
   import { tip } from './tooltip.js';
 
   let {
+    /// Names only — a preset's settings live in its file and the page never
+    /// needs them.
     presets = [],
+    presetsDir = '',
     activePreset = null,
     changed = false,
     notice = null,
@@ -18,6 +22,7 @@
     onloaddefaults,
     onexportpreset,
     onimportpreset,
+    onrescanpresets,
   } = $props();
 
   let presetName = $state('');
@@ -95,26 +100,31 @@
         <h2>Saved presets</h2>
         <span class="preset-count">{presets.length}</span>
       </div>
-      <button class="push-button" onclick={onimportpreset}>
-        <ArrowDownLeft aria-hidden="true" />
-        Import preset…
-      </button>
+      <span class="head-actions">
+        <button class="ghost-button" onclick={onrescanpresets} use:tip={'Re-read the presets folder'} aria-label="Re-read the presets folder">
+          <RefreshCw aria-hidden="true" />
+        </button>
+        <button class="push-button" onclick={onimportpreset}>
+          <ArrowDownLeft aria-hidden="true" />
+          Import preset…
+        </button>
+      </span>
     </header>
     <section class="group" aria-label="Saved presets">
-      {#each presets as preset (preset.name)}
-        <div class="preset-row" class:active={preset.name === activePreset}>
+      {#each presets as preset (preset)}
+        <div class="preset-row" class:active={preset === activePreset}>
           <span class="preset-mark" aria-hidden="true">
-            {#if preset.name === activePreset}<Check />{/if}
+            {#if preset === activePreset}<Check />{/if}
           </span>
           <span class="row-copy">
-            <strong>{preset.name}</strong>
-            <small>{preset.name === activePreset ? (changed ? 'Active · modified' : 'Active') : 'Full dock settings'}</small>
+            <strong>{preset}</strong>
+            <small>{preset === activePreset ? (changed ? 'Active · modified' : 'Active') : 'Full dock settings'}</small>
           </span>
-          <button class="push-button" disabled={preset.name === activePreset && !changed} onclick={() => onloadpreset(preset.name)}>Load</button>
-          <button class="icon-button" aria-label={`Export ${preset.name}`} use:tip={`Export “${preset.name}” to a file`} onclick={() => onexportpreset(preset.name)}>
+          <button class="push-button" disabled={preset === activePreset && !changed} onclick={() => onloadpreset(preset)}>Load</button>
+          <button class="icon-button" aria-label={`Export ${preset}`} use:tip={`Export “${preset}” to a file`} onclick={() => onexportpreset(preset)}>
             <ArrowUpRight aria-hidden="true" />
           </button>
-          <button class="icon-button danger" aria-label={`Delete ${preset.name}`} onclick={() => ondeletepreset(preset.name)}>
+          <button class="icon-button danger" aria-label={`Delete ${preset}`} onclick={() => ondeletepreset(preset)}>
             <Trash aria-hidden="true" />
           </button>
         </div>
@@ -122,7 +132,10 @@
         <div class="empty-state">No saved presets yet</div>
       {/each}
     </section>
-    <p class="group-footnote">An imported preset only joins this list — your current settings and the baseline stay as they are until you load it.</p>
+    <p class="group-footnote">
+      An imported preset only joins this list — your current settings and the baseline stay as they are until you load it.
+      {#if presetsDir}Each one is a file in <code>{presetsDir}</code>, so dropping a preset in that folder installs it.{/if}
+    </p>
     {#if notice}
       <p class="notice" class:error={notice.tone === 'error'} use:tip={notice.text} in:fade={{ duration: 150 }} out:fade={{ duration: 250 }}>
         <span class="notice-head">{noticeParts.head}</span><span class="notice-tail">{noticeParts.tail}</span>
@@ -161,6 +174,12 @@
   .preset-mark :global(svg) { width: 13px; height: 13px; stroke-width: 2.2; }
   /* Reads as part of the heading, one shade back: same size and weight. */
   .preset-count { color: var(--ink-lo); font-size: 13px; font-weight: 600; }
+  .head-actions { display: flex; align-items: center; gap: 4px; }
+  code {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10.5px;
+    color: var(--ink);
+  }
 
   .save-row {
     display: grid;

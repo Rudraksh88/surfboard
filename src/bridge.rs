@@ -400,6 +400,9 @@ pub enum SettingsCommand {
     /// Pick a preset file, validate its envelope, then prompt (in the shared
     /// surfboard-dialog) for the name it should join the list under.
     ImportPreset,
+    /// Re-read the presets directory. The window does this when it opens; this
+    /// is the same thing on demand, for a file added or removed while it is up.
+    RescanPresets,
     LoadDefaults,
     ResyncBetterBlur,
     ReloadDock,
@@ -655,6 +658,10 @@ mod tests {
         assert!(matches!(
             parse_settings(r#"{"type":"importpreset"}"#),
             Some(SettingsCommand::ImportPreset)
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"rescanpresets"}"#),
+            Some(SettingsCommand::RescanPresets)
         ));
         assert!(matches!(
             parse_settings(r#"{"type":"loaddefaults"}"#),

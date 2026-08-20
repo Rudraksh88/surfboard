@@ -15,7 +15,15 @@ Window {
     readonly property bool hasText: textSpec !== null
     readonly property bool hasIcon: iconSpec !== null
 
-    readonly property color accent: "#0876d6"
+    // Spec-driven: a destructive confirmation turns the primary pill (and the
+    // rings that follow it) system red, the way an AppKit alert does. Every
+    // other spec keeps the standard accent.
+    readonly property color accent:
+        dialogSpec && dialogSpec.destructive ? "#A6fb2c36" : "#0876d6"
+    // An alert's informative text, under the headline (macdialog Plate.qml:911).
+    // A card that sends one is stating a consequence, not labelling a field.
+    readonly property string specBody:
+        dialogSpec && dialogSpec.body ? String(dialogSpec.body) : ""
     readonly property int pad: 20
     readonly property real radius: 32
     readonly property real squircleK: 0.757
@@ -755,7 +763,24 @@ Window {
                 wrapMode: Text.WordWrap
                 lineHeight: 1.1
                 Layout.topMargin: root.hasIcon ? 0 : 5
-                Layout.bottomMargin: 18
+                // A body belongs to the headline, so it closes up against it;
+                // without one the next thing is a field and keeps its air.
+                Layout.bottomMargin: root.specBody ? 5 : 18
+            }
+
+            // Informative text: same secondary label and 15px size macdialog
+            // uses, and it takes the rejection in place of the body — a card
+            // with no fields has nowhere else to point an error.
+            MacWhiteLabel {
+                Layout.fillWidth: true
+                Layout.leftMargin: 6
+                Layout.rightMargin: 12
+                Layout.bottomMargin: 22
+                visible: text.length > 0
+                text: root.bodyOverride || root.specBody
+                variant: "sub"
+                font.pixelSize: 15
+                wrapMode: Text.WordWrap
             }
 
             ColumnLayout {
@@ -883,7 +908,13 @@ Window {
             // the previous message rather than appending.
             Item {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.max(17, errorLabel.implicitHeight)
+                // Reserved only on a card with fields, where the point is that
+                // a rejection must not move anything. A confirmation has no
+                // form to validate and shows its error in the body instead, so
+                // reserving a line here would just be a gap above the buttons.
+                Layout.preferredHeight: root.specBody
+                    ? 0
+                    : Math.max(17, errorLabel.implicitHeight)
                 Layout.bottomMargin: visible && errorLabel.visible ? 20 : 0
 
                 MacWhiteLabel {
@@ -893,7 +924,7 @@ Window {
                     anchors.bottom: parent.bottom
                     anchors.leftMargin: 6
                     anchors.rightMargin: 6
-                    text: root.bodyOverride
+                    text: root.specBody ? "" : root.bodyOverride
                     visible: text.length > 0
                     variant: "sub"
                     font.pixelSize: 13

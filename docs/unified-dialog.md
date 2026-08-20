@@ -50,6 +50,14 @@ shape as `ensure_menu_helper` (src/main.rs:3314). Stdin EOF ⇒ exit.
      screen bottom edge.
    - `focus`: field id to focus + select initially.
    - `override` is `null` when no icon override is set.
+   - `body` (optional): an alert's informative text, under the headline. See
+     the body/error rule below.
+   - `destructive` (optional): the primary pill — and the rings that follow the
+     accent — go system red (`#ff453a`), the way an AppKit alert marks the
+     action it cannot take back.
+   - `fields` may be empty: a spec with `title`, `body` and buttons is a
+     confirmation. `hasText`/`hasIcon` already gate every field-bound part of
+     the card, so nothing else has to know.
 2. `{"op":"dismiss"}` — close the open dialog (reports `cancel`).
 3. `{"op":"accept","token":"…"}` — the pending submit was validated and
    persisted; close silently (no further report).
@@ -170,6 +178,17 @@ they follow the drag.
   - **Error slot** reserves ONE line (17px), not two. A single-line rejection —
     which is all of them today — never moves the card; a two-line message grows
     it by exactly that line.
+  - **Body vs error line.** A spec that sends `body` renders it as macdialog
+    does (`Plate.qml:911`): directly under the headline, `variant: "sub"` at
+    15px, with the headline's bottom margin closing from 18 to 5 — the body
+    belongs to the headline, where a field would want its air back. Such a card
+    takes its rejection *in the body*, replacing it, and the low error slot
+    reserves nothing: a confirmation has no form to point an error at, so a
+    reserved line there would just be a gap above the buttons. A card with
+    fields is unchanged — body absent, error low, line reserved.
+    Both labels are the same secondary label the reference uses; measured
+    against a live macdialog card, glyph peaks land at 131 vs its 127 (the
+    difference is the backdrop behind a translucent card, not the text).
 - **Help disclosure**: 28px round affordance on the card's top-right (macdialog
   `Plate.qml:832` geometry), marked **"i"**, not "?" — it discloses input rules
   rather than opening help. Tapping expands a tips block under the icon field
@@ -377,6 +396,13 @@ Host side:
 - `offsetX`/`bottom` are sent as 0 and ignored, like every other spec — the
   card centres itself. The dim covers the output, so the prompt dims the
   Settings window it was launched from; that is the price of one dialog path.
+
+Deleting a preset uses the same path with no fields at all:
+`DialogKind::DeletePreset { name }`, a spec of `title` + `body` + `destructive`
+and `okLabel: "Delete"`. The body states what the list cannot show, and differs
+for the active preset (deleting that one also drops the baseline to factory
+defaults). Nothing is removed until the card comes back accepted; the
+`SettingsCommand::DeletePreset` handler now only opens the confirmation.
 
 Failures *before* there is anything to name (unreadable file, foreign JSON, a
 newer format version) never open the card. They go to the Presets section's own

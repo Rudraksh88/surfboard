@@ -2634,9 +2634,13 @@ fn open_settings(
                     }
                 }
                 bridge::SettingsCommand::DeletePreset { name } => {
-                    if config.borrow_mut().delete_preset(&name) {
-                        config::save(&config.borrow());
-                        settings_changed(&slot, &revision, &config.borrow());
+                    // Confirm first; the delete itself happens when the dialog
+                    // comes back accepted (DialogKind::DeletePreset).
+                    // Exact match, not `preset_name_taken`'s case-insensitive
+                    // one: `delete_preset` removes by exact name, so anything
+                    // looser would confirm a delete that then finds nothing.
+                    if config.borrow().preset_settings(&name).is_some() {
+                        dialog_host.open_preset_delete(&name);
                     }
                 }
                 bridge::SettingsCommand::ExportPreset { name } => {
@@ -3771,6 +3775,9 @@ enum DialogKind {
     ImportPreset {
         settings: Box<config::DockSettings>,
     },
+    /// Confirming the deletion of a saved preset. Nothing has happened yet:
+    /// the row is still there and only goes when this comes back accepted.
+    DeletePreset { name: String },
 }
 
 /// Unique per-open token (docs/unified-dialog.md protocol): echoed back on
@@ -3992,6 +3999,22 @@ impl DialogHost {
         );
     }
 
+    /// Ask before deleting a saved preset. Presets are the only thing in the
+    /// Settings window that cannot be undone or re-derived — everything else
+    /// restores from a baseline — so this is the one destructive confirmation.
+    fn open_preset_delete(&self, name: &str) {
+        let token = next_dialog_token();
+        let active = self.0.config.borrow().active_preset.as_deref() == Some(name);
+        let spec = dialog_spec_for_preset_delete(&token, name, active);
+        self.present(
+            token,
+            spec,
+            DialogKind::DeletePreset {
+                name: name.to_string(),
+            },
+        );
+    }
+
     /// Deliver a spec to the helper, spawning or respawning it as needed. A
     /// write failure means the helper died since the health check, so the dead
     /// handle is dropped and the spec retried once on a fresh spawn.
@@ -4131,6 +4154,7 @@ impl DialogHost {
                     DialogKind::ImportPreset { settings } => {
                         self.submit_preset_import(settings, &values)
                     }
+                    DialogKind::DeletePreset { name } => self.submit_preset_delete(name),
                 };
                 match result {
                     Ok(()) => {
@@ -4200,6 +4224,30 @@ impl DialogHost {
         }
     }
 
+    /// Delete the preset the confirmation named. The row vanishing is most of
+    /// the feedback; the notice exists for the one consequence that is not
+    /// visible in the list — deleting the ACTIVE preset drops the baseline the
+    /// changed-value dots measure against back to factory defaults.
+    fn submit_preset_delete(&self, name: &str) -> Result<(), String> {
+        let was_active = self.0.config.borrow().active_preset.as_deref() == Some(name);
+        if !self.0.config.borrow_mut().delete_preset(name) {
+            return Err("That preset is already gone.".into());
+        }
+        config::save(&self.0.config.borrow());
+        settings_changed(
+            &self.0.settings_slot,
+            &self.0.settings_revision,
+            &self.0.config.borrow(),
+        );
+        let text = if was_active {
+            format!("Deleted \u{201c}{name}\u{201d} — the baseline is factory defaults again.")
+        } else {
+            format!("Deleted \u{201c}{name}\u{201d}.")
+        };
+        push_preset_notice(&self.0.settings_slot, "ok", &text);
+        Ok(())
+    }
+
     /// Write one control op to the helper's stdin (accept/reject a pending
     /// submit). Mirrors `dismiss_native_menu`'s fire-and-forget write: if the
     /// pipe is already gone the helper died and there is nothing to tell.
@@ -4212,6 +4260,31 @@ impl DialogHost {
             }
         }
     }
+}
+
+/// The delete confirmation: no fields at all — the card is headline, body and
+/// buttons — with `destructive` turning the primary pill red. The body states
+/// the consequence the list cannot show, and it differs for the active preset:
+/// deleting that one also drops the baseline the changed-value dots measure
+/// against. Both fit the two lines the body slot reserves.
+fn dialog_spec_for_preset_delete(token: &str, name: &str, active: bool) -> serde_json::Value {
+    let body = if active {
+        "This can\u{2019}t be undone. The baseline returns to factory defaults."
+    } else {
+        "This can\u{2019}t be undone. Your current settings don\u{2019}t change."
+    };
+    serde_json::json!({
+        "token": token,
+        "offsetX": 0.0,
+        "bottom": 0.0,
+        "title": format!("Delete \u{201c}{name}\u{201d}?"),
+        "body": body,
+        "focus": "",
+        "okLabel": "Delete",
+        "cancelLabel": "Cancel",
+        "destructive": true,
+        "fields": [],
+    })
 }
 
 /// The import-name prompt: one text field, no icon, `okLabel: "Import"`

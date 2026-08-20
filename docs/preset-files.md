@@ -58,6 +58,11 @@ taken comes back as a dialog `reject` rather than an overwrite — unlike
 `save_preset`, whose replace-in-place is a deliberate choice the user makes by
 typing an existing name.
 
+**Delete** asks first — the one destructive action in the Settings window, and
+the only thing there that cannot be restored from a baseline. The confirmation
+is the same `surfboard-dialog`, fieldless and `destructive`, and nothing is
+removed until it comes back accepted.
+
 ## File chooser
 
 `src/portal.rs` calls `org.freedesktop.portal.FileChooser` over zbus, so both

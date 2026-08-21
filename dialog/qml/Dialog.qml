@@ -167,7 +167,9 @@ Window {
     LayerShell.Window.keyboardInteractivity:
         LayerShell.Window.KeyboardInteractivityExclusive
     LayerShell.Window.exclusionZone: -1
-    LayerShell.Window.scope: "surfboard-dialog"
+    // WindowType::Dock — see menu/main.cpp. The card animates itself; without
+    // this the KWin effects animate it too, into their window heap.
+    LayerShell.Window.scope: "dock"
 
     function fieldOfType(spec, type) {
         const fields = spec && spec.fields ? spec.fields : []

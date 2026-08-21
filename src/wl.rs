@@ -129,6 +129,10 @@ pub struct Desktop {
 pub struct Snapshot {
     pub windows: Vec<(Task, OrgKdePlasmaWindow)>,
     pub desktops: Vec<Desktop>,
+    /// KWin's "show desktop" mode (org_kde_plasma_window_management.show_desktop_changed,
+    /// also sent on bind). Windows keep their geometry while it is on, so a dodging
+    /// dock has to read this rather than infer it from the task list.
+    pub showing_desktop: bool,
 }
 
 struct WinEntry {
@@ -170,6 +174,7 @@ struct AppData {
     desktops: Vec<DesktopEntry>,
     tx: Sender<Snapshot>,
     dirty: bool,
+    showing_desktop: bool,
     // Invisible layer-shell anchor surface + plumbing. It exists solely to be a
     // positioned `panel` reference for org_kde_plasma_window.set_minimized_geometry
     // — so minimize/restore animate toward our dock icons, not the taskmanager.
@@ -198,6 +203,7 @@ pub fn check() -> Result<(u32, Vec<Task>, Vec<Desktop>), Box<dyn std::error::Err
         desktops: Vec::new(),
         tx,
         dirty: false,
+        showing_desktop: false,
         shm: None,
         anchor_surface: None,
         anchor_size: (0, 0),
@@ -243,6 +249,7 @@ fn run(
         desktops: Vec::new(),
         tx,
         dirty: false,
+        showing_desktop: false,
         shm: None,
         anchor_surface: None,
         anchor_size: (0, 0),
@@ -308,7 +315,11 @@ fn snapshot(state: &AppData) -> Snapshot {
             current: d.current,
         })
         .collect();
-    Snapshot { windows, desktops }
+    Snapshot {
+        windows,
+        desktops,
+        showing_desktop: state.showing_desktop,
+    }
 }
 
 /// Set up the invisible anchor layer-surface used as the minimize-geometry panel:
@@ -330,7 +341,12 @@ fn setup_anchor(
         &surface,
         None,
         Layer::Background,
-        "surfboard-anchor".to_string(),
+        // KWin types a layer surface from its namespace; anything unrecognised is
+        // WindowType::Normal, which would put this invisible full-width surface in
+        // the Overview/Present Windows heap as a tile of its own. "dock" keeps it
+        // out (see the icon window in main.rs); Background-layer stacking is
+        // unaffected by the type.
+        "dock".to_string(),
         qh,
         (),
     );
@@ -397,6 +413,15 @@ impl Dispatch<OrgKdePlasmaWindowManagement, ()> for AppData {
         _: &Connection,
         qh: &QueueHandle<Self>,
     ) {
+        if let org_kde_plasma_window_management::Event::ShowDesktopChanged { state: mode } = event
+        {
+            let showing = mode != 0;
+            if state.showing_desktop != showing {
+                state.showing_desktop = showing;
+                state.dirty = true;
+            }
+            return;
+        }
         if let org_kde_plasma_window_management::Event::WindowWithUuid { uuid, .. } = event {
             let proxy = mgmt.get_window_by_uuid(uuid.clone(), qh, WinUData { uuid: uuid.clone() });
             state.map.insert(

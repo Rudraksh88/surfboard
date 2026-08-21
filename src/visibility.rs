@@ -75,7 +75,15 @@ pub fn is_obstructed(
     current_desktops: &HashSet<String>,
     dock: Rect,
     clearance: i32,
+    showing_desktop: bool,
 ) -> bool {
+    // Show Desktop clears the screen without touching window geometry — KWin only
+    // marks the windows hidden (and windowaperture flings them to the corners), so
+    // every task still reports the rect it had. Nothing can obstruct a dock while
+    // it is on, and the Plasma panel slides back in for it; match that.
+    if showing_desktop {
+        return false;
+    }
     let target = dock.expanded(clearance.max(0));
     tasks.iter().any(|task| {
         !task.minimized
@@ -147,7 +155,8 @@ mod tests {
             &[overlapping.clone()],
             &HashSet::new(),
             dock,
-            0
+            0,
+            false,
         ));
 
         overlapping.minimized = true;
@@ -155,7 +164,8 @@ mod tests {
             &[overlapping.clone()],
             &HashSet::new(),
             dock,
-            0
+            0,
+            false,
         ));
 
         overlapping.minimized = false;
@@ -165,6 +175,7 @@ mod tests {
             &HashSet::from(["desktop-1".into()]),
             dock,
             0,
+            false,
         ));
     }
 
@@ -187,7 +198,18 @@ mod tests {
             &HashSet::new(),
             dock,
             0,
+            false,
         ));
-        assert!(is_obstructed(&[nearby], &HashSet::new(), dock, 8));
+        assert!(is_obstructed(
+            std::slice::from_ref(&nearby),
+            &HashSet::new(),
+            dock,
+            8,
+            false,
+        ));
+
+        // Show Desktop clears the screen: the same overlapping window stops
+        // counting, so a dodged dock slides back in for the duration.
+        assert!(!is_obstructed(&[nearby], &HashSet::new(), dock, 8, true));
     }
 }

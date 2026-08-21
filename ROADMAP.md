@@ -17,17 +17,6 @@ commit when you do.
    Bottom-anchored assumptions live in dock-geometry.js, visibility.rs, plate,
    tooltip, menu margins, thumbnail anchoring.
 
-2. **Survive KWin effects: Overview (Ctrl+W), Grid (Super+G), Present Windows
-   (Ctrl+F9/F10), Show Desktop (Super+D)** _(meaty, research first)_
-   The dock (and parked tooltip) flies away with these effects while the Plasma
-   panel stays/fades. Panels survive because KWin classifies them as
-   dock-type windows; our layer-shell Top-layer surfaces get animated like
-   regular windows. Research: how KWin 6 effects treat layer-shell layers vs
-   NET dock types; whether gtk4-layer-shell can/should present as
-   dock; per-effect behavior differs — collect the user's observations per
-   effect before designing. May end in KWin-script territory
-   (kwin-scripting-gotchas memory).
-
 ## Backlog
 
 1. **Window matching editor** _(meaty)_
@@ -68,6 +57,43 @@ commit when you do.
   synchronization from those traces rather than adding another timing handshake.
 
 ## Done (recent)
+
+- **Survive the KWin effects** (2026-08-21): Overview, Grid, Present Windows and
+  Show Desktop no longer fling the dock across the screen — every surfboard
+  surface is now a dock-type window, so the effects treat it exactly as they
+  treat the Plasma panel. KWin derives a layer surface's type from its
+  **namespace**: `LayerShellV1Window` runs the layer-shell scope string through a
+  fixed table (`dock`, `desktop`, `notification`, `tooltip`, …) and anything
+  unrecognised becomes `WindowType::Normal`. `surfboard-icons`, `surfboard-plate`,
+  `surfboard-tooltip`, `surfboard-edge-trigger`, `surfboard-anchor` and the Qt
+  helpers' scopes all fell through, so Overview/Present Windows put us in their
+  window heap (`windowType: ~Dock & ~Desktop & ~Notification &
+  ~CriticalNotification`) — we animated into a tile and vanished — and Show
+  Desktop's windowaperture flung us to the nearest screen corner. The fix is the
+  scope string, `"dock"`, at nine call sites; no KWin rules, no scripts, nothing
+  per-machine. Stacking is untouched (`belongsToLayer()` switches on the
+  layer-shell layer, not the type — Overlay surfaces stay on the overlay layer),
+  and so is every class-keyed effect rule, because KWin takes the window class
+  from the executable name, never the scope. What "survive" means per effect:
+  Overview/Grid/Present Windows draw dock windows at their real position and fade
+  them with the animation, panel-style; Show Desktop skips them entirely, so the
+  dock stays fully visible, which is the macOS behaviour. Full parity through
+  Overview would need patched effect QML, and that QML is compiled into kwin's
+  qrc.
+
+  Two follow-ons the surfaces alone didn't cover. **Dodge vs Show Desktop**: the
+  mode clears the screen without touching window geometry — KWin only marks the
+  windows hidden — so an obstructed dodging dock stayed hidden under windows that
+  were no longer there. The task list cannot show this, so the dock now reads
+  `org_kde_plasma_window_management.show_desktop_changed` (sent on bind too, so a
+  cold start inside the mode is right) and `is_obstructed` returns false while it
+  is on, matching the panel sliding back in. **Helper surfaces**: menu,
+  thumbnail popup, dialog card and its dim were flying for the same reason, and a
+  dismissed menu still flashed one restored frame as windowaperture animated it
+  back. Dock scope costs `kinetic_scale`'s scale-in (it skips dock-type windows),
+  which the popup and card don't need — they animate themselves — and which the
+  menu doesn't miss, since it lands on the same fade as every other menu on the
+  system.
 
 - **Presets are files** (2026-08-21, [docs/preset-files.md](docs/preset-files.md)):
   each preset is its own `~/.config/surfboard/presets/*.surfboard.json` — the

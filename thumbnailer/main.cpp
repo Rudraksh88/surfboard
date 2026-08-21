@@ -423,7 +423,9 @@ int main(int argc, char **argv)
                                                      | LayerShellQt::Window::AnchorLeft));
         ls->setExclusiveZone(-1);
         ls->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
-        ls->setScope(QStringLiteral("surfboard-thumbnailer"));
+        // WindowType::Dock — see menu/main.cpp. Without it Show Desktop drags the
+        // popup off to a screen corner and back; the popup owns its own motion.
+        ls->setScope(QStringLiteral("dock"));
         placeMargins(ls, false);
         // widthChanged fires every frame of the width Behavior; only re-place the
         // margin when the FINAL width (targetW) actually changes (a tile added or

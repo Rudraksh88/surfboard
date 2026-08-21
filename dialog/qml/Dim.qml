@@ -21,7 +21,8 @@ Window {
     LayerShell.Window.keyboardInteractivity:
         LayerShell.Window.KeyboardInteractivityNone
     LayerShell.Window.exclusionZone: -1
-    LayerShell.Window.scope: "surfboard-dialog-dim"
+    // WindowType::Dock, like the card it backs — see menu/main.cpp.
+    LayerShell.Window.scope: "dock"
 
     function showBackdrop() {
         hideTimer.stop()

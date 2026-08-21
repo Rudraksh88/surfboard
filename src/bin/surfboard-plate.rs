@@ -496,7 +496,8 @@ fn build(app: &Application) {
         DEFAULT_WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET,
     );
     window.set_exclusive_zone(60);
-    window.set_namespace(Some("surfboard-plate"));
+    // WindowType::Dock — the effects survival bit; see the icon window in main.rs.
+    window.set_namespace(Some("dock"));
 
     let plate_canvas = gtk4::DrawingArea::new();
     plate_canvas.set_hexpand(true);

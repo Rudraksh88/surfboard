@@ -150,7 +150,10 @@ fn build(app: &Application) {
     window.set_anchor(Edge::Left, true);
     window.set_anchor(Edge::Bottom, true);
     window.set_exclusive_zone(0);
-    window.set_namespace(Some("surfboard-tooltip"));
+    // WindowType::Dock so a parked tooltip fades with the dock instead of flying
+    // into an effect's window heap; see the icon window in main.rs. ("tooltip" would
+    // not do — the heap only excludes Dock/Desktop/Notification.)
+    window.set_namespace(Some("dock"));
 
     let overlay = gtk4::Overlay::new();
     let bubble = gtk4::DrawingArea::new();

@@ -720,7 +720,18 @@ fn build_dock(app: &Application) {
     // unchanged, so top-anchored content doesn't shift.
     window.set_margin(Edge::Bottom, 0);
     window.set_exclusive_zone(-1);
-    window.set_namespace(Some("surfboard-icons"));
+    // KWin types a layer surface from its NAMESPACE: LayerShellV1Window runs the
+    // scope string through a fixed table ("dock", "desktop", "notification", …) and
+    // anything unrecognised becomes WindowType::Normal. Normal is why the dock used
+    // to fly away — Overview/Grid/Present Windows put every non-Dock window in their
+    // heap (we animated into a tile and vanished) and Peek at Desktop flung us to a
+    // screen corner. "dock" buys the Plasma-panel treatment: excluded from the heap,
+    // drawn at our real position and faded in place by the effect, and skipped
+    // outright by Show Desktop. Stacking is unchanged (belongsToLayer() switches on
+    // the layer-shell layer, not the type), and so is the KWin window class — that
+    // comes from the executable name, so every class-keyed effect rule
+    // (better-blur-dx, Round-Corners, kinetic_*) still matches.
+    window.set_namespace(Some("dock"));
 
     // --- webview + bridge plumbing ---
     let ucm = UserContentManager::new();
@@ -1734,6 +1745,7 @@ fn build_dock(app: &Application) {
                 );
                 *last_ids.borrow_mut() = ids;
                 *last_tasks.borrow_mut() = tasks;
+                visibility_manager.update_showing_desktop(snapshot.showing_desktop);
                 visibility_manager.update_desktops(&snapshot.desktops);
                 push_matched_tasks(
                     &webview,
@@ -4851,6 +4863,9 @@ struct DockVisibilityInner {
     tooltip: SurfaceChild,
     tasks: Rc<RefCell<Vec<wl::Task>>>,
     current_desktops: RefCell<HashSet<String>>,
+    /// KWin's show-desktop mode. Windows keep their geometry while it is on, so
+    /// dodge has to be told rather than left to infer it (see wl::Snapshot).
+    showing_desktop: Cell<bool>,
     plate_size: Cell<(i32, i32)>,
     icon_size: Rc<Cell<(i32, i32)>>,
     last_input: Rc<Cell<(i32, i32)>>,
@@ -5003,6 +5018,7 @@ impl DockVisibilityManager {
             tooltip,
             tasks,
             current_desktops: RefCell::new(HashSet::new()),
+            showing_desktop: Cell::new(false),
             plate_size: Cell::new((0, 0)),
             icon_size,
             last_input,
@@ -6162,6 +6178,15 @@ impl DockVisibilityManager {
         }
     }
 
+    /// Show Desktop pulls every window off the screen, so a dock that dodged them
+    /// has nothing left to dodge — it slides back in for the duration and re-dodges
+    /// when the mode ends, which is what the Plasma panel does.
+    fn update_showing_desktop(&self, showing: bool) {
+        if self.0.showing_desktop.replace(showing) != showing {
+            self.refresh_obstruction();
+        }
+    }
+
     fn update_desktops(&self, desktops: &[wl::Desktop]) {
         *self.0.current_desktops.borrow_mut() = desktops
             .iter()
@@ -6255,6 +6280,7 @@ impl DockVisibilityManager {
                 &self.0.current_desktops.borrow(),
                 dock,
                 config.behavior.visibility.dodge_gap_px as i32,
+                self.0.showing_desktop.get(),
             ))
         })()
         .unwrap_or(false);
@@ -6351,7 +6377,10 @@ fn create_edge_trigger(
     window.set_anchor(Edge::Bottom, true);
     window.set_exclusive_zone(-1);
     window.set_keyboard_mode(KeyboardMode::None);
-    window.set_namespace(Some("surfboard-edge-trigger"));
+    // WindowType::Dock, as for the icon window above — without it this 1px strip
+    // gets its own tile in the Overview/Present Windows heap. Overlay stacking is
+    // unaffected by the type.
+    window.set_namespace(Some("dock"));
     let target = gtk4::DrawingArea::new();
     target.set_hexpand(true);
     target.set_vexpand(true);

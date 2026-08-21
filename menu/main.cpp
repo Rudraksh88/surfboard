@@ -696,7 +696,13 @@ static void showMenu(const QJsonObject &spec)
         ls->setMargins(QMargins(left, 0, 0, bottomMargin));
         ls->setExclusiveZone(-1);
         ls->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
-        ls->setScope(QStringLiteral("surfboard-menu"));
+        // KWin types a layer surface from its namespace, and anything it does not
+        // recognise is WindowType::Normal — which lands the menu in Overview /
+        // Present Windows' window heap and lets Show Desktop fling it to a corner
+        // (a dismissed menu still flashed one restored frame on the way back).
+        // "dock" is the panel treatment: left where it is, dismissed on its own
+        // terms. Costs kinetic_scale's scale-in, which skips dock-type windows.
+        ls->setScope(QStringLiteral("dock"));
     }
 
     // Any hide (item pick / Escape / focus-out / dismiss op) reports + frees

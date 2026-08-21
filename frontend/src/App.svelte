@@ -174,6 +174,13 @@
   let slideDuration = 0;
   let slideTravel = 0; // px of icon-layer travel, mirrors the CSS 100% + 12px
   let lastStreamedSlide = -1;
+  // Slide tracing under SURFBOARD_REVEAL_DEBUG=1: schedule -> first callback gap
+  // and the frame count, because a slide that never renders and one that renders
+  // a single jump-to-end frame look identical on screen.
+  let slideSchedAt = 0;
+  let slideStallMs = 0;
+  let slideFirstGap = 0;
+  let slideFrames = 0;
 
   // cubic-bezier(0.4, 0, 0.2, 1) — the curve the CSS transition used. Newton
   // iteration on the x polynomial; plenty of precision for slide progress.
@@ -231,7 +238,16 @@
     slideGeneration = generation;
     slideFrom = slideProgress;
     slideTarget = target;
-    slideStart = performance.now();
+    // t0 is claimed by the FIRST frame, not by this call. A main-thread stall
+    // between scheduling and that frame (WebKit waking, a GC/JIT trim, the tile
+    // render above) otherwise counts as elapsed slide time — a stall longer than
+    // the duration made the whole slide resolve in one frame, i.e. the dock
+    // appeared instantly instead of sliding. Starting late and playing in full is
+    // the failure everyone prefers.
+    slideStart = -1;
+    slideSchedAt = performance.now();
+    slideFirstGap = -1;
+    slideFrames = 0;
     // Constant speed on retargets: a reversal from 40% travel gets 40% of the
     // configured duration (CSS restarted the full duration and read as slow).
     slideDuration = slideDurationMs() * Math.abs(slideTarget - slideFrom);
@@ -245,9 +261,15 @@
     if (slideRaf) cancelAnimationFrame(slideRaf);
     slideRaf = requestAnimationFrame(slideFrame);
   }
-  function slideFrame() {
+  function slideFrame(ts) {
     slideRaf = 0;
-    const elapsed = performance.now() - slideStart;
+    const now = typeof ts === 'number' && ts > 0 ? ts : performance.now();
+    if (slideStart < 0) {
+      slideStart = now;
+      slideFirstGap = now - slideSchedAt;
+    }
+    const elapsed = now - slideStart;
+    slideFrames += 1;
     const done = slideDuration <= 0 || elapsed >= slideDuration;
     slideProgress = done ? slideTarget : slideEaseAt(elapsed);
     applySlideTransform();
@@ -261,6 +283,12 @@
       return;
     }
     const generation = slideGeneration;
+    if (revealDebug) {
+      console.log(
+        `[slide] to=${slideTarget} dur=${slideDuration.toFixed(0)} firstGap=${slideFirstGap.toFixed(1)} ` +
+          `frames=${slideFrames} elapsed=${elapsed.toFixed(0)} travel=${slideTravel}`,
+      );
+    }
     if (slideTarget === 1) {
       // Land the icons first: hold the plate's final value and the finish ack
       // one frame past the final icon frame, so a zero/short-duration reveal
@@ -504,6 +532,10 @@
       }
       if (revealDebug) startRevealRecord(hiddenSince ? performance.now() - hiddenSince : 0);
       startSlideRamp(1, revealGeneration);
+      if (slideStallMs) {
+        const until = performance.now() + slideStallMs;
+        while (performance.now() < until);
+      }
       // An edge reveal already has a compositor-confirmed pointer position.
       // Arm its ordinary hover ramp with the slide instead of waiting for the
       // post-slide input handoff and a synthetic/real crossing. Physical input
@@ -520,6 +552,11 @@
       return true;
     },
     // SURFBOARD_REVEAL_DEBUG=1 host-side: frame timeline across every reveal.
+    // TEST SCAFFOLD (SURFBOARD_SLIDE_STALL_MS): block the main thread between
+    // scheduling a slide ramp and its first frame — the shape of a WebKit stall.
+    setSlideStall: (ms) => {
+      slideStallMs = Math.max(0, Math.trunc(Number(ms) || 0));
+    },
     setRevealDebug: (on) => {
       revealDebug = Boolean(on);
     },
@@ -783,7 +820,14 @@
   let startupDecodeTimer = 0;
   let startupIconAnims = [];
   let startupRevealKeys = $state(null);
-  let startupRenderIcons = $derived(startupReveal || startupDone);
+  // Mounting 20+ tiles is a ~80ms synchronous render. It used to land inside the
+  // reveal slide (the dance is deliberately started after the reveal), which cost
+  // the slide most of its frames right where the icons appear. The tiles are
+  // invisible until `.dock.startup-done` — `.icon-enter` is opacity 0 and
+  // `.icon::after` is suppressed — so they can be mounted early and sit there;
+  // the dance then only has to start the springs.
+  let startupMounted = $state(false);
+  let startupRenderIcons = $derived(startupMounted || startupReveal || startupDone);
   // Arm the slide transition only once rowCx has held steady for a beat. Startup
   // both streams tiles in (the initial fill) and resizes the window to full width
   // — all of which move rowCx; transitioning through that reads as a glitchy
@@ -794,7 +838,15 @@
     if (stabilizeTimer) clearTimeout(stabilizeTimer);
     stabilizeTimer = window.setTimeout(() => (slideReady = true), 300);
   }
+  // Decoding is kicked while the dock is still off screen and awaited again at
+  // dance time; memoised so the two callers share one pass (and one timeout).
+  // Decode completion lands a texture-upload burst that used to fall inside the
+  // reveal slide, one frame before the dance.
+  let startupDecodePromise = null;
   function decodeStartupIcons() {
+    return (startupDecodePromise ??= runStartupDecode());
+  }
+  function runStartupDecode() {
     const srcs = [...new Set(displayTiles.map((g) => g.icon).filter(Boolean))];
     if (srcs.length === 0 || typeof Image === 'undefined') return Promise.resolve();
 
@@ -907,9 +959,18 @@
             startupRevealPending = false;
             startupRevealKeys = revealKeys;
             toRust({ type: 'startuprevealstarted' });
+            const dbgT0 = performance.now();
             startupReveal = true;
             await tick();
+            const dbgT1 = performance.now();
             runStartupIconSprings();
+            if (revealDebug) {
+              console.log(
+                `[startup] icons=${revealKeys.length} render=${(dbgT1 - dbgT0).toFixed(1)}ms ` +
+                  `springs=${(performance.now() - dbgT1).toFixed(1)}ms ` +
+                  `sinceSlide=${(dbgT0 - slideSchedAt).toFixed(0)}ms`,
+              );
+            }
             const lastDelay =
               Math.min(Math.max(0, revealKeys.length - 1), STARTUP_STAGGER_CAP) *
               STARTUP_STAGGER_MS;
@@ -2232,6 +2293,10 @@
       signalStartupComplete();
       return;
     }
+    // Pay the tile render BEFORE the host hears that layout is settled: that
+    // message is what starts the reveal slide, and Svelte flushes this state
+    // change before signalStartupLayout's rAF runs.
+    startupMounted = true;
     signalStartupLayout();
     // While the host keeps the dock hidden (dodge/auto-hide cold start),
     // hold the choreography — this effect re-runs when dockHidden flips, so
@@ -2241,6 +2306,9 @@
     // sends stay gated behind startupPlateShown).
     if (dockHidden) {
       showStartupPlate();
+      // Warm the icons now rather than after the reveal starts: the burst that
+      // follows decode is what stalled a frame mid-slide.
+      decodeStartupIcons();
       return;
     }
     scheduleStartupReveal();

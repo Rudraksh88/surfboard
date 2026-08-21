@@ -46,6 +46,10 @@ use pins::{Pin, PinDto};
 
 const APP_ID: &str = "org.surfboard";
 
+/// How long the frontend's slide stream may go quiet before the host stops
+/// waiting and completes the slide itself. See `arm_slide_deadline`.
+const SLIDE_SILENCE_MS: u64 = 250;
+
 type ProxyMap = Rc<RefCell<HashMap<String, OrgKdePlasmaWindow>>>;
 
 struct SettingsSession {
@@ -1140,6 +1144,15 @@ fn build_dock(app: &Application) {
                     if hover_debug_enabled() {
                         webview.evaluate_javascript(
                             "window.__dock && window.__dock.setHoverDebug && window.__dock.setHoverDebug(true);",
+                            None, None, None::<&gio::Cancellable>, |_| {},
+                        );
+                    }
+                    if let Some(ms) = std::env::var("SURFBOARD_SLIDE_STALL_MS")
+                        .ok()
+                        .and_then(|v| v.parse::<u32>().ok())
+                    {
+                        webview.evaluate_javascript(
+                            &format!("window.__dock && window.__dock.setSlideStall && window.__dock.setSlideStall({ms});"),
                             None, None, None::<&gio::Cancellable>, |_| {},
                         );
                     }
@@ -4980,6 +4993,10 @@ struct DockVisibilityInner {
     edge_handoff_timer: RefCell<Option<glib::SourceId>>,
     plate_reveal_timer: RefCell<Option<glib::SourceId>>,
     reveal_finish_timer: RefCell<Option<glib::SourceId>>,
+    /// When the frontend last streamed a live slide value. The finish timers are
+    /// dead-frontend escape hatches, not deadlines — a ramp that starts late
+    /// still deserves its whole slide, so they wait on silence, not on elapsed.
+    last_slide_stream: Cell<Option<std::time::Instant>>,
 }
 
 impl DockVisibilityManager {
@@ -5059,6 +5076,7 @@ impl DockVisibilityManager {
             edge_handoff_timer: RefCell::new(None),
             plate_reveal_timer: RefCell::new(None),
             reveal_finish_timer: RefCell::new(None),
+            last_slide_stream: Cell::new(None),
         }))
     }
 
@@ -5385,14 +5403,8 @@ impl DockVisibilityManager {
                 .visibility
                 .animation_ms
                 .saturating_add(250);
-            let manager = self.clone();
-            *self.0.reveal_finish_timer.borrow_mut() = Some(glib::timeout_add_local_once(
-                std::time::Duration::from_millis(duration.into()),
-                move || {
-                    manager.0.reveal_finish_timer.borrow_mut().take();
-                    manager.finish_visibility_hide(generation);
-                },
-            ));
+            self.0.last_slide_stream.set(None);
+            self.arm_slide_deadline(generation, duration.into(), true);
             return;
         }
 
@@ -5519,12 +5531,37 @@ impl DockVisibilityManager {
             .visibility
             .animation_ms
             .saturating_add(250);
+        self.0.last_slide_stream.set(None);
+        self.arm_slide_deadline(generation, duration.into(), false);
+    }
+
+    /// Force-completion backstop for a slide. It fires only when the frontend has
+    /// gone quiet: while progress is still streaming, the deadline is pushed out
+    /// by the remaining silence budget, so a ramp delayed past its nominal
+    /// duration finishes on screen instead of being snapped from under itself.
+    fn arm_slide_deadline(&self, generation: u64, delay_ms: u64, retracting: bool) {
+        Self::cancel_timer(&self.0.reveal_finish_timer);
         let manager = self.clone();
         *self.0.reveal_finish_timer.borrow_mut() = Some(glib::timeout_add_local_once(
-            std::time::Duration::from_millis(duration.into()),
+            std::time::Duration::from_millis(delay_ms),
             move || {
                 manager.0.reveal_finish_timer.borrow_mut().take();
-                manager.finish_visibility_reveal(generation);
+                let quiet = manager
+                    .0
+                    .last_slide_stream
+                    .get()
+                    .map(|at| at.elapsed().as_millis() as u64);
+                match quiet {
+                    Some(since) if since < SLIDE_SILENCE_MS => {
+                        manager.arm_slide_deadline(
+                            generation,
+                            SLIDE_SILENCE_MS - since,
+                            retracting,
+                        );
+                    }
+                    _ if retracting => manager.finish_visibility_hide(generation),
+                    _ => manager.finish_visibility_reveal(generation),
+                }
             },
         ));
     }
@@ -5592,6 +5629,7 @@ impl DockVisibilityManager {
                     "slide stream start gen={generation} p={progress:.3} travel={travel:.0}"
                 ));
             }
+            self.0.last_slide_stream.set(Some(std::time::Instant::now()));
             surface_send(
                 &self.0.plate,
                 &format!(

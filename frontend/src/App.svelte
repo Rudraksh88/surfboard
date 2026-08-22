@@ -530,6 +530,7 @@
         slideTravel = dockEl ? dockEl.offsetHeight + 12 : slideTravel;
         applySlideTransform();
       }
+      repaintIconCanvases();
       if (revealDebug) startRevealRecord(hiddenSince ? performance.now() - hiddenSince : 0);
       startSlideRamp(1, revealGeneration);
       if (slideStallMs) {
@@ -842,6 +843,103 @@
   // dance time; memoised so the two callers share one pass (and one timeout).
   // Decode completion lands a texture-upload burst that used to fall inside the
   // reveal slide, one frame before the dance.
+  // --- icon pixels the page owns -----------------------------------------
+  // WebKit prunes the decoded data of <img> resources that have not been painted
+  // for a while, so the first paint after a long hide re-decoded every icon
+  // synchronously on the main thread — measured at ~210ms of libpng inflate for
+  // 22 icons, which is the reveal stall. `decoding="async"` does not help: the
+  // hint governs the image UPDATE path, not a decode forced by painting.
+  // So each icon is decoded ONCE into an ImageBitmap we hold ourselves (JS-owned
+  // pixels, outside the memory cache and not prunable) and tiles paint from it
+  // into a canvas. Nothing to re-decode, at any point.
+  // Raster at the SOURCE resolution the host hands us (apps.rs ICON_SIZE), not at
+  // the on-screen size: the tile canvas must be resampled exactly once, at paint
+  // time, the way an <img> was. Pre-shrinking here and letting the compositor
+  // shrink again is two lossy steps and visibly softens the icon at rest.
+  const ICON_RASTER_PX = 512;
+  const iconBitmaps = new Map(); // src -> Promise<ImageBitmap | null>
+  const liveIconCanvases = new Set(); // { node, src } for the repaint safety net
+
+  function iconBitmap(src) {
+    let entry = iconBitmaps.get(src);
+    if (entry) return entry;
+    // Rasterise through an <img> so SVG and PNG sources take the same path (an
+    // SVG blob is not a valid createImageBitmap source), then snapshot the
+    // result into an ImageBitmap and let the <img> go.
+    entry = (async () => {
+      try {
+        const img = new Image();
+        img.decoding = 'async';
+        img.src = src;
+        if (!img.complete) await new Promise((ok, no) => ((img.onload = ok), (img.onerror = no)));
+        if (img.decode) await img.decode().catch(() => {});
+        const off = document.createElement('canvas');
+        off.width = ICON_RASTER_PX;
+        off.height = ICON_RASTER_PX;
+        const ctx = off.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        const w = img.naturalWidth || ICON_RASTER_PX;
+        const h = img.naturalHeight || ICON_RASTER_PX;
+        // object-fit: contain, so non-square icons keep their aspect ratio. An SVG
+        // source rasterises straight at ICON_RASTER_PX here, so it stays crisp at
+        // peak magnification too.
+        const k = Math.min(ICON_RASTER_PX / w, ICON_RASTER_PX / h);
+        const dw = w * k;
+        const dh = h * k;
+        ctx.drawImage(img, (ICON_RASTER_PX - dw) / 2, (ICON_RASTER_PX - dh) / 2, dw, dh);
+        return await createImageBitmap(off);
+      } catch {
+        return null;
+      }
+    })();
+    iconBitmaps.set(src, entry);
+    return entry;
+  }
+
+  function paintIconCanvas(node, bmp) {
+    if (!node || !bmp) return;
+    if (node.width !== ICON_RASTER_PX) node.width = ICON_RASTER_PX;
+    if (node.height !== ICON_RASTER_PX) node.height = ICON_RASTER_PX;
+    const ctx = node.getContext('2d');
+    if (!ctx) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.clearRect(0, 0, ICON_RASTER_PX, ICON_RASTER_PX);
+    ctx.drawImage(bmp, 0, 0);
+  }
+
+  /// Tile icon: paints from the owned bitmap, repaints when the icon changes.
+  function iconCanvas(node, src) {
+    const rec = { node, src };
+    liveIconCanvases.add(rec);
+    const draw = async (s) => {
+      const bmp = await iconBitmap(s);
+      if (rec.src === s) paintIconCanvas(node, bmp);
+    };
+    draw(src);
+    return {
+      update(next) {
+        if (next === rec.src) return;
+        rec.src = next;
+        draw(next);
+      },
+      destroy() {
+        liveIconCanvases.delete(rec);
+      },
+    };
+  }
+
+  /// Safety net: a canvas backing store can be dropped under memory pressure and
+  /// there is no event for it. Repainting from the cached bitmaps is a handful of
+  /// drawImage calls, so it is cheap enough to just do on every reveal.
+  function repaintIconCanvases() {
+    for (const rec of liveIconCanvases) {
+      const entry = iconBitmaps.get(rec.src);
+      if (entry) entry.then((bmp) => paintIconCanvas(rec.node, bmp));
+    }
+  }
+
   let startupDecodePromise = null;
   function decodeStartupIcons() {
     return (startupDecodePromise ??= runStartupDecode());
@@ -850,25 +948,9 @@
     const srcs = [...new Set(displayTiles.map((g) => g.icon).filter(Boolean))];
     if (srcs.length === 0 || typeof Image === 'undefined') return Promise.resolve();
 
-    const decodes = Promise.allSettled(
-      srcs.map(
-        (src) =>
-          new Promise((resolve) => {
-            const img = new Image();
-            img.decoding = 'async';
-            img.onload = () => {
-              if (img.decode) img.decode().then(resolve, resolve);
-              else resolve();
-            };
-            img.onerror = resolve;
-            img.src = src;
-            if (img.complete) {
-              if (img.decode) img.decode().then(resolve, resolve);
-              else resolve();
-            }
-          }),
-      ),
-    );
+    // Warms the SAME cache the tiles paint from, so startup pays the decode once
+    // and nothing decodes again for the life of the process.
+    const decodes = Promise.allSettled(srcs.map((src) => iconBitmap(src)));
 
     return Promise.race([
       decodes,
@@ -3785,7 +3867,15 @@
                 onanimationiteration={() => onBounceIteration(g)}
               >
                 {#if g.icon}
-                  <img class="ico" src={g.icon} alt={g.name} draggable="false" />
+                  <!-- canvas, not <img>: the pixels come from an ImageBitmap this
+                       page owns, so WebKit never re-decodes the icon on a repaint
+                       (see iconBitmap — that decode was the reveal stall). -->
+                  <canvas
+                    class="ico"
+                    role="img"
+                    aria-label={g.name}
+                    use:iconCanvas={g.icon}
+                  ></canvas>
                 {:else}
                   <span class="fallback">{initial(g)}</span>
                 {/if}
@@ -3805,15 +3895,6 @@
       <span class="empty">no windows</span>
     {/if}
   </div>
-  {#if !startupDone}
-    <div class="startup-preload" aria-hidden="true">
-      {#each displayTiles as g (keyOf(g))}
-        {#if g.icon}
-          <img src={g.icon} alt="" draggable="false" />
-        {/if}
-      {/each}
-    </div>
-  {/if}
   <div class="tooltip-track" style={`--tooltip-x: ${tooltipX.toFixed(2)}px;`} aria-hidden="true">
     <div class="tooltip" class:visible={tooltipVisible} bind:this={tooltipEl}>
       <span class="tooltip-label">{tooltipName}</span>
@@ -4051,21 +4132,6 @@
     width: 100%;
     height: 100%;
     opacity: 0;
-  }
-  .startup-preload {
-    position: fixed;
-    left: -10000px;
-    bottom: 0;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    opacity: 0;
-    pointer-events: none;
-  }
-  .startup-preload img {
-    width: var(--base);
-    height: var(--base);
-    object-fit: contain;
   }
   /* placeholder slot the icons part around to reveal where the drop lands */
   .drop-gap-mark {

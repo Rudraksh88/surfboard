@@ -118,7 +118,219 @@ SVG re-raster, or shadow re-blur.
   cancelling the down-scale at rest); the drag follower keeps the unscaled
   `--icon-shadow-filter`.
 
-## Result
+### Fix 2a — the icons shimmered; canvas downscaling was why (2026-08-23)
+
+Fix 2's parenthetical — *"factor always ≤ 1, so it stays crisp"* — was wrong. Thin
+rims and 1px strokes sparkled and crawled at any icon size, with `<img>` and later
+with `<canvas>` alike, while the same icon at the same size in a browser was clean.
+
+Ground truth for this is not a formula, it is the engine itself: an `<img>` at the
+target size uses WebKit's own image scaler and does not shimmer. Every candidate
+below was rendered in WebKitGTK next to that `<img>`, same page, same frame, and
+scored by RMSE over the rendered pixels (plus mean `|laplacian|` as a speckle
+proxy — the `<img>` reads 17.8).
+
+Two things were wrong, in this order of importance:
+
+**1. `drawImage` is ONE bilinear resample, however far it shrinks.** Four taps. A
+512px master drawn into a 120px canvas reads about a fifth of the source, so which
+texels land in a thin stroke depends on the subpixel phase. `imageSmoothingQuality:
+'high'` does not change it, and neither does `createImageBitmap`'s
+`resizeQuality: 'high'` — byte-identical output. Building the mip by **averaging the
+source area behind each destination pixel** (`areaResample`, separable, alpha-
+weighted) is what matches the engine:
+
+| how the 120px mip is built | RMSE vs `<img>` |
+|---|---|
+| one `drawImage` | 7.4 |
+| mip pyramid, ≤2× per step | 3.3 |
+| **area average** | **1.9** |
+
+**2. Content finer than the size it is seen at aliases downstream.** The tile canvas
+is a texture; the transform that shrinks it to the magnified size is a GPU bilinear
+sample, four taps, and which taps land on a thin stroke depends on the subpixel
+phase — which moves whenever the row does. So each tile paints from a rung of a
+ladder (`lib/icon-raster.js`), sized in device pixels from resting size to full
+zoom, 1.12× apart, and always the rung **at or below** its current size: the only
+resample left is an upsample of at most 12%, which is a little softness and never
+aliasing. Rest and full zoom land exactly on a rung, so both states you can stare
+at are 1:1. At rest the box is set to the exact visual size too, which drops even
+the upsample/minify pair; the `--face-max` box comes back for the magnification,
+where per-frame layout would be the expensive thing.
+
+Rungs are tracked **immediately in both directions**. Descending late is tempting —
+it is only bookkeeping and it saves repaints — but during a cursor sweep a tile
+that was big keeps its big texture all the way back down and is minified the whole
+way, which is the artifact rather than an optimisation. A rung switch is a canvas
+resize plus one `drawImage` from a mip that is already built: **0.011ms** measured,
+so there is nothing to save. Sweeping the cursor across the row and sampling every
+tile every frame (935 samples):
+
+| | worst texture ÷ shown size | frames oversampled |
+|---|---|---|
+| before | 4.27 | 935 of 935 |
+| after | 1.003 | 0 |
+
+Rungs above resting are area-averaged at ~1.5ms each, which is a reveal's worth of
+main thread if all 88 land at once, so only the resting rung is built with the
+startup decode and the rest trickle in on idle callbacks.
+
+End state, measured in the running dock against the `<img>` in the same frame:
+
+| | RMSE vs `<img>` | speckle |
+|---|---|---|
+| before | 10.9 | 20.4 |
+| after | 1.9 | 18.0 (`<img>` = 17.8) |
+
+At full zoom the same comparison reads RMSE 2.5 against a 108px `<img>`.
+
+**The zoom-out pulse.** Giving `.ico` its exact-size box at rest introduced a
+one-shot grow: `.ico` still carried `transition: transform 110ms`, so the frame
+`.dock.magnifying` cleared, the box snapped 108px → 60px in one style pass while
+the transform still held the shrink-to-fit `scale(0.5556)`, and the transition then
+eased the icon back up. Sampling the rendered width per frame caught it exactly —
+`60.19 → 33.44 → 39.9 → 45.3 → 50.0 → 54.1 → 57.3 → 60`. The transform is constant
+in the resting state, so that rule now carries `transition: none` and the hand-off
+is one frame: `60.13 → 60.00`.
+
+Fix 2's actual win is untouched: no per-frame `width`/`height` while magnifying, no
+SVG re-raster, no shadow re-blur.
+
+### Fix 2b — the shimmer that survived 2a: the fractional-scale composite (2026-08-23)
+
+After 2a the icons still shimmered, and the tell was that an `<img>` in the dock
+shimmered identically while the same icon in a browser at the same size was clean.
+Whatever remained was common to every in-page renderer — so it was not in the page.
+
+It was the composite. WebKitGTK 2.52 has no fractional-scale support: on this 1.5×
+output GDK reports surface scale 1.5, the page rasters at `devicePixelRatio = 2`,
+and GTK bilinear-composites the whole page down by 0.75 — one more four-tap,
+phase-dependent resample, *outside* the page, on every frame. A browser on the same
+output rasters at a true 1.5 and never pays it. 2a carefully built mips that were
+exact on the device grid — which is precisely "content finer than the grid it
+lands on" for that downscale: of every 4 device pixels only 3 reach the screen.
+
+The fix keeps the mips SIZED on the device grid (so at rest they still land 1:1 in
+the page buffer and WebKit itself never resamples them) but BUILDS them
+band-limited to the output grid: `areaResample` gained a `footprint` — each output
+pixel's averaging window is widened by `deviceScale / outputScale` (4/3 here)
+while the sample spacing stays put. Detail the screen cannot show is averaged away
+once, at build time; the composite downscale then has nothing to speckle. When the
+grids agree the footprint is 1 and the whole thing is byte-identical to 2a.
+
+The page cannot see the real output scale (`devicePixelRatio` is the integer
+ceiling), so the host pushes it: `push_output_scale` reads
+`gdk_surface_get_scale()` (gtk4 `v4_12`) and ships it with the Ready batch, plus a
+`notify::scale` hook for display-settings changes. No host push (browser dev) →
+footprint 1, nothing changes. Because the band-limit is baked into the mips'
+pixels, the footprint is part of the mip cache key and a push sweeps and rebuilds
+the lot — in practice once, right after startup.
+
+Alternative rejected: sizing the rungs on the output grid (75px for a 50px icon).
+It kills the speckle just as well but pays bilinear twice — WebKit upsamples the
+75px texture 4/3 into the page buffer, GTK downsamples 3/4 — and the round trip
+visibly softens fine detail (ghostty's terminal-grid texture dissolved). The
+footprint build keeps the one unavoidable resample and nothing else.
+
+Measured on physical-pixel screenshots (spectacle) of the running bundle, synthetic
+thin-stroke tile + kate + ghostty at 50px: static speckle (mean |laplacian|)
+50.4 → 44.8 / 16.2 → 15.0 / 31.5 → 29.5, and the gridlines render at uniform
+weight instead of the patchy light/dark crawl. Rig: scratchpad `rig/boot.py` —
+loads the real dist over http, pushes pins via `__dock.*`, A/Bs by calling
+`__dock.setOutputScale(1.5)` at runtime.
+
+### Fix 2c — the shimmer came back after the first magnification (2026-08-23)
+
+With 2b in place a cold-booted dock rested clean — until one zoom. Back at rest
+the tiles shimmered again, milder. The rig reproduced it with synthetic pointer
+sweeps, and the diagnosis eliminated everything reasonable first: the DOM at
+post-zoom rest is identical to cold rest (box, transform, `magnifying` class,
+canvas backing px, which mip painted — all dumped and equal), and the canvas
+CONTENT is byte-identical (hashed). Same element, same bytes, different screen
+pixels: the difference lives in WebKit's compositing of the element.
+
+The animated per-frame transform of the ramp promotes the tile canvas into a
+state WebKit keeps after the animation ends, and that path puts the texture on
+screen visibly crisper than the cold path — which un-does exactly the band-limit
+2b built into the mips, so the GTK downscale speckles the strokes again.
+
+Fix: when the ramp hands the row back to rest (`magnifying` true → false), one
+rAF later every tile canvas gets `display: none` → one batched forced reflow →
+`display: ''`, all inside a single style pass. No hidden frame is ever painted
+(the toggle happens between frames), but the element's layer is rebuilt from
+scratch and comes back on the cold path. Verified pixel-exact: post-zoom rest
+diffs 0.00 mean / 0 max against a never-zoomed dock in physical-pixel
+screenshots (`rig/boot2.py` — synthetic sweep between two rest captures; also
+how the clone-replace and display-toggle candidates were measured before one
+became the fix). A canvas backing-store resize does NOT reset this state — the
+zoom's own rung switches already resize 116 → 100 on the way out and the crisp
+state survived that.
+
+### Fix 2d — the shimmer during a PAUSED magnification (2026-08-23)
+
+Rest was now clean at both ends, but holding the cursor mid-zoom boiled the thin
+strokes — and only while holding: keep the mouse moving and nothing shows. A held
+pose parks most tiles BETWEEN rungs (the rig measured upsample factors 1.01–1.11
+across the row), so each texture is fractionally GPU-upsampled and then composite-
+downscaled, and the leakage of that interpolation is phase-sensitive. The rig's
+perfectly-still hold renders a bit-static screen (consecutive shots diff 0.000) —
+the boil needs the phase to MOVE, which is exactly what a human hand resting on a
+mouse does: micro-jitter re-renders the same aliasing-prone pose at a slightly
+different subpixel phase several times a second.
+
+Fix: an idle refine pass. When the envelope goes fully quiet while magnified
+(`zoomAmount === zoomTarget === 1`, shapes settled — the exact condition under
+which the recompute loop stops scheduling itself), a 90ms timer re-rasters every
+tile at its EXACT shown device size, floor'd (never a fractional minify): upsample
+factor 1, the same one-resample chain the resting state gets. Exact rung sizes
+reuse the cached mip (rest and peak zoom); arbitrary hold sizes build one-off from
+the master and are deliberately NOT cached — they'd silt up the mip cache with
+every pause position.
+
+The part that actually kills the boil is the hysteresis, in BOTH the per-frame
+sync and the refine pass itself. Without it in the refine pass, every tremor lull
+re-rounds the shown size to a ±1px different raster and rebuilds — which is the
+boil again, at the lull rate (first tremor rig run caught exactly that: backings
+flapping 178→177→178). With it, a refined tile survives tremor untouched — the
+tremor rig holds backings constant across the whole jitter sequence — and only a
+real move (crossing the slack) rejoins the ladder on the next sync.
+
+The slack is proportional, not fixed: `refineSlackFor(shown) = max(2.5px,
+2% of shown)`. What the eye tolerates is the RELATIVE scale error of showing a
+u≠1 texture — 2% reads as nothing — and the original fixed 1.5px let small tiles
+cross (and pop rung→exact→rung) several times over a slow deliberate drift that a
+big tile absorbed entirely; fine-detail and oblique-line icons made each pop
+visible. The whole range stays far under the 12% rung step. Slow-drift rig run
+(12 css px over ~3s): the barely-changing tile held its refined raster
+throughout; a genuinely growing tile rode the ladder mid-drift and re-refined at
+the new pose — two content switches where the fixed slack produced four to six.
+Rig: `rig/boot3.py` — sweep, hold, sample the held state twice, then a tremor
+loop or slow-drift sequence with state+screen sampling.
+
+### Fix 2e — the rest state parked off the device-pixel grid (2026-08-26)
+
+With size handled (the resting rung is exactly `round(BASE * dpr)`, one ~1:1
+resample), the last variable is PHASE. The centring chain above the canvas —
+`--tx` emitted to two decimals, then two `left: 50%` + `translate(-50%)` hops of
+fractional widths — sums to a fractional device offset, different per tile. A
+texel bilinear-sampled at phase 0.5 lands half-bright across two pixels; strokes
+at the art's Nyquist limit (~1 device px) modulate with that phase, so
+byte-identical icons rest at different sharpness, and any subpixel motion of the
+row (every tile's `--tx` moves during a magnification) re-rolls the phase per
+frame — which is shimmer with no scale change at all.
+
+Fix: measure, don't derive. When the row settles at rest (160ms after the last
+geometry trigger — outlasting the 110ms return-to-rest ease), `snapRestPhase`
+reads each canvas's `getBoundingClientRect`, takes the fractional part of its
+device-pixel corner, and cancels it with a compensating translate (`--snap-x/y`),
+carried by BOTH `.ico` transforms — only rest needs the phase, but if the
+magnifying transform dropped the vars, the rest↔zoom handoff would be a
+one-frame sub-pixel jump per tile (user saw it as a snap at ~95% of the
+zoom-out). Corrections are ≤0.5 device px —
+invisible as movement, decisive for phase. Measurement subsumes every fractional
+source in the chain, present and future, which is why it beats rounding each
+contributor. Mid-bounce tiles are skipped (their rects are transient; a bounce
+ends where it started, so the pre-bounce snap stays valid).
 
 | | avgFps | dt p50 | dropped% | recompute |
 |---|---|---|---|---|

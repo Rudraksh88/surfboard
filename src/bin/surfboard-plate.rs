@@ -468,7 +468,7 @@ fn build(app: &Application) {
     // clips the DrawingArea snapshot, independently of our Cairo path and the
     // compositor blur mask. Keep the helper surface rectangular and let the
     // canonical plate geometry own every visible corner.
-    provider.load_from_data(PLATE_WINDOW_CSS);
+    provider.load_from_string(PLATE_WINDOW_CSS);
     if let Some(display) = gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(
             &display,

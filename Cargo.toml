@@ -9,7 +9,10 @@ async-channel = "2.5.0"
 base64 = "0.22.1"
 freedesktop-desktop-entry = "0.8.1"
 freedesktop-icons = "0.4.0"
-gtk4 = "0.9"
+# v4_12 gates gdk::Surface::scale() — the output's FRACTIONAL scale (1.5), vs the
+# integer ceiling scale_factor() (2). The frontend needs the real one to raster
+# icons on the grid they actually land on.
+gtk4 = { version = "0.9", features = ["v4_12"] }
 gtk4-layer-shell = "0.5"
 quick-xml = "0.41.0"
 regex = "1.11"

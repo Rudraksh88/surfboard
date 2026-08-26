@@ -623,7 +623,7 @@ fn build_dock(app: &Application) {
     // transparent windows (the icon window is a transparent overlay). Also kill
     // any GTK-theme CSD border/shadow (e.g. Mojave's .solid-csd 1px border).
     let provider = gtk4::CssProvider::new();
-    provider.load_from_data(
+    provider.load_from_string(
         "window, window.background, window.csd, window.solid-csd { \
          background-color: transparent; background-image: none; \
          box-shadow: none; border: none; outline: none; }\n\
@@ -773,6 +773,23 @@ fn build_dock(app: &Application) {
         }
     });
     webview.add_controller(pinch_guard);
+
+    // Repush the output's fractional scale whenever the compositor changes it
+    // (display-settings scale change, or the dock migrating to another output).
+    // The initial value is pushed from the Ready arm below — the page has to have
+    // a `__dock` to receive it — but scale changes after that only announce
+    // themselves here.
+    {
+        let webview = webview.clone();
+        window.connect_realize(move |win| {
+            let Some(surface) = win.surface() else {
+                return;
+            };
+            let webview = webview.clone();
+            let win = win.clone();
+            surface.connect_scale_notify(move |_| push_output_scale(&webview, &win));
+        });
+    }
 
     // one Wayland connection, shared: dispatched on the wl thread, requests
     // (activate/close) sent from this thread. None if not on Wayland.
@@ -1140,6 +1157,7 @@ fn build_dock(app: &Application) {
                     push_surface_settings(&webview, &config.borrow().surfaces);
                     push_layout_settings(&webview, &config.borrow().layout);
                     push_behavior_settings(&webview, &config.borrow().behavior);
+                    push_output_scale(&webview, &win);
                     visibility_manager.sync_frontend();
                     if hover_debug_enabled() {
                         webview.evaluate_javascript(
@@ -1990,6 +2008,24 @@ fn push_layout_settings(webview: &WebView, settings: &config::LayoutSettings) {
     let json = serde_json::to_string(settings).unwrap_or_else(|_| "{}".into());
     let script = format!(
         "window.__dock && window.__dock.setLayoutSettings && window.__dock.setLayoutSettings({json});"
+    );
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+/// Push the output's fractional scale (1.5 on a 150% display). The page cannot
+/// see it — WebKitGTK rasters at the integer ceiling (devicePixelRatio 2) and GTK
+/// composites the surplus away — but the frontend needs the real grid to
+/// band-limit icon rasters to it (see App.svelte's icon pipeline).
+fn push_output_scale(webview: &WebView, window: &ApplicationWindow) {
+    let Some(surface) = window.surface() else {
+        return;
+    };
+    let scale = surface.scale();
+    if !(scale.is_finite() && scale > 0.0) {
+        return;
+    }
+    let script = format!(
+        "window.__dock && window.__dock.setOutputScale && window.__dock.setOutputScale({scale});"
     );
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }

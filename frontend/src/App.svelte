@@ -15,6 +15,12 @@
   import { createRecentRequestGate, recentsEnabledFor } from './lib/recent-requests.js';
   import { cellZoomFalloff } from './lib/zoom-envelope.js';
   import {
+    areaResample,
+    RASTER_STEP,
+    rasterLadder as buildRasterLadder,
+    rasterRungFor,
+  } from './lib/icon-raster.js';
+  import {
     buildThumbnailWindows,
     isThumbnailEligible,
     resolveThumbnailPick,
@@ -391,6 +397,13 @@
     // Places/Devices list (rare pushes; applied immediately like setDesktops)
     setPlaces: (p) => {
       places = Array.isArray(p) ? p : [];
+    },
+    // the output's FRACTIONAL scale (1.5), from the host. The page cannot see it:
+    // WebKitGTK reports only the integer ceiling as devicePixelRatio. Rare push,
+    // applied immediately; icon rasters re-grid off it (see rasterScale).
+    setOutputScale: (s) => {
+      const v = Number(s);
+      outputScale = Number.isFinite(v) && v > 0 ? v : null;
     },
     setRecentFilesConfig: (config) => {
       const limit = Math.max(1, Math.min(10, Number(config?.limit) || 10));
@@ -852,13 +865,65 @@
   // So each icon is decoded ONCE into an ImageBitmap we hold ourselves (JS-owned
   // pixels, outside the memory cache and not prunable) and tiles paint from it
   // into a canvas. Nothing to re-decode, at any point.
-  // Raster at the SOURCE resolution the host hands us (apps.rs ICON_SIZE), not at
-  // the on-screen size: the tile canvas must be resampled exactly once, at paint
-  // time, the way an <img> was. Pre-shrinking here and letting the compositor
-  // shrink again is two lossy steps and visibly softens the icon at rest.
+  // The decoded master is kept at the SOURCE resolution the host hands us
+  // (apps.rs ICON_SIZE) — but it is NOT what a tile paints. What a tile paints is
+  // a mip of it sized to the icon's current on-screen size; see rasterPxFor.
+  //
+  // Why not just paint the master and let CSS size it: whatever is in a tile's
+  // backing store is uploaded as a texture (`.ico` is a composited layer), and
+  // every scale after that is a GPU bilinear sample — four taps, so shrinking by
+  // much drops most of the source and speckles thin strokes differently on every
+  // subpixel phase. The engine does the same thing INSIDE canvas: `drawImage` is
+  // one bilinear resample however far it shrinks, so building the mip is the part
+  // that has to be done properly (areaResample in lib/icon-raster.js).
+  // Ground truth for "properly" is the same icon in an <img> at the same size:
+  // that is the engine's own scaler, and it is what does not shimmer. Measured
+  // against it in the running dock (RMSE over the rendered pixels, and mean
+  // |laplacian| as a speckle proxy — the <img> reads 17.8):
+  //   512 master straight into the tile ...... RMSE 10.9   speckle 20.4
+  //   mip built with one drawImage ...........      4.9            17.0
+  //   mip area-averaged (this) ...............      1.9            18.0
+  // The second half of the shimmer: WebKitGTK has no fractional-scale support,
+  // so on a 1.5x output it rasters the page at devicePixelRatio 2 and GTK
+  // composites the whole page down by 0.75 — one more bilinear pass, outside the
+  // page, on every frame. Rastering icons for the devicePixelRatio grid feeds
+  // that pass content finer than the grid it lands on, and it speckles thin
+  // strokes exactly the way an oversampled tile texture does — with <img> and
+  // <canvas> alike, which is why a browser on the same output (true fractional,
+  // no composite downscale) looks clean while the dock did not. The mips
+  // therefore stay SIZED on the device grid (1:1 into the page buffer, no
+  // resample WebKit-side at rest) but are BUILT with the averaging footprint
+  // widened to the output pixel (mipFootprint below): content band-limited to
+  // the pixels that actually reach the screen is phase-stable under the
+  // composite downscale, without paying a second upsample blur.
   const ICON_RASTER_PX = 512;
-  const iconBitmaps = new Map(); // src -> Promise<ImageBitmap | null>
-  const liveIconCanvases = new Set(); // { node, src } for the repaint safety net
+  const iconBitmaps = new Map(); // src -> Promise<ImageBitmap | null> (the master)
+  const iconMips = new Map(); // `${src}@${px}` -> Promise<ImageBitmap | null>
+  const liveIconCanvases = new Set(); // { node, src, i, px } for sizing + the repaint net
+  // devicePixelRatio fires no event of its own; a resolution media query does, and
+  // re-arms itself because the effect reads the value it matches on. Without this a
+  // display-scale change would leave every tile rastered for the old grid.
+  let deviceScale = $state(typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1);
+  $effect(() => {
+    const media = window.matchMedia(`(resolution: ${deviceScale}dppx)`);
+    const onChange = () => (deviceScale = window.devicePixelRatio || 1);
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  });
+  // The output's fractional scale, pushed by the host (null without one — plain
+  // browsers already render on the grid they report).
+  let outputScale = $state(null);
+  // The finest grid our pixels actually land on. min() and not just outputScale:
+  // if WebKitGTK ever gains fractional scaling, devicePixelRatio becomes the
+  // fractional value itself, the composite downscale disappears, and this folds
+  // back to the device grid on its own.
+  const rasterScale = $derived(
+    outputScale ? Math.min(deviceScale, outputScale) : deviceScale,
+  );
+  // How much wider than a device pixel each mip pixel's averaging window is —
+  // the band-limit for the composite downscale (4/3 on a 1.5x output, 1 when
+  // the grids agree and this is a no-op).
+  const mipFootprint = $derived(Math.max(1, deviceScale / rasterScale));
 
   function iconBitmap(src) {
     let entry = iconBitmaps.get(src);
@@ -887,7 +952,12 @@
         const k = Math.min(ICON_RASTER_PX / w, ICON_RASTER_PX / h);
         const dw = w * k;
         const dh = h * k;
-        ctx.drawImage(img, (ICON_RASTER_PX - dw) / 2, (ICON_RASTER_PX - dh) / 2, dw, dh);
+        // The master is only ever an intermediate — the rungs are area-averaged
+        // out of it — but it is still a shrink, so give it the same treatment
+        // once it passes 2x. Aspect is preserved, so a non-square icon still
+        // lands centred in the square master.
+        const fitted = k < 0.5 ? shrinkArea(img, w, h, dw, dh) : img;
+        ctx.drawImage(fitted, (ICON_RASTER_PX - dw) / 2, (ICON_RASTER_PX - dh) / 2, dw, dh);
         return await createImageBitmap(off);
       } catch {
         return null;
@@ -897,32 +967,255 @@
     return entry;
   }
 
-  function paintIconCanvas(node, bmp) {
+  /// One resample into a fresh canvas.
+  function shrinkStep(source, w, h) {
+    const off = document.createElement('canvas');
+    off.width = Math.max(1, Math.round(w));
+    off.height = Math.max(1, Math.round(h));
+    const ctx = off.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(source, 0, 0, off.width, off.height);
+    return off;
+  }
+
+  /// Shrink `source` (`fromW` x `fromH`) to `toW` x `toH` by averaging the source
+  /// area behind each destination pixel. See areaResample for why a plain
+  /// drawImage cannot be used here — it is the whole reason icons shimmered.
+  function shrinkArea(source, fromW, fromH, toW, toH, footprint = 1) {
+    const w = Math.max(1, Math.round(toW));
+    const h = Math.max(1, Math.round(toH));
+    const src = shrinkStep(source, fromW, fromH); // into a canvas we can read
+    const data = src.getContext('2d').getImageData(0, 0, src.width, src.height);
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    const pixels = areaResample(data.data, src.width, src.height, w, h, footprint);
+    out.getContext('2d').putImageData(new ImageData(pixels, w, h), 0, 0);
+    return out;
+  }
+
+  /// A mip of the master: sized to `px` device pixels, band-limited to the
+  /// output grid (mipFootprint). Built once per (icon, rung, footprint) and
+  /// held like the master is — these are the pixels tiles actually paint.
+  //
+  // The footprint is part of the key because it is baked into the pixels: the
+  // host's output scale lands with the Ready batch, AFTER the startup rasters
+  // are built, and those must not be mistaken for the re-gridded ones.
+  function iconMip(src, px) {
+    const key = `${src}@f${mipFootprint}@${px}`;
+    let entry = iconMips.get(key);
+    if (entry) return entry;
+    entry = (async () => {
+      const master = await iconBitmap(src);
+      if (!master) return null;
+      try {
+        return await createImageBitmap(
+          shrinkArea(master, ICON_RASTER_PX, ICON_RASTER_PX, px, px, mipFootprint),
+        );
+      } catch {
+        return null;
+      }
+    })();
+    iconMips.set(key, entry);
+    return entry;
+  }
+
+  // Rungs of the raster ladder, in device pixels: resting size up to full zoom.
+  // Recomputed when the icon size, the zoom bump or the display scale changes.
+  // (Device pixels, NOT output pixels: at rest the mip then lands 1:1 in the
+  // page buffer. The output grid enters as the mips' band-limit, not their size.)
+  let rasterLadder = $derived(
+    buildRasterLadder({ base: BASE, faceMax: FACE_MAX, dpr: deviceScale, step: RASTER_STEP }),
+  );
+
+  /// Device pixels to raster a tile at, for a magnification factor of `scale`.
+  const rasterPxFor = (scale) =>
+    rasterRungFor(rasterLadder, { base: BASE, scale, dpr: deviceScale });
+
+  function paintIconCanvas(rec, bmp, px) {
+    const node = rec.node;
     if (!node || !bmp) return;
-    if (node.width !== ICON_RASTER_PX) node.width = ICON_RASTER_PX;
-    if (node.height !== ICON_RASTER_PX) node.height = ICON_RASTER_PX;
+    if (node.width !== px) node.width = px;
+    if (node.height !== px) node.height = px;
     const ctx = node.getContext('2d');
     if (!ctx) return;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.clearRect(0, 0, ICON_RASTER_PX, ICON_RASTER_PX);
-    ctx.drawImage(bmp, 0, 0);
+    try {
+      ctx.clearRect(0, 0, px, px);
+      ctx.drawImage(bmp, 0, 0, px, px);
+    } catch {
+      return; // the mip was swept between the await and here; the next sync repaints
+    }
+    node.dataset.mip = `${px}:${bmp.width}:f${mipFootprint}`;
+    rec.px = px;
   }
 
-  /// Tile icon: paints from the owned bitmap, repaints when the icon changes.
-  function iconCanvas(node, src) {
-    const rec = { node, src };
+  /// Paint `rec` at rung `px`. The mip may not exist yet on the very first hover
+  /// past a rung; the await lands within a frame or two and the stale-guard drops
+  /// it if the tile has moved on (or changed icon) in the meantime.
+  function setIconRaster(rec, px) {
+    const src = rec.src;
+    rec.want = px;
+    rec.refined = null; // the ladder owns this tile again
+    const mip = iconMip(src, px);
+    mip.then((bmp) => {
+      if (rec.src !== src || rec.want !== px) return;
+      paintIconCanvas(rec, bmp, px);
+    });
+  }
+
+  const RASTER_SETTLE_MS = 180;
+  let rasterSettleTimer = 0;
+
+  /// Keep every tile's raster on the rung its current magnification asks for.
+  /// Runs per frame off `scales`; the rung compare is the early-out, so a frame
+  /// where nothing crossed a rung costs one multiply per tile.
+  //
+  // Both directions, immediately. Descending late was tempting — it is only
+  // bookkeeping, and it saves repaints — but it breaks the one invariant that
+  // stops the shimmer: while the cursor sweeps the row, a tile that was big would
+  // keep its big texture all the way back down and get minified the whole time,
+  // which is the artifact, not an optimisation. Switching rungs is a canvas resize
+  // and one drawImage from a mip that is already built, so it is cheap enough to
+  // do the honest thing every frame.
+  function syncIconRasters() {
+    for (const rec of liveIconCanvases) {
+      const scale = scales[rec.i] ?? 1;
+      if (rec.refined != null) {
+        // a refined (exact-size) raster survives hand tremor and slow drift;
+        // only a real move re-enters the ladder (see refineIconRasters)
+        const shown = BASE * scale * deviceScale;
+        if (magnifying && Math.abs(shown - rec.refined) < refineSlackFor(shown)) continue;
+        rec.refined = null;
+      }
+      const px = rasterPxFor(scale);
+      if (px !== rec.want) setIconRaster(rec, px);
+    }
+  }
+
+  // --- idle refine: exact-size rasters for a paused magnification -------------
+  // A held magnification parks most tiles BETWEEN rungs: the rung is GPU-
+  // upsampled by a fractional 1..1.12x, and the leakage of that interpolation is
+  // one more thing for the composite downscale to speckle. Invisible while the
+  // row moves — but a hand resting on the mouse micro-jitters the subpixel
+  // phase, and the strokes boil in place. So when the envelope goes quiet while
+  // magnified, every tile re-rasters at its EXACT shown device size: upsample
+  // factor 1, the same one-resample chain the resting state gets. The slack
+  // keeps that raster through tremor instead of thrashing rung repaints and
+  // rebuilds at the tremor rate; crossing it is a real move and rejoins the
+  // ladder on the next sync.
+  const REFINE_QUIET_MS = 90;
+  // How far the shown size may drift from a refined raster before the tile
+  // rejoins the ladder. Proportional, not fixed: what the eye tolerates is the
+  // relative scale error of showing a u!=1 texture (2% reads as nothing), and a
+  // fixed slack made small tiles cross — and pop rung->exact->rung — several
+  // times over a slow deliberate drift that a big tile absorbed entirely. The
+  // floor keeps sub-pixel tremor covered on the smallest sizes; the whole range
+  // stays far under the 12% rung step, so real motion still rejoins the ladder
+  // immediately.
+  const refineSlackFor = (shownPx) => Math.max(2.5, shownPx * 0.02);
+  let refineTimer = 0;
+  function cancelIconRefine() {
+    if (refineTimer) {
+      clearTimeout(refineTimer);
+      refineTimer = 0;
+    }
+  }
+  function scheduleIconRefine() {
+    cancelIconRefine();
+    refineTimer = window.setTimeout(refineIconRasters, REFINE_QUIET_MS);
+  }
+  function refineIconRasters() {
+    refineTimer = 0;
+    if (!magnifying) return;
+    for (const rec of liveIconCanvases) {
+      const shown = BASE * (scales[rec.i] ?? 1) * deviceScale;
+      // floor, not round: rounding up would minify by a fraction of a texel,
+      // and upsample-only is the invariant that keeps every resample smooth
+      const px = Math.floor(shown);
+      if (px <= 0) continue;
+      // the same slack the sync uses: a raster refined for (almost) this size
+      // already exists — rebuilding it 1px different on every tremor lull IS
+      // the boil this pass is here to remove
+      if (rec.refined != null && Math.abs(shown - rec.refined) < refineSlackFor(shown)) continue;
+      const src = rec.src;
+      rec.want = px;
+      rec.refined = px;
+      // an exact rung reuses its cached mip (rest and peak zoom land here);
+      // anything else is a one-off build straight from the master, uncached —
+      // arbitrary hold sizes would silt up the mip cache
+      const source = rasterLadder.includes(px)
+        ? iconMip(src, px)
+        : iconBitmap(src).then((master) =>
+            master
+              ? shrinkArea(master, ICON_RASTER_PX, ICON_RASTER_PX, px, px, mipFootprint)
+              : null,
+          );
+      source.then((bmp) => {
+        if (rec.src !== src || rec.want !== px) return;
+        paintIconCanvas(rec, bmp, px);
+      });
+    }
+  }
+
+  /// Mips no current setting asks for any more — every icon-size change mints a
+  /// new ladder (and a settings slider drags through dozens of them), and an
+  /// output-scale change re-bakes the band-limit into every key.
+  function dropStaleIconMips() {
+    const keep = new Set(rasterLadder.map((px) => `@f${mipFootprint}@${px}`));
+    for (const [key, entry] of iconMips) {
+      const at = key.lastIndexOf('@f');
+      if (at >= 0 && keep.has(key.slice(at))) continue;
+      iconMips.delete(key);
+      entry.then((bmp) => bmp?.close?.());
+    }
+  }
+
+  $effect(() => {
+    scales;
+    rasterLadder;
+    syncIconRasters();
+  });
+
+  // An output-scale push re-bakes the band-limit, which lives in the PIXELS, not
+  // the rung size — every tile repaints even though its rung px is unchanged.
+  // In practice this runs once, at the first Ready after startup rasters.
+  $effect(() => {
+    mipFootprint;
+    for (const rec of liveIconCanvases) rec.want = 0;
+    untrack(syncIconRasters);
+  });
+
+  // A new ladder (icon size, zoom bump, display scale) or a new footprint
+  // (output scale) leaves the old mips cached. Sweep and re-warm once things
+  // stop moving — the Settings slider drags through a ladder per step and none
+  // of those are worth building.
+  $effect(() => {
+    rasterLadder;
+    mipFootprint;
+    if (rasterSettleTimer) clearTimeout(rasterSettleTimer);
+    rasterSettleTimer = window.setTimeout(() => {
+      rasterSettleTimer = 0;
+      dropStaleIconMips();
+      warmZoomRungs();
+    }, RASTER_SETTLE_MS);
+  });
+
+  /// Tile icon: paints from the owned mips, repaints when the icon changes.
+  function iconCanvas(node, param) {
+    const rec = { node, src: param.src, i: param.i, px: 0, want: 0, refined: null };
     liveIconCanvases.add(rec);
-    const draw = async (s) => {
-      const bmp = await iconBitmap(s);
-      if (rec.src === s) paintIconCanvas(node, bmp);
-    };
-    draw(src);
+    setIconRaster(rec, rasterPxFor(scales[rec.i] ?? 1));
     return {
       update(next) {
-        if (next === rec.src) return;
-        rec.src = next;
-        draw(next);
+        rec.i = next.i;
+        if (next.src === rec.src) return;
+        rec.src = next.src;
+        rec.px = 0;
+        rec.want = 0;
+        setIconRaster(rec, rasterPxFor(scales[rec.i] ?? 1));
       },
       destroy() {
         liveIconCanvases.delete(rec);
@@ -935,9 +1228,32 @@
   /// drawImage calls, so it is cheap enough to just do on every reveal.
   function repaintIconCanvases() {
     for (const rec of liveIconCanvases) {
-      const entry = iconBitmaps.get(rec.src);
-      if (entry) entry.then((bmp) => paintIconCanvas(rec.node, bmp));
+      setIconRaster(rec, rasterPxFor(scales[rec.i] ?? 1));
     }
+    scheduleRestSnap();
+  }
+
+  /// Build the rungs above resting one at a time, in whatever gaps the browser
+  /// has. Kicked off behind the startup decode and again whenever the ladder
+  /// changes, so a hover never has to build more than it happens to catch.
+  const idle =
+    typeof requestIdleCallback === 'function'
+      ? (fn) => requestIdleCallback(fn, { timeout: 500 })
+      : (fn) => window.setTimeout(fn, 32);
+  let warmGeneration = 0;
+  function warmZoomRungs(srcs = [...new Set(displayTiles.map((g) => g.icon).filter(Boolean))]) {
+    const work = [];
+    for (const px of rasterLadder.slice(1)) for (const src of srcs) work.push([src, px]);
+    if (work.length === 0) return;
+    // A new ladder abandons the pass in flight — its rungs are the old sizes.
+    const generation = ++warmGeneration;
+    let i = 0;
+    const pump = () => {
+      if (generation !== warmGeneration || i >= work.length) return;
+      const [src, px] = work[i++];
+      iconMip(src, px).finally(() => idle(pump));
+    };
+    idle(pump);
   }
 
   let startupDecodePromise = null;
@@ -948,9 +1264,19 @@
     const srcs = [...new Set(displayTiles.map((g) => g.icon).filter(Boolean))];
     if (srcs.length === 0 || typeof Image === 'undefined') return Promise.resolve();
 
-    // Warms the SAME cache the tiles paint from, so startup pays the decode once
-    // and nothing decodes again for the life of the process.
-    const decodes = Promise.allSettled(srcs.map((src) => iconBitmap(src)));
+    // Warms the SAME caches the tiles paint from, so startup pays the decode once
+    // and nothing decodes again for the life of the process. Only the RESTING
+    // rung is built here — that is what the first paint needs. The zoom rungs are
+    // ~1.5ms of area-average each and there are three per icon, which is a
+    // reveal's worth of main thread if it all lands at once, so they trickle in
+    // afterwards (see warmZoomRungs); until one arrives its tile paints the rung
+    // below, upscaled.
+    const decodes = Promise.allSettled(
+      srcs.map((src) =>
+        iconBitmap(src).then((bmp) => (bmp ? iconMip(src, rasterLadder[0]) : null)),
+      ),
+    );
+    warmZoomRungs(srcs);
 
     return Promise.race([
       decodes,
@@ -1155,6 +1481,85 @@
   // everywhere else, where the transform IS the animation: the reorder drag-shift, and
   // the resting-position slide when a tile enters or leaves the row.
   let magnifying = $derived(scales.length > 0);
+  // A magnification leaves every tile canvas in the composited-layer state the
+  // animated transform promoted it into, and WebKit renders that path visibly
+  // differently from the cold-boot one: identical DOM, identical canvas bytes
+  // (verified by content hash), yet the on-screen tile comes out crisper — its
+  // thin strokes alias under the GTK fractional-scale downscale again (the
+  // milder post-zoom shimmer). A display toggle inside a single style pass
+  // rebuilds the element's layer without one hidden frame ever being painted,
+  // and returns the tile to the cold path — measured pixel-exact against a
+  // never-zoomed dock. One batched reflow, one rAF after the ramp hands the row
+  // back to rest (so the last transform write of the ramp is already behind us).
+  let relayerRaf = 0;
+  $effect(() => {
+    if (relayerRaf) {
+      cancelAnimationFrame(relayerRaf);
+      relayerRaf = 0;
+    }
+    if (magnifying) return;
+    relayerRaf = requestAnimationFrame(() => {
+      relayerRaf = 0;
+      const nodes = [...liveIconCanvases].map((rec) => rec.node);
+      for (const node of nodes) node.style.display = 'none';
+      void document.body.offsetWidth; // one forced reflow for the whole batch
+      for (const node of nodes) node.style.display = '';
+    });
+  });
+
+  // --- rest phase snap ---------------------------------------------------------
+  // A resting tile's raster is 1:1 with the device grid in SIZE (the resting rung
+  // is exactly round(BASE * dpr)), but not in PHASE: the centring chain above it
+  // (--tx to two decimals, two left:50% + translate(-50%) hops of fractional
+  // widths) sums to a fractional device offset, different per tile. A texel
+  // bilinear-sampled at phase 0.5 lands half-bright on two pixels — thin strokes
+  // read chunky on one icon and soft on its neighbour, from content that is
+  // byte-identical. So once the row settles at rest, measure each canvas's real
+  // corner, and cancel the leftover fraction with a compensating translate
+  // (--snap-x/y). BOTH .ico transforms carry the vars: only the resting state
+  // needs the phase, but if the magnifying transform dropped them the
+  // rest<->zoom handoff would be a one-frame sub-pixel jump, per tile, in a
+  // random direction — visible as a snap at the end of the ramp. Constant
+  // through the ramp, the offset reads as nothing while the row moves.
+  // Corrections are at most half a device pixel.
+  const REST_SNAP_DELAY_MS = 160; // outlast the 110ms return-to-rest transform ease
+  let restSnapTimer = 0;
+  function scheduleRestSnap() {
+    if (restSnapTimer) clearTimeout(restSnapTimer);
+    restSnapTimer = window.setTimeout(snapRestPhase, REST_SNAP_DELAY_MS);
+  }
+  function snapRestPhase() {
+    restSnapTimer = 0;
+    if (magnifying) return;
+    const dpr = window.devicePixelRatio || 1;
+    // read every rect first, then write every style: one reflow for the batch
+    const seen = [];
+    for (const rec of liveIconCanvases) {
+      const node = rec.node;
+      if (!node?.isConnected) continue;
+      if (node.closest('.bouncing')) continue; // mid-bounce rects are transient
+      seen.push({ node, rect: node.getBoundingClientRect() });
+    }
+    for (const { node, rect } of seen) {
+      const sx = parseFloat(node.style.getPropertyValue('--snap-x')) || 0;
+      const sy = parseFloat(node.style.getPropertyValue('--snap-y')) || 0;
+      // the rect already includes the current snap; shift by what is still left
+      const rx = rect.left * dpr - Math.round(rect.left * dpr);
+      const ry = rect.bottom * dpr - Math.round(rect.bottom * dpr);
+      if (Math.abs(rx) < 1e-3 && Math.abs(ry) < 1e-3) continue;
+      node.style.setProperty('--snap-x', `${(sx - rx / dpr).toFixed(4)}px`);
+      node.style.setProperty('--snap-y', `${(sy - ry / dpr).toFixed(4)}px`);
+    }
+  }
+  // Re-measure whenever the resting geometry can have moved: the end of a
+  // magnification, a tile entering/leaving/reordering, or a size change. Each
+  // trigger just re-arms the settle timer; the snap itself bails while magnified.
+  $effect(() => {
+    magnifying;
+    displayTiles;
+    GEOMETRY;
+    scheduleRestSnap();
+  });
   let hoverIntentTimer = 0;
   // thumbnail popup session (native surface, no DOM): { g, key, token } | null
   let thumbs = null;
@@ -1549,6 +1954,7 @@
   // and the tail of an eased leave (where the envelope is already 0).
   function resetZoomState() {
     hlog(`teardown — ${hoverState()}`);
+    cancelIconRefine();
     if (hoverIntentTimer) {
       clearTimeout(hoverIntentTimer);
       hoverIntentTimer = 0;
@@ -1633,6 +2039,10 @@
     } else if (zoomAmount !== zoomTarget || shapesSettling) {
       // the envelope OR the per-icon shapes keep moving without further pointer input
       scheduleRecompute();
+    } else if (zoomTarget === 1) {
+      // magnified and fully settled: the cursor is parked. Exact-size rasters
+      // for the held pose (see refineIconRasters).
+      scheduleIconRefine();
     }
   }
   function applyHoverForTiles(nextTiles, layout = restRow(nextTiles)) {
@@ -3874,7 +4284,7 @@
                     class="ico"
                     role="img"
                     aria-label={g.name}
-                    use:iconCanvas={g.icon}
+                    use:iconCanvas={{ src: g.icon, i }}
                   ></canvas>
                 {:else}
                   <span class="fallback">{initial(g)}</span>
@@ -4309,7 +4719,12 @@
     width: var(--face-max);
     height: var(--face-max);
     object-fit: contain;
-    transform: translateX(-50%) scale(var(--ico-scale, 1));
+    /* --snap-x/y (see snapRestPhase) rides through the zoom too: it is measured
+       at rest, but dropping it here would make the magnifying->rest handoff a
+       one-frame sub-pixel jump — the ramp's last frame unsnapped, the first
+       resting frame snapped. Constant during the ramp, so it reads as nothing. */
+    transform: translate3d(var(--snap-x, 0px), var(--snap-y, 0px), 0) translateX(-50%)
+      scale(var(--ico-scale, 1));
     transform-origin: center bottom;
     /* Only for the abrupt resets (drag start, hide) that zero `scales` in
        one frame; the magnification itself is the JS envelope. See .dock.magnifying. */
@@ -4319,6 +4734,29 @@
     user-select: none;
     -webkit-user-drag: none;
     pointer-events: none;
+  }
+  /* At rest the FACE_MAX box costs an upsample (mip -> box) and a GPU minify
+     (box -> screen) that cancel in size but not in sharpness. Resting is the state
+     that gets stared at, so drop both: the box IS the visual size and the canvas
+     backing is exactly its device pixels, which is the same one-resample path the
+     engine gives a plain <img>. The FACE_MAX box comes back for the magnification,
+     where per-frame layout would be the expensive thing (see Fix 2 in
+     docs/high-refresh-rendering.md) and the motion hides the difference. Geometry
+     is identical in both states — `--icon-size` is the rendered size — so the
+     hand-off at the start and end of a hover is invisible. */
+  .dock:not(.magnifying) .ico {
+    width: var(--icon-size, var(--base));
+    height: var(--icon-size, var(--base));
+    /* --snap-x/y: the measured sub-pixel correction that parks the resting raster
+       on the device grid (see snapRestPhase). The magnifying transform carries the
+       same vars, so this state is transform-continuous with the ramp's last frame. */
+    transform: translate3d(var(--snap-x, 0px), var(--snap-y, 0px), 0) translateX(-50%);
+    /* No transition here, or the hand-off out of a magnification ANIMATES: the box
+       snaps to the visual size in one style pass while `transform` still carries
+       the shrink-to-fit scale, and the 110ms ease then grows the icon from 56% back
+       to 100% — measured as a 33px -> 60px pulse one frame after the ramp landed.
+       The transform is constant in this state, so there is nothing to ease anyway. */
+    transition: none;
   }
   .icon .ico {
     filter: var(--ico-shadow-filter, none);

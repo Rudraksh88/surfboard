@@ -119,7 +119,7 @@ fn main() -> glib::ExitCode {
 fn build(app: &Application) {
     let tooltip_shape = Rc::new(RefCell::new(TooltipShape::default()));
     let provider = gtk4::CssProvider::new();
-    provider.load_from_data(
+    provider.load_from_string(
         "window, window.background, window.csd, window.solid-csd { \
          background-color: transparent; background-image: none; \
          box-shadow: none; border: none; outline: none; }\n\

@@ -1003,6 +1003,11 @@
   // host's output scale lands with the Ready batch, AFTER the startup rasters
   // are built, and those must not be mistaken for the re-gridded ones.
   function iconMip(src, px) {
+    // A full-size "mip" is the master itself (only the kill-switch ladder asks:
+    // the real ladder tops out at round(FACE_MAX * dpr), far below 512). No
+    // band-limit either — a 512 rung is never shown 1:1, and raw mode exists to
+    // reproduce the pre-mip path exactly.
+    if (px === ICON_RASTER_PX) return iconBitmap(src);
     const key = `${src}@f${mipFootprint}@${px}`;
     let entry = iconMips.get(key);
     if (entry) return entry;
@@ -1025,9 +1030,25 @@
   // Recomputed when the icon size, the zoom bump or the display scale changes.
   // (Device pixels, NOT output pixels: at rest the mip then lands 1:1 in the
   // page buffer. The output grid enters as the mips' band-limit, not their size.)
+  // Kill switch for the raster pipeline: __iconPipeline(false) pins every tile
+  // to the raw 512 master — the pre-mip path — so a suspected frame drop can be
+  // A/B'd live in seconds. Deliberately zero steady-state cost: flipping it
+  // swaps the ladder $derived ONCE (a single 512 rung makes rasterPxFor return
+  // 512 forever, so the per-frame sync early-outs exactly as before, no new
+  // branch), the mip sweep then frees the real mips, and the only rawIcons
+  // guards sit in event-frequency code (zoom-end relayer, quiet-timer refine,
+  // settle-timer snap) — never in the per-frame path. Snap offsets stay applied
+  // so raw mode differs in TEXTURES only, keeping the A/B honest.
+  let rawIcons = $state(false);
   let rasterLadder = $derived(
-    buildRasterLadder({ base: BASE, faceMax: FACE_MAX, dpr: deviceScale, step: RASTER_STEP }),
+    rawIcons
+      ? [ICON_RASTER_PX]
+      : buildRasterLadder({ base: BASE, faceMax: FACE_MAX, dpr: deviceScale, step: RASTER_STEP }),
   );
+  window.__iconPipeline = (on = true) => {
+    rawIcons = !on;
+    return rawIcons ? 'icon pipeline OFF — raw 512 masters' : 'icon pipeline ON';
+  };
 
   /// Device pixels to raster a tile at, for a magnification factor of `scale`.
   const rasterPxFor = (scale) =>
@@ -1129,7 +1150,7 @@
   }
   function refineIconRasters() {
     refineTimer = 0;
-    if (!magnifying) return;
+    if (!magnifying || rawIcons) return;
     for (const rec of liveIconCanvases) {
       const shown = BASE * (scales[rec.i] ?? 1) * deviceScale;
       // floor, not round: rounding up would minify by a fraction of a texel,
@@ -1497,7 +1518,7 @@
       cancelAnimationFrame(relayerRaf);
       relayerRaf = 0;
     }
-    if (magnifying) return;
+    if (magnifying || rawIcons) return;
     relayerRaf = requestAnimationFrame(() => {
       relayerRaf = 0;
       const nodes = [...liveIconCanvases].map((rec) => rec.node);
@@ -1530,7 +1551,9 @@
   }
   function snapRestPhase() {
     restSnapTimer = 0;
-    if (magnifying) return;
+    // rawIcons: hold the LAST measured offsets rather than clearing them, so the
+    // kill switch changes textures only — geometry-identical A/B.
+    if (magnifying || rawIcons) return;
     const dpr = window.devicePixelRatio || 1;
     // read every rect first, then write every style: one reflow for the batch
     const seen = [];

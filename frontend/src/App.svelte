@@ -1579,6 +1579,13 @@
     // rawIcons: hold the LAST measured offsets rather than clearing them, so the
     // kill switch changes textures only — geometry-identical A/B.
     if (magnifying || rawIcons) return;
+    // Mid-slide the dock carries an in-flight transform (a reveal is ~220ms and
+    // this timer fires at 160): any rect read now is a moving target. Re-arm
+    // and measure once the slide has landed.
+    if (slideRaf || slideProgress !== slideTarget) {
+      scheduleRestSnap();
+      return;
+    }
     const dpr = window.devicePixelRatio || 1;
     // read every rect first, then write every style: one reflow for the batch
     const seen = [];
@@ -1591,12 +1598,21 @@
     for (const { node, rect } of seen) {
       const sx = parseFloat(node.style.getPropertyValue('--snap-x')) || 0;
       const sy = parseFloat(node.style.getPropertyValue('--snap-y')) || 0;
-      // the rect already includes the current snap; shift by what is still left
-      const rx = rect.left * dpr - Math.round(rect.left * dpr);
-      const ry = rect.bottom * dpr - Math.round(rect.bottom * dpr);
-      if (Math.abs(rx) < 1e-3 && Math.abs(ry) < 1e-3) continue;
-      node.style.setProperty('--snap-x', `${(sx - rx / dpr).toFixed(4)}px`);
-      node.style.setProperty('--snap-y', `${(sy - ry / dpr).toFixed(4)}px`);
+      // ABSOLUTE correction, derived from the UN-snapped geometry (the rect
+      // minus the snap it already carries). Each measurement fully replaces
+      // the previous one, so the stored offset is bounded to half a device
+      // pixel forever — a reading taken at a bad moment costs at most that,
+      // once, and the next settle replaces it. The first version corrected on
+      // top of prior corrections; with occasional mid-animation reads, hours
+      // of zoom/reveal cycles random-walked the offsets whole pixels and the
+      // row visibly drifted off the plate and indicators.
+      const bx = (rect.left - sx) * dpr;
+      const by = (rect.bottom - sy) * dpr;
+      const nx = (Math.round(bx) - bx) / dpr;
+      const ny = (Math.round(by) - by) / dpr;
+      if (Math.abs(nx - sx) < 1e-3 && Math.abs(ny - sy) < 1e-3) continue;
+      node.style.setProperty('--snap-x', `${nx.toFixed(4)}px`);
+      node.style.setProperty('--snap-y', `${ny.toFixed(4)}px`);
     }
   }
   // Re-measure whenever the resting geometry can have moved: the end of a

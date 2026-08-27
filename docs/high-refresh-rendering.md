@@ -320,9 +320,14 @@ row (every tile's `--tx` moves during a magnification) re-rolls the phase per
 frame — which is shimmer with no scale change at all.
 
 Fix: measure, don't derive. When the row settles at rest (160ms after the last
-geometry trigger — outlasting the 110ms return-to-rest ease), `snapRestPhase`
-reads each canvas's `getBoundingClientRect`, takes the fractional part of its
-device-pixel corner, and cancels it with a compensating translate (`--snap-x/y`),
+geometry trigger — outlasting the 110ms return-to-rest ease; deferred again if
+a visibility slide is still in flight), `snapRestPhase` reads each canvas's
+`getBoundingClientRect`, takes the fractional part of its device-pixel corner
+AFTER subtracting the snap the rect already carries, and stores the correction
+ABSOLUTELY (`--snap-x/y`) — each measurement replaces the last, keeping the
+offset bounded to half a device pixel forever. (Incremental corrections plus
+occasional mid-animation reads random-walked the row whole pixels off the
+plate over a long uptime.) The vars are
 carried by BOTH `.ico` transforms — only rest needs the phase, but if the
 magnifying transform dropped the vars, the rest↔zoom handoff would be a
 one-frame sub-pixel jump per tile (user saw it as a snap at ~95% of the

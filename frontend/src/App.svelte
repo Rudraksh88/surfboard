@@ -311,9 +311,27 @@
       });
     } else {
       streamSlideProgress(0);
-      flushSync(() => (dockHidden = true));
-      if (dockEl) dockEl.style.transform = '';
-      toRust({ type: 'hidefinished', generation });
+      // Let the fully-offscreen frame PRESENT first. The teardown that used to
+      // sit in this callback (flushSync's whole-app flush, the hidden-class
+      // restyle, the bridge send) delayed the ramp's own last frame, so the
+      // final sliver of dock visibly hung at the screen edge for a frame or
+      // two. The reveal side already holds its finish one frame past the last
+      // icon frame for the same reason — this is the hide-side mirror.
+      slideRaf = requestAnimationFrame(() => {
+        slideRaf = 0;
+        if (slideGeneration !== generation || slideTarget !== 0) return;
+        flushSync(() => (dockHidden = true));
+        if (dockEl) dockEl.style.transform = '';
+        toRust({ type: 'hidefinished', generation });
+        // A hide can land mid-ease (slide shorter than the zoom-out): finish
+        // normalizing off screen. Deferred — timers still fire unmapped, and
+        // rAF may not — so the next reveal always starts from rest.
+        if (scales.length > 0 || zoomAmount !== 0) {
+          window.setTimeout(() => {
+            if (dockHidden && (scales.length > 0 || zoomAmount !== 0)) resetZoomState();
+          }, 80);
+        }
+      });
     }
   }
   function cancelSlideRamp() {
@@ -483,12 +501,12 @@
         visibilityRevealGeneration = 0;
         pendingStartupPointer = null;
         hiddenSince = performance.now();
-        resetZoomState();
         dismissThumbs();
         if (!revealGeneration || dockHidden || !startupDone) {
           // Cold start, resync, or nothing on screen to animate: land the end
           // state. Acking the generation (when present) releases the host's
           // fallback timer instead of making it wait the timer out.
+          resetZoomState();
           landSlide(false);
           flushSync(() => (dockHidden = true));
           if (revealGeneration) toRust({ type: 'hidefinished', generation: revealGeneration });
@@ -496,7 +514,14 @@
         }
         // Streamed hide: dockHidden (and its pointer-events cut) lands when
         // the ramp does; host-side input is already dead. A reveal arriving
-        // mid-ramp retargets from the current position.
+        // mid-ramp retargets from the current position. The zoom is NOT
+        // hard-reset here (that snapped the icons and plate to rest in one
+        // frame while tile positions still eased — the dodge glitch): it gets
+        // ordinary leave semantics, so a magnified row eases to rest WITH the
+        // slide, exactly like a hover-out in always-visible mode. The zoom
+        // loop keeps its own rAF; both animations just composite.
+        cancelIconRefine();
+        resetZoom();
         startSlideRamp(0, revealGeneration);
         return;
       }
@@ -1975,8 +2000,13 @@
   }
   // Immediate teardown, no ramp: drag/edit/hide paths that must freeze the row now,
   // and the tail of an eased leave (where the envelope is already 0).
-  function resetZoomState() {
-    hlog(`teardown — ${hoverState()}`);
+  /// Stop every live zoom input and loop WITHOUT touching the pose: scales and
+  /// the last streamed plate width hold. The streamed hide uses this to carry
+  /// the visible pose off screen as-is — clearing the pose at hide start
+  /// snapped icons and plate to rest one frame before the slide while tile
+  /// positions still eased 110ms, i.e. rest-size icons at zoom spacing (the
+  /// dodge glitch). slideFrame normalizes the pose once the dock is off screen.
+  function stopZoomActivity() {
     cancelIconRefine();
     if (hoverIntentTimer) {
       clearTimeout(hoverIntentTimer);
@@ -1986,11 +2016,15 @@
     hoverActive = false;
     if (raf) cancelAnimationFrame(raf), (raf = 0);
     tooltipVisible = false;
-    scales = [];
-    cancelZoomRamp();
     // pointer left the dock: the popup (if any) survives on the corridor grace
     // timer — the helper's hover events keep it alive if the pointer lands on it
     noteThumbHover(null);
+  }
+  function resetZoomState() {
+    hlog(`teardown — ${hoverState()}`);
+    stopZoomActivity();
+    scales = [];
+    cancelZoomRamp();
     sendPlateW(restingPlateW);
     sendDragAwareInput();
   }

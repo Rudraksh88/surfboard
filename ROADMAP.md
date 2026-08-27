@@ -5,22 +5,14 @@ as items land or shift.
 
 ## Backlog — 2026-08-28 wave
 
-1. **[BUG] Long context menus overflow and clip** _(cheap/medium)_
-   Large multi-window groups still clip once the root menu reaches roughly
-   25 entries. Do not rely on QMenu's private auto-scroller through a
-   layer-shell toplevel. Bound the window section explicitly, preferably with
-   screen-sized `More Windows…` / paged submenus; keep every bulk action
-   reachable and preserve the native Kvantum rows, keyboard navigation and
-   pointer behaviour. Verify live at 17, 25 and 48 windows.
-
-2. **[BUG] Thumbnail popup arrow must track the magnified icon centre**
+1. **[BUG] Thumbnail popup arrow must track the magnified icon centre**
    _(medium, cross-repo)_
    Keep the popup body stable, but anchor both the drawn arrow and Better Blur
    DX's pointed mask to the icon's current visual centre, including edge icons
    displaced by magnification. Carry body and arrow anchors separately so an
    unclamped popup does not chase zoom merely to move its arrow.
 
-3. **[FEAT] Independent tooltip style + synchronized fade** _(medium,
+2. **[FEAT] Independent tooltip style + synchronized fade** _(medium,
    cross-repo)_
    Give tooltips their own Dual / Glass choice so dock and tooltip styles can
    be mixed independently. Tooltip Glass needs its own visual treatment and
@@ -28,7 +20,7 @@ as items land or shift.
    content and Better Blur DX frost as one transition; fading only GTK content
    leaves the compositor blur at full strength and flickers even with zoom off.
 
-4. **[FEAT] Export pins with a preset (optional)** _(medium — deliberately
+3. **[FEAT] Export pins with a preset (optional)** _(medium — deliberately
    last, low prio)_
    Preset export today carries settings only. Add an opt-in (toggle in the
    export flow, default off) that embeds the pin list in the
@@ -97,6 +89,18 @@ commit when you do.
   synchronization from those traces rather than adding another timing handshake.
 
 ## Done (recent)
+
+- **Long context menus paginate instead of clipping** (2026-08-28): groups
+  with up to 12 windows keep their direct native activation rows; larger
+  groups replace that run with bounded `Windows 1–12`, `Windows 13–24`, …
+  submenus. Page lists recursively group at the same limit, so neither a page
+  nor an extreme page index can grow without bound. The existing QMenu
+  submenu path preserves Kvantum styling, hover, keyboard navigation, active
+  dots and activation ids; `Minimize All` and `Close All` remain directly
+  reachable on the root. The native bottom-margin clamp is also valid when a
+  future non-window contributor makes the root taller than the screen.
+  Verified live with the formerly clipping long list; regression coverage
+  exercises the 12/13 boundary and 25, 48 and 145 windows.
 
 - **Auto-fit icon size** (2026-08-28): a crowded dock now shrinks its icons so
   the whole row — *including the magnified envelope, at any cursor position* —

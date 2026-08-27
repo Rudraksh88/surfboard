@@ -25,6 +25,20 @@ const win = (uuid, over = {}) => ({ uuid, title: `w-${uuid}`, active: false, ...
 
 const ids = (items) => items.filter((i) => i.id).map((i) => i.id);
 const sepCount = (items) => items.filter((i) => i.type === 'sep').length;
+const allItems = (items) => items.flatMap((item) => [item, ...allItems(item.items ?? [])]);
+const activateIds = (items) =>
+  allItems(items).filter((item) => item.id?.startsWith('activate:')).map((item) => item.id);
+const windowPages = (items) => items.filter((item) => /^Windows? \d/.test(item.label ?? ''));
+
+function assertWindowSubmenusBounded(items, max = 12) {
+  for (const item of items) {
+    if (!item.items) continue;
+    if (/^Windows? \d/.test(item.label ?? '')) {
+      assert.ok(item.items.length <= max, `${item.label} contains ${item.items.length} rows`);
+    }
+    assertWindowSubmenusBounded(item.items, max);
+  }
+}
 
 test('header first; sections separated; no leading/trailing/double separators', () => {
   const items = appMenuItems(group({ windows: [win('a'), win('b', { active: true })] }));
@@ -41,6 +55,7 @@ test('header first; sections separated; no leading/trailing/double separators', 
 test('single window: no activate list, bulk uses Close', () => {
   const items = appMenuItems(group({ windows: [win('a')] }));
   assert.ok(!ids(items).some((id) => id.startsWith('activate:')));
+  assert.ok(items.some((i) => i.id === 'minimize' && i.label === 'Minimize'));
   assert.ok(items.some((i) => i.id === 'close' && i.label === 'Close'));
 });
 
@@ -71,7 +86,56 @@ test('multi-window: activate entries with active dot, Close All', () => {
     ['activate:a', 'activate:b'],
   );
   assert.ok(items.find((i) => i.id === 'activate:b').dot);
+  assert.ok(items.some((i) => i.id === 'minimize' && i.label === 'Minimize All'));
   assert.ok(items.some((i) => i.id === 'close' && i.label === 'Close All'));
+});
+
+test('window list stays flat through the twelve-row page capacity', () => {
+  const items = appMenuItems(group({ windows: Array.from({ length: 12 }, (_, i) => win(`${i + 1}`)) }));
+  assert.equal(windowPages(items).length, 0);
+  assert.deepEqual(
+    ids(items).filter((id) => id.startsWith('activate:')),
+    Array.from({ length: 12 }, (_, i) => `activate:${i + 1}`),
+  );
+});
+
+test('thirteen windows switch to bounded native submenu pages', () => {
+  const items = appMenuItems(group({ windows: Array.from({ length: 13 }, (_, i) => win(`${i + 1}`)) }));
+  const pages = windowPages(items);
+  assert.deepEqual(pages.map((page) => page.label), ['Windows 1–12', 'Window 13']);
+  assert.deepEqual(activateIds(pages), Array.from({ length: 13 }, (_, i) => `activate:${i + 1}`));
+  assertWindowSubmenusBounded(pages);
+});
+
+test('twenty-five windows paginate while bulk actions remain on the root menu', () => {
+  const windows = Array.from({ length: 25 }, (_, i) => win(`${i + 1}`, { active: i === 20 }));
+  const items = appMenuItems(group({ windows }));
+  const pages = windowPages(items);
+  assert.deepEqual(pages.map((page) => page.label), ['Windows 1–12', 'Windows 13–24', 'Window 25']);
+  assert.deepEqual(activateIds(pages), Array.from({ length: 25 }, (_, i) => `activate:${i + 1}`));
+  assert.equal(allItems(pages).find((item) => item.id === 'activate:21').dot, true);
+  assert.ok(items.some((item) => item.id === 'minimize' && item.label === 'Minimize All'));
+  assert.ok(items.some((item) => item.id === 'close' && item.label === 'Close All'));
+  assertWindowSubmenusBounded(pages);
+});
+
+test('forty-eight windows produce four bounded pages with no lost activation ids', () => {
+  const items = appMenuItems(group({ windows: Array.from({ length: 48 }, (_, i) => win(`${i + 1}`)) }));
+  const pages = windowPages(items);
+  assert.deepEqual(
+    pages.map((page) => page.label),
+    ['Windows 1–12', 'Windows 13–24', 'Windows 25–36', 'Windows 37–48'],
+  );
+  assert.deepEqual(activateIds(pages), Array.from({ length: 48 }, (_, i) => `activate:${i + 1}`));
+  assertWindowSubmenusBounded(pages);
+});
+
+test('the page list recursively groups extreme window counts', () => {
+  const items = appMenuItems(group({ windows: Array.from({ length: 145 }, (_, i) => win(`${i + 1}`)) }));
+  const pages = windowPages(items);
+  assert.deepEqual(pages.map((page) => page.label), ['Windows 1–144', 'Window 145']);
+  assert.deepEqual(activateIds(pages), Array.from({ length: 145 }, (_, i) => `activate:${i + 1}`));
+  assertWindowSubmenusBounded(pages);
 });
 
 test('desktop action labelled New Window replaces the built-in', () => {

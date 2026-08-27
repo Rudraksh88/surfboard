@@ -686,7 +686,11 @@ static void showMenu(const QJsonObject &spec)
     const QSize sz = menu.size();
     int left = sr.width() / 2 + static_cast<int>(offsetX) - sz.width() / 2;
     left = std::clamp(left, 4, std::max(4, sr.width() - sz.width() - 4));
-    int bottomMargin = std::clamp(static_cast<int>(bottom), 4, sr.height() - sz.height() - 4);
+    // Keep the clamp valid even if a future contributor makes the root taller
+    // than the screen. Window activations are paginated before they reach us,
+    // but std::clamp with hi < lo is undefined regardless of the source.
+    int bottomMargin = std::clamp(static_cast<int>(bottom), 4,
+                                  std::max(4, sr.height() - sz.height() - 4));
 
     menu.winId(); // realise the platform window so LayerShellQt can wrap it
     if (auto *ls = LayerShellQt::Window::get(menu.windowHandle())) {

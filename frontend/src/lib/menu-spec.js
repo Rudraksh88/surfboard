@@ -16,15 +16,64 @@
 
 const normalizedMenuLabel = (label) => (label || '').trim().toLowerCase();
 const SETTINGS_APP_ID = 'surfboard-settings-surface';
+// QMenu's private arrow scroller is not reliable when the root QMenu is
+// repurposed as a layer-shell toplevel. Keep every native submenu short enough
+// to fit even on a modest display instead. Small groups stay flat; large ones
+// are split into numbered pages, and the page list itself is recursively
+// grouped if it ever grows beyond this bound.
+const WINDOW_PAGE_SIZE = 12;
+
+const windowRangeLabel = (start, end) =>
+  start === end ? `Window ${start}` : `Windows ${start}–${end}`;
+
+function pagedWindowActions(actions) {
+  let nodes = [];
+  for (let start = 0; start < actions.length; start += WINDOW_PAGE_SIZE) {
+    const end = Math.min(actions.length, start + WINDOW_PAGE_SIZE);
+    nodes.push({
+      start: start + 1,
+      end,
+      item: {
+        label: windowRangeLabel(start + 1, end),
+        items: actions.slice(start, end),
+      },
+    });
+  }
+
+  while (nodes.length > WINDOW_PAGE_SIZE) {
+    const grouped = [];
+    for (let start = 0; start < nodes.length; start += WINDOW_PAGE_SIZE) {
+      const group = nodes.slice(start, start + WINDOW_PAGE_SIZE);
+      if (group.length === 1) {
+        grouped.push(group[0]);
+        continue;
+      }
+      const first = group[0];
+      const last = group.at(-1);
+      grouped.push({
+        start: first.start,
+        end: last.end,
+        item: {
+          label: windowRangeLabel(first.start, last.end),
+          items: group.map((node) => node.item),
+        },
+      });
+    }
+    nodes = grouped;
+  }
+
+  return nodes.map((node) => node.item);
+}
 
 // Multi-window groups: one activate entry per window, active one dotted.
 function windowsSection(g) {
   if (g.windows.length <= 1) return [];
-  return g.windows.map((w) => ({
+  const actions = g.windows.map((w) => ({
     id: `activate:${w.uuid}`,
     label: w.title || g.name,
     dot: Boolean(w.active),
   }));
+  return actions.length <= WINDOW_PAGE_SIZE ? actions : pagedWindowActions(actions);
 }
 
 // MPRIS media controls (context-menu slice 3). The host streams the live
@@ -211,7 +260,11 @@ function bulkSection(g) {
   const hasMinimizableWindow = g.windows.some((w) => w.minimizable !== false);
   const hasClosableWindow = g.windows.some((w) => w.closeable !== false);
   return [
-    { id: 'minimize', label: 'Minimize', disabled: !hasMinimizableWindow },
+    {
+      id: 'minimize',
+      label: g.windows.length > 1 ? 'Minimize All' : 'Minimize',
+      disabled: !hasMinimizableWindow,
+    },
     { id: 'close', label: g.windows.length > 1 ? 'Close All' : 'Close', disabled: !hasClosableWindow },
   ];
 }

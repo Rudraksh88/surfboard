@@ -3,6 +3,46 @@
 Ordered **cheapest effort → meatiest**. Tackle top-down. Keep this file updated
 as items land or shift.
 
+## Backlog — 2026-08-28 wave
+
+1. **[BUG] Long context menus overflow and clip** _(cheap/medium)_
+   Large multi-window groups still clip once the root menu reaches roughly
+   25 entries. Do not rely on QMenu's private auto-scroller through a
+   layer-shell toplevel. Bound the window section explicitly, preferably with
+   screen-sized `More Windows…` / paged submenus; keep every bulk action
+   reachable and preserve the native Kvantum rows, keyboard navigation and
+   pointer behaviour. Verify live at 17, 25 and 48 windows.
+
+2. **[BUG] Thumbnail popup arrow must track the magnified icon centre**
+   _(medium, cross-repo)_
+   Keep the popup body stable, but anchor both the drawn arrow and Better Blur
+   DX's pointed mask to the icon's current visual centre, including edge icons
+   displaced by magnification. Carry body and arrow anchors separately so an
+   unclamped popup does not chase zoom merely to move its arrow.
+
+3. **[FEAT] Independent tooltip style + synchronized fade** _(medium,
+   cross-repo)_
+   Give tooltips their own Dual / Glass choice so dock and tooltip styles can
+   be mixed independently. Tooltip Glass needs its own visual treatment and
+   defaults rather than copying the dock plate's paint parameters. Fade the
+   content and Better Blur DX frost as one transition; fading only GTK content
+   leaves the compositor blur at full strength and flickers even with zoom off.
+
+4. **[FEAT] Export pins with a preset (optional)** _(medium — deliberately
+   last, low prio)_
+   Preset export today carries settings only. Add an opt-in (toggle in the
+   export flow, default off) that embeds the pin list in the
+   `.surfboard.json` envelope — presets are meant to be shared, so a
+   stranger's pins must never ride along silently. Import side: if pins are
+   present, surface that in the always-shown import dialog and apply them
+   only on explicit confirm (merge vs replace to be decided). Pins should
+   export as portable desktop-file ids + match specs, skipping
+   machine-local icon/name override paths (or inlining icon data), so the
+   file works on the recipient's machine. Import should validate the
+   desktop-file ids and skip any that don't exist on the host, and validate
+   the match specs against the current runtime matcher (regexes, etc.)
+   so a bad import doesn't break the dock.
+
 ## Backlog — post-packaging wave (2026-08-07)
 
 Improvise beyond the letter of each item where it helps; leave a note in the
@@ -57,6 +97,25 @@ commit when you do.
   synchronization from those traces rather than adding another timing handshake.
 
 ## Done (recent)
+
+- **Auto-fit icon size** (2026-08-28): a crowded dock now shrinks its icons so
+  the whole row — *including the magnified envelope, at any cursor position* —
+  stays on-screen. `fitIconSize` (dock-geometry.js) scans candidate sizes down
+  from the configured one, each evaluated through `dockGeometry()` itself so
+  clamping stays in step, against `rest + base·bump·maxZoomMass + 2·padX ≤
+  screen − 2·margin`; `maxZoomMass` (zoom-envelope.js) is the closed-form
+  cursor-independent bound on the zoom mass — full-kernel integral over the
+  cell norm, capped at the icon count. The magnified row is centre-anchored,
+  so bounding its total width bounds every edge excursion. Counts come from
+  `displayTiles`, which never carries the transient external-drop placeholder
+  — a drag-over cannot oscillate the size; pins/windows coming and going are
+  the only inputs, and size changes ride the exact reactive paths the
+  settings slider already exercises (rasters re-rung included). Setting:
+  `layout.auto_fit_icons`, default ON, Settings → Layout → "Automatically
+  resize to fit"; off = today's behaviour (row may run offscreen). Verified
+  headless (puppeteer + dist + `__dock` emulation): 32 pins at 1920px → 36px
+  icons, row 1804px; toggle off → 58px, row 2508px (overflow); toggle back →
+  re-fits live. 116 frontend tests + config tests pass.
 
 - **Survive the KWin effects** (2026-08-21): Overview, Grid, Present Windows and
   Show Desktop no longer fling the dock across the screen — every surfboard

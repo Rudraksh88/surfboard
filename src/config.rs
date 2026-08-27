@@ -296,6 +296,9 @@ pub struct SettingsPreset {
 pub struct LayoutSettings {
     #[serde(default = "default_icon_size")]
     pub icon_size: f64,
+    /// Shrink icons automatically when a full, fully magnified dock would outgrow the screen.
+    #[serde(default = "default_true")]
+    pub auto_fit_icons: bool,
     #[serde(default = "default_max_zoom")]
     pub max_zoom: f64,
     /// How far from the cursor the parabolic falloff still lifts an icon. Wider
@@ -324,6 +327,8 @@ pub struct LayoutSettings {
 pub struct LayoutSettingsPatch {
     #[serde(default)]
     pub icon_size: Option<f64>,
+    #[serde(default)]
+    pub auto_fit_icons: Option<bool>,
     #[serde(default)]
     pub max_zoom: Option<f64>,
     #[serde(default)]
@@ -865,6 +870,9 @@ impl LayoutSettings {
         if let Some(value) = patch.icon_size {
             self.icon_size = value;
         }
+        if let Some(value) = patch.auto_fit_icons {
+            self.auto_fit_icons = value;
+        }
         if let Some(value) = patch.max_zoom {
             self.max_zoom = value;
         }
@@ -1110,6 +1118,7 @@ impl Default for LayoutSettings {
     fn default() -> Self {
         Self {
             icon_size: default_icon_size(),
+            auto_fit_icons: default_true(),
             max_zoom: default_max_zoom(),
             falloff_radius: default_falloff_radius(),
             tile_gap: default_tile_gap(),
@@ -1787,13 +1796,16 @@ mod tests {
     #[test]
     fn sparse_layout_patch_rounds_pixels_and_normalizes_indicator_dependency() {
         let mut settings = LayoutSettings::default();
+        assert!(settings.auto_fit_icons);
         settings.apply_patch(&LayoutSettingsPatch {
             icon_size: Some(61.6),
+            auto_fit_icons: Some(false),
             bottom_padding: Some(9.0),
             indicator_offset: Some(20.0),
             ..Default::default()
         });
         assert_eq!(settings.icon_size, 62.0);
+        assert!(!settings.auto_fit_icons);
         assert_eq!(settings.bottom_padding, 9.0);
         assert_eq!(settings.indicator_offset, 5.0);
         assert_eq!(settings.tile_gap, default_tile_gap());

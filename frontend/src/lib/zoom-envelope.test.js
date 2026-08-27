@@ -5,6 +5,7 @@ import {
   cellZoomFalloff,
   continuousZoomMass,
   discreteZoomMass,
+  maxZoomMass,
   zoomFalloff,
   zoomRuns,
 } from './zoom-envelope.js';
@@ -275,4 +276,28 @@ test('hover opens the plate and the row ends still fall off', () => {
   const end = envelopeOf(r, r.centers[11], l);
   assert.ok(middle > r.total + 100, `hover should open the plate, got ${middle - r.total}`);
   assert.ok(end < middle, 'the last icon has neighbours on one side only');
+});
+
+test('maxZoomMass bounds the discrete mass at every cursor position', () => {
+  const layout = LAYOUTS.tuned;
+  const pitch = pitchOf(layout);
+  const { centers, zoomable, total } = row('iiiiiiiiiiiiiiiiiiii'.split(''), layout);
+  const bound = maxZoomMass(layout.radius, pitch, centers.length);
+  for (let cursor = -total / 2 - layout.radius; cursor <= total / 2 + layout.radius; cursor += 7) {
+    const mass = discreteZoomMass(centers, zoomable, cursor, layout.radius, pitch);
+    assert.ok(mass <= bound + 1e-9, `mass ${mass} exceeds bound ${bound} at cursor ${cursor}`);
+  }
+});
+
+test('maxZoomMass caps at one icon when the pitch swallows the kernel', () => {
+  assert.ok(Math.abs(maxZoomMass(120, 240, 50) - 1) < 1e-12);
+  assert.ok(Math.abs(maxZoomMass(120, 400, 50) - 1) < 1e-12);
+});
+
+test('maxZoomMass caps at the icon count for short rows', () => {
+  const unbounded = maxZoomMass(120, 70);
+  assert.ok(unbounded > 2);
+  assert.equal(maxZoomMass(120, 70, 2), 2);
+  assert.equal(maxZoomMass(0, 70, 5), 0);
+  assert.equal(maxZoomMass(120, 0, 5), 0);
 });

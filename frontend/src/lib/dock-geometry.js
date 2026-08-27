@@ -1,3 +1,5 @@
+import { maxZoomMass } from './zoom-envelope.js';
+
 export const DESIGN_BASE = 50;
 
 const finite = (value, fallback) => {
@@ -45,6 +47,39 @@ export function dockGeometry(options = {}) {
     indicatorBottom: indicatorBottomOffset - padBottom,
     plateHeight: iconSize + padTop + padBottom,
   };
+}
+
+// Auto-fit: the largest icon size (<= the configured one) whose row still fits
+// the screen WITH full magnification — so edge icons at max zoom stay on-screen
+// no matter where the cursor sits. The magnified row is centre-anchored and its
+// width is resting + base * bump * mass (see lib/zoom-envelope.js), so bounding
+// the mass by maxZoomMass bounds the row for every cursor position. Each
+// candidate size goes through dockGeometry() itself, so clamping and every
+// derived metric stay in step with the real layout by construction. Sizes are
+// integers on a small range; a descending scan beats assuming monotonicity.
+export function fitIconSize(options = {}, fit = {}) {
+  const configured = dockGeometry(options).base;
+  const iconCount = Math.max(0, Math.round(finite(fit.iconCount, 0)));
+  const separatorCount = Math.max(0, Math.round(finite(fit.separatorCount, 0)));
+  const availableWidth = finite(fit.availableWidth, 0);
+  const edgeMargin = Math.max(0, finite(fit.edgeMargin, 8));
+  const tiles = iconCount + separatorCount;
+  if (!(availableWidth > 0) || tiles === 0) return configured;
+
+  const budget = availableWidth - 2 * edgeMargin;
+  const fits = (size) => {
+    const g = dockGeometry({ ...options, iconSize: size });
+    const rest =
+      iconCount * g.base +
+      separatorCount * g.separatorWidth +
+      Math.max(0, tiles - 1) * g.tileGap;
+    const mass = maxZoomMass(g.falloffRadius, g.base + g.tileGap, iconCount);
+    return rest + g.base * g.zoomBump * mass + 2 * g.padX <= budget;
+  };
+  for (let size = configured; size > 24; size--) {
+    if (fits(size)) return size;
+  }
+  return 24; // floor — a dock this crowded may overflow, accepted
 }
 
 // gtk-layer-shell places the work-area boundary at exclusive_zone + margin.

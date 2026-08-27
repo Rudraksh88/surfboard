@@ -75,6 +75,21 @@ export function discreteZoomMass(centers, zoomable, cursor, radius, pitch = 0) {
   return mass;
 }
 
+// Upper bound on the zoom mass over every cursor position: the sum of the icons'
+// cell-averaged factors is a clipped kernel integral over the run divided by the
+// cell norm, so it can never exceed the FULL kernel integral over that norm — and
+// each factor is <= 1, so it can never exceed the icon count either. This is what
+// auto-fit sizes the row against: resting width + base * bump * maxZoomMass is the
+// widest the row can ever get, at any cursor position.
+export function maxZoomMass(radius, pitch, iconCount = Infinity) {
+  if (!(radius > 0) || !(pitch > 0)) return 0;
+  const norm = spanIntegral(-pitch / 2, pitch / 2, 0, radius);
+  if (norm <= 0) return 0;
+  const full = spanIntegral(-radius, radius, 0, radius); // (4/3) * radius
+  const count = Number.isFinite(iconCount) ? Math.max(0, iconCount) : Infinity;
+  return Math.min(count, full / norm);
+}
+
 // Slot spans (row coords) of each run of adjacent zoomable icons: every icon owns a
 // pitch-wide cell centred on its resting centre, so a run reaches half a pitch past
 // its outer icons. Separators (zoomable === false) split runs. `count` is the run's

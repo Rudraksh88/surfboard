@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { DESIGN_BASE, dockExclusiveZone, dockGeometry } from './dock-geometry.js';
+import { DESIGN_BASE, dockExclusiveZone, dockGeometry, fitIconSize } from './dock-geometry.js';
+import { maxZoomMass } from './zoom-envelope.js';
 
 test('default geometry preserves the tuned dock proportions', () => {
   assert.deepEqual(dockGeometry(), {
@@ -125,4 +126,42 @@ test('docked mode also keeps zero top clearance flush', () => {
   // The helper folds its docked zero-margin deviation into the raw zone:
   // effective boundary = raw zone + configured floating margin.
   assert.equal(zone + 8, 82);
+});
+
+test('fitIconSize keeps the configured size when the row fits', () => {
+  const options = { iconSize: 58, maxZoom: 2.0, tileGap: 16, padX: 12 };
+  assert.equal(
+    fitIconSize(options, { iconCount: 8, separatorCount: 1, availableWidth: 1920 }),
+    58,
+  );
+  // no tiles / no screen info: nothing to solve against
+  assert.equal(fitIconSize(options, { iconCount: 0, availableWidth: 1920 }), 58);
+  assert.equal(fitIconSize(options, { iconCount: 8 }), 58);
+});
+
+test('fitIconSize shrinks a crowded row until the magnified envelope fits', () => {
+  const options = { iconSize: 58, maxZoom: 2.0, tileGap: 16, padX: 12 };
+  const fit = { iconCount: 28, separatorCount: 2, availableWidth: 1920, edgeMargin: 8 };
+  const size = fitIconSize(options, fit);
+  assert.ok(size < 58, `expected a shrink, got ${size}`);
+  assert.ok(size >= 24);
+  // the invariant the fit promises: resting row + worst-case zoom growth + side
+  // padding stays inside the screen minus the edge margins…
+  const need = (iconSize) => {
+    const g = dockGeometry({ ...options, iconSize });
+    const rest =
+      fit.iconCount * g.base +
+      fit.separatorCount * g.separatorWidth +
+      (fit.iconCount + fit.separatorCount - 1) * g.tileGap;
+    const mass = maxZoomMass(g.falloffRadius, g.base + g.tileGap, fit.iconCount);
+    return rest + g.base * g.zoomBump * mass + 2 * g.padX;
+  };
+  assert.ok(need(size) <= fit.availableWidth - 2 * fit.edgeMargin);
+  // …and it is the LARGEST such size.
+  assert.ok(need(size + 1) > fit.availableWidth - 2 * fit.edgeMargin);
+});
+
+test('fitIconSize floors at the minimum icon size', () => {
+  const options = { iconSize: 96, maxZoom: 2.5, tileGap: 20, padX: 16 };
+  assert.equal(fitIconSize(options, { iconCount: 200, availableWidth: 1280 }), 24);
 });

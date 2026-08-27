@@ -1,7 +1,7 @@
 <script>
   import { flushSync, tick, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
-  import { dockExclusiveZone, dockGeometry } from './lib/dock-geometry.js';
+  import { dockExclusiveZone, dockGeometry, fitIconSize } from './lib/dock-geometry.js';
   import { buildTaskGroups, tasksOnCurrentDesktop } from './lib/task-groups.js';
   import { appMenuItems, dockMenuItems } from './lib/menu-spec.js';
   import appIconUrl from './assets/app-icon.png';
@@ -669,7 +669,7 @@
 
   // --- parabolic magnification (macOS-style, GPU only) ---
   // These are semantic inputs; every surface dimension and anchor is derived.
-  let GEOMETRY = $derived(dockGeometry({
+  let GEOMETRY_OPTIONS = $derived({
     iconSize: layoutSettings.icon_size,
     maxZoom: layoutSettings.max_zoom,
     falloffRadius: layoutSettings.falloff_radius,
@@ -680,7 +680,29 @@
     indicatorBottomOffset: layoutSettings.indicator_offset,
     marginBottom: layoutSettings.floating_margin,
     reservedTopClearance: layoutSettings.reserved_top_clearance,
-  }));
+  });
+  // Auto-fit: a crowded row shrinks its icon size below the configured one so the
+  // whole dock — including the magnified envelope, at any cursor position — stays
+  // on-screen (see fitIconSize in lib/dock-geometry.js). Counts come from
+  // displayTiles (declared later; deriveds evaluate lazily after setup), which
+  // never carries the transient external-drop placeholder, so a drag-over cannot
+  // oscillate the size; pins/windows coming and going are the only inputs.
+  let viewportW = $state(window.innerWidth);
+  let fitTileCounts = $derived.by(() => {
+    let icons = 0;
+    let separators = 0;
+    for (const g of displayTiles) isSeparator(g) ? separators++ : icons++;
+    return { icons, separators };
+  });
+  let FIT_ICON_SIZE = $derived.by(() => {
+    if (layoutSettings.auto_fit_icons === false) return layoutSettings.icon_size;
+    return fitIconSize(GEOMETRY_OPTIONS, {
+      iconCount: fitTileCounts.icons,
+      separatorCount: fitTileCounts.separators,
+      availableWidth: viewportW,
+    });
+  });
+  let GEOMETRY = $derived(dockGeometry({ ...GEOMETRY_OPTIONS, iconSize: FIT_ICON_SIZE }));
   let BASE = $derived(GEOMETRY.base);
   let SEP_W = $derived(GEOMETRY.separatorWidth);
   let GAP = $derived(GEOMETRY.tileGap);
@@ -1457,6 +1479,7 @@
     });
   }
   const recenterRow = () => {
+    viewportW = window.innerWidth; // auto-fit re-solves on monitor/size changes
     rowCx = Math.round((window.innerWidth - restingPlateW) / 2);
     armSlideWhenStable();
     sendMinGeom(); // icon x depends on innerWidth

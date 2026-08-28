@@ -83,28 +83,52 @@ Rectangle {
     // tooltip helper); the surface grows downward by the arrow height and the
     // tip x tracks the icon's live visual center (arrowCx from main.cpp, -1
     // until the first placement); the popup body itself remains rest-anchored.
-    readonly property real arrowH: Math.ceil(arrowHeight)
-    readonly property real bodyBottomY: height - arrowH
+    readonly property real arrowH: Math.ceil(Math.max(0, arrowHeight))
+    readonly property real bodyBottomY: height - Math.max(0, arrowHeight)
+    function arrowMetrics(w, h, inset) {
+        const left = inset
+        const top = inset
+        const right = Math.max(w - inset, left)
+        const tipY = Math.max(h - inset, top)
+        const bodyBottom = Math.max(h - Math.max(0, arrowHeight) - inset, top)
+        const r = Math.max(0, Math.min(panel.radius, (right - left) / 2, (bodyBottom - top) / 2))
+        const ah = Math.max(0, Math.min(arrowHalf, (right - left) * 0.22))
+        const rise = Math.max(0, tipY - bodyBottom)
+        const flank = Math.hypot(ah, rise)
+        if (rise <= 0 || flank <= 0)
+            return { enabled: false, half: 0, shoulder: 0, tip: 0, ux: 0, uy: 0, extent: 0, radius: r }
+
+        const bodyRoom = Math.max(0, (right - left) / 2 - r - ah - 2)
+        const requestedShoulder = Math.min(Math.max(0, arrowShoulder), bodyRoom)
+        const requestedTip = Math.max(0, arrowTipRadius)
+        const requested = requestedShoulder + requestedTip
+        const scale = requested > 0 ? Math.min(1, flank * 0.92 / requested) : 1
+        const shoulder = requestedShoulder * scale
+        return {
+            enabled: true,
+            half: ah,
+            shoulder: shoulder,
+            tip: requestedTip * scale,
+            ux: -ah / flank,
+            uy: rise / flank,
+            extent: ah + shoulder,
+            radius: r
+        }
+    }
     // Shared with C++'s blur metadata publisher. This is exactly bubblePath's
     // outer-path clamp, so the compositor frost and painted pointer consume one
     // final centre rather than independently approximating it.
     readonly property real arrowDrawnCx: {
         const left = 1
-        const top = 1
         const right = Math.max(panel.width - 1, left)
-        const bodyBottom = Math.max(panel.height - panel.arrowH - 1, top)
-        const r = Math.max(0, Math.min(panel.radius, (right - left) / 2, (bodyBottom - top) / 2))
-        const ah = Math.max(0, Math.min(arrowHalf, (right - left) * 0.22))
-        const sh = Math.min(arrowShoulder, ah * 0.8)
+        const arrow = panel.arrowMetrics(panel.width, panel.height, 1)
         const rawCx = arrowCx >= 0 ? arrowCx : panel.width / 2
-        return Math.min(Math.max(rawCx, left + r + ah + sh + 2), right - r - ah - sh - 2)
+        const low = left + arrow.radius + arrow.extent + 2
+        const high = right - arrow.radius - arrow.extent - 2
+        return low <= high ? Math.min(Math.max(rawCx, low), high) : (left + right) / 2
     }
     readonly property real arrowExtentHalf: {
-        const left = 1
-        const right = Math.max(panel.width - 1, left)
-        const ah = Math.max(0, Math.min(arrowHalf, (right - left) * 0.22))
-        const sh = Math.min(arrowShoulder, ah * 0.8)
-        return ah + sh
+        return panel.arrowMetrics(panel.width, panel.height, 1).extent
     }
     width: targetW
     height: gridSnap(row.height + 2 * pad) + arrowH
@@ -125,37 +149,47 @@ Rectangle {
     color: "transparent"
     border.width: 0
 
-    // Port of the tooltip helper's append_tooltip_path (surfboard-tooltip.rs):
-    // rounded body, shoulder fillets kept OUTSIDE the body baseline, rounded
-    // tip. Same parameter ladder; cx clamped so an edge-clamped popup keeps a
-    // well-formed joint.
+    // Port of the tooltip helper's append_tooltip_path (surfboard-tooltip.rs).
+    // Tip and shoulder consume one shared flank budget, so every combination
+    // remains monotonic; cx is clamped using that final joint extent.
     function bubblePath(w, h, inset) {
         const KAPPA = 0.5522847498
         const left = inset
         const top = inset
         const right = Math.max(w - inset, left)
         const tipY = Math.max(h - inset, top)
-        const bodyBottom = Math.max(h - panel.arrowH - inset, top)
+        const bodyBottom = Math.max(h - Math.max(0, arrowHeight) - inset, top)
         const r = Math.max(0, Math.min(panel.radius, (right - left) / 2, (bodyBottom - top) / 2))
         const hd = r * KAPPA
-        const ah = Math.max(0, Math.min(arrowHalf, (right - left) * 0.22))
-        const sh = Math.min(arrowShoulder, ah * 0.8)
-        const tr = Math.max(0, Math.min(arrowTipRadius, (tipY - bodyBottom) * 0.3, ah * 0.3))
+        const arrow = panel.arrowMetrics(w, h, inset)
         const rawCx = arrowCx >= 0 ? arrowCx : w / 2
-        const cx = Math.min(Math.max(rawCx, left + r + ah + sh + 2), right - r - ah - sh - 2)
+        const low = left + r + arrow.extent + 2
+        const high = right - r - arrow.extent - 2
+        const cx = low <= high ? Math.min(Math.max(rawCx, low), high) : (left + right) / 2
+
+        let arrowPath = ""
+        if (arrow.enabled) {
+            const shoulderStartX = cx + arrow.extent
+            const shoulderEndX = cx + arrow.half + arrow.ux * arrow.shoulder
+            const shoulderEndY = bodyBottom + arrow.uy * arrow.shoulder
+            const tipStartX = cx - arrow.ux * arrow.tip
+            const tipStartY = tipY - arrow.uy * arrow.tip
+            const tipControlX = cx - arrow.ux * arrow.tip * 0.28
+            arrowPath = " L " + shoulderStartX + " " + bodyBottom
+                + " C " + (cx + arrow.half + arrow.shoulder / 3) + " " + bodyBottom + " " + (cx + arrow.half + arrow.ux * arrow.shoulder / 3) + " " + (bodyBottom + arrow.uy * arrow.shoulder / 3) + " " + shoulderEndX + " " + shoulderEndY
+                + " L " + tipStartX + " " + tipStartY
+                + " C " + (tipStartX + arrow.ux * arrow.tip * 0.55) + " " + (tipStartY + arrow.uy * arrow.tip * 0.55) + " " + tipControlX + " " + tipY + " " + cx + " " + tipY
+                + " C " + (2 * cx - tipControlX) + " " + tipY + " " + (2 * cx - (tipStartX + arrow.ux * arrow.tip * 0.55)) + " " + (tipStartY + arrow.uy * arrow.tip * 0.55) + " " + (2 * cx - tipStartX) + " " + tipStartY
+                + " L " + (2 * cx - shoulderEndX) + " " + shoulderEndY
+                + " C " + (cx - arrow.half - arrow.ux * arrow.shoulder / 3) + " " + (bodyBottom + arrow.uy * arrow.shoulder / 3) + " " + (cx - arrow.half - arrow.shoulder / 3) + " " + bodyBottom + " " + (2 * cx - shoulderStartX) + " " + bodyBottom
+        }
 
         return "M " + (left + r) + " " + top
             + " L " + (right - r) + " " + top
             + " C " + (right - r + hd) + " " + top + " " + right + " " + (top + r - hd) + " " + right + " " + (top + r)
             + " L " + right + " " + (bodyBottom - r)
             + " C " + right + " " + (bodyBottom - r + hd) + " " + (right - r + hd) + " " + bodyBottom + " " + (right - r) + " " + bodyBottom
-            + " L " + (cx + ah + sh) + " " + bodyBottom
-            + " C " + (cx + ah + sh * 0.325) + " " + bodyBottom + " " + (cx + ah + sh * 0.175) + " " + (bodyBottom + sh * 0.35) + " " + (cx + ah - sh * 0.25) + " " + (bodyBottom + sh * 0.55)
-            + " L " + (cx + tr * 1.15) + " " + (tipY - tr)
-            + " C " + (cx + tr * 0.85) + " " + (tipY - tr * 0.35) + " " + (cx + tr * 0.45) + " " + tipY + " " + cx + " " + tipY
-            + " C " + (cx - tr * 0.45) + " " + tipY + " " + (cx - tr * 0.85) + " " + (tipY - tr * 0.35) + " " + (cx - tr * 1.15) + " " + (tipY - tr)
-            + " L " + (cx - ah + sh * 0.25) + " " + (bodyBottom + sh * 0.55)
-            + " C " + (cx - ah - sh * 0.175) + " " + (bodyBottom + sh * 0.35) + " " + (cx - ah - sh * 0.325) + " " + bodyBottom + " " + (cx - ah - sh) + " " + bodyBottom
+            + arrowPath
             + " L " + (left + r) + " " + bodyBottom
             + " C " + (left + r - hd) + " " + bodyBottom + " " + left + " " + (bodyBottom - r + hd) + " " + left + " " + (bodyBottom - r)
             + " L " + left + " " + (top + r)

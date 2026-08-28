@@ -27,6 +27,8 @@ const DEFAULT_SHOULDER: f64 = 4.0;
 const DEFAULT_TIP_RADIUS: f64 = 1.6;
 const DEFAULT_INSET: f64 = 1.0;
 const DEFAULT_FEATHER: f64 = 1.0;
+const ARROW_FLANK_BUDGET: f64 = 0.92;
+const ARROW_BODY_CLEARANCE: f64 = 2.0;
 
 #[derive(Clone, Copy, Debug)]
 struct TooltipShape {
@@ -64,12 +66,10 @@ impl TooltipShape {
     fn normalized(mut self) -> Self {
         self.radius = finite_or(self.radius, DEFAULT_RADIUS).clamp(0.5, 32.0);
         self.k = finite_or(self.k, DEFAULT_K).clamp(0.552_284_749_8, 0.95);
-        self.arrow_height = finite_or(self.arrow_height, DEFAULT_ARROW_HEIGHT).clamp(1.0, 32.0);
+        self.arrow_height = finite_or(self.arrow_height, DEFAULT_ARROW_HEIGHT).clamp(0.0, 32.0);
         self.arrow_half = finite_or(self.arrow_half, DEFAULT_ARROW_HALF).clamp(0.5, 32.0);
-        self.shoulder =
-            finite_or(self.shoulder, DEFAULT_SHOULDER).clamp(0.0, self.arrow_half * 0.8);
-        self.tip_radius = finite_or(self.tip_radius, DEFAULT_TIP_RADIUS)
-            .clamp(0.0, (self.arrow_height * 0.3).min(self.arrow_half * 0.3));
+        self.shoulder = finite_or(self.shoulder, DEFAULT_SHOULDER).clamp(0.0, 32.0);
+        self.tip_radius = finite_or(self.tip_radius, DEFAULT_TIP_RADIUS).clamp(0.0, 32.0);
         self.inset = finite_or(self.inset, DEFAULT_INSET).clamp(0.0, 8.0);
         self.feather = finite_or(self.feather, DEFAULT_FEATHER).clamp(0.25, 4.0);
         self.padding_x = finite_or(self.padding_x, DEFAULT_PADDING_X)
@@ -82,7 +82,7 @@ impl TooltipShape {
     }
 
     fn arrow_height_px(self) -> i32 {
-        self.arrow_height.ceil().max(1.0) as i32
+        self.arrow_height.ceil().max(0.0) as i32
     }
 
     fn padding_x_px(self) -> i32 {
@@ -91,6 +91,57 @@ impl TooltipShape {
 
     fn padding_y_px(self) -> i32 {
         self.padding_y.round() as i32
+    }
+}
+
+/// One coherent rounded-arrow solution. Shoulder and tip rounding both consume
+/// distance along the same flank, then share the available length when their
+/// requested values would overlap. This keeps the curve monotonic at every
+/// slider combination instead of independently clipping or folding its ends.
+#[derive(Clone, Copy, Debug)]
+struct ArrowCurve {
+    half: f64,
+    shoulder: f64,
+    tip: f64,
+    ux: f64,
+    uy: f64,
+}
+
+impl ArrowCurve {
+    fn new(shape: &TooltipShape, body_width: f64, body_radius: f64) -> Option<Self> {
+        let height = shape.arrow_height.max(0.0);
+        if height <= f64::EPSILON {
+            return None;
+        }
+
+        let half = shape.arrow_half.min(body_width * 0.22).max(0.0);
+        let flank = half.hypot(height);
+        if flank <= f64::EPSILON {
+            return None;
+        }
+
+        let body_room =
+            (body_width * 0.5 - body_radius - half - ARROW_BODY_CLEARANCE).max(0.0);
+        let requested_shoulder = shape.shoulder.max(0.0).min(body_room);
+        let requested_tip = shape.tip_radius.max(0.0);
+        let requested = requested_shoulder + requested_tip;
+        let scale = if requested > f64::EPSILON {
+            (flank * ARROW_FLANK_BUDGET / requested).min(1.0)
+        } else {
+            1.0
+        };
+
+        Some(Self {
+            half,
+            shoulder: requested_shoulder * scale,
+            tip: requested_tip * scale,
+            ux: -half / flank,
+            uy: height / flank,
+        })
+    }
+
+    fn extent(self) -> f64 {
+        self.half + self.shoulder
     }
 }
 
@@ -297,14 +348,44 @@ fn build(app: &Application) {
                 }
                 TooltipOutlineStyle::Glass => {
                     let _ = cr.fill();
+                    let body_bottom = (height - shape.arrow_height - shape.inset)
+                        .max(shape.inset);
+                    let body_radius = shape
+                        .radius
+                        .min((width - shape.inset * 2.0) / 2.0)
+                        .min((body_bottom - shape.inset) / 2.0)
+                        .max(0.0);
+                    let arrow_gap_half = ArrowCurve::new(
+                        &shape,
+                        (width - shape.inset * 2.0).max(0.0),
+                        body_radius,
+                    )
+                    .map(ArrowCurve::extent)
+                    .unwrap_or(0.0);
                     paint::draw_glass_outline(
                         cr,
                         width,
                         height,
                         shape.radius,
+                        paint::GlassGeometry {
+                            body_bottom,
+                            arrow_center_x: width / 2.0,
+                            arrow_gap_half,
+                            arrow_height: shape.arrow_height,
+                        },
                         &outline.glass,
                         &|cr, inset| {
                             append_tooltip_path(
+                                cr,
+                                width,
+                                height,
+                                inset.max(shape.inset),
+                                &shape,
+                                cubic_k,
+                            )
+                        },
+                        &|cr, inset| {
+                            append_tooltip_body_path(
                                 cr,
                                 width,
                                 height,
@@ -662,13 +743,7 @@ fn append_tooltip_path(
         .max(0.0);
     let handle = radius * cubic_k;
     let cx = (left + right) / 2.0;
-    let arrow_half = shape.arrow_half.min((right - left) * 0.22).max(0.0);
-    let shoulder = shape.shoulder.min(arrow_half * 0.8);
-    let tip_radius = shape
-        .tip_radius
-        .min((tip_y - body_bottom) * 0.3)
-        .min(arrow_half * 0.3)
-        .max(0.0);
+    let arrow = ArrowCurve::new(shape, right - left, radius);
 
     cr.new_sub_path();
     cr.move_to(left + radius, top);
@@ -691,47 +766,50 @@ fn append_tooltip_path(
         body_bottom,
     );
 
-    // Keep each shoulder fillet outside the body baseline while it turns into
-    // the arrow flank. Pulling these controls upward rounds the inside of the
-    // joint instead and makes the pointer look pinched into the bubble.
-    cr.line_to(cx + arrow_half + shoulder, body_bottom);
-    cr.curve_to(
-        cx + arrow_half + shoulder * 0.325,
-        body_bottom,
-        cx + arrow_half + shoulder * 0.175,
-        body_bottom + shoulder * 0.35,
-        cx + arrow_half - shoulder * 0.25,
-        body_bottom + shoulder * 0.55,
-    );
-    cr.line_to(cx + tip_radius * 1.15, tip_y - tip_radius);
-    cr.curve_to(
-        cx + tip_radius * 0.85,
-        tip_y - tip_radius * 0.35,
-        cx + tip_radius * 0.45,
-        tip_y,
-        cx,
-        tip_y,
-    );
-    cr.curve_to(
-        cx - tip_radius * 0.45,
-        tip_y,
-        cx - tip_radius * 0.85,
-        tip_y - tip_radius * 0.35,
-        cx - tip_radius * 1.15,
-        tip_y - tip_radius,
-    );
-    cr.line_to(
-        cx - arrow_half + shoulder * 0.25,
-        body_bottom + shoulder * 0.55,
-    );
-    cr.curve_to(
-        cx - arrow_half - shoulder * 0.175,
-        body_bottom + shoulder * 0.35,
-        cx - arrow_half - shoulder * 0.325,
-        body_bottom,
-        cx - arrow_half - shoulder,
-        body_bottom,
-    );
+    if let Some(arrow) = arrow {
+        let shoulder_start_x = cx + arrow.extent();
+        let shoulder_end_x = cx + arrow.half + arrow.ux * arrow.shoulder;
+        let shoulder_end_y = body_bottom + arrow.uy * arrow.shoulder;
+        let tip_start_x = cx - arrow.ux * arrow.tip;
+        let tip_start_y = tip_y - arrow.uy * arrow.tip;
+        let tip_control_x = cx - arrow.ux * arrow.tip * 0.28;
+
+        cr.line_to(shoulder_start_x, body_bottom);
+        cr.curve_to(
+            cx + arrow.half + arrow.shoulder / 3.0,
+            body_bottom,
+            cx + arrow.half + arrow.ux * arrow.shoulder / 3.0,
+            body_bottom + arrow.uy * arrow.shoulder / 3.0,
+            shoulder_end_x,
+            shoulder_end_y,
+        );
+        cr.line_to(tip_start_x, tip_start_y);
+        cr.curve_to(
+            tip_start_x + arrow.ux * arrow.tip * 0.55,
+            tip_start_y + arrow.uy * arrow.tip * 0.55,
+            tip_control_x,
+            tip_y,
+            cx,
+            tip_y,
+        );
+        cr.curve_to(
+            2.0 * cx - tip_control_x,
+            tip_y,
+            2.0 * cx - (tip_start_x + arrow.ux * arrow.tip * 0.55),
+            tip_start_y + arrow.uy * arrow.tip * 0.55,
+            2.0 * cx - tip_start_x,
+            tip_start_y,
+        );
+        cr.line_to(2.0 * cx - shoulder_end_x, shoulder_end_y);
+        cr.curve_to(
+            cx - arrow.half - arrow.ux * arrow.shoulder / 3.0,
+            body_bottom + arrow.uy * arrow.shoulder / 3.0,
+            cx - arrow.half - arrow.shoulder / 3.0,
+            body_bottom,
+            2.0 * cx - shoulder_start_x,
+            body_bottom,
+        );
+    }
 
     cr.line_to(left + radius, body_bottom);
     cr.curve_to(
@@ -741,6 +819,66 @@ fn append_tooltip_path(
         body_bottom - radius + handle,
         left,
         body_bottom - radius,
+    );
+    cr.line_to(left, top + radius);
+    cr.curve_to(
+        left,
+        top + radius - handle,
+        left + radius - handle,
+        top,
+        left + radius,
+        top,
+    );
+    cr.close_path();
+}
+
+fn append_tooltip_body_path(
+    cr: &gtk4::cairo::Context,
+    width: f64,
+    height: f64,
+    inset: f64,
+    shape: &TooltipShape,
+    cubic_k: f64,
+) {
+    let left = inset;
+    let top = inset;
+    let right = (width - inset).max(left);
+    let bottom = (height - shape.arrow_height - inset).max(top);
+    let radius = shape
+        .radius
+        .min((right - left) / 2.0)
+        .min((bottom - top) / 2.0)
+        .max(0.0);
+    let handle = radius * cubic_k;
+
+    cr.new_sub_path();
+    cr.move_to(left + radius, top);
+    cr.line_to(right - radius, top);
+    cr.curve_to(
+        right - radius + handle,
+        top,
+        right,
+        top + radius - handle,
+        right,
+        top + radius,
+    );
+    cr.line_to(right, bottom - radius);
+    cr.curve_to(
+        right,
+        bottom - radius + handle,
+        right - radius + handle,
+        bottom,
+        right - radius,
+        bottom,
+    );
+    cr.line_to(left + radius, bottom);
+    cr.curve_to(
+        left + radius - handle,
+        bottom,
+        left,
+        bottom - radius + handle,
+        left,
+        bottom - radius,
     );
     cr.line_to(left, top + radius);
     cr.curve_to(
@@ -839,7 +977,9 @@ mod tests {
                 && span.x + span.width > width / 2
         }));
         assert!(spans.iter().any(|span| {
-            span.y + span.height == height && span.x <= width / 2 && span.x + span.width > width / 2
+            span.y + span.height >= height - 1
+                && span.x <= width / 2
+                && span.x + span.width > width / 2
         }));
         assert!(!spans.iter().any(|span| {
             span.y + span.height == height && (span.x == 0 || span.x + span.width == width)
@@ -858,5 +998,35 @@ mod tests {
             .cubic_k(shape),
             DEFAULT_K
         );
+    }
+
+    #[test]
+    fn zero_arrow_height_is_body_only() {
+        let shape = TooltipShape {
+            arrow_height: 0.0,
+            ..TooltipShape::default()
+        }
+        .normalized();
+        assert_eq!(shape.arrow_height_px(), 0);
+        assert!(ArrowCurve::new(&shape, 120.0, 12.0).is_none());
+    }
+
+    #[test]
+    fn shoulder_and_tip_share_one_flank_budget() {
+        let shape = TooltipShape {
+            arrow_height: 8.0,
+            arrow_half: 6.3,
+            shoulder: 32.0,
+            tip_radius: 32.0,
+            ..TooltipShape::default()
+        }
+        .normalized();
+        let arrow = ArrowCurve::new(&shape, 120.0, 12.0).unwrap();
+        let flank = arrow.half.hypot(shape.arrow_height);
+
+        assert!(arrow.shoulder > shape.arrow_half * 0.3);
+        assert!(arrow.tip > shape.arrow_height * 0.3);
+        assert!(arrow.shoulder + arrow.tip <= flank * ARROW_FLANK_BUDGET + 1e-9);
+        assert!(arrow.ux <= 0.0 && arrow.uy > 0.0);
     }
 }

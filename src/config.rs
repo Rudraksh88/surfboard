@@ -915,12 +915,10 @@ impl TooltipShapeSettings {
         )
         .clamp(0.0, 1.0);
         self.arrow_height =
-            finite_or(self.arrow_height, default_tooltip_arrow_height()).clamp(1.0, 32.0);
+            finite_or(self.arrow_height, default_tooltip_arrow_height()).clamp(0.0, 32.0);
         self.arrow_half = finite_or(self.arrow_half, default_tooltip_arrow_half()).clamp(0.5, 32.0);
-        self.shoulder =
-            finite_or(self.shoulder, default_tooltip_shoulder()).clamp(0.0, self.arrow_half * 0.8);
-        self.tip_radius = finite_or(self.tip_radius, default_tooltip_tip_radius())
-            .clamp(0.0, (self.arrow_height * 0.3).min(self.arrow_half * 0.3));
+        self.shoulder = finite_or(self.shoulder, default_tooltip_shoulder()).clamp(0.0, 32.0);
+        self.tip_radius = finite_or(self.tip_radius, default_tooltip_tip_radius()).clamp(0.0, 32.0);
         self.inset = finite_or(self.inset, default_tooltip_inset()).clamp(0.0, 8.0);
         self.feather = finite_or(self.feather, default_tooltip_feather()).clamp(0.25, 4.0);
         self.padding_x = pixel_metric(self.padding_x, default_tooltip_padding_x(), 0.0, 48.0);
@@ -1996,8 +1994,8 @@ mod tests {
         assert_eq!(settings.plate.glass_outer_width, 0.25);
         assert_eq!(settings.plate.glass_outer_opacity, 0.5);
         assert_eq!(settings.plate.blur_mask_inset(), 0.0);
-        assert_eq!(settings.tooltip.shoulder, 1.6);
-        assert_eq!(settings.tooltip.tip_radius, 0.6);
+        assert_eq!(settings.tooltip.shoulder, 10.0);
+        assert_eq!(settings.tooltip.tip_radius, 10.0);
         assert_eq!(settings.tooltip.inset, 0.0);
         assert_eq!(settings.tooltip.feather, 0.25);
         assert_eq!(settings.tooltip.k, 0.95);
@@ -2046,7 +2044,7 @@ mod tests {
         assert_eq!(settings.plate.glass_deep_depth, default_glass_deep_depth());
         assert_eq!(settings.plate.blur_mask_inset(), 0.5);
         assert_eq!(settings.tooltip.arrow_half, 2.0);
-        assert_eq!(settings.tooltip.shoulder, 1.6);
+        assert_eq!(settings.tooltip.shoulder, 9.0);
         assert_eq!(settings.tooltip.radius, default_tooltip_radius());
     }
 

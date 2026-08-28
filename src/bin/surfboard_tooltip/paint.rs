@@ -15,6 +15,14 @@ pub struct GlassPaint {
     pub outer_opacity: f64,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct GlassGeometry {
+    pub body_bottom: f64,
+    pub arrow_center_x: f64,
+    pub arrow_gap_half: f64,
+    pub arrow_height: f64,
+}
+
 impl Default for GlassPaint {
     fn default() -> Self {
         Self {
@@ -51,14 +59,17 @@ fn finite_clamped(value: f64, fallback: f64, min: f64, max: f64) -> f64 {
 }
 
 /// Draw the compact tooltip glass treatment over an already-filled path.
-/// `append_path` appends the complete squircle-body + pointer at an inset.
+/// `append_path` appends the complete squircle-body + pointer at an inset;
+/// `append_body_path` appends the closed body without the pointer gap.
 pub fn draw_glass_outline(
     cr: &gtk4::cairo::Context,
     width: f64,
     height: f64,
     body_radius: f64,
+    geometry: GlassGeometry,
     paint: &GlassPaint,
     append_path: &dyn Fn(&gtk4::cairo::Context, f64),
+    append_body_path: &dyn Fn(&gtk4::cairo::Context, f64),
 ) {
     let inner_edge = glass_inner_effect_edge(paint.outer_width);
     paint_plus_lighter_pairs(
@@ -66,12 +77,14 @@ pub fn draw_glass_outline(
         width,
         height,
         body_radius,
+        geometry,
         inner_edge,
         &[
             (paint.deep_depth, paint.deep_light),
             (paint.rim_depth, paint.rim_light),
         ],
         append_path,
+        append_body_path,
     );
 
     // Replace the outer band instead of blending it with the tint and light
@@ -90,9 +103,11 @@ fn paint_plus_lighter_pairs(
     width: f64,
     height: f64,
     body_radius: f64,
+    geometry: GlassGeometry,
     inner_edge: f64,
     pairs: &[(f64, f64)],
     append_path: &dyn Fn(&gtk4::cairo::Context, f64),
+    append_body_path: &dyn Fn(&gtk4::cairo::Context, f64),
 ) {
     let w = width.ceil() as i32;
     let h = height.ceil() as i32;
@@ -110,10 +125,60 @@ fn paint_plus_lighter_pairs(
             if depth <= 0.0 || amount <= 0.0 {
                 continue;
             }
-            let _ = lcr.save();
-            let _ = lcr.push_group();
             let steps = depth.ceil().max(1.0) as usize;
             let step = depth / steps as f64;
+
+            // Treat the body as its own closed squircle so its lower contour
+            // receives exactly the same light as the upper contour. The
+            // pointer opening is then cut out explicitly rather than allowing
+            // the arrow path to consume the whole lower highlight.
+            let _ = lcr.save();
+            let _ = lcr.push_group();
+            for i in 0..steps {
+                let inset = inner_edge + i as f64 * step;
+                let alpha = amount * (1.0 - i as f64 / steps as f64);
+                append_body_path(&lcr, inset);
+                lcr.set_source_rgba(1.0, 1.0, 1.0, alpha);
+                lcr.set_line_width(step + 0.5);
+                let _ = lcr.stroke();
+            }
+
+            let body_height = geometry.body_bottom.max(1.0);
+            let fade =
+                ((inner_edge + body_radius * 0.5 + depth) / body_height).clamp(0.0, 0.5);
+            let mask =
+                gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, geometry.body_bottom);
+            mask.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 1.0);
+            mask.add_color_stop_rgba(fade, 1.0, 1.0, 1.0, 0.0);
+            mask.add_color_stop_rgba(1.0 - fade, 1.0, 1.0, 1.0, 0.0);
+            mask.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 1.0);
+            lcr.set_operator(gtk4::cairo::Operator::DestIn);
+            let _ = lcr.set_source(&mask);
+            let _ = lcr.paint();
+
+            if geometry.arrow_height > f64::EPSILON && geometry.arrow_gap_half > 0.0 {
+                lcr.set_operator(gtk4::cairo::Operator::Clear);
+                lcr.rectangle(
+                    geometry.arrow_center_x - geometry.arrow_gap_half - 1.0,
+                    geometry.body_bottom - inner_edge - depth - 1.0,
+                    (geometry.arrow_gap_half + 1.0) * 2.0,
+                    inner_edge + depth + geometry.arrow_height + 2.0,
+                );
+                let _ = lcr.fill();
+            }
+            let _ = lcr.pop_group_to_source();
+            lcr.set_operator(gtk4::cairo::Operator::Add);
+            let _ = lcr.paint();
+            let _ = lcr.restore();
+
+            if geometry.arrow_height <= f64::EPSILON {
+                continue;
+            }
+
+            // A separate, restrained pass lights only the tip and the last
+            // short section of its flanks. The shoulder/opening stays dark.
+            let _ = lcr.save();
+            let _ = lcr.push_group();
             for i in 0..steps {
                 let inset = inner_edge + i as f64 * step;
                 let alpha = amount * (1.0 - i as f64 / steps as f64);
@@ -122,17 +187,21 @@ fn paint_plus_lighter_pairs(
                 lcr.set_line_width(step + 0.5);
                 let _ = lcr.stroke();
             }
-
-            // The small card wants light at the upper contour and a quieter
-            // echo around the pointer, not the plate's broad full-height wash.
-            let fade = ((inner_edge + body_radius * 0.5 + depth) / height).clamp(0.0, 0.5);
-            let mask = gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, height);
-            mask.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 1.0);
-            mask.add_color_stop_rgba(fade, 1.0, 1.0, 1.0, 0.0);
-            mask.add_color_stop_rgba(1.0 - fade, 1.0, 1.0, 1.0, 0.0);
-            mask.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.55);
+            let tip_y = geometry.body_bottom + geometry.arrow_height;
+            let tip_reach = (inner_edge + depth * 0.5 + 1.0)
+                .min(geometry.arrow_height)
+                .max(1.0);
+            let tip_mask = gtk4::cairo::LinearGradient::new(
+                0.0,
+                tip_y - tip_reach,
+                0.0,
+                tip_y,
+            );
+            tip_mask.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.0);
+            tip_mask.add_color_stop_rgba(0.45, 1.0, 1.0, 1.0, 0.08);
+            tip_mask.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.8);
             lcr.set_operator(gtk4::cairo::Operator::DestIn);
-            let _ = lcr.set_source(&mask);
+            let _ = lcr.set_source(&tip_mask);
             let _ = lcr.paint();
             let _ = lcr.pop_group_to_source();
             lcr.set_operator(gtk4::cairo::Operator::Add);

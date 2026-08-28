@@ -195,12 +195,12 @@ static Spec parseSpec(const QString &text)
         std::clamp(o.value(QStringLiteral("panelPadding")).toDouble(12.0), 4.0, 32.0);
     const QJsonObject arrow = o.value(QStringLiteral("arrow")).toObject();
     // Same normalization ladder as the tooltip helper's TooltipShape.
-    s.arrowHeight = std::clamp(arrow.value(QStringLiteral("height")).toDouble(8.0), 1.0, 32.0);
+    s.arrowHeight = std::clamp(arrow.value(QStringLiteral("height")).toDouble(8.0), 0.0, 32.0);
     s.arrowHalf = std::clamp(arrow.value(QStringLiteral("half")).toDouble(6.3), 0.5, 32.0);
-    s.arrowShoulder = std::clamp(
-        arrow.value(QStringLiteral("shoulder")).toDouble(4.0), 0.0, s.arrowHalf * 0.8);
-    s.arrowTipRadius = std::clamp(arrow.value(QStringLiteral("tipRadius")).toDouble(1.6), 0.0,
-                                  std::min(s.arrowHeight * 0.3, s.arrowHalf * 0.3));
+    s.arrowShoulder =
+        std::clamp(arrow.value(QStringLiteral("shoulder")).toDouble(4.0), 0.0, 32.0);
+    s.arrowTipRadius =
+        std::clamp(arrow.value(QStringLiteral("tipRadius")).toDouble(1.6), 0.0, 32.0);
     const QString groupIcon = o.value(QStringLiteral("icon")).toString();
     for (const QJsonValue &v : o.value(QStringLiteral("windows")).toArray()) {
         const QJsonObject w = v.toObject();

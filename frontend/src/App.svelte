@@ -24,6 +24,7 @@
     buildThumbnailWindows,
     isThumbnailEligible,
     resolveThumbnailPick,
+    thumbnailAnchors,
     thumbnailSpecKey,
   } from './lib/thumbnail-session.js';
 
@@ -1658,6 +1659,10 @@
   let thumbDwellTimer = 0;
   let thumbGraceTimer = 0;
   let lastThumbSpecJson = '';
+  // Current icon centres in screen-centred coordinates. The popup body uses
+  // restRow; only its arrow consumes this live magnified geometry.
+  let thumbVisualCenterOffsets = new Map();
+  let lastThumbArrowOffsetX = null;
   let wheelAccum = 0;
   let wheelKey = null;
   let lastWheelAt = 0;
@@ -2146,6 +2151,7 @@
     const n = nextTiles.length;
     if (n === 0) {
       scales = [];
+      thumbVisualCenterOffsets = new Map();
       setTooltipForTiles(nextTiles, -1);
       sendPlateW(2 * PADX);
       sendInput(2 * PADX, INPUT_REST_H);
@@ -2188,9 +2194,11 @@
     let nearest = -1;
     let nearestDistance = Infinity;
     let nearestX = 0;
+    const nextVisualCenterOffsets = new Map();
     let x = -total / 2;
     for (let i = 0; i < n; i++) {
       const visualCenter = center + x + widths[i] / 2;
+      nextVisualCenterOffsets.set(keyOf(nextTiles[i]), visualCenter - center);
       if (!isSeparator(nextTiles[i])) {
         // RAW cursor, not the smoothed one: which icon you are pointing at is a
         // decision, not a motion. Routing it through the same filter as the geometry is
@@ -2207,7 +2215,9 @@
       }
       x += widths[i] + GAP;
     }
+    thumbVisualCenterOffsets = nextVisualCenterOffsets;
     scales = s;
+    syncThumbArrowAnchor();
     setTooltipForTiles(nextTiles, nearest, nearestX);
     noteThumbHover(nearest >= 0 ? nextTiles[nearest] : null);
     sendPlateW(plateEnvelope);
@@ -3097,16 +3107,19 @@
     thumbPopupHovered = false;
     tooltipVisible = false; // the popup replaces the name tooltip
     const spec = thumbSpec(g, idx);
+    lastThumbArrowOffsetX = spec.arrowOffsetX;
     lastThumbSpecJson = thumbnailSpecKey(spec);
     toRust({ type: 'thumbs', spec });
   }
 
   function thumbSpec(g, idx) {
+    const restOffsetX = restRow(displayTiles).centers[idx] ?? 0;
+    const anchors = thumbnailAnchors(restOffsetX, thumbVisualCenterOffsets.get(keyOf(g)));
     return {
       token: thumbs.token,
-      // rest-centre offset (NOT the magnified centre): the popup must not chase
-      // icon zoom, and the pointer travelling up into it relaxes the zoom anyway
-      offsetX: restRow(displayTiles).centers[idx] ?? 0,
+      // The body is stable at rest; the arrow independently follows the live
+      // magnified icon centre and relaxes back with it on the way to the popup.
+      ...anchors,
       bottom: bottomFill + ENVELOPE_H + 8, // same shelf as the tooltip / menu
       icon: g.icon || '',
       thumbnailWidth: windowPreviewSettings.thumbnail_width,
@@ -3115,6 +3128,19 @@
       panelPadding: windowPreviewSettings.panel_padding,
       windows: buildThumbnailWindows(g),
     };
+  }
+
+  function syncThumbArrowAnchor() {
+    if (!thumbs) return;
+    const raw = thumbVisualCenterOffsets.get(thumbs.key);
+    if (!Number.isFinite(raw)) return;
+    // The compositor metadata is integer-region based; quarter-pixel logical
+    // steps keep the QML path smooth without shipping numerically distinct
+    // no-op updates on every tiny tail of the easing curve.
+    const arrowOffsetX = Math.round(raw * 4) / 4;
+    if (arrowOffsetX === lastThumbArrowOffsetX) return;
+    lastThumbArrowOffsetX = arrowOffsetX;
+    toRust({ type: 'thumbanchor', offset_x: arrowOffsetX });
   }
 
   function startThumbGrace() {
@@ -3140,6 +3166,7 @@
     thumbPopupHovered = false;
     if (!thumbs) return;
     thumbs = null;
+    lastThumbArrowOffsetX = null;
     toRust({ type: 'closethumbs' });
   }
 
@@ -3158,11 +3185,15 @@
       // whitelist missing / not KWin / QML stack broken: feature off this session
       thumbsAvailable = false;
       thumbs = null;
+      lastThumbArrowOffsetX = null;
       return;
     }
     if (e.event === 'exit') {
       // helper exited on its own while still current (crash / empty spec)
-      if (thumbs) thumbs = null;
+      if (thumbs) {
+        thumbs = null;
+        lastThumbArrowOffsetX = null;
+      }
       return;
     }
     if (!thumbs || e.token !== thumbs.token) return; // stale session
@@ -3199,6 +3230,7 @@
     const json = thumbnailSpecKey(spec);
     if (json === lastThumbSpecJson) return;
     lastThumbSpecJson = json;
+    lastThumbArrowOffsetX = spec.arrowOffsetX;
     thumbs = { ...thumbs, g };
     toRust({ type: 'updatethumbs', spec });
   }

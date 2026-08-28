@@ -81,10 +81,31 @@ Rectangle {
     readonly property real targetW: gridSnap(Math.max(naturalW, holdW))
     // Tooltip-style pointer under the body (same drawn path + params as the
     // tooltip helper); the surface grows downward by the arrow height and the
-    // tip x tracks the icon's rest center (arrowCx from main.cpp, -1 until the
-    // first placement).
+    // tip x tracks the icon's live visual center (arrowCx from main.cpp, -1
+    // until the first placement); the popup body itself remains rest-anchored.
     readonly property real arrowH: Math.ceil(arrowHeight)
     readonly property real bodyBottomY: height - arrowH
+    // Shared with C++'s blur metadata publisher. This is exactly bubblePath's
+    // outer-path clamp, so the compositor frost and painted pointer consume one
+    // final centre rather than independently approximating it.
+    readonly property real arrowDrawnCx: {
+        const left = 1
+        const top = 1
+        const right = Math.max(panel.width - 1, left)
+        const bodyBottom = Math.max(panel.height - panel.arrowH - 1, top)
+        const r = Math.max(0, Math.min(panel.radius, (right - left) / 2, (bodyBottom - top) / 2))
+        const ah = Math.max(0, Math.min(arrowHalf, (right - left) * 0.22))
+        const sh = Math.min(arrowShoulder, ah * 0.8)
+        const rawCx = arrowCx >= 0 ? arrowCx : panel.width / 2
+        return Math.min(Math.max(rawCx, left + r + ah + sh + 2), right - r - ah - sh - 2)
+    }
+    readonly property real arrowExtentHalf: {
+        const left = 1
+        const right = Math.max(panel.width - 1, left)
+        const ah = Math.max(0, Math.min(arrowHalf, (right - left) * 0.22))
+        const sh = Math.min(arrowShoulder, ah * 0.8)
+        return ah + sh
+    }
     width: targetW
     height: gridSnap(row.height + 2 * pad) + arrowH
     // Animate width only AFTER the popup has opened. On first open the width

@@ -5,6 +5,7 @@ import {
   buildThumbnailWindows,
   isThumbnailEligible,
   resolveThumbnailPick,
+  thumbnailAnchors,
   thumbnailSpecKey,
 } from './thumbnail-session.js';
 
@@ -34,15 +35,32 @@ test('complete spec key changes for geometry as well as window state', () => {
   const base = {
     token: 'session:1',
     offsetX: 10,
+    arrowOffsetX: 14,
     bottom: 120,
     icon: 'icon',
     windows: [{ uuid: 'a', active: false }],
   };
   assert.notEqual(thumbnailSpecKey(base), thumbnailSpecKey({ ...base, offsetX: 20 }));
+  assert.notEqual(thumbnailSpecKey(base), thumbnailSpecKey({ ...base, arrowOffsetX: 20 }));
   assert.notEqual(
     thumbnailSpecKey(base),
     thumbnailSpecKey({ ...base, windows: [{ uuid: 'a', active: true }] }),
   );
+});
+
+test('thumbnail body stays at rest while its arrow follows the visual centre', () => {
+  assert.deepEqual(thumbnailAnchors(-420, -452.5), {
+    offsetX: -420,
+    arrowOffsetX: -452.5,
+  });
+  assert.deepEqual(thumbnailAnchors(180, Number.NaN), {
+    offsetX: 180,
+    arrowOffsetX: 180,
+  });
+  assert.deepEqual(thumbnailAnchors(Number.NaN, Number.NaN), {
+    offsetX: 0,
+    arrowOffsetX: 0,
+  });
 });
 
 test('picks require the current token, group identity, original uuid, and close capability', () => {

@@ -117,13 +117,16 @@ Tooltip interplay: while the popup is open the native tooltip is suppressed
 the name information moves into the popup. On dismiss the tooltip may return
 naturally via the existing hover recompute.
 
-Icon zoom interplay: magnification stays live (menu precedent). The popup
+Icon zoom interplay: magnification stays live (menu precedent). The popup body
 anchors to the tile's **rest center** (the same `restRow` centers `mingeom`
-uses), not the magnified visual center, so it never chases the zoom and is
-correctly aligned when the pointer travels up into it (zoom relaxes to rest).
-The `.dock` mousemove/mouseleave hover model is load-bearing (ZPR-29 field
-note) and is NOT restructured — the popup state machine only *observes*
-hover state from the existing handlers.
+uses), so the surface never chases zoom. Its pointer has a separate anchor at
+the icon's current visual center: the frontend streams compact anchor-only
+updates while magnification moves, and the QML path plus Better Blur DX mask
+consume the same final clamped center. When the pointer travels up into the
+popup, the arrow follows the icon as zoom relaxes to rest. The `.dock`
+mousemove/mouseleave hover model is load-bearing (ZPR-29 field note) and is NOT
+restructured — the popup state machine only *observes* hover state from the
+existing handlers.
 
 ### D2 — Helper shape: spawn-per-open (menu model), placeholder-first
 

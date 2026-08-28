@@ -21,6 +21,18 @@ export function buildThumbnailWindows(group) {
   }));
 }
 
+// The popup body remains centred on the tile's stable rest position while the
+// pointer follows the icon's live magnified centre. Keeping these two protocol
+// fields distinct prevents an unclamped popup from chasing zoom just to move
+// its arrow.
+export function thumbnailAnchors(restOffsetX, visualOffsetX) {
+  const offsetX = Number.isFinite(restOffsetX) ? restOffsetX : 0;
+  return {
+    offsetX,
+    arrowOffsetX: Number.isFinite(visualOffsetX) ? visualOffsetX : offsetX,
+  };
+}
+
 export function thumbnailSpecKey(spec) {
   return JSON.stringify(spec);
 }

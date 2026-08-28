@@ -11,10 +11,12 @@
 //   {"event":"pick","id":"activate:<uuid>","token":t}
 //   {"event":"pick","id":"close:<uuid>","token":t}    (popup stays open)
 //
-// Spec: { token, offsetX, bottom, icon, thumbnailWidth, thumbnailHeight,
+// Spec: { token, offsetX, arrowOffsetX, bottom, icon, thumbnailWidth, thumbnailHeight,
 //         tileGap, panelPadding, windows: [{uuid,title,minimized,icon?}] }
-//   offsetX = tile REST-center x relative to screen center (the popup must not
-//   chase icon magnification); bottom = px from screen bottom to popup bottom.
+//   offsetX = tile REST-center x relative to screen center (stable popup body);
+//   arrowOffsetX = live VISUAL-center x (moving pointer only); bottom = px from
+//   screen bottom to popup bottom. Later {op:"anchor",arrowOffsetX} lines move
+//   only the pointer without reconciling the window model.
 //
 // The popup is a non-focusable Overlay layer surface (KeyboardInteractivityNone):
 // dismissal is frontend-owned (grace timer + these hover events). Rendering is
@@ -33,10 +35,12 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPixmap>
+#include <QQmlProperty>
 #include <QQmlContext>
 #include <QQuickImageProvider>
 #include <QQuickItem>
 #include <QQuickView>
+#include <QRegion>
 #include <QScreen>
 #include <QSocketNotifier>
 #include <QThread>
@@ -47,9 +51,13 @@
 
 #include <LayerShellQt/Window>
 
+#include <KWindowEffects>
+
 #include <wayland-client.h> // wl_display_flush/_get_fd (clean unmap flush on dismiss)
 
 #include <cerrno>
+#include <cmath>
+#include <functional>
 #include <iostream>
 #include <poll.h> // drain the wl socket on teardown without blocking indefinitely
 #include <string>
@@ -88,6 +96,26 @@ public:
                    {QStringLiteral("inside"), inside},
                    {QStringLiteral("token"), token}});
     }
+};
+
+class BlurMetaNotifier : public QObject
+{
+    Q_OBJECT
+public:
+    explicit BlurMetaNotifier(std::function<void()> callback, QObject *parent = nullptr)
+        : QObject(parent)
+        , m_callback(std::move(callback))
+    {
+    }
+
+public Q_SLOTS:
+    void update()
+    {
+        m_callback();
+    }
+
+private:
+    std::function<void()> m_callback;
 };
 
 // Plain QQuickView has no freedesktop-theme image provider; expose QIcon.
@@ -131,6 +159,7 @@ struct Spec
     QString token;
     QString screen;
     double offsetX = 0;
+    double arrowOffsetX = 0;
     double bottom = 0;
     double thumbnailWidth = 280;
     double thumbnailHeight = 160;
@@ -152,6 +181,9 @@ static Spec parseSpec(const QString &text)
     s.token = o.value(QStringLiteral("token")).toString();
     s.screen = o.value(QStringLiteral("screen")).toString();
     s.offsetX = o.value(QStringLiteral("offsetX")).toDouble();
+    s.arrowOffsetX = o.value(QStringLiteral("arrowOffsetX")).toDouble(s.offsetX);
+    if (!std::isfinite(s.arrowOffsetX))
+        s.arrowOffsetX = s.offsetX;
     s.bottom = o.value(QStringLiteral("bottom")).toDouble();
     s.thumbnailWidth = std::clamp(
         o.value(QStringLiteral("thumbnailWidth")).toDouble(280.0), 180.0, 420.0);
@@ -361,12 +393,18 @@ int main(int argc, char **argv)
     }
 
     // Anchor bottom-left with margins, centred on the tile's rest center; the
-    // popup must never take keyboard focus (dismissal is frontend-owned).
+    // pointer has its own live visual-center anchor. The popup must never take
+    // keyboard focus (dismissal is frontend-owned).
     // Round a logical coordinate down to an even value. At fractional display
     // scaling (1.5x here) an odd logical margin puts the surface edge on a half
     // physical pixel, which blurs/clips the outline; even * 1.5 is integer. The
     // QML side snaps the surface *size* the same way (gridSnap in popup.qml).
     const auto snapEven = [](int v) { return v & ~1; };
+    const auto setArrowForLeft = [&view, sr, &spec](int left) {
+        view.rootContext()->setContextProperty(
+            QStringLiteral("arrowCx"),
+            sr.width() / 2.0 + spec.arrowOffsetX - static_cast<double>(left));
+    };
     const auto targetMargins = [&view, sr, &spec, &snapEven]() {
         QQuickItem *root = view.rootObject();
         // Centre on targetW (the FINAL width), never the animating `width`: the
@@ -381,15 +419,32 @@ int main(int argc, char **argv)
         left = snapEven(std::clamp(left, 4, std::max(4, sr.width() - w - 4)));
         const int bottom =
             snapEven(std::clamp(static_cast<int>(spec.bottom), 4, sr.height() - h - 4));
-        // Keep the pointer aimed at the icon's rest center even when the popup
-        // is clamped at a screen edge (QML clamps it into the body if extreme).
-        view.rootContext()->setContextProperty(
-            QStringLiteral("arrowCx"),
-            sr.width() / 2.0 + spec.offsetX - static_cast<double>(left));
         return QMargins(left, 0, 0, bottom);
     };
 
     view.create(); // realise the platform window so LayerShellQt can wrap it
+    const auto updateBlurMeta = [&view] {
+        QQuickItem *root = view.rootObject();
+        if (!root)
+            return;
+        const qreal w = root->width();
+        const qreal h = root->height();
+        const qreal arrowH = root->property("arrowH").toReal();
+        const qreal cx = root->property("arrowDrawnCx").toReal();
+        const qreal ext = root->property("arrowExtentHalf").toReal();
+        if (w <= 0 || h <= 0)
+            return;
+
+        const QRect bounds(0, 0, qRound(w), qRound(h));
+        const QRect body(0, 0, qRound(w), qMax(1, qRound(h - arrowH)));
+        const QRect arrow(qRound(cx - ext) - 2, qRound(h - arrowH),
+                          qRound(2 * ext) + 4, qMax(1, qRound(arrowH)));
+        const QRegion region = QRegion(body).united(QRegion(arrow).intersected(bounds));
+        // Better Blur DX reads the narrow bottom rect as pointed-arrow
+        // metadata, then retains force-blur ownership of the full surface.
+        KWindowEffects::enableBlurBehind(&view, true, region);
+    };
+    BlurMetaNotifier blurMetaNotifier(updateBlurMeta, &view);
     LayerShellQt::Window *ls = LayerShellQt::Window::get(&view);
     QVariantAnimation marginAnimation;
     marginAnimation.setDuration(220); // matches `.row.sliding` in App.svelte
@@ -404,9 +459,11 @@ int main(int argc, char **argv)
         marginAnimation.stop();
         if (!animateX || from == target.left()) {
             layer->setMargins(target);
+            setArrowForLeft(target.left());
             return;
         }
         animatedBottom = target.bottom();
+        setArrowForLeft(from);
         marginAnimation.setStartValue(from);
         marginAnimation.setEndValue(target.left());
         marginAnimation.start();
@@ -414,8 +471,11 @@ int main(int argc, char **argv)
 
     if (ls) {
         QObject::connect(&marginAnimation, &QVariantAnimation::valueChanged, &view,
-                         [ls, &animatedBottom, &snapEven](const QVariant &value) {
-                             ls->setMargins(QMargins(snapEven(value.toInt()), 0, 0, animatedBottom));
+                         [ls, &animatedBottom, &snapEven,
+                          &setArrowForLeft](const QVariant &value) {
+                             const int left = snapEven(value.toInt());
+                             ls->setMargins(QMargins(left, 0, 0, animatedBottom));
+                             setArrowForLeft(left);
                          });
         ls->setScreen(targetScreen);
         ls->setLayer(LayerShellQt::Window::LayerOverlay);
@@ -427,10 +487,15 @@ int main(int argc, char **argv)
         // popup off to a screen corner and back; the popup owns its own motion.
         ls->setScope(QStringLiteral("dock"));
         placeMargins(ls, false);
+        updateBlurMeta();
         // widthChanged fires every frame of the width Behavior; only re-place the
         // margin when the FINAL width (targetW) actually changes (a tile added or
         // removed), so the left edge holds still during the resize animation.
         if (QQuickItem *root = view.rootObject()) {
+            QObject::connect(root, &QQuickItem::widthChanged, &view, updateBlurMeta);
+            QObject::connect(root, &QQuickItem::heightChanged, &view, updateBlurMeta);
+            QQmlProperty(root, QStringLiteral("arrowDrawnCx"))
+                .connectNotifySignal(&blurMetaNotifier, SLOT(update()));
             QObject::connect(root, &QQuickItem::widthChanged, &view,
                              [&placeMargins, ls, root,
                               last = root->property("targetW").toReal()]() mutable {
@@ -477,6 +542,17 @@ int main(int argc, char **argv)
     // Further stdin lines are replacement specs; EOF means the host is gone.
     StdinReader reader;
     QObject::connect(&reader, &StdinReader::line, &app, [&](const QString &text) {
+        const QJsonObject request = QJsonDocument::fromJson(text.toUtf8()).object();
+        if (request.value(QStringLiteral("op")).toString() == QLatin1String("anchor")) {
+            const double arrowOffsetX =
+                request.value(QStringLiteral("arrowOffsetX")).toDouble(spec.arrowOffsetX);
+            if (std::isfinite(arrowOffsetX)) {
+                spec.arrowOffsetX = arrowOffsetX;
+                const int left = ls ? ls->margins().left() : targetMargins().left();
+                setArrowForLeft(left);
+            }
+            return;
+        }
         const Spec next = parseSpec(text);
         if (next.windows.isEmpty()) {
             gracefulQuit(); // group emptied; host will usually have closed stdin already
@@ -485,6 +561,7 @@ int main(int argc, char **argv)
         if (!next.token.isEmpty())
             host.token = next.token;
         spec.offsetX = next.offsetX;
+        spec.arrowOffsetX = next.arrowOffsetX;
         spec.bottom = next.bottom;
         spec.thumbnailWidth = next.thumbnailWidth;
         spec.thumbnailHeight = next.thumbnailHeight;
@@ -505,6 +582,8 @@ int main(int argc, char **argv)
         applyWindows(next.windows);
         if (ls)
             placeMargins(ls, true);
+        else
+            setArrowForLeft(targetMargins().left());
     });
     QObject::connect(&reader, &StdinReader::eof, &app, gracefulQuit);
     reader.start();

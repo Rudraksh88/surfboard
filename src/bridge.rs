@@ -129,6 +129,11 @@ pub enum Command {
     UpdateThumbs {
         spec: serde_json::Value,
     },
+    /// Move only the open popup's pointer. The popup body keeps its stable rest
+    /// anchor while this follows the icon's live magnified visual centre.
+    ThumbAnchor {
+        offset_x: f64,
+    },
     /// Dismiss the thumbnail popup (frontend-owned grace timer expired, or a
     /// hard dismissal: click, scroll, menu, drag, drop, edit).
     CloseThumbs,
@@ -580,6 +585,14 @@ mod tests {
         assert!(matches!(
             parse(r#"{"type":"reorderdrag","on":false}"#),
             Some(Command::ReorderDrag { on: false })
+        ));
+    }
+
+    #[test]
+    fn thumbnail_arrow_anchor_is_a_typed_lightweight_update() {
+        assert!(matches!(
+            parse(r#"{"type":"thumbanchor","offset_x":-412.5}"#),
+            Some(Command::ThumbAnchor { offset_x }) if offset_x == -412.5
         ));
     }
 

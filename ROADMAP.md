@@ -5,14 +5,7 @@ as items land or shift.
 
 ## Backlog — 2026-08-28 wave
 
-1. **[BUG] Thumbnail popup arrow must track the magnified icon centre**
-   _(medium, cross-repo)_
-   Keep the popup body stable, but anchor both the drawn arrow and Better Blur
-   DX's pointed mask to the icon's current visual centre, including edge icons
-   displaced by magnification. Carry body and arrow anchors separately so an
-   unclamped popup does not chase zoom merely to move its arrow.
-
-2. **[FEAT] Independent tooltip style + synchronized fade** _(medium,
+1. **[FEAT] Independent tooltip style + synchronized fade** _(medium,
    cross-repo)_
    Give tooltips their own Dual / Glass choice so dock and tooltip styles can
    be mixed independently. Tooltip Glass needs its own visual treatment and
@@ -20,7 +13,7 @@ as items land or shift.
    content and Better Blur DX frost as one transition; fading only GTK content
    leaves the compositor blur at full strength and flickers even with zoom off.
 
-3. **[FEAT] Export pins with a preset (optional)** _(medium — deliberately
+2. **[FEAT] Export pins with a preset (optional)** _(medium — deliberately
    last, low prio)_
    Preset export today carries settings only. Add an opt-in (toggle in the
    export flow, default off) that embeds the pin list in the
@@ -89,6 +82,14 @@ commit when you do.
   synchronization from those traces rather than adding another timing handshake.
 
 ## Done (recent)
+
+- **Thumbnail arrow tracks the magnified icon centre** (2026-08-29): the
+  popup body retains its stable resting-icon anchor while a lightweight
+  `thumbanchor` update follows the icon's live visual centre through zoom,
+  including the displaced edge icons. The QML point and Better Blur DX mask
+  consume the same clamped surface-local centre, keeping the drawn and blurred
+  arrows synchronized without replacing window specs or restarting streams.
+  Verified live with zoomed edge icons.
 
 - **Long context menus paginate instead of clipping** (2026-08-28): groups
   with up to 12 windows keep their direct native activation rows; larger

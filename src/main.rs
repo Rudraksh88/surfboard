@@ -1363,6 +1363,9 @@ fn build_dock(app: &Application) {
                     let spec = thumbs_spec_with_arrow(spec, &config.borrow().surfaces.tooltip);
                     update_thumbs(&thumb_session, &spec);
                 }
+                bridge::Command::ThumbAnchor { offset_x } => {
+                    update_thumb_anchor(&thumb_session, *offset_x);
+                }
                 bridge::Command::CloseThumbs => {
                     dismiss_thumbs(&thumb_session, &thumb_gen);
                 }
@@ -4740,6 +4743,19 @@ fn update_thumbs(session: &ThumbSession, spec: &serde_json::Value) {
             eprintln!("[thumbs] update write failed (helper gone?)");
         }
     }
+}
+
+/// Move only the pointed arrow inside the existing thumbnail surface. Zoom
+/// animation sends this compact update instead of re-sending window rows and
+/// needlessly reconciling screencast streams every frame.
+fn update_thumb_anchor(session: &ThumbSession, offset_x: f64) {
+    if !offset_x.is_finite() {
+        return;
+    }
+    update_thumbs(
+        session,
+        &serde_json::json!({"op": "anchor", "arrowOffsetX": offset_x}),
+    );
 }
 
 /// Dismiss the open thumbnail popup, if any, and invalidate any events still

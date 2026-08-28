@@ -226,6 +226,36 @@ pub struct PlateShapeSettings {
 pub struct TooltipShapeSettings {
     #[serde(default = "default_tooltip_radius")]
     pub radius: f64,
+    /// Glass defaults to the reference's near-pill body without changing the
+    /// established tighter Dual radius in existing configurations.
+    #[serde(default = "default_tooltip_glass_radius")]
+    pub glass_radius: f64,
+    /// Cubic corner handle used by the Glass squircle body. Dual intentionally
+    /// keeps the historical circular-corner handle.
+    #[serde(default = "default_tooltip_k")]
+    pub k: f64,
+    #[serde(default = "default_tooltip_background_color")]
+    pub background_color: String,
+    #[serde(default = "default_tooltip_background_opacity")]
+    pub background_opacity: f64,
+    #[serde(default = "default_plate_outline_style")]
+    pub outline_style: String,
+    #[serde(default = "default_tooltip_outer_outline_color")]
+    pub outer_outline_color: String,
+    #[serde(default = "default_tooltip_inner_outline_color")]
+    pub inner_outline_color: String,
+    #[serde(default = "default_tooltip_glass_deep_depth")]
+    pub glass_deep_depth: f64,
+    #[serde(default = "default_tooltip_glass_deep_light")]
+    pub glass_deep_light: f64,
+    #[serde(default = "default_tooltip_glass_rim_depth")]
+    pub glass_rim_depth: f64,
+    #[serde(default = "default_tooltip_glass_rim_light")]
+    pub glass_rim_light: f64,
+    #[serde(default = "default_tooltip_glass_outer_width")]
+    pub glass_outer_width: f64,
+    #[serde(default = "default_tooltip_glass_outer_opacity")]
+    pub glass_outer_opacity: f64,
     #[serde(default = "default_tooltip_arrow_height")]
     pub arrow_height: f64,
     #[serde(default = "default_tooltip_arrow_half")]
@@ -572,6 +602,32 @@ pub struct TooltipShapePatch {
     #[serde(default)]
     pub radius: Option<f64>,
     #[serde(default)]
+    pub glass_radius: Option<f64>,
+    #[serde(default)]
+    pub k: Option<f64>,
+    #[serde(default)]
+    pub background_color: Option<String>,
+    #[serde(default)]
+    pub background_opacity: Option<f64>,
+    #[serde(default)]
+    pub outline_style: Option<String>,
+    #[serde(default)]
+    pub outer_outline_color: Option<String>,
+    #[serde(default)]
+    pub inner_outline_color: Option<String>,
+    #[serde(default)]
+    pub glass_deep_depth: Option<f64>,
+    #[serde(default)]
+    pub glass_deep_light: Option<f64>,
+    #[serde(default)]
+    pub glass_rim_depth: Option<f64>,
+    #[serde(default)]
+    pub glass_rim_light: Option<f64>,
+    #[serde(default)]
+    pub glass_outer_width: Option<f64>,
+    #[serde(default)]
+    pub glass_outer_opacity: Option<f64>,
+    #[serde(default)]
     pub arrow_height: Option<f64>,
     #[serde(default)]
     pub arrow_half: Option<f64>,
@@ -665,6 +721,45 @@ impl SurfaceSettings {
         if let Some(tooltip) = &patch.tooltip {
             if let Some(value) = tooltip.radius {
                 self.tooltip.radius = value;
+            }
+            if let Some(value) = tooltip.glass_radius {
+                self.tooltip.glass_radius = value;
+            }
+            if let Some(value) = tooltip.k {
+                self.tooltip.k = value;
+            }
+            if let Some(value) = &tooltip.background_color {
+                self.tooltip.background_color = value.clone();
+            }
+            if let Some(value) = tooltip.background_opacity {
+                self.tooltip.background_opacity = value;
+            }
+            if let Some(value) = &tooltip.outline_style {
+                self.tooltip.outline_style = value.clone();
+            }
+            if let Some(value) = &tooltip.outer_outline_color {
+                self.tooltip.outer_outline_color = value.clone();
+            }
+            if let Some(value) = &tooltip.inner_outline_color {
+                self.tooltip.inner_outline_color = value.clone();
+            }
+            if let Some(value) = tooltip.glass_deep_depth {
+                self.tooltip.glass_deep_depth = value;
+            }
+            if let Some(value) = tooltip.glass_deep_light {
+                self.tooltip.glass_deep_light = value;
+            }
+            if let Some(value) = tooltip.glass_rim_depth {
+                self.tooltip.glass_rim_depth = value;
+            }
+            if let Some(value) = tooltip.glass_rim_light {
+                self.tooltip.glass_rim_light = value;
+            }
+            if let Some(value) = tooltip.glass_outer_width {
+                self.tooltip.glass_outer_width = value;
+            }
+            if let Some(value) = tooltip.glass_outer_opacity {
+                self.tooltip.glass_outer_opacity = value;
             }
             if let Some(value) = tooltip.arrow_height {
                 self.tooltip.arrow_height = value;
@@ -768,6 +863,57 @@ impl PlateShapeSettings {
 impl TooltipShapeSettings {
     pub fn normalize(&mut self) {
         self.radius = finite_or(self.radius, default_tooltip_radius()).clamp(0.5, 32.0);
+        self.glass_radius = finite_or(self.glass_radius, default_tooltip_glass_radius())
+            .clamp(0.5, 32.0);
+        self.k = finite_or(self.k, default_tooltip_k()).clamp(0.552_284_749_8, 0.95);
+        self.background_color = normalize_hex_color(
+            &self.background_color,
+            &default_tooltip_background_color(),
+        );
+        self.background_opacity = finite_or(
+            self.background_opacity,
+            default_tooltip_background_opacity(),
+        )
+        .clamp(0.0, 1.0);
+        self.outline_style = normalized_plate_outline_style(&self.outline_style);
+        self.outer_outline_color = normalize_hex_color(
+            &self.outer_outline_color,
+            &default_tooltip_outer_outline_color(),
+        );
+        self.inner_outline_color = normalize_hex_color(
+            &self.inner_outline_color,
+            &default_tooltip_inner_outline_color(),
+        );
+        self.glass_deep_depth = finite_or(
+            self.glass_deep_depth,
+            default_tooltip_glass_deep_depth(),
+        )
+        .clamp(0.0, 64.0);
+        self.glass_deep_light = finite_or(
+            self.glass_deep_light,
+            default_tooltip_glass_deep_light(),
+        )
+        .clamp(0.0, 1.0);
+        self.glass_rim_depth = finite_or(
+            self.glass_rim_depth,
+            default_tooltip_glass_rim_depth(),
+        )
+        .clamp(0.0, 12.0);
+        self.glass_rim_light = finite_or(
+            self.glass_rim_light,
+            default_tooltip_glass_rim_light(),
+        )
+        .clamp(0.0, 1.0);
+        self.glass_outer_width = finite_or(
+            self.glass_outer_width,
+            default_tooltip_glass_outer_width(),
+        )
+        .clamp(0.25, 3.0);
+        self.glass_outer_opacity = finite_or(
+            self.glass_outer_opacity,
+            default_tooltip_glass_outer_opacity(),
+        )
+        .clamp(0.0, 1.0);
         self.arrow_height =
             finite_or(self.arrow_height, default_tooltip_arrow_height()).clamp(1.0, 32.0);
         self.arrow_half = finite_or(self.arrow_half, default_tooltip_arrow_half()).clamp(0.5, 32.0);
@@ -779,6 +925,40 @@ impl TooltipShapeSettings {
         self.feather = finite_or(self.feather, default_tooltip_feather()).clamp(0.25, 4.0);
         self.padding_x = pixel_metric(self.padding_x, default_tooltip_padding_x(), 0.0, 48.0);
         self.padding_y = pixel_metric(self.padding_y, default_tooltip_padding_y(), 0.0, 24.0);
+    }
+
+    /// Superellipse exponent whose midpoint matches the configured cubic.
+    /// A value of 2 tells Better Blur to keep Dual's rounded-rectangle body.
+    pub fn squircle_exponent(&self) -> f64 {
+        if self.outline_style != "glass" {
+            return 2.0;
+        }
+        let midpoint = 0.5 + 0.375 * self.k;
+        -std::f64::consts::LN_2 / midpoint.ln()
+    }
+
+    pub fn effective_radius(&self) -> f64 {
+        if self.outline_style == "glass" {
+            self.glass_radius
+        } else {
+            self.radius
+        }
+    }
+
+    pub fn background_rgb(&self) -> (f64, f64, f64) {
+        color_rgb(&self.background_color).unwrap_or((5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0))
+    }
+
+    pub fn outer_outline_rgb(&self) -> (f64, f64, f64) {
+        color_rgb(&self.outer_outline_color).unwrap_or((
+            0x12 as f64 / 255.0,
+            0x12 as f64 / 255.0,
+            0x12 as f64 / 255.0,
+        ))
+    }
+
+    pub fn inner_outline_rgb(&self) -> (f64, f64, f64) {
+        color_rgb(&self.inner_outline_color).unwrap_or((1.0, 1.0, 1.0))
     }
 }
 
@@ -1087,6 +1267,19 @@ impl Default for TooltipShapeSettings {
     fn default() -> Self {
         Self {
             radius: default_tooltip_radius(),
+            glass_radius: default_tooltip_glass_radius(),
+            k: default_tooltip_k(),
+            background_color: default_tooltip_background_color(),
+            background_opacity: default_tooltip_background_opacity(),
+            outline_style: default_plate_outline_style(),
+            outer_outline_color: default_tooltip_outer_outline_color(),
+            inner_outline_color: default_tooltip_inner_outline_color(),
+            glass_deep_depth: default_tooltip_glass_deep_depth(),
+            glass_deep_light: default_tooltip_glass_deep_light(),
+            glass_rim_depth: default_tooltip_glass_rim_depth(),
+            glass_rim_light: default_tooltip_glass_rim_light(),
+            glass_outer_width: default_tooltip_glass_outer_width(),
+            glass_outer_opacity: default_tooltip_glass_outer_opacity(),
             arrow_height: default_tooltip_arrow_height(),
             arrow_half: default_tooltip_arrow_half(),
             shoulder: default_tooltip_shoulder(),
@@ -1487,6 +1680,42 @@ fn normalized_plate_outline_style(value: &str) -> String {
 fn default_tooltip_radius() -> f64 {
     5.0
 }
+fn default_tooltip_glass_radius() -> f64 {
+    12.0
+}
+fn default_tooltip_k() -> f64 {
+    0.8
+}
+fn default_tooltip_background_color() -> String {
+    "#050505".to_string()
+}
+fn default_tooltip_background_opacity() -> f64 {
+    0.5
+}
+fn default_tooltip_outer_outline_color() -> String {
+    "#121212".to_string()
+}
+fn default_tooltip_inner_outline_color() -> String {
+    "#FFFFFF".to_string()
+}
+fn default_tooltip_glass_deep_depth() -> f64 {
+    12.0
+}
+fn default_tooltip_glass_deep_light() -> f64 {
+    0.055
+}
+fn default_tooltip_glass_rim_depth() -> f64 {
+    1.8
+}
+fn default_tooltip_glass_rim_light() -> f64 {
+    0.28
+}
+fn default_tooltip_glass_outer_width() -> f64 {
+    1.0
+}
+fn default_tooltip_glass_outer_opacity() -> f64 {
+    0.5
+}
 fn default_tooltip_arrow_height() -> f64 {
     8.0
 }
@@ -1727,6 +1956,19 @@ mod tests {
             },
             tooltip: TooltipShapeSettings {
                 radius: 5.0,
+                glass_radius: 99.0,
+                k: 5.0,
+                background_color: "not-a-color".into(),
+                background_opacity: -1.0,
+                outline_style: "GLASS".into(),
+                outer_outline_color: "invalid".into(),
+                inner_outline_color: "also-invalid".into(),
+                glass_deep_depth: f64::NAN,
+                glass_deep_light: -1.0,
+                glass_rim_depth: 99.0,
+                glass_rim_light: 2.0,
+                glass_outer_width: 0.0,
+                glass_outer_opacity: f64::INFINITY,
                 arrow_height: 4.0,
                 arrow_half: 2.0,
                 shoulder: 10.0,
@@ -1758,6 +2000,21 @@ mod tests {
         assert_eq!(settings.tooltip.tip_radius, 0.6);
         assert_eq!(settings.tooltip.inset, 0.0);
         assert_eq!(settings.tooltip.feather, 0.25);
+        assert_eq!(settings.tooltip.k, 0.95);
+        assert_eq!(settings.tooltip.glass_radius, 32.0);
+        assert_eq!(settings.tooltip.background_color, "#050505");
+        assert_eq!(settings.tooltip.background_opacity, 0.0);
+        assert_eq!(settings.tooltip.outline_style, "glass");
+        assert_eq!(settings.tooltip.outer_outline_color, "#121212");
+        assert_eq!(settings.tooltip.inner_outline_color, "#FFFFFF");
+        assert_eq!(settings.tooltip.glass_deep_depth, 12.0);
+        assert_eq!(settings.tooltip.glass_deep_light, 0.0);
+        assert_eq!(settings.tooltip.glass_rim_depth, 12.0);
+        assert_eq!(settings.tooltip.glass_rim_light, 1.0);
+        assert_eq!(settings.tooltip.glass_outer_width, 0.25);
+        assert_eq!(settings.tooltip.glass_outer_opacity, 0.5);
+        assert!(settings.tooltip.squircle_exponent() > 3.0);
+        assert_eq!(settings.tooltip.effective_radius(), 32.0);
         assert_eq!(settings.tooltip.padding_x, 48.0);
         assert_eq!(settings.tooltip.padding_y, 0.0);
     }
@@ -1791,6 +2048,44 @@ mod tests {
         assert_eq!(settings.tooltip.arrow_half, 2.0);
         assert_eq!(settings.tooltip.shoulder, 1.6);
         assert_eq!(settings.tooltip.radius, default_tooltip_radius());
+    }
+
+    #[test]
+    fn tooltip_and_plate_styles_are_independent() {
+        let mut settings = SurfaceSettings::default();
+        settings.apply_patch(&SurfaceSettingsPatch {
+            plate: Some(PlateShapePatch {
+                outline_style: Some("glass".into()),
+                glass_rim_light: Some(0.7),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(settings.plate.outline_style, "glass");
+        assert_eq!(settings.tooltip.outline_style, "dual");
+
+        settings.apply_patch(&SurfaceSettingsPatch {
+            tooltip: Some(TooltipShapePatch {
+                outline_style: Some("glass".into()),
+                glass_rim_light: Some(0.19),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(settings.plate.outline_style, "glass");
+        assert_eq!(settings.plate.glass_rim_light, 0.7);
+        assert_eq!(settings.tooltip.outline_style, "glass");
+        assert_eq!(settings.tooltip.glass_rim_light, 0.19);
+
+        settings.apply_patch(&SurfaceSettingsPatch {
+            plate: Some(PlateShapePatch {
+                outline_style: Some("dual".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(settings.plate.outline_style, "dual");
+        assert_eq!(settings.tooltip.outline_style, "glass");
     }
 
     #[test]

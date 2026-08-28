@@ -131,6 +131,7 @@
       <DetailRow mono label="Plate radius / blur" detail={`${formatValue(surfaceContract?.plate?.client_radius)} / ${formatValue(surfaceContract?.plate?.blur_radius)} px`} />
       <DetailRow mono label="Plate compensation" detail={`${formatValue(surfaceContract?.plate?.blur_compensation)} px`} />
       <DetailRow mono label="Plate K / exponent" detail={`${formatValue(surfaceContract?.plate?.cubic_k, 4)} / ${formatValue(surfaceContract?.plate?.squircle_exponent, 4)}`} />
+      <DetailRow mono label="Tooltip style / K / exponent" detail={`${surfaceContract?.tooltip?.outline_style ?? '—'} / ${formatValue(surfaceContract?.tooltip?.cubic_k, 4)} / ${formatValue(surfaceContract?.tooltip?.squircle_exponent, 4)}`} />
       <DetailRow mono label="Tooltip body / arrow" detail={`${formatValue(surfaceContract?.tooltip?.body_radius)} / ${formatValue(surfaceContract?.tooltip?.arrow_height)} px`} />
       <DetailRow mono label="Tooltip half / shoulder" detail={`${formatValue(surfaceContract?.tooltip?.arrow_half)} / ${formatValue(surfaceContract?.tooltip?.shoulder)} px`} />
       <DetailRow mono label="Tooltip tip / inset / feather" detail={`${formatValue(surfaceContract?.tooltip?.tip_radius)} / ${formatValue(surfaceContract?.tooltip?.inset)} / ${formatValue(surfaceContract?.tooltip?.feather)} px`} />

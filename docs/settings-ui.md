@@ -315,12 +315,12 @@ the UI reports compositor preview as unavailable instead of failing the setting.
 - plate corner radius;
 - squircle character;
 - advanced blur-radius compensation;
-- tooltip radius;
+- independent tooltip Dual / Glass style, tint, opacity, and outline controls;
+- tooltip radius and Glass squircle character;
 - arrow height and half-width;
 - shoulder and tip rounding;
 - tooltip blur inset;
 - derivative-AA feather;
-- later: glass tint, opacity, border, and shadow.
 
 ### Layout
 

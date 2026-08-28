@@ -5,15 +5,7 @@ as items land or shift.
 
 ## Backlog — 2026-08-28 wave
 
-1. **[FEAT] Independent tooltip style + synchronized fade** _(medium,
-   cross-repo)_
-   Give tooltips their own Dual / Glass choice so dock and tooltip styles can
-   be mixed independently. Tooltip Glass needs its own visual treatment and
-   defaults rather than copying the dock plate's paint parameters. Fade the
-   content and Better Blur DX frost as one transition; fading only GTK content
-   leaves the compositor blur at full strength and flickers even with zoom off.
-
-2. **[FEAT] Export pins with a preset (optional)** _(medium — deliberately
+1. **[FEAT] Export pins with a preset (optional)** _(medium — deliberately
    last, low prio)_
    Preset export today carries settings only. Add an opt-in (toggle in the
    export flow, default off) that embeds the pin list in the
@@ -82,6 +74,18 @@ commit when you do.
   synchronization from those traces rather than adding another timing handshake.
 
 ## Done (recent)
+
+- **Independent squircle-glass tooltip** (2026-08-29): tooltips now own their
+  Dual / Glass choice, tint, opacity, outline colors, glass light bands, edge
+  controls, radii and cubic character independently from the dock plate. Dual
+  preserves its established rounded body; Glass defaults to a compact 12px
+  squircle body inspired by the macOS 27 reference, with a quieter
+  tooltip-specific painter. Better Blur DX receives the tooltip exponent and
+  applies it only to `surfboard-tooltip`, so its frost matches the native
+  corners while pointed thumbnail popups stay rounded. Fade was deliberately
+  omitted after confirming the available Wayland effect protocols expose no
+  blur-opacity channel—fading only GTK content recreates the old full-strength
+  frost flicker. Verified live across mixed dock/tooltip styles and zoom states.
 
 - **Thumbnail arrow tracks the magnified icon centre** (2026-08-29): the
   popup body retains its stable resting-icon anchor while a lightweight

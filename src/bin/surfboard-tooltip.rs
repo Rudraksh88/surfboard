@@ -13,11 +13,14 @@ use gtk4_layer_shell::{Edge, Layer, LayerShell};
 
 #[path = "surfboard_plate/wayland_mask.rs"]
 mod wayland_mask;
+#[path = "surfboard_tooltip/paint.rs"]
+mod paint;
 
 const APP_ID: &str = "org.surfboard.tooltip";
 const DEFAULT_PADDING_X: f64 = 15.0;
 const DEFAULT_PADDING_Y: f64 = 6.0;
 const DEFAULT_RADIUS: f64 = 5.0;
+const DEFAULT_K: f64 = 0.8;
 const DEFAULT_ARROW_HEIGHT: f64 = 8.0;
 const DEFAULT_ARROW_HALF: f64 = 6.3;
 const DEFAULT_SHOULDER: f64 = 4.0;
@@ -28,6 +31,7 @@ const DEFAULT_FEATHER: f64 = 1.0;
 #[derive(Clone, Copy, Debug)]
 struct TooltipShape {
     radius: f64,
+    k: f64,
     arrow_height: f64,
     arrow_half: f64,
     shoulder: f64,
@@ -43,6 +47,7 @@ impl Default for TooltipShape {
     fn default() -> Self {
         Self {
             radius: DEFAULT_RADIUS,
+            k: DEFAULT_K,
             arrow_height: DEFAULT_ARROW_HEIGHT,
             arrow_half: DEFAULT_ARROW_HALF,
             shoulder: DEFAULT_SHOULDER,
@@ -58,6 +63,7 @@ impl Default for TooltipShape {
 impl TooltipShape {
     fn normalized(mut self) -> Self {
         self.radius = finite_or(self.radius, DEFAULT_RADIUS).clamp(0.5, 32.0);
+        self.k = finite_or(self.k, DEFAULT_K).clamp(0.552_284_749_8, 0.95);
         self.arrow_height = finite_or(self.arrow_height, DEFAULT_ARROW_HEIGHT).clamp(1.0, 32.0);
         self.arrow_half = finite_or(self.arrow_half, DEFAULT_ARROW_HALF).clamp(0.5, 32.0);
         self.shoulder =
@@ -88,6 +94,94 @@ impl TooltipShape {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TooltipOutlineStyle {
+    Dual,
+    Glass,
+}
+
+impl TooltipOutlineStyle {
+    fn from_name(value: &str) -> Self {
+        match value {
+            "glass" => Self::Glass,
+            _ => Self::Dual,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct TooltipFill {
+    rgb: (f64, f64, f64),
+    opacity: f64,
+}
+
+impl Default for TooltipFill {
+    fn default() -> Self {
+        Self {
+            rgb: (5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0),
+            opacity: 0.5,
+        }
+    }
+}
+
+impl TooltipFill {
+    fn normalized(mut self) -> Self {
+        self.rgb = normalized_rgb(self.rgb);
+        self.opacity = finite_or(self.opacity, 0.5).clamp(0.0, 1.0);
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct TooltipOutline {
+    style: TooltipOutlineStyle,
+    outer: (f64, f64, f64),
+    inner: (f64, f64, f64),
+    glass: paint::GlassPaint,
+}
+
+impl Default for TooltipOutline {
+    fn default() -> Self {
+        Self {
+            style: TooltipOutlineStyle::Dual,
+            outer: (
+                0x12 as f64 / 255.0,
+                0x12 as f64 / 255.0,
+                0x12 as f64 / 255.0,
+            ),
+            inner: (1.0, 1.0, 1.0),
+            glass: paint::GlassPaint::default(),
+        }
+    }
+}
+
+impl TooltipOutline {
+    fn normalized(mut self) -> Self {
+        self.outer = normalized_rgb(self.outer);
+        self.inner = normalized_rgb(self.inner);
+        self.glass = self.glass.normalized();
+        self
+    }
+
+    fn cubic_k(self, shape: TooltipShape) -> f64 {
+        match self.style {
+            TooltipOutlineStyle::Dual => 0.552_284_749_8,
+            TooltipOutlineStyle::Glass => shape.k,
+        }
+    }
+}
+
+fn normalized_rgb((red, green, blue): (f64, f64, f64)) -> (f64, f64, f64) {
+    fn channel(value: f64) -> f64 {
+        if value.is_finite() {
+            value.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+    (channel(red), channel(green), channel(blue))
+}
+
 fn finite_or(value: f64, fallback: f64) -> f64 {
     if value.is_finite() {
         value
@@ -99,6 +193,8 @@ fn finite_or(value: f64, fallback: f64) -> f64 {
 enum Msg {
     Zone(i32),
     Shape(TooltipShape),
+    Style(TooltipFill),
+    Outline(TooltipOutline),
     Tooltip {
         visible: bool,
         cx: i32,
@@ -159,27 +255,67 @@ fn build(app: &Application) {
     let bubble = gtk4::DrawingArea::new();
     bubble.set_hexpand(true);
     bubble.set_vexpand(true);
+    let tooltip_fill = Rc::new(RefCell::new(TooltipFill::default()));
+    let tooltip_outline = Rc::new(RefCell::new(TooltipOutline::default()));
     {
         let tooltip_shape = tooltip_shape.clone();
+        let tooltip_fill = tooltip_fill.clone();
+        let tooltip_outline = tooltip_outline.clone();
         bubble.set_draw_func(move |_, cr, width, height| {
             cr.set_antialias(gtk4::cairo::Antialias::Best);
             let shape = *tooltip_shape.borrow();
+            let fill = *tooltip_fill.borrow();
+            let outline = *tooltip_outline.borrow();
+            let cubic_k = outline.cubic_k(shape);
+            let (width, height) = (width as f64, height as f64);
 
-            append_tooltip_path(cr, width as f64, height as f64, shape.inset, &shape);
-            cr.set_source_rgba(5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 0.5);
-            let _ = cr.fill_preserve();
-            cr.set_source_rgb(
-                0x12 as f64 / 255.0,
-                0x12 as f64 / 255.0,
-                0x12 as f64 / 255.0,
-            );
-            cr.set_line_width(1.0);
-            let _ = cr.stroke();
+            append_tooltip_path(cr, width, height, shape.inset, &shape, cubic_k);
+            cr.set_source_rgba(fill.rgb.0, fill.rgb.1, fill.rgb.2, fill.opacity);
+            match outline.style {
+                TooltipOutlineStyle::Dual => {
+                    let _ = cr.fill_preserve();
+                    cr.set_source_rgb(outline.outer.0, outline.outer.1, outline.outer.2);
+                    cr.set_line_width(1.0);
+                    let _ = cr.stroke();
 
-            append_tooltip_path(cr, width as f64, height as f64, shape.inset + 1.0, &shape);
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.2);
-            cr.set_line_width(1.0);
-            let _ = cr.stroke();
+                    append_tooltip_path(
+                        cr,
+                        width,
+                        height,
+                        shape.inset + 1.0,
+                        &shape,
+                        cubic_k,
+                    );
+                    cr.set_source_rgba(
+                        outline.inner.0,
+                        outline.inner.1,
+                        outline.inner.2,
+                        0.2,
+                    );
+                    cr.set_line_width(1.0);
+                    let _ = cr.stroke();
+                }
+                TooltipOutlineStyle::Glass => {
+                    let _ = cr.fill();
+                    paint::draw_glass_outline(
+                        cr,
+                        width,
+                        height,
+                        shape.radius,
+                        &outline.glass,
+                        &|cr, inset| {
+                            append_tooltip_path(
+                                cr,
+                                width,
+                                height,
+                                inset.max(shape.inset),
+                                &shape,
+                                cubic_k,
+                            )
+                        },
+                    );
+                }
+            }
         });
     }
 
@@ -208,16 +344,19 @@ fn build(app: &Application) {
     {
         let effect = effect.clone();
         let tooltip_shape = tooltip_shape.clone();
+        let tooltip_outline = tooltip_outline.clone();
         window.add_tick_callback(move |window, _| {
             if let Some(surface) = window.surface() {
                 surface.set_input_region(&gtk4::cairo::Region::create());
             }
             if let Some(surface_effect) = wayland_mask::SurfaceEffect::new(window) {
                 let shape = *tooltip_shape.borrow();
+                let cubic_k = tooltip_outline.borrow().cubic_k(shape);
                 surface_effect.apply(&tooltip_region_spans(
                     1,
                     1 + shape.arrow_height_px(),
                     &shape,
+                    cubic_k,
                 ));
                 *effect.borrow_mut() = Some(surface_effect);
                 window.queue_draw();
@@ -236,6 +375,84 @@ fn build(app: &Application) {
                 Some("zone") => {
                     if let Some(zone) = it.next().and_then(|value| value.parse().ok()) {
                         let _ = tx.send_blocking(Msg::Zone(zone));
+                    }
+                }
+                Some("style") => {
+                    let red = it.next().and_then(|value| value.parse().ok());
+                    let green = it.next().and_then(|value| value.parse().ok());
+                    let blue = it.next().and_then(|value| value.parse().ok());
+                    let opacity = it.next().and_then(|value| value.parse().ok());
+                    if let (Some(red), Some(green), Some(blue), Some(opacity)) =
+                        (red, green, blue, opacity)
+                    {
+                        let _ = tx.send_blocking(Msg::Style(
+                            TooltipFill {
+                                rgb: (red, green, blue),
+                                opacity,
+                            }
+                            .normalized(),
+                        ));
+                    }
+                }
+                Some("outline") => {
+                    let style = it.next().map(TooltipOutlineStyle::from_name);
+                    let outer_red = it.next().and_then(|value| value.parse().ok());
+                    let outer_green = it.next().and_then(|value| value.parse().ok());
+                    let outer_blue = it.next().and_then(|value| value.parse().ok());
+                    let inner_red = it.next().and_then(|value| value.parse().ok());
+                    let inner_green = it.next().and_then(|value| value.parse().ok());
+                    let inner_blue = it.next().and_then(|value| value.parse().ok());
+                    let deep_depth = it.next().and_then(|value| value.parse().ok());
+                    let deep_light = it.next().and_then(|value| value.parse().ok());
+                    let rim_depth = it.next().and_then(|value| value.parse().ok());
+                    let rim_light = it.next().and_then(|value| value.parse().ok());
+                    let outer_width = it.next().and_then(|value| value.parse().ok());
+                    let outer_opacity = it.next().and_then(|value| value.parse().ok());
+                    if let (
+                        Some(style),
+                        Some(outer_red),
+                        Some(outer_green),
+                        Some(outer_blue),
+                        Some(inner_red),
+                        Some(inner_green),
+                        Some(inner_blue),
+                        Some(deep_depth),
+                        Some(deep_light),
+                        Some(rim_depth),
+                        Some(rim_light),
+                        Some(outer_width),
+                        Some(outer_opacity),
+                    ) = (
+                        style,
+                        outer_red,
+                        outer_green,
+                        outer_blue,
+                        inner_red,
+                        inner_green,
+                        inner_blue,
+                        deep_depth,
+                        deep_light,
+                        rim_depth,
+                        rim_light,
+                        outer_width,
+                        outer_opacity,
+                    ) {
+                        let _ = tx.send_blocking(Msg::Outline(
+                            TooltipOutline {
+                                style,
+                                outer: (outer_red, outer_green, outer_blue),
+                                inner: (inner_red, inner_green, inner_blue),
+                                glass: paint::GlassPaint {
+                                    deep_depth,
+                                    deep_light,
+                                    rim_depth,
+                                    rim_light,
+                                    outer_width,
+                                    outer_opacity,
+                                },
+                            }
+                            .normalized(),
+                        ));
                     }
                 }
                 Some("tooltip") => {
@@ -270,6 +487,10 @@ fn build(app: &Application) {
                     let feather = it.next().and_then(|s| s.parse().ok());
                     let padding_x = it.next().and_then(|s| s.parse().ok());
                     let padding_y = it.next().and_then(|s| s.parse().ok());
+                    let k = it
+                        .next()
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(DEFAULT_K);
                     if let (
                         Some(radius),
                         Some(arrow_height),
@@ -294,6 +515,7 @@ fn build(app: &Application) {
                         let _ = tx.send_blocking(Msg::Shape(
                             TooltipShape {
                                 radius,
+                                k,
                                 arrow_height,
                                 arrow_half,
                                 shoulder,
@@ -320,6 +542,26 @@ fn build(app: &Application) {
         while let Ok(msg) = rx.recv().await {
             match msg {
                 Msg::Zone(zone) => current_zone = zone,
+                Msg::Style(next_fill) => {
+                    *tooltip_fill.borrow_mut() = next_fill;
+                    window.queue_draw();
+                }
+                Msg::Outline(next_outline) => {
+                    *tooltip_outline.borrow_mut() = next_outline;
+                    if let Some((w, body_h)) = current_tooltip {
+                        let shape = *tooltip_shape.borrow();
+                        let total_h = body_h + shape.arrow_height_px();
+                        if let Some(effect) = effect.borrow().as_ref() {
+                            effect.apply(&tooltip_region_spans(
+                                w,
+                                total_h,
+                                &shape,
+                                next_outline.cubic_k(shape),
+                            ));
+                        }
+                    }
+                    window.queue_draw();
+                }
                 Msg::Shape(next_shape) => {
                     *tooltip_shape.borrow_mut() = next_shape;
                     label.set_margin_start(next_shape.padding_x_px());
@@ -336,7 +578,12 @@ fn build(app: &Application) {
                         );
                         window.set_size_request(w, total_h);
                         if let Some(effect) = effect.borrow().as_ref() {
-                            effect.apply(&tooltip_region_spans(w, total_h, &next_shape));
+                            effect.apply(&tooltip_region_spans(
+                                w,
+                                total_h,
+                                &next_shape,
+                                tooltip_outline.borrow().cubic_k(next_shape),
+                            ));
                         }
                         window.queue_draw();
                     }
@@ -369,7 +616,12 @@ fn build(app: &Application) {
                     );
                     window.set_size_request(w, total_h);
                     if let Some(effect) = effect.borrow().as_ref() {
-                        effect.apply(&tooltip_region_spans(w, total_h, &shape));
+                        effect.apply(&tooltip_region_spans(
+                            w,
+                            total_h,
+                            &shape,
+                            tooltip_outline.borrow().cubic_k(shape),
+                        ));
                     }
                     window.set_margin(Edge::Left, (monitor_width() / 2 + cx - w / 2).max(0));
                     window.set_margin(Edge::Bottom, (bottom - current_zone).max(0));
@@ -396,9 +648,8 @@ fn append_tooltip_path(
     height: f64,
     inset: f64,
     shape: &TooltipShape,
+    cubic_k: f64,
 ) {
-    const KAPPA: f64 = 0.552_284_749_8;
-
     let left = inset;
     let top = inset;
     let right = (width - inset).max(left);
@@ -409,7 +660,7 @@ fn append_tooltip_path(
         .min((right - left) / 2.0)
         .min((body_bottom - top) / 2.0)
         .max(0.0);
-    let handle = radius * KAPPA;
+    let handle = radius * cubic_k;
     let cx = (left + right) / 2.0;
     let arrow_half = shape.arrow_half.min((right - left) * 0.22).max(0.0);
     let shoulder = shape.shoulder.min(arrow_half * 0.8);
@@ -507,6 +758,7 @@ fn tooltip_region_spans(
     width: i32,
     height: i32,
     shape: &TooltipShape,
+    cubic_k: f64,
 ) -> Vec<wayland_mask::SpanRect> {
     if width <= 0 || height <= 0 {
         return Vec::new();
@@ -522,7 +774,14 @@ fn tooltip_region_spans(
     let Ok(cr) = gtk4::cairo::Context::new(&surface) else {
         return Vec::new();
     };
-    append_tooltip_path(&cr, width as f64, height as f64, 0.0, shape);
+    append_tooltip_path(
+        &cr,
+        width as f64,
+        height as f64,
+        0.0,
+        shape,
+        cubic_k,
+    );
 
     let mut rows = Vec::with_capacity(height as usize);
     for y in 0..height {
@@ -570,7 +829,8 @@ mod tests {
     fn tooltip_region_includes_body_and_centered_arrow() {
         let width = 120;
         let height = 36;
-        let spans = tooltip_region_spans(width, height, &TooltipShape::default());
+        let shape = TooltipShape::default();
+        let spans = tooltip_region_spans(width, height, &shape, 0.552_284_749_8);
 
         assert!(spans.iter().any(|span| {
             span.y <= 12
@@ -584,5 +844,19 @@ mod tests {
         assert!(!spans.iter().any(|span| {
             span.y + span.height == height && (span.x == 0 || span.x + span.width == width)
         }));
+    }
+
+    #[test]
+    fn glass_and_dual_choose_their_own_corner_character() {
+        let shape = TooltipShape::default();
+        assert_eq!(TooltipOutline::default().cubic_k(shape), 0.552_284_749_8);
+        assert_eq!(
+            TooltipOutline {
+                style: TooltipOutlineStyle::Glass,
+                ..TooltipOutline::default()
+            }
+            .cubic_k(shape),
+            DEFAULT_K
+        );
     }
 }

@@ -212,10 +212,30 @@ include/exclude them and override radius, brightness, contrast, and saturation:
 - `surfboard-thumbnailer` - Qt/QML task-thumbnail popup
 
 The tooltip used to share the plate process and therefore inherited its larger
-corner override. It now preserves the same mapped-offscreen lifecycle and visual
-implementation in `src/bin/surfboard-tooltip.rs`, but exposes an independent
-KWin class. Future native surface types should follow this process boundary when
-they need distinct compositor policy.
+corner override. It now preserves the same mapped-offscreen lifecycle in
+`src/bin/surfboard-tooltip.rs`, but exposes an independent KWin class and an
+independent surface-style contract. Its Dual / Glass choice, tint, opacity,
+outline colors, glass light bands, dark edge, and cubic `K` never read from the
+plate. Dual deliberately keeps the historical circular-corner body; Glass uses
+the configured cubic squircle around the body while retaining the same pointed
+arrow geometry. The smaller surface has its own quieter glass defaults and
+tooltip-local painter in `src/bin/surfboard_tooltip/paint.rs`.
+
+Better Blur receives `PointedTooltipSquircleExponent` alongside the existing
+pointed-mask geometry. The exponent is applied only when the window class is
+`surfboard-tooltip`; thumbnail popups share the pointed-mask shader but remain
+rounded rectangles. This preserves their established body shape while keeping
+the native Glass tooltip and compositor frost on the same corner curve.
+
+Show/hide fading is intentionally not part of this contract. GTK widget opacity
+changes only client content; neither the KDE blur protocol nor
+`ext_background_effect_v1` publishes a per-surface blur intensity, so Better
+Blur remains fully opaque and produces the exact content/frost desynchronization
+this work is meant to remove. The mapped surface therefore continues to show and
+park atomically until a real compositor-controlled opacity channel exists.
+
+Future native surface types should follow this process boundary when they need
+distinct compositor policy.
 
 Settings does not use this process split. Its related WebView is one normal
 xdg-toplevel whose Wayland application id is changed per surface to

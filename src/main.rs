@@ -3125,7 +3125,12 @@ fn settings_snapshot_json(
                 "squircle_exponent": plate.squircle_exponent(),
             },
             "tooltip": {
-                "body_radius": tooltip.radius,
+                "body_radius": tooltip.effective_radius(),
+                "dual_radius": tooltip.radius,
+                "glass_radius": tooltip.glass_radius,
+                "cubic_k": tooltip.k,
+                "squircle_exponent": tooltip.squircle_exponent(),
+                "outline_style": tooltip.outline_style,
                 "arrow_height": tooltip.arrow_height,
                 "arrow_half": tooltip.arrow_half,
                 "shoulder": tooltip.shoulder,
@@ -6548,8 +6553,8 @@ fn sync_surface_helpers(
     surface_send(
         tooltip,
         &format!(
-            "shape {} {} {} {} {} {} {} {} {}",
-            t.radius,
+            "shape {} {} {} {} {} {} {} {} {} {}",
+            t.effective_radius(),
             t.arrow_height,
             t.arrow_half,
             t.shoulder,
@@ -6557,7 +6562,28 @@ fn sync_surface_helpers(
             t.inset,
             t.feather,
             t.padding_x,
-            t.padding_y
+            t.padding_y,
+            t.k,
+        ),
+    );
+    let (red, green, blue) = t.background_rgb();
+    surface_send(
+        tooltip,
+        &format!("style {red} {green} {blue} {}", t.background_opacity),
+    );
+    let (outer_red, outer_green, outer_blue) = t.outer_outline_rgb();
+    let (inner_red, inner_green, inner_blue) = t.inner_outline_rgb();
+    surface_send(
+        tooltip,
+        &format!(
+            "outline {} {outer_red} {outer_green} {outer_blue} {inner_red} {inner_green} {inner_blue} {} {} {} {} {} {}",
+            t.outline_style,
+            t.glass_deep_depth,
+            t.glass_deep_light,
+            t.glass_rim_depth,
+            t.glass_rim_light,
+            t.glass_outer_width,
+            t.glass_outer_opacity,
         ),
     );
 }
@@ -6577,7 +6603,8 @@ fn sync_better_blur_settings(
     let values = [
         ("SquircleExponent", settings.plate.squircle_exponent()),
         ("PlateMaskInset", settings.plate.blur_mask_inset()),
-        ("PointedTooltipRadius", t.radius),
+        ("PointedTooltipRadius", t.effective_radius()),
+        ("PointedTooltipSquircleExponent", t.squircle_exponent()),
         ("PointedTooltipArrowHeight", t.arrow_height),
         ("PointedTooltipArrowHalf", t.arrow_half),
         ("PointedTooltipShoulder", t.shoulder),
@@ -6678,7 +6705,8 @@ fn run_better_blur_preview_worker(
                     settings.plate.blur_radius,
                     settings.plate.blur_mask_inset(),
                     settings.plate.squircle_exponent(),
-                    tooltip.radius,
+                    tooltip.effective_radius(),
+                    tooltip.squircle_exponent(),
                     tooltip.arrow_height,
                     tooltip.arrow_half,
                     tooltip.shoulder,

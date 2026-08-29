@@ -96,7 +96,7 @@ Rectangle {
         const rise = Math.max(0, tipY - bodyBottom)
         const flank = Math.hypot(ah, rise)
         if (rise <= 0 || flank <= 0)
-            return { enabled: false, half: 0, shoulder: 0, tip: 0, ux: 0, uy: 0, extent: 0, radius: r }
+            return { enabled: false, half: 0, shoulder: 0, tip: 0, tipControl: 0, apexHeight: 0, ux: 0, uy: 0, extent: 0, radius: r }
 
         const bodyRoom = Math.max(0, (right - left) / 2 - r - ah - 2)
         const requestedShoulder = Math.min(Math.max(0, arrowShoulder), bodyRoom)
@@ -105,11 +105,17 @@ Rectangle {
         const shoulderReserve = Math.min(requestedShoulder, budget * 0.125)
         const tip = Math.min(requestedTip, Math.max(0, budget - shoulderReserve))
         const shoulder = Math.min(requestedShoulder, Math.max(0, budget - tip))
+        const tipCircleRadius = tip * ah / rise
+        const tipHalfArc = Math.atan2(rise, ah)
+        const tipControl = 4 / 3 * tipCircleRadius * Math.tan(tipHalfArc / 4)
+        const apexHeight = Math.max(0, rise - (flank - ah) / rise * tip)
         return {
             enabled: true,
             half: ah,
             shoulder: shoulder,
             tip: tip,
+            tipControl: tipControl,
+            apexHeight: apexHeight,
             ux: -ah / flank,
             uy: rise / flank,
             extent: ah + shoulder,
@@ -158,7 +164,7 @@ Rectangle {
         const left = inset
         const top = inset
         const right = Math.max(w - inset, left)
-        const tipY = Math.max(h - inset, top)
+        const polygonTipY = Math.max(h - inset, top)
         const bodyBottom = Math.max(h - Math.max(0, arrowHeight) - inset, top)
         const r = Math.max(0, Math.min(panel.radius, (right - left) / 2, (bodyBottom - top) / 2))
         const hd = r * KAPPA
@@ -174,13 +180,13 @@ Rectangle {
             const shoulderEndX = cx + arrow.half + arrow.ux * arrow.shoulder
             const shoulderEndY = bodyBottom + arrow.uy * arrow.shoulder
             const tipStartX = cx - arrow.ux * arrow.tip
-            const tipStartY = tipY - arrow.uy * arrow.tip
-            const tipControlX = cx - arrow.ux * arrow.tip * 0.28
+            const tipStartY = polygonTipY - arrow.uy * arrow.tip
+            const apexY = bodyBottom + arrow.apexHeight
             arrowPath = " L " + shoulderStartX + " " + bodyBottom
                 + " C " + (cx + arrow.half + arrow.shoulder / 3) + " " + bodyBottom + " " + (cx + arrow.half + arrow.ux * arrow.shoulder / 3) + " " + (bodyBottom + arrow.uy * arrow.shoulder / 3) + " " + shoulderEndX + " " + shoulderEndY
                 + " L " + tipStartX + " " + tipStartY
-                + " C " + (tipStartX + arrow.ux * arrow.tip * 0.55) + " " + (tipStartY + arrow.uy * arrow.tip * 0.55) + " " + tipControlX + " " + tipY + " " + cx + " " + tipY
-                + " C " + (2 * cx - tipControlX) + " " + tipY + " " + (2 * cx - (tipStartX + arrow.ux * arrow.tip * 0.55)) + " " + (tipStartY + arrow.uy * arrow.tip * 0.55) + " " + (2 * cx - tipStartX) + " " + tipStartY
+                + " C " + (tipStartX + arrow.ux * arrow.tipControl) + " " + (tipStartY + arrow.uy * arrow.tipControl) + " " + (cx + arrow.tipControl) + " " + apexY + " " + cx + " " + apexY
+                + " C " + (cx - arrow.tipControl) + " " + apexY + " " + (2 * cx - (tipStartX + arrow.ux * arrow.tipControl)) + " " + (tipStartY + arrow.uy * arrow.tipControl) + " " + (2 * cx - tipStartX) + " " + tipStartY
                 + " L " + (2 * cx - shoulderEndX) + " " + shoulderEndY
                 + " C " + (cx - arrow.half - arrow.ux * arrow.shoulder / 3) + " " + (bodyBottom + arrow.uy * arrow.shoulder / 3) + " " + (cx - arrow.half - arrow.shoulder / 3) + " " + bodyBottom + " " + (2 * cx - shoulderStartX) + " " + bodyBottom
         }

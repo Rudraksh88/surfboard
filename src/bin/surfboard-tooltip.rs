@@ -104,6 +104,8 @@ struct ArrowCurve {
     half: f64,
     shoulder: f64,
     tip: f64,
+    tip_control: f64,
+    apex_height: f64,
     ux: f64,
     uy: f64,
 }
@@ -129,11 +131,20 @@ impl ArrowCurve {
         let shoulder_reserve = requested_shoulder.min(budget * ARROW_SHOULDER_RESERVE);
         let tip = requested_tip.min((budget - shoulder_reserve).max(0.0));
         let shoulder = requested_shoulder.min((budget - tip).max(0.0));
+        // A true circular fillet cuts the original polygon tip off instead of
+        // forcing the curve through it. `tip` is the tangent distance consumed
+        // on each flank; this derives the matching circle and cubic handle.
+        let tip_circle_radius = tip * half / height;
+        let tip_half_arc = height.atan2(half);
+        let tip_control = 4.0 / 3.0 * tip_circle_radius * (tip_half_arc / 4.0).tan();
+        let apex_height = (height - (flank - half) / height * tip).max(0.0);
 
         Some(Self {
             half,
             shoulder,
             tip,
+            tip_control,
+            apex_height,
             ux: -half / flank,
             uy: height / flank,
         })
@@ -369,7 +380,7 @@ fn build(app: &Application) {
                             arrow_center_x: width / 2.0,
                             arrow_gap_half: arrow.map(ArrowCurve::extent).unwrap_or(0.0),
                             arrow_shoulder: arrow.map(|curve| curve.shoulder).unwrap_or(0.0),
-                            arrow_height: shape.arrow_height,
+                            arrow_height: arrow.map(|curve| curve.apex_height).unwrap_or(0.0),
                         },
                         &outline.glass,
                         &|cr, inset| {
@@ -770,7 +781,7 @@ fn append_tooltip_path(
         let shoulder_end_y = body_bottom + arrow.uy * arrow.shoulder;
         let tip_start_x = cx - arrow.ux * arrow.tip;
         let tip_start_y = tip_y - arrow.uy * arrow.tip;
-        let tip_control_x = cx - arrow.ux * arrow.tip * 0.28;
+        let apex_y = body_bottom + arrow.apex_height;
 
         cr.line_to(shoulder_start_x, body_bottom);
         cr.curve_to(
@@ -783,18 +794,18 @@ fn append_tooltip_path(
         );
         cr.line_to(tip_start_x, tip_start_y);
         cr.curve_to(
-            tip_start_x + arrow.ux * arrow.tip * 0.55,
-            tip_start_y + arrow.uy * arrow.tip * 0.55,
-            tip_control_x,
-            tip_y,
+            tip_start_x + arrow.ux * arrow.tip_control,
+            tip_start_y + arrow.uy * arrow.tip_control,
+            cx + arrow.tip_control,
+            apex_y,
             cx,
-            tip_y,
+            apex_y,
         );
         cr.curve_to(
-            2.0 * cx - tip_control_x,
-            tip_y,
-            2.0 * cx - (tip_start_x + arrow.ux * arrow.tip * 0.55),
-            tip_start_y + arrow.uy * arrow.tip * 0.55,
+            cx - arrow.tip_control,
+            apex_y,
+            2.0 * cx - (tip_start_x + arrow.ux * arrow.tip_control),
+            tip_start_y + arrow.uy * arrow.tip_control,
             2.0 * cx - tip_start_x,
             tip_start_y,
         );
@@ -1026,6 +1037,8 @@ mod tests {
         assert!(arrow.tip > flank * 0.85);
         assert!(arrow.tip > arrow.shoulder * 5.0);
         assert!(arrow.shoulder + arrow.tip <= flank * ARROW_FLANK_BUDGET + 1e-9);
+        assert!(arrow.apex_height < shape.arrow_height * 0.55);
+        assert!(arrow.tip_control > 0.0);
         assert!(arrow.ux <= 0.0 && arrow.uy > 0.0);
     }
 

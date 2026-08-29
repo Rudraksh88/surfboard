@@ -161,7 +161,6 @@ fn paint_plus_lighter_pairs(
                 let band_top = geometry.body_bottom - inner_edge - depth - 1.0;
                 let band_bottom = geometry.body_bottom + 1.0;
                 let gap = geometry.arrow_gap_half + 0.5;
-                let taper = (geometry.arrow_shoulder * 0.75).clamp(2.0, 8.0);
                 lcr.set_operator(gtk4::cairo::Operator::Clear);
                 lcr.rectangle(
                     geometry.arrow_center_x - gap,
@@ -169,14 +168,6 @@ fn paint_plus_lighter_pairs(
                     gap * 2.0,
                     band_bottom - band_top + geometry.arrow_height,
                 );
-                lcr.move_to(geometry.arrow_center_x - gap, band_top);
-                lcr.line_to(geometry.arrow_center_x - gap, band_bottom);
-                lcr.line_to(geometry.arrow_center_x - gap - taper, band_bottom);
-                lcr.close_path();
-                lcr.move_to(geometry.arrow_center_x + gap, band_top);
-                lcr.line_to(geometry.arrow_center_x + gap + taper, band_bottom);
-                lcr.line_to(geometry.arrow_center_x + gap, band_bottom);
-                lcr.close_path();
                 let _ = lcr.fill();
             }
             let _ = lcr.pop_group_to_source();
@@ -187,6 +178,57 @@ fn paint_plus_lighter_pairs(
             if geometry.arrow_height <= f64::EPSILON {
                 continue;
             }
+
+            // Continue the lower body highlight around the real shoulder path
+            // and a short way down each flank. This replaces the detached hard
+            // cutoff with one continuous contour, while a vertical fade keeps
+            // the middle of the arrow from becoming a fully illuminated rim.
+            let _ = lcr.save();
+            // The integrated path also contains the horizontal body rim just
+            // outside each shoulder. Keep this pass inside the opening so Add
+            // cannot double-light those short rim segments.
+            let shoulder_clip_half = geometry.arrow_gap_half + 0.75;
+            lcr.rectangle(
+                geometry.arrow_center_x - shoulder_clip_half,
+                geometry.body_bottom - inner_edge - depth - 1.0,
+                shoulder_clip_half * 2.0,
+                inner_edge + depth + geometry.arrow_height + 2.0,
+            );
+            lcr.clip();
+            let _ = lcr.push_group();
+            for i in 0..steps {
+                let inset = inner_edge + i as f64 * step;
+                let alpha = amount * 0.9 * (1.0 - i as f64 / steps as f64);
+                append_path(&lcr, inset);
+                lcr.set_source_rgba(1.0, 1.0, 1.0, alpha);
+                lcr.set_line_width(step + 0.5);
+                let _ = lcr.stroke();
+            }
+            let shoulder_start = geometry.body_bottom - inner_edge - depth - 1.0;
+            let max_reach = (geometry.arrow_height * 0.58).max(1.0);
+            let shoulder_reach = (geometry.arrow_shoulder * 0.55 + 1.5)
+                .min(max_reach)
+                .max(1.0);
+            let shoulder_end = geometry.body_bottom + shoulder_reach;
+            let baseline_stop = ((geometry.body_bottom - shoulder_start)
+                / (shoulder_end - shoulder_start))
+                .clamp(0.0, 1.0);
+            let shoulder_mask = gtk4::cairo::LinearGradient::new(
+                0.0,
+                shoulder_start,
+                0.0,
+                shoulder_end,
+            );
+            shoulder_mask.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.0);
+            shoulder_mask.add_color_stop_rgba(baseline_stop, 1.0, 1.0, 1.0, 1.0);
+            shoulder_mask.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0);
+            lcr.set_operator(gtk4::cairo::Operator::DestIn);
+            let _ = lcr.set_source(&shoulder_mask);
+            let _ = lcr.paint();
+            let _ = lcr.pop_group_to_source();
+            lcr.set_operator(gtk4::cairo::Operator::Add);
+            let _ = lcr.paint();
+            let _ = lcr.restore();
 
             // A separate, restrained pass lights only the tip and the last
             // short section of its flanks. The shoulder/opening stays dark.

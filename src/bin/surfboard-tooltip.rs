@@ -27,7 +27,8 @@ const DEFAULT_SHOULDER: f64 = 4.0;
 const DEFAULT_TIP_RADIUS: f64 = 1.6;
 const DEFAULT_INSET: f64 = 1.0;
 const DEFAULT_FEATHER: f64 = 1.0;
-const ARROW_FLANK_BUDGET: f64 = 0.92;
+const ARROW_FLANK_BUDGET: f64 = 0.98;
+const ARROW_SHOULDER_RESERVE: f64 = 0.125;
 const ARROW_BODY_CLEARANCE: f64 = 2.0;
 
 #[derive(Clone, Copy, Debug)]
@@ -95,9 +96,9 @@ impl TooltipShape {
 }
 
 /// One coherent rounded-arrow solution. Shoulder and tip rounding both consume
-/// distance along the same flank, then share the available length when their
-/// requested values would overlap. This keeps the curve monotonic at every
-/// slider combination instead of independently clipping or folding its ends.
+/// distance along the same flank. As tip rounding approaches its maximum it
+/// progressively owns that flank while preserving a short shoulder transition,
+/// producing a smooth bump without allowing the two curves to overlap or fold.
 #[derive(Clone, Copy, Debug)]
 struct ArrowCurve {
     half: f64,
@@ -124,17 +125,15 @@ impl ArrowCurve {
             (body_width * 0.5 - body_radius - half - ARROW_BODY_CLEARANCE).max(0.0);
         let requested_shoulder = shape.shoulder.max(0.0).min(body_room);
         let requested_tip = shape.tip_radius.max(0.0);
-        let requested = requested_shoulder + requested_tip;
-        let scale = if requested > f64::EPSILON {
-            (flank * ARROW_FLANK_BUDGET / requested).min(1.0)
-        } else {
-            1.0
-        };
+        let budget = flank * ARROW_FLANK_BUDGET;
+        let shoulder_reserve = requested_shoulder.min(budget * ARROW_SHOULDER_RESERVE);
+        let tip = requested_tip.min((budget - shoulder_reserve).max(0.0));
+        let shoulder = requested_shoulder.min((budget - tip).max(0.0));
 
         Some(Self {
             half,
-            shoulder: requested_shoulder * scale,
-            tip: requested_tip * scale,
+            shoulder,
+            tip,
             ux: -half / flank,
             uy: height / flank,
         })
@@ -355,13 +354,11 @@ fn build(app: &Application) {
                         .min((width - shape.inset * 2.0) / 2.0)
                         .min((body_bottom - shape.inset) / 2.0)
                         .max(0.0);
-                    let arrow_gap_half = ArrowCurve::new(
+                    let arrow = ArrowCurve::new(
                         &shape,
                         (width - shape.inset * 2.0).max(0.0),
                         body_radius,
-                    )
-                    .map(ArrowCurve::extent)
-                    .unwrap_or(0.0);
+                    );
                     paint::draw_glass_outline(
                         cr,
                         width,
@@ -370,7 +367,8 @@ fn build(app: &Application) {
                         paint::GlassGeometry {
                             body_bottom,
                             arrow_center_x: width / 2.0,
-                            arrow_gap_half,
+                            arrow_gap_half: arrow.map(ArrowCurve::extent).unwrap_or(0.0),
+                            arrow_shoulder: arrow.map(|curve| curve.shoulder).unwrap_or(0.0),
                             arrow_height: shape.arrow_height,
                         },
                         &outline.glass,
@@ -1024,9 +1022,19 @@ mod tests {
         let arrow = ArrowCurve::new(&shape, 120.0, 12.0).unwrap();
         let flank = arrow.half.hypot(shape.arrow_height);
 
-        assert!(arrow.shoulder > shape.arrow_half * 0.3);
-        assert!(arrow.tip > shape.arrow_height * 0.3);
+        assert!(arrow.shoulder > 0.0);
+        assert!(arrow.tip > flank * 0.85);
+        assert!(arrow.tip > arrow.shoulder * 5.0);
         assert!(arrow.shoulder + arrow.tip <= flank * ARROW_FLANK_BUDGET + 1e-9);
         assert!(arrow.ux <= 0.0 && arrow.uy > 0.0);
+    }
+
+    #[test]
+    fn ordinary_rounding_values_are_not_rescaled() {
+        let shape = TooltipShape::default().normalized();
+        let arrow = ArrowCurve::new(&shape, 120.0, 12.0).unwrap();
+
+        assert!((arrow.shoulder - DEFAULT_SHOULDER).abs() < 1e-9);
+        assert!((arrow.tip - DEFAULT_TIP_RADIUS).abs() < 1e-9);
     }
 }

@@ -20,6 +20,7 @@ pub struct GlassGeometry {
     pub body_bottom: f64,
     pub arrow_center_x: f64,
     pub arrow_gap_half: f64,
+    pub arrow_shoulder: f64,
     pub arrow_height: f64,
 }
 
@@ -157,13 +158,25 @@ fn paint_plus_lighter_pairs(
             let _ = lcr.paint();
 
             if geometry.arrow_height > f64::EPSILON && geometry.arrow_gap_half > 0.0 {
+                let band_top = geometry.body_bottom - inner_edge - depth - 1.0;
+                let band_bottom = geometry.body_bottom + 1.0;
+                let gap = geometry.arrow_gap_half + 0.5;
+                let taper = (geometry.arrow_shoulder * 0.75).clamp(2.0, 8.0);
                 lcr.set_operator(gtk4::cairo::Operator::Clear);
                 lcr.rectangle(
-                    geometry.arrow_center_x - geometry.arrow_gap_half - 1.0,
-                    geometry.body_bottom - inner_edge - depth - 1.0,
-                    (geometry.arrow_gap_half + 1.0) * 2.0,
-                    inner_edge + depth + geometry.arrow_height + 2.0,
+                    geometry.arrow_center_x - gap,
+                    band_top,
+                    gap * 2.0,
+                    band_bottom - band_top + geometry.arrow_height,
                 );
+                lcr.move_to(geometry.arrow_center_x - gap, band_top);
+                lcr.line_to(geometry.arrow_center_x - gap, band_bottom);
+                lcr.line_to(geometry.arrow_center_x - gap - taper, band_bottom);
+                lcr.close_path();
+                lcr.move_to(geometry.arrow_center_x + gap, band_top);
+                lcr.line_to(geometry.arrow_center_x + gap + taper, band_bottom);
+                lcr.line_to(geometry.arrow_center_x + gap, band_bottom);
+                lcr.close_path();
                 let _ = lcr.fill();
             }
             let _ = lcr.pop_group_to_source();
@@ -181,14 +194,14 @@ fn paint_plus_lighter_pairs(
             let _ = lcr.push_group();
             for i in 0..steps {
                 let inset = inner_edge + i as f64 * step;
-                let alpha = amount * (1.0 - i as f64 / steps as f64);
+                let alpha = (amount * 1.6).min(1.0) * (1.0 - i as f64 / steps as f64);
                 append_path(&lcr, inset);
                 lcr.set_source_rgba(1.0, 1.0, 1.0, alpha);
                 lcr.set_line_width(step + 0.5);
                 let _ = lcr.stroke();
             }
             let tip_y = geometry.body_bottom + geometry.arrow_height;
-            let tip_reach = (inner_edge + depth * 0.5 + 1.0)
+            let tip_reach = (inner_edge + depth * 0.6 + 1.5)
                 .min(geometry.arrow_height)
                 .max(1.0);
             let tip_mask = gtk4::cairo::LinearGradient::new(
@@ -198,8 +211,8 @@ fn paint_plus_lighter_pairs(
                 tip_y,
             );
             tip_mask.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.0);
-            tip_mask.add_color_stop_rgba(0.45, 1.0, 1.0, 1.0, 0.08);
-            tip_mask.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.8);
+            tip_mask.add_color_stop_rgba(0.35, 1.0, 1.0, 1.0, 0.25);
+            tip_mask.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 1.0);
             lcr.set_operator(gtk4::cairo::Operator::DestIn);
             let _ = lcr.set_source(&tip_mask);
             let _ = lcr.paint();

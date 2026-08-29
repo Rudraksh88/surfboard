@@ -101,14 +101,15 @@ Rectangle {
         const bodyRoom = Math.max(0, (right - left) / 2 - r - ah - 2)
         const requestedShoulder = Math.min(Math.max(0, arrowShoulder), bodyRoom)
         const requestedTip = Math.max(0, arrowTipRadius)
-        const requested = requestedShoulder + requestedTip
-        const scale = requested > 0 ? Math.min(1, flank * 0.92 / requested) : 1
-        const shoulder = requestedShoulder * scale
+        const budget = flank * 0.98
+        const shoulderReserve = Math.min(requestedShoulder, budget * 0.125)
+        const tip = Math.min(requestedTip, Math.max(0, budget - shoulderReserve))
+        const shoulder = Math.min(requestedShoulder, Math.max(0, budget - tip))
         return {
             enabled: true,
             half: ah,
             shoulder: shoulder,
-            tip: requestedTip * scale,
+            tip: tip,
             ux: -ah / flank,
             uy: rise / flank,
             extent: ah + shoulder,

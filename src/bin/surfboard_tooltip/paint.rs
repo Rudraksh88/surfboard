@@ -253,7 +253,12 @@ fn paint_plus_lighter_pairs(
                 tip_y,
             );
             tip_mask.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.0);
-            tip_mask.add_color_stop_rgba(0.35, 1.0, 1.0, 1.0, 0.25);
+            // Bring the light in earlier along both sides of the rounded
+            // fillet. Keeping the reach fixed prevents a full-edge rim, while
+            // the gentler ramp reads as a tiny V/U contour instead of an
+            // isolated bright cap at the horizontal apex.
+            tip_mask.add_color_stop_rgba(0.18, 1.0, 1.0, 1.0, 0.18);
+            tip_mask.add_color_stop_rgba(0.55, 1.0, 1.0, 1.0, 0.62);
             tip_mask.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 1.0);
             lcr.set_operator(gtk4::cairo::Operator::DestIn);
             let _ = lcr.set_source(&tip_mask);

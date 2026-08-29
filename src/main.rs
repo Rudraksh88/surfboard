@@ -2756,7 +2756,7 @@ fn open_settings(
                 }
                 bridge::SettingsCommand::SavePreset { name } => {
                     let settings = config.borrow().dock_settings();
-                    match preset_store.borrow_mut().save(&name, &settings) {
+                    match save_preset(&preset_store, &name, &settings) {
                         Ok(saved) => {
                             // Saving claims the baseline, as it always has: the
                             // dots now measure against what was just captured.
@@ -3386,6 +3386,18 @@ fn baseline_of(
 ) -> config::DockSettings {
     let config = config.borrow();
     presets::baseline_settings(&config, &mut store.borrow_mut())
+}
+
+/// Write through the shared store and release its dynamic borrow before the
+/// caller refreshes the cached preset view. A `RefMut` created directly in a
+/// `match` scrutinee lives through the selected arm, where that refresh needs to
+/// borrow the same store again.
+fn save_preset(
+    store: &Rc<RefCell<presets::Store>>,
+    name: &str,
+    settings: &config::DockSettings,
+) -> Result<String, presets::StoreError> {
+    store.borrow_mut().save(name, settings)
 }
 
 /// A change to the preset LIST: something was saved, imported, deleted, or the
@@ -4839,6 +4851,32 @@ fn edge_hover_seed_abandoned(pointer_inside: bool, edge_inside: bool, hover_outs
 #[cfg(test)]
 mod preset_view_tests {
     use super::*;
+
+    #[test]
+    fn saving_releases_the_store_before_the_view_refreshes() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "surfboard-save-refresh-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Rc::new(RefCell::new(presets::Store::with_dir(dir)));
+        let settings = config::DockSettings::default();
+
+        let saved = save_preset(&store, "Night", &settings).unwrap();
+        let config = config::Config {
+            active_preset: Some(saved),
+            ..Default::default()
+        };
+        let view = PresetView::build(&config, &mut store.borrow_mut());
+
+        assert_eq!(view.rows.len(), 1);
+        assert_eq!(view.rows[0]["name"], "Night");
+        assert_eq!(view.baseline_for.as_deref(), Some("Night"));
+    }
 
     /// The bug this predicate exists for: delete the active preset (baseline
     /// becomes factory defaults), then load another one. The names list is

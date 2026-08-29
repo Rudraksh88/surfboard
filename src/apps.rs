@@ -225,6 +225,14 @@ fn find_desktop(app_id: &str, locales: &[String]) -> Option<DesktopEntry> {
     })
 }
 
+/// Whether a portable desktop-file id resolves on this machine. Preset pin
+/// imports use the same relaxed freedesktop parser as presentation lookup, so
+/// KDE-authored entries are not rejected merely because their groups were
+/// sorted into an order GLib dislikes.
+pub fn desktop_entry_exists(app_id: &str) -> bool {
+    find_desktop(app_id, &[]).is_some()
+}
+
 /// Identity hints a pin's desktop entry contributes to the matcher's fallback
 /// bridge (pins::PinMatcher): the declared StartupWMClass and the Exec argv0
 /// basename.
@@ -322,7 +330,7 @@ fn icon_data_uri(path: &std::path::Path) -> Result<String, String> {
     ))
 }
 
-fn validate_data_url(value: &str) -> Result<String, String> {
+pub(crate) fn validate_data_url(value: &str) -> Result<String, String> {
     if value.len() as u64 > MAX_ICON_BYTES * 2 {
         return Err("Icon data URL is too large".to_string());
     }

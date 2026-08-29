@@ -10,6 +10,7 @@
 //! files the dock could happily run.
 
 use crate::config::DockSettings;
+use crate::pins::PortablePin;
 
 /// Bumped only for a payload change that serde defaults cannot absorb. A file
 /// from the future is refused outright rather than silently half-read.
@@ -24,6 +25,10 @@ const FORMAT_KEY: &str = "surfboard_preset";
 pub struct ImportedPreset {
     pub name: String,
     pub settings: DockSettings,
+    /// Present only when the exporter explicitly opted to share its pins.
+    /// Validation against the recipient's installed applications happens in
+    /// the import flow, not while decoding the portable envelope.
+    pub pins: Option<Vec<PortablePin>>,
     /// The app version that wrote the file, when it says. Empty for a
     /// hand-written one — it is provenance, not a compatibility gate.
     pub app_version: String,
@@ -32,12 +37,27 @@ pub struct ImportedPreset {
 /// Serialize one preset. Pretty-printed: the file is a thing people put in a
 /// dotfiles repo and diff.
 pub fn encode(name: &str, settings: &DockSettings) -> String {
-    let payload = serde_json::json!({
+    encode_export(name, settings, None)
+}
+
+/// Serialize an interchange file, optionally carrying the portable pin list.
+/// `None` omits the key entirely, keeping ordinary saved/exported presets byte
+/// compatible with the settings-only format. `Some([])` is meaningful: the
+/// exporter explicitly included an empty dock.
+pub fn encode_export(
+    name: &str,
+    settings: &DockSettings,
+    pins: Option<&[PortablePin]>,
+) -> String {
+    let mut payload = serde_json::json!({
         FORMAT_KEY: FORMAT_VERSION,
         "name": name,
         "app_version": env!("CARGO_PKG_VERSION"),
         "settings": settings,
     });
+    if let Some(pins) = pins {
+        payload["pins"] = serde_json::to_value(pins).unwrap_or_else(|_| serde_json::json!([]));
+    }
     let mut text = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".into());
     text.push('\n');
     text
@@ -73,10 +93,19 @@ pub fn decode(raw: &str) -> Result<ImportedPreset, String> {
             .unwrap_or_default()
             .to_string()
     };
+    let pins = object
+        .get("pins")
+        .filter(|pins| !pins.is_null())
+        .map(|pins| {
+            serde_json::from_value::<Vec<PortablePin>>(pins.clone())
+                .map_err(|_| "That preset file has a damaged pin list.".to_string())
+        })
+        .transpose()?;
     Ok(ImportedPreset {
         name: text_field("name"),
         app_version: text_field("app_version"),
         settings,
+        pins,
     })
 }
 
@@ -119,7 +148,25 @@ mod tests {
         assert_eq!(decoded.name, "Night");
         assert_eq!(decoded.app_version, env!("CARGO_PKG_VERSION"));
         assert_eq!(decoded.settings, sample());
+        assert!(decoded.pins.is_none());
         assert!(text.ends_with('\n'));
+    }
+
+    #[test]
+    fn optional_pins_round_trip_without_changing_the_format_version() {
+        let pins = vec![PortablePin {
+            kind: "app".into(),
+            app_id: Some("org.example.App".into()),
+            name: None,
+            icon: None,
+            match_spec: None,
+        }];
+        let text = encode_export("Shared", &sample(), Some(&pins));
+        let decoded = decode(&text).unwrap();
+
+        assert_eq!(decoded.pins.as_ref().map(Vec::len), Some(1));
+        assert_eq!(decoded.pins.unwrap()[0].app_id.as_deref(), Some("org.example.App"));
+        assert!(text.contains("\"surfboard_preset\": 1"));
     }
 
     #[test]
@@ -164,6 +211,11 @@ mod tests {
             decode(r#"{"surfboard_preset":1,"name":"Bad","settings":{"layout":{"icon_size":"big"}}}"#)
                 .unwrap_err(),
             "That preset file is damaged."
+        );
+        assert_eq!(
+            decode(r#"{"surfboard_preset":1,"settings":{},"pins":"not-a-list"}"#)
+                .unwrap_err(),
+            "That preset file has a damaged pin list."
         );
     }
 

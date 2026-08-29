@@ -2498,6 +2498,7 @@ fn open_settings(
         let visibility_manager = visibility_manager.clone();
         let dialog_host = dialog_host.clone();
         let preset_store = preset_store.clone();
+        let pins = pins.clone();
         content.connect_script_message_received(Some("settings"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(command) = bridge::parse_settings(&raw) else {
@@ -2816,7 +2817,7 @@ fn open_settings(
                         dialog_host.open_preset_delete(&name);
                     }
                 }
-                bridge::SettingsCommand::ExportPreset { name } => {
+                bridge::SettingsCommand::ExportPreset { name, include_pins } => {
                     let baseline = baseline_of(&config, &preset_store);
                     let payload = {
                         let config = config.borrow();
@@ -2847,7 +2848,13 @@ fn open_settings(
                     let Some((label, settings)) = payload else {
                         return;
                     };
-                    let text = preset_file::encode(&label, &settings);
+                    let portable_pins = include_pins.then(|| pins::portable_pins(&pins.borrow()));
+                    let exported_pin_count = portable_pins.as_ref().map(Vec::len);
+                    let text = preset_file::encode_export(
+                        &label,
+                        &settings,
+                        portable_pins.as_deref(),
+                    );
                     let chooser = portal::choose_file(portal::Request::Save {
                         title: format!("Export \u{201c}{label}\u{201d}"),
                         suggested: preset_file::suggested_file_name(&label),
@@ -2856,11 +2863,19 @@ fn open_settings(
                     glib::spawn_future_local(async move {
                         match chooser.recv().await {
                             Ok(portal::Outcome::Picked(path)) => match std::fs::write(&path, text) {
-                                Ok(()) => push_preset_notice(
-                                    &slot,
-                                    "ok",
-                                    &format!("Exported to {}", display_path(&path)),
-                                ),
+                                Ok(()) => {
+                                    let detail = exported_pin_count
+                                        .map(|count| format!(" with {}", pin_count(count)))
+                                        .unwrap_or_default();
+                                    push_preset_notice(
+                                        &slot,
+                                        "ok",
+                                        &format!(
+                                            "Exported{detail} to {}",
+                                            display_path(&path)
+                                        ),
+                                    )
+                                }
                                 Err(error) => push_preset_notice(
                                     &slot,
                                     "error",
@@ -2928,8 +2943,16 @@ fn open_settings(
                         } else {
                             imported.name.clone()
                         };
+                        let imported_pins = imported.pins.as_deref().map(|portable| {
+                            pins::prepare_portable_pins(portable, apps::desktop_entry_exists)
+                        });
                         let prefilled = preset_store.borrow_mut().unique_name(&source);
-                        dialog_host.open_preset_import(&source, &prefilled, imported.settings);
+                        dialog_host.open_preset_import(
+                            &source,
+                            &prefilled,
+                            imported.settings,
+                            imported_pins,
+                        );
                     });
                 }
                 bridge::SettingsCommand::LoadDefaults => {
@@ -4015,6 +4038,7 @@ enum DialogKind {
     /// `DockSettings` inline would make every `DialogFlow` that big.
     ImportPreset {
         settings: Box<config::DockSettings>,
+        pins: Option<pins::PreparedPinImport>,
     },
     /// Confirming the deletion of a saved preset. Nothing has happened yet:
     /// the row is still there and only goes when this comes back accepted.
@@ -4232,14 +4256,21 @@ impl DialogHost {
     /// is the auto-resolved free name; `source` is what the file itself asked
     /// for, kept as the placeholder so a collision is legible ("this wanted to
     /// be Night; Night is taken").
-    fn open_preset_import(&self, source: &str, prefilled: &str, settings: config::DockSettings) {
+    fn open_preset_import(
+        &self,
+        source: &str,
+        prefilled: &str,
+        settings: config::DockSettings,
+        pins: Option<pins::PreparedPinImport>,
+    ) {
         let token = next_dialog_token();
-        let spec = dialog_spec_for_preset_import(&token, source, prefilled);
+        let spec = dialog_spec_for_preset_import(&token, source, prefilled, pins.as_ref());
         self.present(
             token,
             spec,
             DialogKind::ImportPreset {
                 settings: Box::new(settings),
+                pins,
             },
         );
     }
@@ -4396,8 +4427,8 @@ impl DialogHost {
                     .unwrap_or(serde_json::Value::Null);
                 let result = match &kind {
                     DialogKind::EditPin { pin_id } => self.submit_pin_edit(pin_id, &values),
-                    DialogKind::ImportPreset { settings } => {
-                        self.submit_preset_import(settings, &values)
+                    DialogKind::ImportPreset { settings, pins } => {
+                        self.submit_preset_import(settings, pins.as_ref(), &values)
                     }
                     DialogKind::DeletePreset { name } => self.submit_preset_delete(name),
                 };
@@ -4441,19 +4472,55 @@ impl DialogHost {
     fn submit_preset_import(
         &self,
         settings: &config::DockSettings,
+        imported_pins: Option<&pins::PreparedPinImport>,
         values: &serde_json::Value,
     ) -> Result<(), String> {
         let name = values.get("name").and_then(|v| v.as_str()).unwrap_or("");
         let added = self.0.presets.borrow_mut().add(name, settings);
         match added {
             Ok(name) => {
+                let pin_result = if let Some(imported) = imported_pins {
+                    let mode = match values
+                        .get("pins")
+                        .and_then(serde_json::Value::as_str)
+                    {
+                        Some("replace")
+                            if imported.source_count == 0 || !imported.pins.is_empty() =>
+                        {
+                            pins::PinImportMode::Replace
+                        }
+                        _ => pins::PinImportMode::Merge,
+                    };
+                    let mut next = self.0.pins.borrow().clone();
+                    let result = pins::apply_imported_pins(&mut next, &imported.pins, mode);
+                    if let Err(error) = pins::save_checked(&next) {
+                        // The preset was added immediately above. Roll that
+                        // harmless settings-only file back so retrying the card
+                        // does not hit a false duplicate-name error.
+                        let _ = self.0.presets.borrow_mut().remove(&name);
+                        return Err(error);
+                    }
+                    *self.0.pins.borrow_mut() = next;
+                    send_pin_state(
+                        &self.0.webview,
+                        &mut self.0.resolver.borrow_mut(),
+                        &self.0.pins.borrow(),
+                        &self.0.last_tasks.borrow(),
+                        &self.0.last_json,
+                        false,
+                    );
+                    Some((mode, result))
+                } else {
+                    None
+                };
                 self.push_settings_snapshot();
                 // The card is already animating out; the list it joined says so
                 // quietly, next to the button that started this.
+                let notice = preset_import_notice(&name, imported_pins, pin_result);
                 push_preset_notice(
                     &self.0.settings_slot,
                     "ok",
-                    &format!("Imported \u{201c}{name}\u{201d}"),
+                    &notice,
                 );
                 Ok(())
             }
@@ -4538,19 +4605,61 @@ fn dialog_spec_for_preset_delete(token: &str, name: &str, active: bool) -> serde
     })
 }
 
-/// The import-name prompt: one text field, no icon, `okLabel: "Import"`
-/// (docs/unified-dialog.md, "Preset-import reuse"). `offsetX`/`bottom` are
-/// required by the protocol and ignored by the centred card.
+/// The import prompt: always a name field, plus Merge/Replace when the source
+/// explicitly carries pins. `offsetX`/`bottom` are required by the shared
+/// dialog protocol and ignored by the centred card.
 fn dialog_spec_for_preset_import(
     token: &str,
     source: &str,
     prefilled: &str,
+    imported_pins: Option<&pins::PreparedPinImport>,
 ) -> serde_json::Value {
     let title = if source.trim().is_empty() {
         "Import preset".to_string()
     } else {
         format!("Import \u{201c}{source}\u{201d}")
     };
+    let mut fields = vec![serde_json::json!({
+        "type": "text",
+        "id": "name",
+        "label": "Save as",
+        "value": prefilled,
+        "placeholder": source,
+    })];
+    if let Some(imported) = imported_pins {
+        let available = imported.pins.len();
+        let skipped = imported.unavailable + imported.invalid;
+        let label = if imported.source_count == 0 {
+            "Pins — empty list".to_string()
+        } else if skipped == 0 {
+            format!("Pins — {available} included")
+        } else {
+            format!("Pins — {available} available, {skipped} skipped")
+        };
+        fields.push(serde_json::json!({
+            "type": "choice",
+            "id": "pins",
+            "label": label,
+            "value": "merge",
+            "options": [
+                {
+                    "value": "merge",
+                    "label": "Merge with current pins",
+                    "detail": "Keep current pins and append new ones",
+                },
+                {
+                    "value": "replace",
+                    "label": "Replace current pins",
+                    "detail": if imported.source_count > 0 && imported.pins.is_empty() {
+                        "No usable pins from this file"
+                    } else {
+                        "Make these pins the complete dock"
+                    },
+                    "disabled": imported.source_count > 0 && imported.pins.is_empty(),
+                },
+            ],
+        }));
+    }
     serde_json::json!({
         "token": token,
         "offsetX": 0.0,
@@ -4559,16 +4668,45 @@ fn dialog_spec_for_preset_import(
         "focus": "name",
         "okLabel": "Import",
         "cancelLabel": "Cancel",
-        "fields": [
-            {
-                "type": "text",
-                "id": "name",
-                "label": "Save as",
-                "value": prefilled,
-                "placeholder": source,
-            },
-        ],
+        "fields": fields,
     })
+}
+
+fn preset_import_notice(
+    name: &str,
+    imported: Option<&pins::PreparedPinImport>,
+    outcome: Option<(pins::PinImportMode, pins::PinImportResult)>,
+) -> String {
+    let Some((imported, (mode, result))) = imported.zip(outcome) else {
+        return format!("Imported \u{201c}{name}\u{201d}");
+    };
+    let action = match mode {
+        pins::PinImportMode::Merge if result.applied == 0 => "no new pins".to_string(),
+        pins::PinImportMode::Merge => format!("merged {}", pin_count(result.applied)),
+        pins::PinImportMode::Replace => {
+            format!("replaced the dock with {}", pin_count(result.applied))
+        }
+    };
+    let mut notes = Vec::new();
+    if imported.unavailable > 0 {
+        notes.push(format!("{} unavailable", imported.unavailable));
+    }
+    if imported.invalid > 0 {
+        notes.push(format!("{} invalid", imported.invalid));
+    }
+    if result.duplicates > 0 {
+        notes.push(format!("{} already present", result.duplicates));
+    }
+    let suffix = if notes.is_empty() {
+        String::new()
+    } else {
+        format!(" (skipped: {})", notes.join(", "))
+    };
+    format!("Imported \u{201c}{name}\u{201d}; {action}{suffix}")
+}
+
+fn pin_count(count: usize) -> String {
+    format!("{count} {}", if count == 1 { "pin" } else { "pins" })
 }
 
 /// Locate the edit-dialog companion (sibling in dev, libexec when packaged).
@@ -4851,6 +4989,76 @@ fn edge_hover_seed_abandoned(pointer_inside: bool, edge_inside: bool, hover_outs
 #[cfg(test)]
 mod preset_view_tests {
     use super::*;
+
+    #[test]
+    fn pin_bearing_imports_offer_merge_first_and_replace_explicitly() {
+        let prepared = pins::PreparedPinImport {
+            pins: vec![pins::app_pin("org.example.App")],
+            source_count: 3,
+            unavailable: 1,
+            invalid: 1,
+        };
+        let spec = dialog_spec_for_preset_import("token", "Shared", "Shared", Some(&prepared));
+        let fields = spec["fields"].as_array().unwrap();
+        let choice = fields.iter().find(|field| field["type"] == "choice").unwrap();
+
+        assert_eq!(choice["value"], "merge");
+        assert_eq!(choice["options"][0]["value"], "merge");
+        assert_eq!(choice["options"][1]["value"], "replace");
+        assert_eq!(choice["options"][1]["disabled"], false);
+        assert_eq!(choice["label"], "Pins — 1 available, 2 skipped");
+
+        let unusable = pins::PreparedPinImport {
+            pins: Vec::new(),
+            source_count: 2,
+            unavailable: 2,
+            invalid: 0,
+        };
+        let unusable_spec =
+            dialog_spec_for_preset_import("token", "Missing", "Missing", Some(&unusable));
+        assert_eq!(unusable_spec["fields"][1]["options"][1]["disabled"], true);
+
+        let explicitly_empty = pins::PreparedPinImport {
+            pins: Vec::new(),
+            source_count: 0,
+            unavailable: 0,
+            invalid: 0,
+        };
+        let empty_spec =
+            dialog_spec_for_preset_import("token", "Empty", "Empty", Some(&explicitly_empty));
+        assert_eq!(empty_spec["fields"][1]["options"][1]["disabled"], false);
+
+        let settings_only = dialog_spec_for_preset_import("token", "Plain", "Plain", None);
+        assert!(settings_only["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|field| field["type"] != "choice"));
+    }
+
+    #[test]
+    fn import_notice_reports_pin_outcome_and_skips() {
+        let prepared = pins::PreparedPinImport {
+            pins: vec![pins::app_pin("org.example.App")],
+            source_count: 3,
+            unavailable: 1,
+            invalid: 1,
+        };
+        assert_eq!(
+            preset_import_notice(
+                "Shared",
+                Some(&prepared),
+                Some((
+                    pins::PinImportMode::Merge,
+                    pins::PinImportResult {
+                        applied: 1,
+                        duplicates: 2,
+                    },
+                )),
+            ),
+            "Imported “Shared”; merged 1 pin (skipped: 1 unavailable, 1 invalid, 2 already present)"
+        );
+    }
 
     #[test]
     fn saving_releases_the_store_before_the_view_refreshes() {

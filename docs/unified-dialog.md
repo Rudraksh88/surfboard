@@ -40,7 +40,14 @@ shape as `ensure_menu_helper` (src/main.rs:3314). Stdin EOF ⇒ exit.
     { "type": "icon", "id": "icon", "label": "Icon",
       "preview": "data:image/png;base64,…",
       "defaultPreview": "data:image/png;base64,…",
-      "override": { "src": "theme", "value": "firefox" } }
+      "override": { "src": "theme", "value": "firefox" } },
+    { "type": "choice", "id": "pins", "label": "Pins — 12 included",
+      "value": "merge", "options": [
+        { "value": "merge", "label": "Merge with current pins",
+          "detail": "Keep current pins and append new ones" },
+        { "value": "replace", "label": "Replace current pins",
+          "detail": "Make these pins the complete dock" }
+      ] }
   ]
 }
 ```
@@ -58,6 +65,8 @@ shape as `ensure_menu_helper` (src/main.rs:3314). Stdin EOF ⇒ exit.
    - `fields` may be empty: a spec with `title`, `body` and buttons is a
      confirmation. `hasText`/`hasIcon` already gate every field-bound part of
      the card, so nothing else has to know.
+   - A `choice` field is one radio-card group. `value` selects its safe default;
+     each option may carry secondary `detail` text and `disabled: true`.
 2. `{"op":"dismiss"}` — close the open dialog (reports `cancel`).
 3. `{"op":"accept","token":"…"}` — the pending submit was validated and
    persisted; close silently (no further report).
@@ -76,6 +85,7 @@ shape as `ensure_menu_helper` (src/main.rs:3314). Stdin EOF ⇒ exit.
 ```
 
   - text field value: the entry string, untrimmed (host trims).
+  - choice field value: the selected option's string value.
   - icon field value: `{"changed":false}` (untouched) |
     `{"changed":true,"icon":null}` (reset to default) |
     `{"changed":true,"icon":{"src":"theme"|"path"|"dataurl","value":"…"}}`.

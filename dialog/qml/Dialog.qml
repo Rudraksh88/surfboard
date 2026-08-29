@@ -12,8 +12,10 @@ Window {
     property var dialogSpec: ({})
     property var textSpec: null
     property var iconSpec: null
+    property var choiceSpec: null
     readonly property bool hasText: textSpec !== null
     readonly property bool hasIcon: iconSpec !== null
+    readonly property bool hasChoice: choiceSpec !== null
 
     // Spec-driven: a destructive confirmation turns the primary pill (and the
     // rings that follow it) system red, the way an AppKit alert does. Every
@@ -87,6 +89,7 @@ Window {
     property string initialIconText: ""
     property bool iconTouched: false
     property bool iconReset: false
+    property string choiceValue: ""
     // Icon-input tips, disclosed from the help affordance. The card grows for
     // them because the user asked for them; a rejection message must not.
     property bool helpOpen: false
@@ -194,6 +197,7 @@ Window {
         dialogSpec = incoming || ({})
         textSpec = fieldOfType(dialogSpec, "text")
         iconSpec = fieldOfType(dialogSpec, "icon")
+        choiceSpec = fieldOfType(dialogSpec, "choice")
 
         nameEntry.text = textSpec ? (textSpec.value || "") : ""
         nameEntry.placeholder = textSpec ? (textSpec.placeholder || "") : ""
@@ -204,6 +208,7 @@ Window {
         iconEntry.text = initialIconText
         iconTouched = false
         iconReset = false
+        choiceValue = choiceSpec ? String(choiceSpec.value || "") : ""
 
         awaitingVerdict = false
         busy = false
@@ -277,6 +282,8 @@ Window {
             }
             values[String(iconSpec.id)] = result
         }
+        if (hasChoice)
+            values[String(choiceSpec.id)] = choiceValue
 
         if (dialogBridge.submit(values)) {
             bodyOverride = ""
@@ -295,6 +302,10 @@ Window {
         const candidates = []
         if (hasText)
             candidates.push(nameEntry)
+        if (hasChoice) {
+            for (let i = 0; i < choiceRepeater.count; ++i)
+                candidates.push(choiceRepeater.itemAt(i))
+        }
         if (hasIcon) {
             candidates.push(iconEntry)
             candidates.push(chooseButton)
@@ -342,6 +353,8 @@ Window {
             nameEntry.takeFocus(true)
         } else if (hasIcon) {
             iconEntry.takeFocus(true)
+        } else if (hasChoice && choiceRepeater.count > 0) {
+            choiceRepeater.itemAt(0).takeFocus(false)
         } else {
             saveButton.takeFocus(false)
         }
@@ -812,6 +825,45 @@ Window {
                             root.errorState = false
                     }
                     onNavigate: (delta) => root.navigate(delta)
+                }
+            }
+
+            ColumnLayout {
+                visible: root.hasChoice
+                Layout.fillWidth: true
+                spacing: 6
+                Layout.bottomMargin: 14
+
+                MacWhiteLabel {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 6
+                    text: root.choiceSpec ? (root.choiceSpec.label || "Choose") : "Choose"
+                    variant: "sub"
+                    font.pixelSize: 13
+                }
+
+                Repeater {
+                    id: choiceRepeater
+                    model: root.hasChoice && root.choiceSpec.options
+                        ? root.choiceSpec.options : []
+
+                    ChoiceOption {
+                        required property var modelData
+
+                        Layout.fillWidth: true
+                        value: String(modelData.value || "")
+                        label: String(modelData.label || modelData.value || "")
+                        detail: String(modelData.detail || "")
+                        selected: root.choiceValue === value
+                        blocked: root.awaitingVerdict || Boolean(modelData.disabled)
+                        showFocusRing: root.showFocusRing
+                        accent: root.accent
+                        onChosen: (next) => {
+                            root.choiceValue = next
+                            root.errorState = false
+                        }
+                        onNavigate: (delta) => root.navigate(delta)
+                    }
                 }
             }
 

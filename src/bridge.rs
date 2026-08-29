@@ -401,6 +401,10 @@ pub enum SettingsCommand {
     ExportPreset {
         #[serde(default)]
         name: Option<String>,
+        /// Explicitly transient and off by default: a recipient's dock layout
+        /// must never hitch a ride with shared appearance settings silently.
+        #[serde(default)]
+        include_pins: bool,
     },
     /// Pick a preset file, validate its envelope, then prompt (in the shared
     /// surfboard-dialog) for the name it should join the list under.
@@ -660,13 +664,13 @@ mod tests {
             Some(SettingsCommand::SavePreset { name }) if name == "Work"
         ));
         assert!(matches!(
-            parse_settings(r#"{"type":"exportpreset","name":"Work"}"#),
-            Some(SettingsCommand::ExportPreset { name: Some(name) }) if name == "Work"
+            parse_settings(r#"{"type":"exportpreset","name":"Work","include_pins":true}"#),
+            Some(SettingsCommand::ExportPreset { name: Some(name), include_pins: true }) if name == "Work"
         ));
         // no name = export whatever the dock is running right now
         assert!(matches!(
             parse_settings(r#"{"type":"exportpreset"}"#),
-            Some(SettingsCommand::ExportPreset { name: None })
+            Some(SettingsCommand::ExportPreset { name: None, include_pins: false })
         ));
         assert!(matches!(
             parse_settings(r#"{"type":"importpreset"}"#),

@@ -8,6 +8,11 @@ use crate::wl::Task;
 
 const PINS_VERSION: u32 = 2;
 pub const DEFAULT_LAUNCH_TIMEOUT_MS: u64 = 15_000;
+pub const MAX_PORTABLE_PINS: usize = 256;
+// Leave ample headroom beneath the 4 MiB import limit when several pins use
+// self-contained icon overrides. Oversized overrides simply fall back to the
+// recipient's app icon.
+const MAX_PORTABLE_ICON_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct Pin {
@@ -24,6 +29,44 @@ pub struct Pin {
     pub match_spec: Option<MatchSpec>,
 }
 
+/// The pin subset that can travel inside a preset export. Runtime ids are
+/// deliberately absent: an import receives fresh ids, so it cannot collide
+/// with pins already on the recipient's dock. `app_id` is the desktop-file id,
+/// not a filesystem path.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+pub struct PortablePin {
+    #[serde(default = "default_pin_kind")]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<IconOverride>,
+    #[serde(default, rename = "match", skip_serializing_if = "Option::is_none")]
+    pub match_spec: Option<MatchSpec>,
+}
+
+#[derive(Clone)]
+pub struct PreparedPinImport {
+    pub pins: Vec<Pin>,
+    pub source_count: usize,
+    pub unavailable: usize,
+    pub invalid: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PinImportMode {
+    Merge,
+    Replace,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PinImportResult {
+    pub applied: usize,
+    pub duplicates: usize,
+}
+
 impl Pin {
     pub fn app_id(&self) -> Option<&str> {
         self.source.app_id.as_deref()
@@ -38,7 +81,7 @@ impl Pin {
     }
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct IconOverride {
     #[serde(default)]
     pub src: IconSource,
@@ -46,7 +89,7 @@ pub struct IconOverride {
     pub value: String,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum IconSource {
     Path,
@@ -83,7 +126,7 @@ pub struct PinSource {
     pub app_id: Option<String>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct MatchSpec {
     #[serde(default)]
     pub rules: Vec<MatchRule>,
@@ -95,7 +138,7 @@ pub struct MatchSpec {
     pub launch_timeout_ms: u64,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct MatchRule {
     #[serde(default)]
     pub field: MatchField,
@@ -105,7 +148,7 @@ pub struct MatchRule {
     pub value: String,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum MatchField {
     #[default]
@@ -121,7 +164,7 @@ pub enum MatchField {
     Unknown,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum MatchOp {
     #[default]
@@ -132,7 +175,7 @@ pub enum MatchOp {
     Unknown,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum MatchMode {
     #[default]
@@ -541,6 +584,232 @@ pub fn normalize_match_spec(
     Ok(Some(normalized))
 }
 
+/// Strip a live pin down to the machine-independent fields an exported preset
+/// may carry. Absolute icon paths are intentionally omitted: sending a path
+/// from the exporting machine would produce a broken override on the recipient.
+/// Theme names and reasonably-sized inline data URLs are self-contained enough
+/// to keep. The cumulative inline budget guarantees that a file exported by us
+/// remains importable by us.
+pub fn portable_pins(pins: &[Pin]) -> Vec<PortablePin> {
+    let mut portable = Vec::new();
+    let mut icon_bytes = 0;
+
+    for pin in pins {
+        if portable.len() == MAX_PORTABLE_PINS {
+            break;
+        }
+        match pin.kind.as_str() {
+            "separator" => portable.push(PortablePin {
+                kind: "separator".into(),
+                app_id: None,
+                name: None,
+                icon: None,
+                match_spec: None,
+            }),
+            "app" => {
+                let Some(app_id) = pin.app_id().map(str::trim) else {
+                    continue;
+                };
+                if app_id.is_empty() {
+                    continue;
+                }
+                let icon = portable_icon(pin.icon.as_ref(), Some(&mut icon_bytes));
+                portable.push(PortablePin {
+                    kind: "app".into(),
+                    app_id: Some(app_id.to_string()),
+                    name: pin.name.clone(),
+                    icon,
+                    match_spec: pin.match_spec.clone(),
+                });
+            }
+            _ => {}
+        }
+    }
+
+    portable
+}
+
+/// Return only icon overrides that can safely travel to another machine.
+/// Import uses no cumulative budget because the complete file already passed
+/// its 4 MiB size limit; export uses one to leave ample headroom within it.
+fn portable_icon(
+    icon: Option<&IconOverride>,
+    icon_bytes: Option<&mut usize>,
+) -> Option<IconOverride> {
+    let icon = icon?;
+    let value = icon.value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let source = match icon.src {
+        IconSource::Theme if value.len() <= 16 * 1024 * 1024 => IconSource::Theme,
+        IconSource::Dataurl if crate::apps::validate_data_url(value).is_ok() => {
+            IconSource::Dataurl
+        }
+        _ => return None,
+    };
+    if let Some(used) = icon_bytes {
+        let next = used.checked_add(value.len())?;
+        if next > MAX_PORTABLE_ICON_BYTES {
+            return None;
+        }
+        *used = next;
+    }
+    Some(IconOverride {
+        src: source,
+        value: value.to_string(),
+    })
+}
+
+/// Validate a preset's portable pin payload against this machine. Missing
+/// desktop entries and malformed match rules skip only their own pin; neither
+/// can poison the current dock. Separators left dangling by skipped apps are
+/// normalized away before the confirmation dialog sees the count.
+pub fn prepare_portable_pins(
+    source: &[PortablePin],
+    mut desktop_exists: impl FnMut(&str) -> bool,
+) -> PreparedPinImport {
+    let mut pins = Vec::new();
+    let mut unavailable = 0;
+    let mut invalid = source.len().saturating_sub(MAX_PORTABLE_PINS);
+
+    for portable in source.iter().take(MAX_PORTABLE_PINS) {
+        if portable.kind == "separator" {
+            pins.push(separator_pin());
+            continue;
+        }
+        if portable.kind != "app" {
+            invalid += 1;
+            continue;
+        }
+
+        let Some(app_id) = portable
+            .app_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|app_id| {
+                !app_id.is_empty()
+                    && app_id.chars().count() <= 255
+                    && !app_id.chars().any(char::is_control)
+            })
+        else {
+            invalid += 1;
+            continue;
+        };
+        if !desktop_exists(app_id) {
+            unavailable += 1;
+            continue;
+        }
+
+        let match_spec = match normalize_match_spec(portable.match_spec.as_ref(), Some(app_id)) {
+            Ok(spec) => spec,
+            Err(_) => {
+                invalid += 1;
+                continue;
+            }
+        };
+        let (name, _) = match normalize_presentation(portable.name.as_deref(), None) {
+            Ok(presentation) => presentation,
+            Err(_) => {
+                invalid += 1;
+                continue;
+            }
+        };
+        // A bad presentation override should not discard an otherwise valid
+        // launcher. It degrades to the desktop entry's own icon instead.
+        let icon = portable_icon(portable.icon.as_ref(), None);
+        let candidate = Pin {
+            id: gen_pin_id(),
+            kind: "app".into(),
+            source: PinSource {
+                app_id: Some(app_id.to_string()),
+            },
+            name,
+            icon,
+            match_spec,
+        };
+        if pins.iter().any(|pin| equivalent_pin(pin, &candidate)) {
+            invalid += 1;
+            continue;
+        }
+        pins.push(candidate);
+    }
+    normalize_separators(&mut pins);
+
+    PreparedPinImport {
+        pins,
+        source_count: source.len(),
+        unavailable,
+        invalid,
+    }
+}
+
+/// Apply already-validated imported pins. Merge preserves every existing pin
+/// and its local presentation, appending only logical newcomers; Replace swaps
+/// the list wholesale. Persistence and the frontend push stay with the caller
+/// so the operation is one visible state transition.
+pub fn apply_imported_pins(
+    current: &mut Vec<Pin>,
+    imported: &[Pin],
+    mode: PinImportMode,
+) -> PinImportResult {
+    match mode {
+        PinImportMode::Replace => {
+            *current = imported.to_vec();
+            PinImportResult {
+                applied: current.len(),
+                duplicates: 0,
+            }
+        }
+        PinImportMode::Merge => {
+            let mut additions = Vec::new();
+            let mut duplicates = 0;
+            for pin in imported {
+                if pin.kind != "separator"
+                    && (current.iter().any(|existing| equivalent_pin(existing, pin))
+                        || additions
+                            .iter()
+                            .any(|existing| equivalent_pin(existing, pin)))
+                {
+                    duplicates += 1;
+                    continue;
+                }
+                additions.push(pin.clone());
+            }
+            normalize_separators(&mut additions);
+            let applied = additions.len();
+            current.extend(additions);
+            PinImportResult {
+                applied,
+                duplicates,
+            }
+        }
+    }
+}
+
+fn equivalent_pin(left: &Pin, right: &Pin) -> bool {
+    left.kind == right.kind
+        && left.kind == "app"
+        && left
+            .app_id()
+            .zip(right.app_id())
+            .is_some_and(|(left, right)| normalize_id(left) == normalize_id(right))
+        && left.match_spec == right.match_spec
+}
+
+fn normalize_separators(pins: &mut Vec<Pin>) {
+    let mut previous_was_separator = true;
+    pins.retain(|pin| {
+        let separator = pin.kind == "separator";
+        let keep = !separator || !previous_was_separator;
+        previous_was_separator = separator;
+        keep
+    });
+    if pins.last().is_some_and(|pin| pin.kind == "separator") {
+        pins.pop();
+    }
+}
+
 fn is_default_match_spec(spec: &MatchSpec, default_app_id: Option<&str>) -> bool {
     let Some(app_id) = default_app_id else {
         return false;
@@ -605,17 +874,29 @@ pub fn load() -> Vec<Pin> {
 }
 
 pub fn save(pins: &[Pin]) {
-    let path = path();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
+    if let Err(error) = save_checked(pins) {
+        eprintln!("[pins] {error}");
     }
+}
+
+/// Persist a complete pin list through a same-directory atomic rename. The
+/// checked form lets destructive flows keep the current in-memory list intact
+/// if the filesystem refuses the update.
+pub fn save_checked(pins: &[Pin]) -> Result<(), String> {
+    let path = path();
+    let Some(dir) = path.parent() else {
+        return Err("Pin storage path has no parent directory".to_string());
+    };
+    std::fs::create_dir_all(dir).map_err(|error| format!("Could not create pin storage: {error}"))?;
     let store = PinStore {
         version: PINS_VERSION,
         pins: pins.to_vec(),
     };
-    if let Ok(json) = serde_json::to_string_pretty(&store) {
-        let _ = std::fs::write(path, json);
-    }
+    let json = serde_json::to_string_pretty(&store)
+        .map_err(|error| format!("Could not encode pins: {error}"))?;
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, json).map_err(|error| format!("Could not save pins: {error}"))?;
+    std::fs::rename(&temporary, &path).map_err(|error| format!("Could not save pins: {error}"))
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1030,5 +1311,123 @@ mod tests {
             store.pins[0].icon.as_ref().map(|icon| icon.src),
             Some(IconSource::Unknown)
         ));
+    }
+
+    #[test]
+    fn portable_export_omits_runtime_ids_and_local_icon_paths() {
+        let mut local = pin("machine-id", "org.example.Local", None);
+        local.name = Some("My Local App".into());
+        local.icon = Some(IconOverride {
+            src: IconSource::Path,
+            value: "/home/me/icon.png".into(),
+        });
+        let mut themed = pin("another-id", "org.example.Theme", None);
+        themed.icon = Some(IconOverride {
+            src: IconSource::Theme,
+            value: "example-theme-icon".into(),
+        });
+
+        let portable = portable_pins(&[local, separator_pin(), themed]);
+        let json = serde_json::to_string(&portable).unwrap();
+
+        assert_eq!(portable.len(), 3);
+        assert_eq!(portable[0].name.as_deref(), Some("My Local App"));
+        assert!(portable[0].icon.is_none());
+        assert!(matches!(
+            portable[2].icon.as_ref().map(|icon| icon.src),
+            Some(IconSource::Theme)
+        ));
+        assert!(!json.contains("machine-id"));
+        assert!(!json.contains("/home/me"));
+    }
+
+    #[test]
+    fn portable_export_caps_inline_icon_payload() {
+        let mut first = pin("first", "org.example.First", None);
+        first.icon = Some(IconOverride {
+            src: IconSource::Dataurl,
+            value: format!(
+                "data:image/png,{}",
+                "a".repeat(MAX_PORTABLE_ICON_BYTES - 32)
+            ),
+        });
+        let mut overflow = pin("overflow", "org.example.Overflow", None);
+        overflow.icon = Some(IconOverride {
+            src: IconSource::Dataurl,
+            value: "data:image/png,too-much-after-the-first-icon".into(),
+        });
+
+        let portable = portable_pins(&[first, overflow]);
+
+        assert!(portable[0].icon.is_some());
+        assert!(portable[1].icon.is_none());
+    }
+
+    #[test]
+    fn portable_import_skips_unavailable_apps_and_invalid_rules() {
+        let valid = PortablePin {
+            kind: "app".into(),
+            app_id: Some("org.example.Valid".into()),
+            name: Some("  Valid  ".into()),
+            icon: Some(IconOverride {
+                src: IconSource::Dataurl,
+                value: "data:text/html,<script></script>".into(),
+            }),
+            match_spec: None,
+        };
+        let mut unavailable = valid.clone();
+        unavailable.app_id = Some("org.example.Missing".into());
+        let mut invalid = valid.clone();
+        invalid.app_id = Some("org.example.Invalid".into());
+        invalid.match_spec = Some(MatchSpec {
+            rules: vec![rule(MatchField::Title, MatchOp::Regex, "(")],
+            mode: MatchMode::Any,
+            priority: 0,
+            launch_timeout_ms: DEFAULT_LAUNCH_TIMEOUT_MS,
+        });
+        let separator = PortablePin {
+            kind: "separator".into(),
+            app_id: None,
+            name: None,
+            icon: None,
+            match_spec: None,
+        };
+
+        let prepared = prepare_portable_pins(
+            &[separator.clone(), unavailable, separator.clone(), invalid, separator, valid],
+            |app_id| app_id != "org.example.Missing",
+        );
+
+        assert_eq!(prepared.source_count, 6);
+        assert_eq!(prepared.unavailable, 1);
+        assert_eq!(prepared.invalid, 1);
+        assert_eq!(prepared.pins.len(), 1, "dangling separators are removed");
+        assert_eq!(prepared.pins[0].app_id(), Some("org.example.Valid"));
+        assert_eq!(prepared.pins[0].name.as_deref(), Some("Valid"));
+        assert!(prepared.pins[0].icon.is_none());
+    }
+
+    #[test]
+    fn merge_preserves_local_pins_while_replace_uses_the_imported_order() {
+        let mut local = pin("local-alpha", "org.example.Alpha", None);
+        local.name = Some("My Alpha".into());
+        let imported = vec![
+            pin("import-alpha", "org.example.Alpha", None),
+            separator_pin(),
+            pin("import-beta", "org.example.Beta", None),
+        ];
+
+        let mut merged = vec![local];
+        let result = apply_imported_pins(&mut merged, &imported, PinImportMode::Merge);
+        assert_eq!(result, PinImportResult { applied: 1, duplicates: 1 });
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].name.as_deref(), Some("My Alpha"));
+        assert_eq!(merged[1].app_id(), Some("org.example.Beta"));
+
+        let result = apply_imported_pins(&mut merged, &imported, PinImportMode::Replace);
+        assert_eq!(result, PinImportResult { applied: 3, duplicates: 0 });
+        assert_eq!(merged[0].id, "import-alpha");
+        assert_eq!(merged[1].kind, "separator");
+        assert_eq!(merged[2].id, "import-beta");
     }
 }

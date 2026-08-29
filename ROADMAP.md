@@ -3,23 +3,6 @@
 Ordered **cheapest effort → meatiest**. Tackle top-down. Keep this file updated
 as items land or shift.
 
-## Backlog — 2026-08-28 wave
-
-1. **[FEAT] Export pins with a preset (optional)** _(medium — deliberately
-   last, low prio)_
-   Preset export today carries settings only. Add an opt-in (toggle in the
-   export flow, default off) that embeds the pin list in the
-   `.surfboard.json` envelope — presets are meant to be shared, so a
-   stranger's pins must never ride along silently. Import side: if pins are
-   present, surface that in the always-shown import dialog and apply them
-   only on explicit confirm (merge vs replace to be decided). Pins should
-   export as portable desktop-file ids + match specs, skipping
-   machine-local icon/name override paths (or inlining icon data), so the
-   file works on the recipient's machine. Import should validate the
-   desktop-file ids and skip any that don't exist on the host, and validate
-   the match specs against the current runtime matcher (regexes, etc.)
-   so a bad import doesn't break the dock.
-
 ## Backlog — post-packaging wave (2026-08-07)
 
 Improvise beyond the letter of each item where it helps; leave a note in the
@@ -74,6 +57,17 @@ commit when you do.
   synchronization from those traces rather than adding another timing handshake.
 
 ## Done (recent)
+
+- **Optional portable pins in preset exports** (2026-08-30): Preset exports
+  keep pins off by default and embed them only through the transient Include
+  pins toggle. The portable payload preserves app order, separators, match
+  specs, names, theme icons and bounded inline icons while omitting runtime ids
+  and machine-local paths. Pin-bearing imports validate installed desktop
+  entries and matcher rules per pin, then offer Merge and Replace in the shared
+  dialog with Merge selected as the safe default; a non-empty payload with no
+  usable pins cannot replace the dock. Stored presets remain settings-only,
+  and pin writes are atomic before the live layout changes. Verified live by
+  exporting 22 pins and merging the same file back without changing pins.json.
 
 - **Independent squircle-glass tooltip** (2026-08-29): tooltips now own their
   Dual / Glass choice, tint, opacity, outline colors, glass light bands, edge

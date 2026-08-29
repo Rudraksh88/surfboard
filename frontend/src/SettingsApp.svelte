@@ -306,7 +306,9 @@
         onloadpreset={(name) => send({ type: 'loadpreset', name })}
         ondeletepreset={(name) => send({ type: 'deletepreset', name })}
         onloaddefaults={() => send({ type: 'loaddefaults' })}
-        onexportpreset={(name) => send(name ? { type: 'exportpreset', name } : { type: 'exportpreset' })}
+        onexportpreset={(name, includePins) => send(name
+          ? { type: 'exportpreset', name, include_pins: includePins === true }
+          : { type: 'exportpreset', include_pins: includePins === true })}
         onimportpreset={() => send({ type: 'importpreset' })}
         onrescanpresets={() => send({ type: 'rescanpresets' })}
         notice={presetNotice}

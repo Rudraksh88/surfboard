@@ -6,9 +6,12 @@ take back, or drop into the folder yourself.
 
 ## The store (`src/presets.rs`)
 
-`~/.config/surfboard/presets/*.surfboard.json`, one preset per file, in exactly
-the format below — a stored preset and an exported one are the same thing, so
-"export" is a re-encode and "import" is a write.
+`~/.config/surfboard/presets/*.surfboard.json`, one preset per file, in the same
+envelope described below. Stored presets remain settings-only. An exported file
+may additionally carry pins when the user explicitly opts in; import applies
+that payload to `pins.json` through its confirmation flow and stores the preset
+itself without pins, so merely dropping a file into this directory can never
+replace or merge the running dock layout.
 
 **The directory is the list. There is no index anywhere.** A list in
 `config.json` would be a second source of truth: saving would become two writes
@@ -71,14 +74,37 @@ preset or restoring defaults moves the baseline without touching the store.
   "surfboard_preset": 1,
   "name": "Golden Gate",
   "app_version": "0.1.0",
-  "settings": { "dock_mode": "floating", "layout": { … }, … }
+  "settings": { "dock_mode": "floating", "layout": { … }, … },
+  "pins": [
+    { "kind": "app", "app_id": "org.kde.dolphin" },
+    { "kind": "separator" },
+    {
+      "kind": "app",
+      "app_id": "org.wezfurlong.wezterm",
+      "name": "Project terminal",
+      "icon": { "src": "theme", "value": "utilities-terminal" },
+      "match": { "rules": [ … ], "mode": "all", "priority": 10,
+                 "launch_timeout_ms": 15000 }
+    }
+  ]
 }
 ```
 
 `settings` is exactly what `SettingsPreset.settings` serializes — no separate
 interchange schema to keep in step with the real one. Pretty-printed with a
 trailing newline, because this is a file people put in a dotfiles repo and
-diff. Suggested name on export: `<Preset name>.surfboard.json`.
+diff. Suggested name on export: `<Preset name>.surfboard.json`. `pins` is
+optional and absent from ordinary exports, not an empty implicit default.
+
+The portable pin schema deliberately omits each live pin's runtime `id`; import
+generates fresh ids on the recipient. It carries order, separators,
+desktop-file ids, display-name overrides, match specs, theme icon names, and
+already-inline `data:image/…` icons. Absolute icon paths, malformed icon
+overrides, and unknown icon sources are omitted because a path on the exporting
+machine is not meaningful on another one. Icon overrides have a 2 MiB
+cumulative export budget, leaving ample headroom beneath Surfboard's 4 MiB
+import limit; an override beyond that budget falls back to the recipient's app
+icon. At most 256 pins are accepted from one file.
 
 **Validation is an envelope question, on purpose** (`src/preset_file.rs`).
 Every `DockSettings` field is `#[serde(default)]` and every enum key degrades
@@ -93,31 +119,55 @@ would only reject files the dock could happily run. `decode` therefore checks:
 | object, with a `surfboard_preset` number | `Not a Surfboard preset file.` |
 | version ≤ `FORMAT_VERSION` | `This preset needs a newer version of Surfboard.` |
 | `settings` is an object that deserializes | `That preset file is damaged.` |
+| optional `pins` is an array that deserializes | `That preset file has a damaged pin list.` |
 
 Bump `FORMAT_VERSION` only for a payload change serde defaults cannot absorb.
 
 ## Flows
 
 **Export** — one row's button writes what that preset holds; the Current
-baseline row's `Export…` writes the live settings. The live file is labelled
-with the active preset's name only while the settings still *are* that preset;
-once anything differs it is labelled `Current settings`, so a file called
-"Night" is never a different dock than the Night preset beside it.
+baseline row's `Export…` writes the live settings. The transient **Include
+pins** toggle is off every time Settings opens. When enabled, either export
+also embeds the dock's current portable pin list; pins never ride along
+silently. The live file is labelled with the active preset's name only while
+the settings still *are* that preset; once anything differs it is labelled
+`Current settings`, so a file called "Night" is never a different dock than the
+Night preset beside it.
 
 **Import** — pick file → decode → prompt for a name → append. The prompt is a
 `surfboard-dialog` spec (docs/unified-dialog.md, "Preset-import reuse"),
 prefilled with `Config::unique_preset_name`: the file's own name if free,
 otherwise the first free `Name (2)`, `Name (3)`, … The prompt is shown on
 *every* import, not just collisions — it is the one place the user sees what is
-arriving and can name it.
+arriving and can name it. A settings-only file keeps the existing one-field
+prompt. If the optional pin key is present, the same card states how many pins
+are usable and adds two explicit choices:
 
-`Store::add` writes a new file, and that is all: `active_preset` and the live
+- **Merge with current pins** (default): existing order, local names/icons, and
+  pins win; logical newcomers are appended and duplicate app+match pairs skip.
+- **Replace current pins**: the validated imported sequence becomes the whole
+  dock. It is disabled when a non-empty source contains no usable pins; an
+  explicitly empty pin list may still replace, which intentionally clears the
+  dock.
+
+Before the card opens, app pins whose desktop-file id is not installed on the
+recipient are skipped, match specs pass through the runtime normalizer (rule
+limits, supported fields/operators, timeouts, priorities, and regex compile),
+and dangling separators are removed. Invalid pins cannot poison the matcher or
+make the complete import fail; a malformed icon override falls back without
+discarding its pin. The result notice reports applied, unavailable, invalid,
+and already-present counts. The selected pin list is written through an atomic
+rename before the live dock is changed, so a failed write cannot half-apply a
+Replace operation.
+
+`Store::add` writes the settings-only preset: `active_preset` and the live
 settings are untouched, so an import never becomes the baseline the
-changed-value dots measure against until it is loaded. A name that is already
-taken comes back as a dialog `reject` rather than an overwrite — unlike
-`Store::save` (the Save preset button), whose replace-in-place is a deliberate
-choice the user makes by typing a name they know, and which reuses that
-preset's existing file.
+changed-value dots measure against until it is loaded. A confirmed pin choice
+is the separate, immediate mutation of `pins.json`. A name that is already
+taken comes back as a dialog `reject` before either is applied rather than an
+overwrite — unlike `Store::save` (the Save preset button), whose
+replace-in-place is a deliberate choice the user makes by typing a name they
+know, and which reuses that preset's existing file.
 
 **Delete** asks first — the one destructive action in the Settings window, and
 the only thing there that cannot be restored from a baseline. The confirmation

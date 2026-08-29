@@ -10,6 +10,7 @@ find_package(LayerShellQt REQUIRED)
 find_package(KF6WindowSystem REQUIRED)
 
 set(DIALOG_QML
+    qml/ChoiceOption.qml
     qml/Dialog.qml
     qml/EntryField.qml
     qml/FocusRing.qml

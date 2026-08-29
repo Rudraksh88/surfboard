@@ -7,6 +7,7 @@
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import { fade } from 'svelte/transition';
   import { tip } from './tooltip.js';
+  import ToggleRow from './ToggleRow.svelte';
   import { presetSubtitle } from '../preset-label.js';
 
   let {
@@ -27,6 +28,9 @@
   } = $props();
 
   let presetName = $state('');
+  // Sharing a dock layout is always an explicit per-window choice. Reopening
+  // Settings returns this to off; it is not appearance state or preset state.
+  let includePins = $state(false);
 
   // Middle elision: CSS can only ellipsize an end, so the line is split into a
   // head that shrinks and a tail that never does. The tail is the file name —
@@ -67,7 +71,7 @@
             <span class="match-icon" in:fade={{ duration: 150 }} out:fade={{ duration: 200 }}><Check aria-hidden="true" /></span>
           {/if}
         </span>
-        <button class="push-button" onclick={() => onexportpreset(null)} use:tip={'Write the settings the dock is running right now to a file'}>
+        <button class="push-button" onclick={() => onexportpreset(null, includePins)} use:tip={'Write the settings the dock is running right now to a file'}>
           <ArrowUpRight aria-hidden="true" />
           Export…
         </button>
@@ -78,6 +82,21 @@
       </div>
     </section>
     <p class="group-footnote">Loading a preset makes it the baseline used by the blue changed-value dots. Factory defaults become the baseline after restoring defaults.</p>
+  </div>
+
+  <div class="group-block">
+    <header class="group-head">
+      <div class="group-title"><h2>Export options</h2></div>
+    </header>
+    <section class="group" aria-label="Preset export options">
+      <ToggleRow
+        label="Include pins"
+        hint="Embed a portable copy of the dock layout in exported files"
+        checked={includePins}
+        onchange={(value) => { includePins = value; }}
+      />
+    </section>
+    <p class="group-footnote">Off by default. Local-file and oversized icon overrides stay on this computer; importing pin-bearing files asks whether to merge or replace.</p>
   </div>
 
   <div class="group-block">
@@ -127,7 +146,7 @@
               : presetSubtitle(preset)}</small>
           </span>
           <button class="push-button" disabled={active && !changed} onclick={() => onloadpreset(preset.name)}>Load</button>
-          <button class="icon-button" aria-label={`Export ${preset.name}`} use:tip={`Export “${preset.name}” to a file`} onclick={() => onexportpreset(preset.name)}>
+          <button class="icon-button" aria-label={`Export ${preset.name}`} use:tip={`Export “${preset.name}” to a file`} onclick={() => onexportpreset(preset.name, includePins)}>
             <ArrowUpRight aria-hidden="true" />
           </button>
           <button class="icon-button danger" aria-label={`Delete ${preset.name}`} onclick={() => ondeletepreset(preset.name)}>

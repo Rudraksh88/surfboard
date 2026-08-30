@@ -3,22 +3,6 @@
 Ordered **cheapest effort → meatiest**. Tackle top-down. Keep this file updated
 as items land or shift.
 
-## Backlog — 2026-08-30 wave
-
-Ordered cheapest / most isolated to meatiest / most stateful.
-
-1. **[BUG] A stationary pointer on the edge trigger can lose its reveal**
-   _(meaty / intermittent)_
-   Occasionally the dock reveals while the pointer remains parked inside the
-   edge strip, then slides down as though the strip had been left. Capture the
-   transition sequence around `edge_inside`, the reveal/hide timers, hole-mode
-   input, and the strip-to-icon-surface handoff; add a deterministic state test
-   for “enter once, no motion, remain parked.” While either the strip or the
-   committed dock input region still owns that stationary pointer, stale
-   crossing/watchdog callbacks must not retire the edge reveal or schedule a
-   hide. Fix the ownership/generation race rather than masking it with a longer
-   grace delay, and verify zero-delay plus delayed reveal/hide configurations.
-
 ## Backlog — post-packaging wave (2026-08-07)
 
 Improvise beyond the letter of each item where it helps; leave a note in the
@@ -73,6 +57,17 @@ commit when you do.
   synchronization from those traces rather than adding another timing handshake.
 
 ## Done (recent)
+
+- **Stationary edge-trigger reveal ownership made deterministic** (2026-08-30):
+  the visibility manager now carries pointer ownership explicitly across the
+  trigger-strip to committed icon-input-region handoff. If KWin emits the strip
+  leave but drops the paired icon enter for an unmoved pointer, expiry and stale
+  crossing/watchdog callbacks can no longer retire the reveal; a real icon
+  crossing or later motion promotes or releases that provisional ownership.
+  Strip and icon motion also repair missing enters, and delayed reveal callbacks
+  revalidate their live owner before firing. A state regression covers the exact
+  enter-once/no-motion sequence. Zero-delay and delayed configurations were both
+  stress-tested live.
 
 - **Switcher-visible Plasma configuration windows surfaced as distinct tasks**
   (2026-08-30): the task filter now admits only titled `plasmashell` windows

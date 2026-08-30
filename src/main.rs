@@ -5055,8 +5055,53 @@ fn edge_geometry_locked(edge_revealed: bool, input_active: bool, handoff_pending
     edge_revealed && (!input_active || handoff_pending)
 }
 
-fn edge_hover_seed_abandoned(pointer_inside: bool, edge_inside: bool, hover_outside: bool) -> bool {
-    !pointer_inside && !edge_inside && !hover_outside
+/// Which surface currently owns an edge-triggered pointer. Cutting the
+/// Overlay strip's hole can produce its leave before KWin replays the enter on
+/// the already-committed icon input region. Preserve that committed ownership
+/// across the gap: a stationary pointer has no later motion with which to
+/// repair a dropped enter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct EdgePointerOwnership {
+    strip_inside: bool,
+    committed_icon_generation: Option<u64>,
+}
+
+impl EdgePointerOwnership {
+    fn strip_entered(self) -> Self {
+        Self {
+            strip_inside: true,
+            committed_icon_generation: None,
+        }
+    }
+
+    fn strip_left(mut self) -> Self {
+        self.strip_inside = false;
+        self
+    }
+
+    fn icon_region_committed(mut self, generation: u64) -> Self {
+        if self.strip_inside {
+            self.committed_icon_generation = Some(generation);
+        }
+        self
+    }
+
+    fn without_committed_icon(mut self) -> Self {
+        self.committed_icon_generation = None;
+        self
+    }
+
+    fn owns_reveal(self) -> bool {
+        self.strip_inside || self.committed_icon_generation.is_some()
+    }
+}
+
+fn edge_hover_seed_abandoned(
+    pointer_inside: bool,
+    ownership: EdgePointerOwnership,
+    hover_outside: bool,
+) -> bool {
+    !pointer_inside && !ownership.owns_reveal() && !hover_outside
 }
 
 #[cfg(test)]
@@ -5197,7 +5242,10 @@ mod preset_view_tests {
 
 #[cfg(test)]
 mod reveal_state_tests {
-    use super::{edge_geometry_locked, edge_hole_ready, edge_hover_seed_abandoned, RevealPhase};
+    use super::{
+        edge_geometry_locked, edge_hole_ready, edge_hover_seed_abandoned,
+        EdgePointerOwnership, RevealPhase,
+    };
 
     #[test]
     fn icon_input_stays_locked_until_the_slide_finishes() {
@@ -5232,10 +5280,36 @@ mod reveal_state_tests {
 
     #[test]
     fn abandoned_edge_seed_requires_both_surfaces_to_be_empty() {
-        assert!(edge_hover_seed_abandoned(false, false, false));
-        assert!(!edge_hover_seed_abandoned(true, false, false));
-        assert!(!edge_hover_seed_abandoned(false, true, false));
-        assert!(!edge_hover_seed_abandoned(false, false, true));
+        let empty = EdgePointerOwnership::default();
+        let strip = empty.strip_entered();
+        assert!(edge_hover_seed_abandoned(false, empty, false));
+        assert!(!edge_hover_seed_abandoned(true, empty, false));
+        assert!(!edge_hover_seed_abandoned(false, strip, false));
+        assert!(!edge_hover_seed_abandoned(false, empty, true));
+    }
+
+    #[test]
+    fn stationary_pointer_survives_strip_to_committed_icon_handoff() {
+        let strip = EdgePointerOwnership::default().strip_entered();
+        let committed = strip.icon_region_committed(7);
+
+        // Punching the strip hole generates this leave. If KWin drops the
+        // corresponding icon enter, the committed icon region still owns the
+        // same unmoved coordinate after the bounded handoff lease expires.
+        let after_strip_leave = committed.strip_left();
+        assert_eq!(after_strip_leave.committed_icon_generation, Some(7));
+        assert!(after_strip_leave.owns_reveal());
+        assert!(!edge_hover_seed_abandoned(
+            false,
+            after_strip_leave,
+            false
+        ));
+
+        // A real icon crossing (or a later motion outside) is what releases
+        // the provisional ownership, not a timer.
+        let released = after_strip_leave.without_committed_icon();
+        assert!(!released.owns_reveal());
+        assert!(edge_hover_seed_abandoned(false, released, false));
     }
 }
 
@@ -5280,9 +5354,10 @@ struct DockVisibilityInner {
     // the edge holds the dock open) and floors the re-hide grace so a zero
     // hide delay cannot drop the dock mid-travel.
     edge_revealed: Cell<bool>,
-    // Pointer is currently inside the trigger strip. Only meaningful while
-    // the strip has an input region (hidden, or edge-revealed hole mode).
-    edge_inside: Cell<bool>,
+    // Actual trigger-strip presence plus provisional ownership by a committed
+    // icon input region. The latter bridges a compositor-dropped enter for a
+    // stationary pointer after the strip cuts its hole.
+    edge_pointer_ownership: Cell<EdgePointerOwnership>,
     // Last pointer position reported by the edge surface. On reveal it is
     // translated into icon-window coordinates so magnification does not rely
     // on a later WebKit mousemove from a stationary pointer.
@@ -5425,7 +5500,7 @@ impl DockVisibilityManager {
             hover_outside: Cell::new(true),
             obstructed: Cell::new(false),
             edge_revealed: Cell::new(false),
-            edge_inside: Cell::new(false),
+            edge_pointer_ownership: Cell::new(EdgePointerOwnership::default()),
             edge_pointer: Cell::new(None),
             edge_handoff_pending: Cell::new(false),
             edge_handoff_hole_open: Cell::new(false),
@@ -5458,6 +5533,18 @@ impl DockVisibilityManager {
 
     fn hidden(&self) -> bool {
         self.0.hidden.get()
+    }
+
+    fn edge_ownership(&self) -> EdgePointerOwnership {
+        self.0.edge_pointer_ownership.get()
+    }
+
+    fn edge_inside(&self) -> bool {
+        self.edge_ownership().strip_inside
+    }
+
+    fn edge_owns_reveal(&self) -> bool {
+        self.edge_ownership().owns_reveal()
     }
 
     fn icon_input_active(&self) -> bool {
@@ -5587,6 +5674,9 @@ impl DockVisibilityManager {
         self.0
             .edge_handoff_generation
             .set(self.0.edge_handoff_generation.get().wrapping_add(1));
+        self.0.edge_pointer_ownership.set(
+            self.edge_ownership().without_committed_icon(),
+        );
         self.0.edge_handoff_pending.set(false);
         self.0.edge_handoff_hole_open.set(false);
         self.0.edge_handoff_pointer_seeded.set(false);
@@ -5607,7 +5697,7 @@ impl DockVisibilityManager {
         // the row pinned at peak until the hide-delay reset happens.
         if edge_hover_seed_abandoned(
             self.0.pointer_inside.get(),
-            self.0.edge_inside.get(),
+            self.edge_ownership(),
             self.0.hover_outside.get(),
         ) {
             hover_debug("edge handoff expired empty — releasing reveal hover seed");
@@ -5629,7 +5719,7 @@ impl DockVisibilityManager {
                 && manager.0.reveal_phase.get() == RevealPhase::Idle
                 && edge_hover_seed_abandoned(
                     manager.0.pointer_inside.get(),
-                    manager.0.edge_inside.get(),
+                    manager.edge_ownership(),
                     manager.0.hover_outside.get(),
                 )
             {
@@ -5677,7 +5767,7 @@ impl DockVisibilityManager {
         // directly: stationary over the dock, its enter lands within a few
         // frames of the region commit; gone, the full half second held
         // wants_hidden and read as the dock sticking open.
-        let timeout_ms: u64 = if self.0.edge_inside.get() { 500 } else { 150 };
+        let timeout_ms: u64 = if self.edge_inside() { 500 } else { 150 };
         let manager = self.clone();
         *self.0.edge_handoff_timer.borrow_mut() = Some(glib::timeout_add_local_once(
             std::time::Duration::from_millis(timeout_ms.into()),
@@ -5698,13 +5788,20 @@ impl DockVisibilityManager {
         }
         // This queues the overlay's later commit. The icon region was already
         // submitted in the frame whose after-paint signal brought us here.
+        let pointer = self
+            .edge_inside()
+            .then(|| self.edge_pointer_as_icon_pointer())
+            .flatten();
+        if pointer.is_some() {
+            self.0.edge_pointer_ownership.set(
+                self.edge_ownership().icon_region_committed(generation),
+            );
+        }
         self.0.edge_handoff_hole_open.set(true);
         self.sync_edge_input();
-        if self.0.edge_inside.get() {
-            if let Some((x, y)) = self.edge_pointer_as_icon_pointer() {
-                self.0.edge_handoff_pointer_seeded.set(true);
-                self.send_pointer_seed(x, y);
-            }
+        if let Some((x, y)) = pointer {
+            self.0.edge_handoff_pointer_seeded.set(true);
+            self.send_pointer_seed(x, y);
         }
         // Even if the pointer left the tiny trigger strip during the slide,
         // it may now be stationary over the icon window. Retain the bounded
@@ -5745,7 +5842,7 @@ impl DockVisibilityManager {
                 self.0.obstructed.get(),
                 self.0.geometry_settled.get(),
                 self.0.pointer_inside.get(),
-                self.0.edge_inside.get(),
+                self.edge_inside(),
                 self.0.plate_size.get(),
             );
         }
@@ -5861,7 +5958,7 @@ impl DockVisibilityManager {
         // Only an actual pointer-driven edge reveal carries hover intent. A
         // reveal caused by the last obstructing window disappearing must stay
         // at rest until the pointer genuinely reaches the dock.
-        let pointer = if self.0.edge_revealed.get() && self.0.edge_inside.get() {
+        let pointer = if self.0.edge_revealed.get() && self.edge_inside() {
             self.edge_pointer_as_icon_pointer()
                 .filter(|(x, y)| x.is_finite() && y.is_finite())
         } else {
@@ -6054,7 +6151,7 @@ impl DockVisibilityManager {
         // Lingering in the strip beside a revealed dock counts as using it.
         // Gated on !hidden so a parked pointer never blocks hiding logic from
         // settling, and never reveals without the edge-dwell timer.
-        if self.0.edge_inside.get() && !self.hidden() {
+        if self.edge_owns_reveal() && !self.hidden() {
             return false;
         }
         // Same rule for a live drag hovering the strip or the dock: it is
@@ -6158,7 +6255,7 @@ impl DockVisibilityManager {
             // pointer is still lingering in the strip, which IS the merit.
             // Mid-slide, retirement would go inert on the strip and cut the
             // seed relay while it is the only pointer source; defer to Idle.
-            if !self.0.edge_inside.get()
+            if !self.edge_owns_reveal()
                 && !self.0.edge_handoff_pending.get()
                 && self.0.reveal_phase.get() == RevealPhase::Idle
             {
@@ -6168,6 +6265,9 @@ impl DockVisibilityManager {
     }
 
     fn retire_edge_reveal(&self) {
+        self.0.edge_pointer_ownership.set(
+            self.edge_ownership().without_committed_icon(),
+        );
         if self.0.edge_revealed.replace(false) {
             self.sync_edge_input();
         }
@@ -6177,7 +6277,7 @@ impl DockVisibilityManager {
         hover_debug(&format!(
             "enter {x:.0},{y:.0} hidden={} edge_inside={}",
             self.hidden(),
-            self.0.edge_inside.get()
+            self.edge_inside()
         ));
         // Trust a handoff seed only while it is fresh: after the hole commit
         // the strip stops seeing motion, so a seed older than a few frames may
@@ -6191,7 +6291,9 @@ impl DockVisibilityManager {
                 .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(50));
         Self::cancel_timer(&self.0.pointer_gone_timer);
         self.0.pointer_inside.set(true);
-        self.0.edge_inside.set(false);
+        self.0
+            .edge_pointer_ownership
+            .set(EdgePointerOwnership::default());
         self.cancel_edge_handoff();
         // Real crossings mean no drag session is live anymore; drop any drag
         // flags a missed drop-leave could have stranded (they would hold the
@@ -6229,7 +6331,27 @@ impl DockVisibilityManager {
     /// follows the real crossings.
     fn pointer_motion(&self, x: f64, y: f64) {
         let outside = !self.inside_silhouette(x, y);
+        let committed_icon = self
+            .edge_ownership()
+            .committed_icon_generation
+            .is_some();
+        if committed_icon && !outside {
+            // Motion delivered by the icon surface is stronger evidence than
+            // the missing crossing: promote provisional handoff ownership to
+            // the normal pointer lease immediately.
+            self.pointer_enter(x, y);
+            return;
+        }
+        if committed_icon {
+            // The first motion after a dropped enter landed outside the live
+            // dock silhouette. That is a real departure, so release the
+            // provisional owner and let the configured hide policy run.
+            self.cancel_edge_handoff();
+        }
         if self.0.hover_outside.replace(outside) == outside {
+            if committed_icon {
+                self.reconcile();
+            }
             return;
         }
         let (rw, rh) = self.0.last_input.get();
@@ -6241,6 +6363,9 @@ impl DockVisibilityManager {
             self.send_pointer_left();
         } else {
             self.send_pointer_seed(x, y);
+        }
+        if committed_icon {
+            self.reconcile();
         }
     }
 
@@ -6306,8 +6431,19 @@ impl DockVisibilityManager {
         hover_debug(&format!(
             "leave hidden={} edge_inside={}",
             self.hidden(),
-            self.0.edge_inside.get()
+            self.edge_inside()
         ));
+        if !self.0.pointer_inside.get()
+            && self
+                .edge_ownership()
+                .committed_icon_generation
+                .is_some()
+        {
+            // An unpaired leave cannot disprove ownership of the stationary
+            // coordinate that was inside the committed input region. A real
+            // later motion resolves the provisional lease in pointer_motion.
+            return;
+        }
         self.0.pointer_inside.set(false);
         // Hand the frontend the crossing directly. Its own DOM mouseleave is the same
         // event two hops later, and WebKit can hold that one for seconds under
@@ -6321,7 +6457,9 @@ impl DockVisibilityManager {
 
     fn edge_enter(&self, x: f64, y: f64) {
         self.0.edge_pointer.set(Some((x, y)));
-        self.0.edge_inside.set(true);
+        self.0.edge_pointer_ownership.set(
+            self.edge_ownership().strip_entered(),
+        );
         if !self.hidden() {
             // Hole-mode strip: the pointer is lingering at the edge beside the
             // revealed dock — hold the reveal open like a dock hover would.
@@ -6343,7 +6481,7 @@ impl DockVisibilityManager {
                 let manager = self.clone();
                 glib::timeout_add_local_once(window - elapsed, move || {
                     if manager.hidden()
-                        && manager.0.edge_inside.get()
+                        && manager.edge_inside()
                         && manager.0.config.borrow().behavior.visibility.can_hide()
                     {
                         manager.arm_reveal_timer();
@@ -6359,7 +6497,13 @@ impl DockVisibilityManager {
     }
 
     fn edge_motion(&self, x: f64, y: f64) {
-        self.0.edge_pointer.set(Some((x, y)));
+        if !self.edge_inside() {
+            // Motion is enough to repair a dropped strip enter just as icon
+            // motion repairs the other half of the handoff.
+            self.edge_enter(x, y);
+        } else {
+            self.0.edge_pointer.set(Some((x, y)));
+        }
         self.relay_edge_pointer();
     }
 
@@ -6372,7 +6516,7 @@ impl DockVisibilityManager {
     /// would be an eval storm on a high-rate mouse. Preparing is excluded —
     /// the frontend is still holding its off-screen state there.
     fn relay_edge_pointer(&self) {
-        if self.hidden() || !self.0.edge_revealed.get() || !self.0.edge_inside.get() {
+        if self.hidden() || !self.0.edge_revealed.get() || !self.edge_inside() {
             return;
         }
         let in_flight = matches!(
@@ -6404,7 +6548,10 @@ impl DockVisibilityManager {
             std::time::Duration::from_millis(delay.into()),
             move || {
                 manager.0.reveal_timer.borrow_mut().take();
-                if manager.hidden() {
+                if manager.hidden()
+                    && (manager.edge_inside() || manager.0.drag_in_strip.get())
+                    && manager.0.config.borrow().behavior.visibility.can_hide()
+                {
                     manager.0.edge_revealed.set(true);
                     manager.set_hidden(false);
                     manager.schedule_hide();
@@ -6452,18 +6599,18 @@ impl DockVisibilityManager {
     }
 
     fn edge_leave(&self) {
-        self.0.edge_inside.set(false);
+        self.0.edge_pointer_ownership.set(
+            self.edge_ownership().strip_left(),
+        );
         self.0.edge_pointer.set(None);
         self.0.hidden_at.set(None);
         Self::cancel_timer(&self.0.reveal_timer);
         if !self.hidden() {
             if self.0.edge_handoff_pending.get() {
-                // The lease exists for a pointer that slid off the strip onto
-                // the icon window and is waiting for its enter, which lands
-                // within a few frames. Leaving the strip without producing
-                // one inside this window means the pointer is gone — do not
-                // let the full lease bound hold the dock open (visible as a
-                // ~600ms stick on a quick reveal-then-leave).
+                // Finish the bounded handoff bookkeeping promptly after a
+                // strip leave. If the hole commit already established icon
+                // ownership, that ownership deliberately survives this timer;
+                // otherwise a quick reveal-then-leave can hide normally.
                 let generation = self.0.edge_handoff_generation.get();
                 Self::cancel_timer(&self.0.edge_handoff_timer);
                 let manager = self.clone();
@@ -6478,7 +6625,7 @@ impl DockVisibilityManager {
             if self.0.reveal_phase.get() == RevealPhase::Idle
                 && edge_hover_seed_abandoned(
                     self.0.pointer_inside.get(),
-                    self.0.edge_inside.get(),
+                    self.edge_ownership(),
                     self.0.hover_outside.get(),
                 )
             {

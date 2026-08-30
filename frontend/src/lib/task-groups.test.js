@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { buildTaskGroups, tasksOnCurrentDesktop } from './task-groups.js';
+import {
+  buildTaskGroups,
+  launchSatisfiedByRunningSibling,
+  tasksOnCurrentDesktop,
+} from './task-groups.js';
 
 const pin = (id, appId) => ({
   id,
@@ -106,6 +110,63 @@ test('explicit match specs do not fall back to app-id on null assignment', () =>
   assert.deepEqual(groups[0].windows, []);
   assert.equal(groups[1].pinned, false);
   assert.deepEqual(groups[1].windows, tasks);
+});
+
+test('a sibling custom-match pin settles launch feedback for the same app', () => {
+  const dolphin = pin('dolphin-pin', 'org.kde.dolphin');
+  const trash = {
+    ...pin('trash-pin', 'trash'),
+    match_spec: {
+      rules: [{ field: 'title', op: 'eq', value: 'trash:/ — Dolphin' }],
+      mode: 'all',
+      priority: 10,
+      launch_timeout_ms: 15_000,
+    },
+  };
+  const task = {
+    uuid: 'trash-window',
+    app_id: 'org.kde.dolphin',
+    title: 'trash:/ — Dolphin',
+    matched_pin_id: 'trash-pin',
+  };
+  const groups = buildTaskGroups([task], [dolphin, trash], {});
+
+  assert.equal(groups[0].id, 'dolphin-pin');
+  assert.equal(groups[0].windows.length, 0);
+  assert.equal(groups[1].id, 'trash-pin');
+  assert.equal(groups[1].windows.length, 1);
+  assert.equal(launchSatisfiedByRunningSibling(groups[0], groups), true);
+  assert.equal(launchSatisfiedByRunningSibling(groups[1], groups), false);
+});
+
+test('a safe desktop-entry executable alias settles KCM launch feedback', () => {
+  const bluetooth = {
+    ...pin('bluetooth-pin', 'kcm_bluetooth'),
+    launch_exec: 'systemsettings',
+  };
+  const settings = pin('settings-pin', 'systemsettings');
+  const task = {
+    uuid: 'settings-window',
+    app_id: 'systemsettings',
+    title: 'Bluetooth — System Settings',
+    process_name: 'systemsettings',
+    executable: '/usr/bin/systemsettings',
+    matched_pin_id: 'settings-pin',
+  };
+  const groups = buildTaskGroups([task], [bluetooth, settings], {});
+
+  assert.equal(groups[0].windows.length, 0);
+  assert.equal(groups[1].windows.length, 1);
+  assert.equal(launchSatisfiedByRunningSibling(groups[0], groups), true);
+
+  // A PWA's unsafe shared host executable is omitted by the native metadata,
+  // so an existing generic browser window cannot settle its launch early.
+  const linear = pin('linear-pin', 'brave-linear');
+  const browser = {
+    ...pin('browser-pin', 'brave-browser'),
+    windows: [{ app_id: 'brave-browser', executable: '/opt/brave-bin/brave' }],
+  };
+  assert.equal(launchSatisfiedByRunningSibling(linear, [linear, browser]), false);
 });
 
 test('never emits two groups with the same app_id', () => {

@@ -201,6 +201,8 @@ pub struct PinDto {
     pub icon_error: Option<String>,
     pub match_spec: Option<MatchSpec>,
     pub launch_timeout_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launch_exec: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -299,7 +301,7 @@ struct CompiledPin {
 struct ImplicitIdentity {
     app_id: String,
     wm_class: Option<String>,
-    exec_base: Option<String>,
+    exec_alias: Option<String>,
 }
 
 struct CompiledRule {
@@ -351,6 +353,10 @@ impl PinMatcher {
     /// declared StartupWMClass, resource_name, reverse-DNS last segment, and
     /// the entry's Exec argv0 vs the window's process — the Wayland-relevant
     /// modalities of Plasma's libtaskmanager, minus its localized-Name match.
+    /// The Exec tier is skipped when a desktop entry declares a distinct
+    /// StartupWMClass: browser PWAs and profiles intentionally share their host
+    /// executable, so missing their specific class must not claim generic host
+    /// windows merely because the process binary is the same.
     fn fallback_pin(&self, task: &Task) -> Option<&CompiledPin> {
         let window = normalize_id(&task.app_id);
         let resource = normalize_id(&task.resource_name);
@@ -374,7 +380,7 @@ impl PinMatcher {
                             || (!window.is_empty()
                                 && last_id_segment(pinned) == Some(window.as_str()))
                     }
-                    _ => identity.exec_base.as_deref().is_some_and(|exec| {
+                    _ => identity.exec_alias.as_deref().is_some_and(|exec| {
                         (!exe_base.is_empty() && exec == exe_base)
                             || (!proc_name.is_empty() && exec == proc_name)
                     }),
@@ -421,6 +427,7 @@ impl CompiledPin {
             _ => {
                 let app_id = pin.app_id()?;
                 let hints = identity(app_id);
+                let exec_alias = hints.launch_exec_alias(app_id).map(str::to_string);
                 let normalized = |value: Option<String>| {
                     value
                         .as_deref()
@@ -430,7 +437,7 @@ impl CompiledPin {
                 implicit = Some(ImplicitIdentity {
                     app_id: normalize_id(app_id),
                     wm_class: normalized(hints.wm_class),
-                    exec_base: normalized(hints.exec_base),
+                    exec_alias: normalized(exec_alias),
                 });
                 (
                     MatchMode::Any,
@@ -1259,6 +1266,58 @@ mod tests {
         let mut unhinted = task("wrong.Thing", "");
         unhinted.process.executable = "/usr/bin/other".to_string();
         assert_eq!(matcher.matched_pin_id(&unhinted), None);
+    }
+
+    #[test]
+    fn shared_brave_executable_never_steals_generic_browser_windows() {
+        let linear_id = "brave-bgdbmehlmdmddlgneophbcddadgknlpm-Default";
+        let spotify_id = "Spotify";
+        let identity = |app_id: &str| match app_id {
+            "brave-origin" => crate::apps::EntryIdentity {
+                wm_class: Some("brave-origin".to_string()),
+                exec_base: Some("brave-origin".to_string()),
+            },
+            id if id == linear_id => crate::apps::EntryIdentity {
+                wm_class: Some("crx_bgdbmehlmdmddlgneophbcddadgknlpm".to_string()),
+                exec_base: Some("brave".to_string()),
+            },
+            "Spotify" => crate::apps::EntryIdentity {
+                wm_class: Some("crx_pjibgclleladliembfgfagdaldikeohf".to_string()),
+                exec_base: Some("brave".to_string()),
+            },
+            _ => Default::default(),
+        };
+        let pins = vec![
+            pin("origin", "brave-origin", None),
+            pin("linear", linear_id, None),
+            pin("spotify", spotify_id, None),
+        ];
+        let matcher = PinMatcher::with_identity(&pins, identity);
+
+        let mut generic = task("brave-browser", "New Tab - Brave");
+        generic.resource_name = "brave-browser".to_string();
+        generic.process.name = "brave".to_string();
+        generic.process.executable = "/opt/brave-bin/brave".to_string();
+        assert_eq!(matcher.matched_pin_id(&generic), None);
+
+        assert_eq!(
+            matcher.matched_pin_id(&task("brave-origin", "Brave Origin")),
+            Some("origin")
+        );
+        assert_eq!(
+            matcher.matched_pin_id(&task(
+                "crx_bgdbmehlmdmddlgneophbcddadgknlpm",
+                "Linear"
+            )),
+            Some("linear")
+        );
+        assert_eq!(
+            matcher.matched_pin_id(&task(
+                "crx_pjibgclleladliembfgfagdaldikeohf",
+                "Spotify"
+            )),
+            Some("spotify")
+        );
     }
 
     #[test]

@@ -7,17 +7,7 @@ as items land or shift.
 
 Ordered cheapest / most isolated to meatiest / most stateful.
 
-1. **[BUG] Generic Brave windows can attach to a pinned Brave PWA** _(medium)_
-   Reproduce with Brave, Brave Origin, and Brave-hosted PWAs such as Linear and
-   Spotify while only a subset is pinned: Brave Origin resolves correctly, but
-   launching generic Brave can light Linear's tile. Audit the implicit matcher
-   fallback tiers—especially the shared browser executable/WM-class bridge—so
-   a generic host-browser process cannot claim a profile/PWA launcher merely
-   because both execute Brave. Keep exact app-id and explicit match rules
-   strongest, make ambiguous fallbacks deterministic or decline them, and add
-   fixtures for generic Brave, Origin, Linear, and Spotify identities.
-
-2. **[BUG] A stationary pointer on the edge trigger can lose its reveal**
+1. **[BUG] A stationary pointer on the edge trigger can lose its reveal**
    _(meaty / intermittent)_
    Occasionally the dock reveals while the pointer remains parked inside the
    edge strip, then slides down as though the strip had been left. Capture the
@@ -83,6 +73,17 @@ commit when you do.
   synchronization from those traces rather than adding another timing handshake.
 
 ## Done (recent)
+
+- **Browser/PWA matching and redirected launch feedback fixed** (2026-08-30):
+  implicit executable fallback now declines shared-host aliases when a desktop
+  entry has a more specific WM class, preventing generic Brave windows from
+  claiming pinned Brave PWAs while preserving exact app-id, explicit-rule, and
+  safe launcher matching. Optimistic launch feedback also settles when the new
+  window is legitimately owned by a sibling custom-match pin (Dolphin/Trash)
+  or by a safe host alias (`kcm_bluetooth`/System Settings), without transferring
+  active-window ownership to the launcher. Regression fixtures cover generic
+  Brave, Brave Origin, Linear, Spotify, Dolphin/Trash, and KCM redirects; all
+  three behaviors were verified live.
 
 - **Meaningful Reload Dock UI and full Restart Surfboard actions** (2026-08-30):
   both the dock menu and Advanced Settings now use typed host commands with

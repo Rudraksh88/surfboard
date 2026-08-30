@@ -9,6 +9,26 @@ export function tasksOnCurrentDesktop(tasks, currentDesktopId) {
   return visible.length === tasks.length ? tasks : visible;
 }
 
+// A launcher can legitimately open/focus a window owned by another pin. This
+// happens through either the same live app id (Dolphin restoring a Trash tab)
+// or a safe desktop-entry executable alias (kcm_bluetooth -> systemsettings).
+// That owner satisfies the launch even though the clicked pin remains
+// windowless, so its optimistic feedback must not run until timeout.
+export function launchSatisfiedByRunningSibling(launched, groups) {
+  if (!launched?.app_id || launched.windows?.length) return false;
+  const launchExec = launched.launch_exec?.trim().toLowerCase();
+  return groups.some(
+    (group) => group !== launched
+      && group.windows?.some((window) => {
+        if (window.app_id === launched.app_id) return true;
+        if (!launchExec) return false;
+        const executable = (window.executable ?? '').split('/').pop().toLowerCase();
+        return executable === launchExec
+          || window.process_name?.toLowerCase() === launchExec;
+      }),
+  );
+}
+
 export function buildTaskGroups(tasks, pins, appMeta) {
   const windowsByPin = new Map();
   const unmatched = new Map();
@@ -70,6 +90,7 @@ export function buildTaskGroups(tasks, pins, appMeta) {
     icon_error: pin.icon_error,
     match_spec: pin.match_spec,
     launch_timeout_ms: pin.launch_timeout_ms,
+    launch_exec: pin.launch_exec,
   }));
   for (const group of unmatched.values()) groups.push({ ...group, pinned: false });
   return groups;

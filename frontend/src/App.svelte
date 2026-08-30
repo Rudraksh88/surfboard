@@ -2,7 +2,11 @@
   import { flushSync, tick, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
   import { dockExclusiveZone, dockGeometry, fitIconSize } from './lib/dock-geometry.js';
-  import { buildTaskGroups, tasksOnCurrentDesktop } from './lib/task-groups.js';
+  import {
+    buildTaskGroups,
+    launchSatisfiedByRunningSibling,
+    tasksOnCurrentDesktop,
+  } from './lib/task-groups.js';
   import {
     appMenuItems,
     desktopActionUsesLaunchFeedback,
@@ -2654,6 +2658,7 @@
     if (a.name_override !== b.name_override || !sameIconOverride(a.icon_override, b.icon_override)) return false;
     if (a.icon_error !== b.icon_error) return false;
     if (a.launch_timeout_ms !== b.launch_timeout_ms) return false;
+    if (a.launch_exec !== b.launch_exec) return false;
     if (JSON.stringify(a.match_spec) !== JSON.stringify(b.match_spec)) return false;
     if (Boolean(a.entering) !== Boolean(b.entering)) return false;
     if (Boolean(a.exiting) !== Boolean(b.exiting)) return false;
@@ -2765,7 +2770,9 @@
       if (isRunning(g)) clearLaunching(keyOf(g), true);
     }
     for (const key of Object.keys(launchingKeys)) {
-      if (!sourceKeys.has(key)) clearLaunching(key);
+      const launched = tiles.find((group) => keyOf(group) === key);
+      if (launchSatisfiedByRunningSibling(launched, tiles)) clearLaunching(key, true);
+      else if (!sourceKeys.has(key)) clearLaunching(key);
     }
 
     // An external drop is settling and the exact pins created for it just arrived.

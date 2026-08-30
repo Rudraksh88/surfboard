@@ -3742,6 +3742,10 @@ fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[Pin]) {
                 .as_deref()
                 .map(|a| resolver.single_main_window(a))
                 .unwrap_or(false);
+            let launch_exec = app_id.as_deref().and_then(|app_id| {
+                let identity = apps::entry_identity(app_id);
+                identity.launch_exec_alias(app_id).map(str::to_string)
+            });
             PinDto {
                 id: p.id.clone(),
                 kind: p.kind.clone(),
@@ -3756,6 +3760,7 @@ fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[Pin]) {
                 icon_error,
                 match_spec: p.match_spec.clone(),
                 launch_timeout_ms: p.launch_timeout_ms(),
+                launch_exec,
             }
         })
         .collect();

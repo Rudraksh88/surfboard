@@ -242,6 +242,46 @@ pub struct EntryIdentity {
     pub exec_base: Option<String>,
 }
 
+impl EntryIdentity {
+    /// Executable identity a launcher may safely share with the window it
+    /// opens. Entries without a WM class (KCM launchers such as
+    /// `kcm_bluetooth` -> `systemsettings`) need this bridge. If an entry
+    /// declares a distinct class, that class is authoritative: exposing the
+    /// shared host executable would cross-match browser PWAs/profiles.
+    pub fn launch_exec_alias(&self, app_id: &str) -> Option<&str> {
+        let exec = self.exec_base.as_deref()?;
+        let Some(wm_class) = self.wm_class.as_deref() else {
+            return Some(exec);
+        };
+        (same_identity_shape(wm_class, app_id) || same_identity_shape(wm_class, exec))
+            .then_some(exec)
+    }
+}
+
+fn normalized_identity(value: &str) -> String {
+    let value = value
+        .trim()
+        .to_ascii_lowercase()
+        .replace(['_', ' '], "-");
+    value
+        .strip_suffix(".desktop")
+        .filter(|value| !value.is_empty())
+        .unwrap_or(&value)
+        .to_string()
+}
+
+fn same_identity_shape(a: &str, b: &str) -> bool {
+    let a = normalized_identity(a);
+    let b = normalized_identity(b);
+    a == b
+        || last_identity_segment(&a) == Some(b.as_str())
+        || last_identity_segment(&b) == Some(a.as_str())
+}
+
+fn last_identity_segment(value: &str) -> Option<&str> {
+    value.rsplit_once('.').map(|(_, segment)| segment)
+}
+
 pub fn entry_identity(app_id: &str) -> EntryIdentity {
     let Some(entry) = find_desktop(app_id, &[]) else {
         return EntryIdentity::default();
@@ -388,6 +428,24 @@ mod tests {
         assert_eq!(exec_argv0_base("flatpak run org.foo.Bar"), None);
         assert_eq!(exec_argv0_base("python3 -m someapp"), None);
         assert_eq!(exec_argv0_base(""), None);
+    }
+
+    #[test]
+    fn launch_exec_alias_accepts_kcm_hosts_but_rejects_shared_pwa_hosts() {
+        let kcm = EntryIdentity {
+            wm_class: None,
+            exec_base: Some("systemsettings".into()),
+        };
+        assert_eq!(kcm.launch_exec_alias("kcm_bluetooth"), Some("systemsettings"));
+
+        let linear = EntryIdentity {
+            wm_class: Some("crx_bgdbmehlmdmddlgneophbcddadgknlpm".into()),
+            exec_base: Some("brave".into()),
+        };
+        assert_eq!(
+            linear.launch_exec_alias("brave-bgdbmehlmdmddlgneophbcddadgknlpm-Default"),
+            None
+        );
     }
 
     #[test]

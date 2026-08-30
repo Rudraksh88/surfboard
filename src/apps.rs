@@ -233,13 +233,15 @@ pub fn desktop_entry_exists(app_id: &str) -> bool {
     find_desktop(app_id, &[]).is_some()
 }
 
-/// Identity hints a pin's desktop entry contributes to the matcher's fallback
-/// bridge (pins::PinMatcher): the declared StartupWMClass and the Exec argv0
-/// basename.
+/// Identity hints contributed by a pin's desktop entry. StartupWMClass and the
+/// Exec argv0 may bridge desktop ids to live windows; `alias_for` marks entries
+/// that merely route into another application and therefore cannot own its
+/// windows.
 #[derive(Clone, Default)]
 pub struct EntryIdentity {
     pub wm_class: Option<String>,
     pub exec_base: Option<String>,
+    pub alias_for: Option<String>,
 }
 
 impl EntryIdentity {
@@ -255,6 +257,16 @@ impl EntryIdentity {
         };
         (same_identity_shape(wm_class, app_id) || same_identity_shape(wm_class, exec))
             .then_some(exec)
+    }
+
+    /// Executable identity that may own a window for this entry. A declared
+    /// alias target is deliberately excluded: KCM launchers all execute
+    /// System Settings, but none of their pins owns the shared host window.
+    pub fn match_exec_alias(&self, app_id: &str) -> Option<&str> {
+        self.alias_for
+            .is_none()
+            .then(|| self.launch_exec_alias(app_id))
+            .flatten()
     }
 }
 
@@ -289,6 +301,9 @@ pub fn entry_identity(app_id: &str) -> EntryIdentity {
     EntryIdentity {
         wm_class: entry.startup_wm_class().map(str::to_string),
         exec_base: entry.exec().and_then(exec_argv0_base),
+        alias_for: entry
+            .desktop_entry("X-KDE-AliasFor")
+            .map(str::to_string),
     }
 }
 
@@ -435,12 +450,15 @@ mod tests {
         let kcm = EntryIdentity {
             wm_class: None,
             exec_base: Some("systemsettings".into()),
+            alias_for: Some("systemsettings".into()),
         };
         assert_eq!(kcm.launch_exec_alias("kcm_bluetooth"), Some("systemsettings"));
+        assert_eq!(kcm.match_exec_alias("kcm_bluetooth"), None);
 
         let linear = EntryIdentity {
             wm_class: Some("crx_bgdbmehlmdmddlgneophbcddadgknlpm".into()),
             exec_base: Some("brave".into()),
+            alias_for: None,
         };
         assert_eq!(
             linear.launch_exec_alias("brave-bgdbmehlmdmddlgneophbcddadgknlpm-Default"),

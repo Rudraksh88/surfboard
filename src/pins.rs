@@ -301,7 +301,7 @@ struct CompiledPin {
 struct ImplicitIdentity {
     app_id: String,
     wm_class: Option<String>,
-    exec_alias: Option<String>,
+    match_exec_alias: Option<String>,
 }
 
 struct CompiledRule {
@@ -354,9 +354,9 @@ impl PinMatcher {
     /// the entry's Exec argv0 vs the window's process — the Wayland-relevant
     /// modalities of Plasma's libtaskmanager, minus its localized-Name match.
     /// The Exec tier is skipped when a desktop entry declares a distinct
-    /// StartupWMClass: browser PWAs and profiles intentionally share their host
-    /// executable, so missing their specific class must not claim generic host
-    /// windows merely because the process binary is the same.
+    /// StartupWMClass (browser PWAs/profiles share their host executable) or an
+    /// explicit host alias (KCM launchers route into System Settings but do not
+    /// own its window).
     fn fallback_pin(&self, task: &Task) -> Option<&CompiledPin> {
         let window = normalize_id(&task.app_id);
         let resource = normalize_id(&task.resource_name);
@@ -380,7 +380,7 @@ impl PinMatcher {
                             || (!window.is_empty()
                                 && last_id_segment(pinned) == Some(window.as_str()))
                     }
-                    _ => identity.exec_alias.as_deref().is_some_and(|exec| {
+                    _ => identity.match_exec_alias.as_deref().is_some_and(|exec| {
                         (!exe_base.is_empty() && exec == exe_base)
                             || (!proc_name.is_empty() && exec == proc_name)
                     }),
@@ -427,7 +427,7 @@ impl CompiledPin {
             _ => {
                 let app_id = pin.app_id()?;
                 let hints = identity(app_id);
-                let exec_alias = hints.launch_exec_alias(app_id).map(str::to_string);
+                let match_exec_alias = hints.match_exec_alias(app_id).map(str::to_string);
                 let normalized = |value: Option<String>| {
                     value
                         .as_deref()
@@ -437,7 +437,7 @@ impl CompiledPin {
                 implicit = Some(ImplicitIdentity {
                     app_id: normalize_id(app_id),
                     wm_class: normalized(hints.wm_class),
-                    exec_alias: normalized(exec_alias),
+                    match_exec_alias: normalized(match_exec_alias),
                 });
                 (
                     MatchMode::Any,
@@ -1240,10 +1240,12 @@ mod tests {
             "signal-desktop" => crate::apps::EntryIdentity {
                 wm_class: Some("Signal".to_string()),
                 exec_base: None,
+                alias_for: None,
             },
             "com.vendor.OpaqueId" => crate::apps::EntryIdentity {
                 wm_class: None,
                 exec_base: Some("myapp".to_string()),
+                alias_for: None,
             },
             _ => Default::default(),
         };
@@ -1276,14 +1278,17 @@ mod tests {
             "brave-origin" => crate::apps::EntryIdentity {
                 wm_class: Some("brave-origin".to_string()),
                 exec_base: Some("brave-origin".to_string()),
+                alias_for: None,
             },
             id if id == linear_id => crate::apps::EntryIdentity {
                 wm_class: Some("crx_bgdbmehlmdmddlgneophbcddadgknlpm".to_string()),
                 exec_base: Some("brave".to_string()),
+                alias_for: None,
             },
             "Spotify" => crate::apps::EntryIdentity {
                 wm_class: Some("crx_pjibgclleladliembfgfagdaldikeohf".to_string()),
                 exec_base: Some("brave".to_string()),
+                alias_for: None,
             },
             _ => Default::default(),
         };
@@ -1318,6 +1323,28 @@ mod tests {
             )),
             Some("spotify")
         );
+    }
+
+    #[test]
+    fn delegated_kcm_launchers_never_claim_the_shared_system_settings_window() {
+        let identity = |app_id: &str| match app_id {
+            "kcm_bluetooth" | "kcm_networkmanagement" => crate::apps::EntryIdentity {
+                wm_class: None,
+                exec_base: Some("systemsettings".to_string()),
+                alias_for: Some("systemsettings".to_string()),
+            },
+            _ => Default::default(),
+        };
+        let pins = vec![
+            pin("bluetooth", "kcm_bluetooth", None),
+            pin("network", "kcm_networkmanagement", None),
+        ];
+        let matcher = PinMatcher::with_identity(&pins, identity);
+        let mut settings = task("systemsettings", "Bluetooth — System Settings");
+        settings.process.name = "systemsettings".to_string();
+        settings.process.executable = "/usr/bin/systemsettings".to_string();
+
+        assert_eq!(matcher.matched_pin_id(&settings), None);
     }
 
     #[test]

@@ -525,6 +525,41 @@ test('dock menu reflects mode/debug/bounce/recents/thumbnail state', () => {
   assert.equal(items.find((i) => i.id === 'dock:settings').disabled, undefined);
 });
 
+test('dock menu keeps its user controls, settings, and developer tools in distinct groups', () => {
+  const items = dockMenuItems({
+    dockMode: 'floating',
+    debug: false,
+    bounceVariant: 'a',
+  });
+
+  assert.deepEqual(
+    items.map((item) => [item.type ?? item.id, item.label]),
+    [
+      ['header', 'Surfboard'],
+      ['dock:addseparator', 'Add Separator'],
+      ['sep:remove', 'Remove Separator'],
+      ['sep', undefined],
+      ['dock:recents', 'Show Recent Files'],
+      ['dock:thumbsingle', 'Show Previews for Single Windows'],
+      ['sep', undefined],
+      ['section', 'Dock Style'],
+      ['dock:mode:floating', 'Floating'],
+      ['dock:mode:docked', 'Docked'],
+      ['sep', undefined],
+      ['section', 'Launch Animation'],
+      ['dev:bounce:a', 'Double Hop'],
+      ['dev:bounce:c', 'Elastic'],
+      ['sep', undefined],
+      ['section', 'Dev Tools'],
+      ['dev:inspector', 'Open Web Inspector'],
+      ['dev:debug', 'Show Layout Bounds Overlay'],
+      ['dev:reload', 'Reload Dock'],
+      ['sep', undefined],
+      ['dock:settings', 'Settings…'],
+    ],
+  );
+});
+
 test('dock menu keeps separator actions in one flat context-aware group', () => {
   const menu = (removableSeparator) => dockMenuItems({
     dockMode: 'floating',

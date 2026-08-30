@@ -7,18 +7,7 @@ as items land or shift.
 
 Ordered cheapest / most isolated to meatiest / most stateful.
 
-1. **[FEAT/NIT] Reorganize the dock context menu** _(cheap)_
-   Give the global right-click menu the hierarchy it never received after its
-   MVP landed. Keep separator management and dock-content toggles together;
-   give **Dock style** and **Launch animation** clearly labelled sections;
-   isolate **Settings…** in its own single-item group; and collect **Web
-   Inspector**, **Show Layout Bounds Overlay** (renamed from “Hit-bounds
-   overlay”), Reload, and Restart under **Dev Tools**. Preserve the Surfboard
-   identity header, radio/check state, separator-context enablement, and native
-   menu keyboard behavior. Lock the final order and section boundaries in the
-   menu-spec tests.
-
-2. **[NIT] Make Reload meaningful and add a full Restart** _(small)_
+1. **[NIT] Make Reload meaningful and add a full Restart** _(small)_
    Keep both actions because they serve different recovery loops:
    **Reload Dock** should re-read `pins.json`, refresh matching and presentation
    metadata/icons, and reload the WebView without tearing down native helpers;
@@ -29,7 +18,7 @@ Ordered cheapest / most isolated to meatiest / most stateful.
    instead of erasing the live layout. Restart must not strand the menu/dialog
    helpers or leave a stale visibility lease.
 
-3. **[BUG] Generic Brave windows can attach to a pinned Brave PWA** _(medium)_
+2. **[BUG] Generic Brave windows can attach to a pinned Brave PWA** _(medium)_
    Reproduce with Brave, Brave Origin, and Brave-hosted PWAs such as Linear and
    Spotify while only a subset is pinned: Brave Origin resolves correctly, but
    launching generic Brave can light Linear's tile. Audit the implicit matcher
@@ -39,7 +28,7 @@ Ordered cheapest / most isolated to meatiest / most stateful.
    strongest, make ambiguous fallbacks deterministic or decline them, and add
    fixtures for generic Brave, Origin, Linear, and Spotify identities.
 
-4. **[BUG] A stationary pointer on the edge trigger can lose its reveal**
+3. **[BUG] A stationary pointer on the edge trigger can lose its reveal**
    _(meaty / intermittent)_
    Occasionally the dock reveals while the pointer remains parked inside the
    edge strip, then slides down as though the strip had been left. Capture the
@@ -105,6 +94,15 @@ commit when you do.
   synchronization from those traces rather than adding another timing handshake.
 
 ## Done (recent)
+
+- **Dock context menu organized into deliberate groups** (2026-08-30): the
+  global menu now keeps separator and content controls together, uses native
+  section headings for **Dock Style**, **Launch Animation**, and **Dev Tools**,
+  and leaves **Settings…** isolated at the end. Labels use consistent title
+  capitalization, including **Open Web Inspector**, **Show Layout Bounds
+  Overlay**, and **Show Previews for Single Windows**. Existing action ids,
+  check/radio state, separator-context enablement, and native keyboard behavior
+  remain unchanged; an exact-order menu-spec test locks the hierarchy.
 
 - **Non-launching desktop actions no longer start launch feedback**
   (2026-08-30): desktop actions whose stable id or label identifies Quit,

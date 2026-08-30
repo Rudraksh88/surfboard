@@ -1,6 +1,41 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rasterLadder, rasterRungFor, RASTER_STEP } from './icon-raster.js';
+import {
+  rasterLadder,
+  rasterRungFor,
+  RASTER_STEP,
+  rebuildCanvasLayers,
+} from './icon-raster.js';
+
+test('canvas relayer repaints every backing store after restoring display', () => {
+  const events = [];
+  const record = (id) => {
+    const style = {};
+    Object.defineProperty(style, 'display', {
+      set(value) {
+        events.push(`${id}:${value === 'none' ? 'hide' : 'show'}`);
+      },
+    });
+    return { id, node: { style } };
+  };
+  const records = new Set([record('a'), record('b')]);
+
+  rebuildCanvasLayers(
+    records,
+    () => events.push('layout'),
+    (rec) => events.push(`${rec.id}:paint`),
+  );
+
+  assert.deepEqual(events, [
+    'a:hide',
+    'b:hide',
+    'layout',
+    'a:show',
+    'a:paint',
+    'b:show',
+    'b:paint',
+  ]);
+});
 
 test('ladder spans resting size to full zoom in device pixels', () => {
   const ladder = rasterLadder({ base: 60, faceMax: 108, dpr: 2 });

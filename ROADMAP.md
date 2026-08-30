@@ -58,6 +58,16 @@ commit when you do.
 
 ## Done (recent)
 
+- **Large icons remain painted after magnification ends** (2026-08-30):
+  WebKitGTK could discard a canvas backing texture when the post-zoom relayer's
+  display toggle crossed its larger-layer path—observed at 65 logical pixels on
+  the 2× backing grid—leaving icon art blank until a later raster-ladder update.
+  The relayer now explicitly damages every restored canvas by repainting its
+  cached resting mip after the batched reflow; this adds no icon decode or mip
+  rebuild. A frontend ordering regression covers hide, reflow, restore, and
+  repaint. Sizes 64, 65, 77, and 96 were verified live with magnification both
+  enabled and disabled.
+
 - **Stationary edge-trigger reveal ownership made deterministic** (2026-08-30):
   the visibility manager now carries pointer ownership explicitly across the
   trigger-strip to committed icon-input-region handoff. If KWin emits the strip

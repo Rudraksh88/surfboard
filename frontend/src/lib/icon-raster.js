@@ -16,6 +16,21 @@ export const RASTER_STEP = 1.12;
 
 const finite = (value, fallback) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
 
+/// Rebuild composited canvas layers after a magnification ends. WebKitGTK can
+/// discard a canvas backing texture when `display: none` crosses its larger
+/// layer-size path (notably just above 128 device pixels), so restoring display
+/// alone is insufficient: explicitly damage/repaint every restored canvas too.
+/// Kept here as a small, testable ordering contract around the engine workaround.
+export function rebuildCanvasLayers(records, forceLayout, repaint) {
+  const live = [...records].filter((rec) => rec?.node);
+  for (const rec of live) rec.node.style.display = 'none';
+  forceLayout();
+  for (const rec of live) {
+    rec.node.style.display = '';
+    repaint(rec);
+  }
+}
+
 /// Rungs (device px, ascending) from the resting icon size up to full zoom.
 export function rasterLadder({ base, faceMax, dpr = 1, step = RASTER_STEP } = {}) {
   const scale = Math.max(1, Math.min(4, finite(dpr, 1)));

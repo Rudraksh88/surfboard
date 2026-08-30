@@ -25,6 +25,7 @@
   import {
     areaResample,
     RASTER_STEP,
+    rebuildCanvasLayers,
     rasterLadder as buildRasterLadder,
     rasterRungFor,
   } from './lib/icon-raster.js';
@@ -1581,7 +1582,9 @@
   // milder post-zoom shimmer). A display toggle inside a single style pass
   // rebuilds the element's layer without one hidden frame ever being painted,
   // and returns the tile to the cold path — measured pixel-exact against a
-  // never-zoomed dock. One batched reflow, one rAF after the ramp hands the row
+  // never-zoomed dock. WebKit may discard larger canvas textures during that
+  // display toggle, so every restored canvas is explicitly repainted from its
+  // cached resting mip. One batched reflow, one rAF after the ramp hands the row
   // back to rest (so the last transform write of the ramp is already behind us).
   let relayerRaf = 0;
   $effect(() => {
@@ -1592,10 +1595,11 @@
     if (magnifying || rawIcons) return;
     relayerRaf = requestAnimationFrame(() => {
       relayerRaf = 0;
-      const nodes = [...liveIconCanvases].map((rec) => rec.node);
-      for (const node of nodes) node.style.display = 'none';
-      void document.body.offsetWidth; // one forced reflow for the whole batch
-      for (const node of nodes) node.style.display = '';
+      rebuildCanvasLayers(
+        liveIconCanvases,
+        () => void document.body.offsetWidth, // one forced reflow for the whole batch
+        (rec) => setIconRaster(rec, rasterPxFor(1)),
+      );
     });
   });
 

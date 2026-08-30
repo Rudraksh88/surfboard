@@ -74,6 +74,17 @@ commit when you do.
 
 ## Done (recent)
 
+- **Switcher-visible Plasma configuration windows surfaced as distinct tasks**
+  (2026-08-30): the task filter now admits only titled `plasmashell` windows
+  that KWin keeps in Alt+Tab, while the desktop, panels, popups, notifications,
+  and every unrelated skip-taskbar window remain excluded. Unmatched wallpaper
+  and plasmoid configuration windows receive UUID-keyed tiles named from their
+  window titles, activate independently, and intentionally expose window
+  controls without launch or pin actions. Ordinary applications and explicitly
+  pinned/custom-matched Plasma windows retain normal app grouping. Native and
+  frontend regression tests cover the boundary; all behaviors were verified
+  live with multiple configuration windows.
+
 - **Browser/PWA matching and redirected launch feedback fixed** (2026-08-30):
   implicit executable fallback now declines shared-host aliases when a desktop
   entry has a more specific WM class, preventing generic Brave windows from

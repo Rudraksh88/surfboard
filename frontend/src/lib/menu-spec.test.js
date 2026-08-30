@@ -223,6 +223,25 @@ test('internal Settings task offers window controls but cannot be launched or pi
   assert.ok(!list.includes('togglepin'));
 });
 
+test('window-scoped Plasma settings offer only controls for their exact window', () => {
+  const items = appMenuItems(group({
+    app_id: 'org.kde.plasmashell',
+    name: 'Desktop and Wallpaper',
+    pinned: false,
+    id: undefined,
+    window_scoped: true,
+    windows: [win('wallpaper')],
+  }), {
+    recents: [{ uri: 'file:///tmp/wallpaper.png', label: 'wallpaper.png' }],
+  });
+  const list = ids(items);
+
+  assert.ok(list.includes('minimize') && list.includes('close'));
+  assert.ok(!list.includes('newwindow'));
+  assert.ok(!list.includes('togglepin'));
+  assert.ok(!list.some((id) => id.startsWith('recent:')));
+});
+
 test('optional provider sections honor live menu visibility settings', () => {
   const mediaHidden = appMenuItems(group(), {
     players: [player()],

@@ -29,6 +29,9 @@ export function launchSatisfiedByRunningSibling(launched, groups) {
   );
 }
 
+const isPlasmaShellTask = (task) =>
+  task.app_id === 'org.kde.plasmashell' || task.app_id === 'plasmashell';
+
 export function buildTaskGroups(tasks, pins, appMeta) {
   const windowsByPin = new Map();
   const unmatched = new Map();
@@ -57,19 +60,26 @@ export function buildTaskGroups(tasks, pins, appMeta) {
       continue;
     }
 
-    let group = unmatched.get(task.app_id);
+    // Switcher-visible Plasma configuration windows are independent settings
+    // destinations hosted by one shell process, not multiple windows of one
+    // logical app. Keep each unmatched window addressable by its own tile.
+    const windowScoped = isPlasmaShellTask(task) && Boolean(task.uuid);
+    const unmatchedKey = windowScoped ? `window:${task.uuid}` : task.app_id;
+    let group = unmatched.get(unmatchedKey);
     if (!group) {
       const meta = appMeta[task.app_id];
       group = {
         app_id: task.app_id,
-        name: meta?.name ?? task.app_id,
+        name: windowScoped ? task.title?.trim() || meta?.name || task.app_id : meta?.name ?? task.app_id,
         icon: meta?.icon ?? null,
         desktop_actions: meta?.desktop_actions ?? [],
         is_file_manager: meta?.is_file_manager ?? false,
         single_main_window: meta?.single_main_window ?? false,
+        render_key: windowScoped ? unmatchedKey : undefined,
+        window_scoped: windowScoped,
         windows: [],
       };
-      unmatched.set(task.app_id, group);
+      unmatched.set(unmatchedKey, group);
     }
     group.windows.push(task);
   }

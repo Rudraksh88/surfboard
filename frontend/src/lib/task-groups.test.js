@@ -169,7 +169,7 @@ test('a safe desktop-entry executable alias settles KCM launch feedback', () => 
   assert.equal(launchSatisfiedByRunningSibling(linear, [linear, browser]), false);
 });
 
-test('never emits two groups with the same app_id', () => {
+test('ordinary apps never emit two groups with the same app_id', () => {
   const pins = [pin('dolphin-pin', 'org.kde.dolphin')];
   const tasks = [
     { uuid: 'w1', app_id: 'org.kde.dolphin', title: 'A', matched_pin_id: 'dolphin-pin' },
@@ -179,6 +179,52 @@ test('never emits two groups with the same app_id', () => {
   const appIds = groups.filter((g) => g.app_id).map((g) => g.app_id);
   assert.equal(new Set(appIds).size, appIds.length);
   assert.equal(groups[0].windows.length, 2);
+});
+
+test('unmatched Plasma configuration windows get separate title-labelled tiles', () => {
+  const tasks = [
+    {
+      uuid: 'wallpaper-window',
+      app_id: 'org.kde.plasmashell',
+      title: 'Desktop and Wallpaper',
+      matched_pin_id: null,
+    },
+    {
+      uuid: 'clock-window',
+      app_id: 'org.kde.plasmashell',
+      title: 'Digital Clock Settings',
+      matched_pin_id: null,
+    },
+  ];
+  const meta = {
+    'org.kde.plasmashell': { name: 'Plasma', icon: 'plasma-icon' },
+  };
+  const groups = buildTaskGroups(tasks, [], meta);
+
+  assert.equal(groups.length, 2);
+  assert.deepEqual(groups.map((group) => group.name), [
+    'Desktop and Wallpaper',
+    'Digital Clock Settings',
+  ]);
+  assert.deepEqual(groups.map((group) => group.render_key), [
+    'window:wallpaper-window',
+    'window:clock-window',
+  ]);
+  assert.ok(groups.every((group) => group.window_scoped && group.icon === 'plasma-icon'));
+  assert.deepEqual(groups.map((group) => group.windows), [[tasks[0]], [tasks[1]]]);
+});
+
+test('an explicitly pinned Plasma shell keeps normal app grouping', () => {
+  const plasmaPin = pin('plasma-pin', 'org.kde.plasmashell');
+  const tasks = [
+    { uuid: 'one', app_id: 'org.kde.plasmashell', title: 'One', matched_pin_id: 'plasma-pin' },
+    { uuid: 'two', app_id: 'org.kde.plasmashell', title: 'Two', matched_pin_id: 'plasma-pin' },
+  ];
+  const groups = buildTaskGroups(tasks, [plasmaPin], {});
+
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].window_scoped, undefined);
+  assert.deepEqual(groups[0].windows, tasks);
 });
 
 test('missing assignment field falls back to legacy app-id matching', () => {

@@ -115,7 +115,7 @@ export function playerForTile(g, players) {
 // Can* bit; Play vs Pause reflects PlaybackStatus at menu-open time. A player
 // with CanControl=false declares all verbs meaningless -> no section.
 function mediaSection(g, ctx) {
-  if (ctx?.menuSettings?.media_controls === false) return [];
+  if (g.window_scoped || ctx?.menuSettings?.media_controls === false) return [];
   const p = playerForTile(g, ctx?.players);
   if (!p || p.can_control === false) return [];
   const playing = p.status === 'Playing';
@@ -133,7 +133,7 @@ function mediaSection(g, ctx) {
 // Launch verbs: New Window + .desktop Actions. An action whose label IS
 // "New Window" replaces the built-in (launches what the app declares).
 function launchSection(g) {
-  if (!g.app_id || g.app_id === SETTINGS_APP_ID) return [];
+  if (!g.app_id || g.app_id === SETTINGS_APP_ID || g.window_scoped) return [];
   const items = [];
   const desktopActions = g.desktop_actions ?? [];
   const hasDesktopNewWindow = desktopActions.some(
@@ -185,7 +185,7 @@ function placesSection(g, ctx) {
 // correct for documents, directories, remote locations, and browser URLs.
 function recentsSection(g, ctx) {
   const items = Array.isArray(ctx?.recents) ? ctx.recents : [];
-  if (!g.app_id || items.length === 0) return [];
+  if (!g.app_id || g.window_scoped || items.length === 0) return [];
   return [
     {
       label: 'Recents',
@@ -204,7 +204,7 @@ function recentsSection(g, ctx) {
 // not to transient running apps.
 function pinSection(g) {
   const items = [];
-  if (g.app_id && g.app_id !== SETTINGS_APP_ID) {
+  if (g.app_id && g.app_id !== SETTINGS_APP_ID && !g.window_scoped) {
     items.push({ id: 'togglepin', label: g.pinned ? 'Unpin from Dock' : 'Pin to Dock' });
   }
   if (g.pinned && g.id) {

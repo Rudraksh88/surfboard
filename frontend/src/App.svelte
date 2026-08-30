@@ -671,15 +671,16 @@
   );
   let tiles = $derived(buildTaskGroups(visibleTasks, pins, appMeta));
 
-  // Render/animation identity. Ordinary app tiles key by app_id (stable across
+  // Render/animation identity. Window-scoped shell configuration tiles carry
+  // their UUID-derived render key. Ordinary app tiles key by app_id (stable across
   // pin/unpin, so pinning a running app doesn't re-key and flip). Explicit-match
   // pinned apps key by id because they may intentionally coexist with an unmatched
   // running group that has the same app_id. Non-app pins also key by stable id.
   // Pin STORAGE + reorder always use `id` (see persistOrder).
   const keyOf = (g) =>
-    (g.kind && g.kind !== 'app') || (g.pinned && g.match_spec)
+    g.render_key ?? ((g.kind && g.kind !== 'app') || (g.pinned && g.match_spec)
       ? g.id
-      : g.app_id || g.id || g.windows[0]?.uuid;
+      : g.app_id || g.id || g.windows[0]?.uuid);
   const initial = (g) => ((g.name || '?').trim()[0] || '?').toUpperCase();
   const isRunning = (g) => g.windows.length > 0;
   const isActive = (g) => g.windows.some((w) => w.active);
@@ -2974,7 +2975,7 @@
   }
   function togglePin(g, e) {
     e.preventDefault();
-    if (!g.app_id) return;
+    if (!g.app_id || g.window_scoped) return;
     if (g.pinned && g.id) {
       toRust({ type: 'removepin', id: g.id });
     } else {
@@ -2986,7 +2987,7 @@
   function auxclick(g, e) {
     if (e.button !== 1) return;
     e.preventDefault();
-    if (g.app_id && g.app_id !== SETTINGS_APP_ID) {
+    if (g.app_id && g.app_id !== SETTINGS_APP_ID && !g.window_scoped) {
       toRust({ type: 'launch', app_id: g.app_id });
     }
   }

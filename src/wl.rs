@@ -57,6 +57,7 @@ pub const STATE_SKIPTASKBAR: u32 = 0x1000;
 pub const STATE_MOVABLE: u32 = 0x8000;
 pub const STATE_RESIZABLE: u32 = 0x10000;
 pub const STATE_VD_CHANGEABLE: u32 = 0x20000;
+pub const STATE_SKIPSWITCHER: u32 = 0x40000;
 
 /// app_ids that are part of the shell/dock plumbing, never shown as tasks.
 /// Settings is intentionally an ordinary xdg-toplevel: unlike the rendering
@@ -65,6 +66,7 @@ pub const SETTINGS_APP_ID: &str = "surfboard-settings-surface";
 
 const IGNORED_APP_IDS: &[&str] = &[
     "org.kde.plasmashell",
+    "plasmashell",
     "org.surfboard",
     "org.surfboard.plate",
     "org.surfboard.tooltip",
@@ -84,6 +86,26 @@ fn is_ignored_app_id(app_id: &str) -> bool {
         || app_id.starts_with("org.surfboard")
         || app_id.contains("surfboard")
         || app_id.contains("surfboard")
+}
+
+/// Plasma configuration windows (wallpaper settings and plasmoid/KCM cards)
+/// share plasmashell's app id with the desktop, panels, and transient shell
+/// UI. KWin deliberately keeps those configuration windows out of taskbars but
+/// leaves them in Alt+Tab. A non-empty caption plus switcher participation is
+/// the protocol-level distinction available to task-list clients.
+fn is_switchable_plasma_window(app_id: &str, title: &str, state: u32) -> bool {
+    matches!(app_id, "org.kde.plasmashell" | "plasmashell")
+        && !title.trim().is_empty()
+        && state & STATE_SKIPSWITCHER == 0
+}
+
+fn should_surface_window(state_known: bool, app_id: &str, title: &str, state: u32) -> bool {
+    if !state_known || app_id.is_empty() {
+        return false;
+    }
+    let switchable_plasma = is_switchable_plasma_window(app_id, title, state);
+    (state & STATE_SKIPTASKBAR == 0 || switchable_plasma)
+        && (!is_ignored_app_id(app_id) || switchable_plasma)
 }
 
 /// A window entry surfaced to the frontend.
@@ -280,11 +302,7 @@ fn snapshot(state: &AppData) -> Snapshot {
         .iter()
         .filter_map(|uuid| {
             let e = state.map.get(uuid)?;
-            if !e.state_known
-                || e.app_id.is_empty()
-                || e.state & STATE_SKIPTASKBAR != 0
-                || is_ignored_app_id(&e.app_id)
-            {
+            if !should_surface_window(e.state_known, &e.app_id, &e.title, e.state) {
                 return None;
             }
             Some((
@@ -739,5 +757,39 @@ mod tests {
         assert!(is_ignored_app_id("org.surfboard.thumbnail"));
         assert!(is_ignored_app_id("org.kde.plasmashell"));
         assert!(!is_ignored_app_id("org.example.Application"));
+    }
+
+    #[test]
+    fn switchable_plasma_configuration_windows_are_tasks_but_shell_surfaces_are_not() {
+        let shell = "org.kde.plasmashell";
+
+        assert!(should_surface_window(
+            true,
+            shell,
+            "Desktop and Wallpaper",
+            STATE_SKIPTASKBAR,
+        ));
+        assert!(should_surface_window(
+            true,
+            shell,
+            "Digital Clock Settings",
+            STATE_SKIPTASKBAR | STATE_RESIZABLE,
+        ));
+
+        // The desktop is switcher-eligible in KWin but has no caption; panels
+        // and transient shell UI explicitly opt out of the switcher.
+        assert!(!should_surface_window(true, shell, "", STATE_SKIPTASKBAR));
+        assert!(!should_surface_window(
+            true,
+            shell,
+            "Panel",
+            STATE_SKIPTASKBAR | STATE_SKIPSWITCHER,
+        ));
+        assert!(!should_surface_window(
+            true,
+            "org.example.Portal",
+            "Chooser",
+            STATE_SKIPTASKBAR,
+        ));
     }
 }

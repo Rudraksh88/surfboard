@@ -15,6 +15,7 @@
 // `{ type: 'section', label }` (small subdued group subtitle) are structural.
 
 const normalizedMenuLabel = (label) => (label || '').trim().toLowerCase();
+const NON_LAUNCHING_ACTION_WORDS = new Set(['quit', 'exit', 'stop', 'terminate', 'kill']);
 const SETTINGS_APP_ID = 'surfboard-settings-surface';
 // QMenu's private arrow scroller is not reliable when the root QMenu is
 // repurposed as a layer-shell toplevel. Keep every native submenu short enough
@@ -22,6 +23,20 @@ const SETTINGS_APP_ID = 'surfboard-settings-surface';
 // are split into numbered pages, and the page list itself is recursively
 // grouped if it ever grows beyond this bound.
 const WINDOW_PAGE_SIZE = 12;
+
+// Desktop actions are arbitrary commands, not necessarily alternate launch
+// modes. Entries such as `quit`, `Quit Telegram`, or `app-exit` should still be
+// dispatched when selected, but must not put a stopped tile into the optimistic
+// launch state. Check both the stable action id and its human label: ids survive
+// localization, while labels cover entries whose ids are opaque.
+export function desktopActionUsesLaunchFeedback(action) {
+  if (!action) return false;
+  const words = `${action.id ?? ''} ${action.label ?? ''}`
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  return !words.some((word) => NON_LAUNCHING_ACTION_WORDS.has(word));
+}
 
 const windowRangeLabel = (start, end) =>
   start === end ? `Window ${start}` : `Windows ${start}–${end}`;

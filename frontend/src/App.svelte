@@ -3,7 +3,11 @@
   import { flip } from 'svelte/animate';
   import { dockExclusiveZone, dockGeometry, fitIconSize } from './lib/dock-geometry.js';
   import { buildTaskGroups, tasksOnCurrentDesktop } from './lib/task-groups.js';
-  import { appMenuItems, dockMenuItems } from './lib/menu-spec.js';
+  import {
+    appMenuItems,
+    desktopActionUsesLaunchFeedback,
+    dockMenuItems,
+  } from './lib/menu-spec.js';
   import appIconUrl from './assets/app-icon.png';
   import {
     createMenuTokenSource,
@@ -3448,8 +3452,10 @@
       }
     } else if (id.startsWith('desktopaction:')) {
       if (g.app_id) {
-        if (!isRunning(g)) markLaunching(g);
-        toRust({ type: 'launchaction', app_id: g.app_id, action: id.slice('desktopaction:'.length) });
+        const actionId = id.slice('desktopaction:'.length);
+        const action = (g.desktop_actions ?? []).find((candidate) => candidate.id === actionId);
+        if (!isRunning(g) && desktopActionUsesLaunchFeedback(action)) markLaunching(g);
+        toRust({ type: 'launchaction', app_id: g.app_id, action: actionId });
       }
     } else if (id === 'togglepin') {
       // Preserve the explicit Pin/Unpin command the user saw. Re-evaluating it

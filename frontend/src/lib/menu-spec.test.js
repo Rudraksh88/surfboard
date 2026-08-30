@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   appMenuItems,
+  desktopActionUsesLaunchFeedback,
   dockMenuItems,
   playerForTile,
 } from './menu-spec.js';
@@ -157,6 +158,26 @@ test('other desktop actions append after the built-in New Window', () => {
   const list = ids(items);
   assert.ok(list.indexOf('newwindow') < list.indexOf('desktopaction:private'));
   assert.equal(items.find((item) => item.id === 'desktopaction:private').icon, 'window-new');
+});
+
+test('stopped-app quit actions dispatch without requesting launch feedback', () => {
+  assert.equal(
+    desktopActionUsesLaunchFeedback({ id: 'quit', label: 'Quit' }),
+    false,
+  );
+  assert.equal(
+    desktopActionUsesLaunchFeedback({ id: 'app-exit', label: 'Quit Telegram' }),
+    false,
+  );
+  assert.equal(
+    desktopActionUsesLaunchFeedback({ id: 'opaque-command', label: 'Terminate Session' }),
+    false,
+  );
+  assert.equal(
+    desktopActionUsesLaunchFeedback({ id: 'private-window', label: 'New Private Window' }),
+    true,
+  );
+  assert.equal(desktopActionUsesLaunchFeedback(null), false);
 });
 
 test('pin overrides gate their reset/reload entries', () => {

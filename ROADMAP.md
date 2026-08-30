@@ -3,6 +3,54 @@
 Ordered **cheapest effort → meatiest**. Tackle top-down. Keep this file updated
 as items land or shift.
 
+## Backlog — 2026-08-30 wave
+
+Ordered cheapest / most isolated to meatiest / most stateful.
+
+1. **[FEAT/NIT] Reorganize the dock context menu** _(cheap)_
+   Give the global right-click menu the hierarchy it never received after its
+   MVP landed. Keep separator management and dock-content toggles together;
+   give **Dock style** and **Launch animation** clearly labelled sections;
+   isolate **Settings…** in its own single-item group; and collect **Web
+   Inspector**, **Show Layout Bounds Overlay** (renamed from “Hit-bounds
+   overlay”), Reload, and Restart under **Dev Tools**. Preserve the Surfboard
+   identity header, radio/check state, separator-context enablement, and native
+   menu keyboard behavior. Lock the final order and section boundaries in the
+   menu-spec tests.
+
+2. **[NIT] Make Reload meaningful and add a full Restart** _(small)_
+   Keep both actions because they serve different recovery loops:
+   **Reload Dock** should re-read `pins.json`, refresh matching and presentation
+   metadata/icons, and reload the WebView without tearing down native helpers;
+   **Restart Surfboard** should restart the complete user service and all helper
+   processes. Route both through typed host commands rather than performing a
+   bare frontend `location.reload()`, use the same wording in Settings and the
+   dock menu, and ensure a malformed manually-edited pin file degrades safely
+   instead of erasing the live layout. Restart must not strand the menu/dialog
+   helpers or leave a stale visibility lease.
+
+3. **[BUG] Generic Brave windows can attach to a pinned Brave PWA** _(medium)_
+   Reproduce with Brave, Brave Origin, and Brave-hosted PWAs such as Linear and
+   Spotify while only a subset is pinned: Brave Origin resolves correctly, but
+   launching generic Brave can light Linear's tile. Audit the implicit matcher
+   fallback tiers—especially the shared browser executable/WM-class bridge—so
+   a generic host-browser process cannot claim a profile/PWA launcher merely
+   because both execute Brave. Keep exact app-id and explicit match rules
+   strongest, make ambiguous fallbacks deterministic or decline them, and add
+   fixtures for generic Brave, Origin, Linear, and Spotify identities.
+
+4. **[BUG] A stationary pointer on the edge trigger can lose its reveal**
+   _(meaty / intermittent)_
+   Occasionally the dock reveals while the pointer remains parked inside the
+   edge strip, then slides down as though the strip had been left. Capture the
+   transition sequence around `edge_inside`, the reveal/hide timers, hole-mode
+   input, and the strip-to-icon-surface handoff; add a deterministic state test
+   for “enter once, no motion, remain parked.” While either the strip or the
+   committed dock input region still owns that stationary pointer, stale
+   crossing/watchdog callbacks must not retire the edge reveal or schedule a
+   hide. Fix the ownership/generation race rather than masking it with a longer
+   grace delay, and verify zero-delay plus delayed reveal/hide configurations.
+
 ## Backlog — post-packaging wave (2026-08-07)
 
 Improvise beyond the letter of each item where it helps; leave a note in the
@@ -57,6 +105,13 @@ commit when you do.
   synchronization from those traces rather than adding another timing handshake.
 
 ## Done (recent)
+
+- **Non-launching desktop actions no longer start launch feedback**
+  (2026-08-30): desktop actions whose stable id or label identifies Quit,
+  Exit, Stop, Terminate, or Kill still dispatch normally, but a stopped tile no
+  longer enters the optimistic launch-bounce state. Genuine Open/New Window and
+  other launch-capable actions retain their feedback. Covered by menu intent
+  regression tests and verified live with a non-running pinned app.
 
 - **Optional portable pins in preset exports** (2026-08-30): Preset exports
   keep pins off by default and embed them only through the transient Include

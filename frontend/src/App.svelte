@@ -3411,7 +3411,10 @@
         toRust({ type: 'inspector' });
         return;
       case 'dev:reload':
-        location.reload();
+        toRust({ type: 'reloaddock' });
+        return;
+      case 'dev:restart':
+        toRust({ type: 'restartsurfboard' });
         return;
       case 'dev:debug':
         debug = !debug;

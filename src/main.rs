@@ -1374,6 +1374,12 @@ fn build_dock(app: &Application) {
                         inspector.show();
                     }
                 }
+                bridge::Command::ReloadDock => {
+                    reload_dock_webview(&webview, &tooltip, &pins, &resolver);
+                }
+                bridge::Command::RestartSurfboard => {
+                    restart_surfboard_service();
+                }
                 bridge::Command::OpenSettings => {
                     open_settings(
                         &app,
@@ -2499,6 +2505,7 @@ fn open_settings(
         let dialog_host = dialog_host.clone();
         let preset_store = preset_store.clone();
         let pins = pins.clone();
+        let resolver = resolver.clone();
         content.connect_script_message_received(Some("settings"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(command) = bridge::parse_settings(&raw) else {
@@ -2984,13 +2991,10 @@ fn open_settings(
                         surface_sync_tx.try_send(SurfaceSyncRequest::from_config(&config.borrow()));
                 }
                 bridge::SettingsCommand::ReloadDock => {
-                    dock_webview.evaluate_javascript(
-                        "location.reload()",
-                        None,
-                        None,
-                        None::<&gio::Cancellable>,
-                        |_| {},
-                    );
+                    reload_dock_webview(&dock_webview, &tooltip, &pins, &resolver);
+                }
+                bridge::SettingsCommand::RestartSurfboard => {
+                    restart_surfboard_service();
                 }
                 bridge::SettingsCommand::CheckUpdates => {
                     spawn_updates_probe(&webview);
@@ -3770,6 +3774,70 @@ fn send_pin_state(
 ) {
     send_pins(webview, resolver, pins);
     push_matched_tasks(webview, tasks, pins, last_json, force_tasks);
+}
+
+/// Refresh externally editable dock content before reloading the page. Only a
+/// successfully decoded pin store replaces the live layout; resolver caches are
+/// reset either way so changed desktop files and icon sources are picked up.
+/// The page's typed Ready handshake then rehydrates pins, tasks, settings, and
+/// provider snapshots while the native surface helpers remain resident.
+fn reload_dock_webview(
+    webview: &WebView,
+    tooltip: &SurfaceChild,
+    pins: &Rc<RefCell<Vec<Pin>>>,
+    resolver: &Rc<RefCell<apps::Resolver>>,
+) {
+    match pins::load_checked() {
+        Ok(refreshed) => {
+            let count = refreshed.len();
+            *pins.borrow_mut() = refreshed;
+            eprintln!("[reload] refreshed {count} pin(s) from disk");
+        }
+        Err(error) => {
+            eprintln!(
+                "[reload] {error}; keeping {} live pin(s)",
+                pins.borrow().len()
+            );
+        }
+    }
+    *resolver.borrow_mut() = apps::Resolver::new();
+    // The old page cannot send its normal pointer-leave message once reload
+    // starts. Hide the active bubble explicitly; the resident helper itself is
+    // deliberately retained.
+    surface_send(tooltip, "tooltip 0 0 1 1 0 _");
+    webview.reload();
+}
+
+fn restart_service_command() -> std::process::Command {
+    let mut command = std::process::Command::new("systemctl");
+    command.args(["--user", "--no-block", "restart", "surfboard.service"]);
+    command
+}
+
+/// Queue the restart outside GTK's main thread. The systemd unit's default
+/// control-group kill mode replaces the host and every resident helper as one
+/// lifecycle, while --no-block avoids waiting on the very service being stopped.
+fn restart_surfboard_service() {
+    std::thread::spawn(|| match restart_service_command().status() {
+        Ok(status) if status.success() => {}
+        Ok(status) => eprintln!("[restart] systemctl exited with {status}"),
+        Err(error) => eprintln!("[restart] could not invoke systemctl: {error}"),
+    });
+}
+
+#[cfg(test)]
+mod maintenance_action_tests {
+    use super::restart_service_command;
+
+    #[test]
+    fn restart_targets_the_complete_user_service_without_blocking() {
+        let command = restart_service_command();
+        assert_eq!(command.get_program(), "systemctl");
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["--user", "--no-block", "restart", "surfboard.service"]
+        );
+    }
 }
 
 fn send_presentation_result(webview: &WebView, id: &str, error: Option<&str>) {

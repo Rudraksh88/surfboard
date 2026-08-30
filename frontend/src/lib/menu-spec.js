@@ -341,7 +341,8 @@ export function dockMenuItems({
     { type: 'section', label: 'Dev Tools' },
     { id: 'dev:inspector', label: 'Open Web Inspector' },
     { id: 'dev:debug', label: 'Show Layout Bounds Overlay', checkable: true, checked: debug },
-    { id: 'dev:reload', label: 'Reload Dock' },
+    { id: 'dev:reload', label: 'Reload Dock UI' },
+    { id: 'dev:restart', label: 'Restart Surfboard' },
     { type: 'sep' },
     { id: 'dock:settings', label: 'Settings…' },
   ];

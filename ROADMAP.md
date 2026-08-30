@@ -7,18 +7,7 @@ as items land or shift.
 
 Ordered cheapest / most isolated to meatiest / most stateful.
 
-1. **[NIT] Make Reload meaningful and add a full Restart** _(small)_
-   Keep both actions because they serve different recovery loops:
-   **Reload Dock** should re-read `pins.json`, refresh matching and presentation
-   metadata/icons, and reload the WebView without tearing down native helpers;
-   **Restart Surfboard** should restart the complete user service and all helper
-   processes. Route both through typed host commands rather than performing a
-   bare frontend `location.reload()`, use the same wording in Settings and the
-   dock menu, and ensure a malformed manually-edited pin file degrades safely
-   instead of erasing the live layout. Restart must not strand the menu/dialog
-   helpers or leave a stale visibility lease.
-
-2. **[BUG] Generic Brave windows can attach to a pinned Brave PWA** _(medium)_
+1. **[BUG] Generic Brave windows can attach to a pinned Brave PWA** _(medium)_
    Reproduce with Brave, Brave Origin, and Brave-hosted PWAs such as Linear and
    Spotify while only a subset is pinned: Brave Origin resolves correctly, but
    launching generic Brave can light Linear's tile. Audit the implicit matcher
@@ -28,7 +17,7 @@ Ordered cheapest / most isolated to meatiest / most stateful.
    strongest, make ambiguous fallbacks deterministic or decline them, and add
    fixtures for generic Brave, Origin, Linear, and Spotify identities.
 
-3. **[BUG] A stationary pointer on the edge trigger can lose its reveal**
+2. **[BUG] A stationary pointer on the edge trigger can lose its reveal**
    _(meaty / intermittent)_
    Occasionally the dock reveals while the pointer remains parked inside the
    edge strip, then slides down as though the strip had been left. Capture the
@@ -94,6 +83,16 @@ commit when you do.
   synchronization from those traces rather than adding another timing handshake.
 
 ## Done (recent)
+
+- **Meaningful Reload Dock UI and full Restart Surfboard actions** (2026-08-30):
+  both the dock menu and Advanced Settings now use typed host commands with
+  consistent labels. Reload Dock UI re-reads `pins.json`, refreshes matcher and
+  presentation metadata/icon caches, hides any stale tooltip, and reloads only
+  the WebView while native helpers remain resident. A malformed pin file keeps
+  the valid in-memory layout. Restart queues a non-blocking restart of the
+  complete systemd user service, replacing the host and every helper in its
+  control group. Parser, pin-store, service-target, and menu-order regression
+  tests cover the paths; both actions were verified live.
 
 - **Dock context menu organized into deliberate groups** (2026-08-30): the
   global menu now keeps separator and content controls together, uses native

@@ -2,7 +2,7 @@
   import DetailRow from './DetailRow.svelte';
   import { tip } from './tooltip.js';
 
-  let { snapshot, runtimeStatus, settingsContract, onresync, onreload, oninspector } = $props();
+  let { snapshot, runtimeStatus, settingsContract, onresync, onreload, onrestart, oninspector } = $props();
 
   let copyState = $state('idle');
   let copyReset = 0;
@@ -78,15 +78,16 @@
     </header>
     <section class="group" aria-label="Maintenance actions">
       <div class="action-row">
+        <button class="push-button" onclick={onreload}>Reload Dock UI</button>
+        <button class="push-button" onclick={onrestart}>Restart Surfboard</button>
+        <button class="push-button" onclick={oninspector}>Open Web Inspector</button>
         <button class="push-button" onclick={onresync}>Re-synchronize</button>
-        <button class="push-button" onclick={onreload}>Reload dock UI</button>
-        <button class="push-button" onclick={oninspector}>Web Inspector</button>
         <button class="push-button" onclick={copyDiagnostics}>
-          {copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : 'Copy diagnostics'}
+          {copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy Failed' : 'Copy Diagnostics'}
         </button>
       </div>
     </section>
-    <p class="group-footnote">Reload keeps the native host running; diagnostics copy runtime plus canonical state as JSON.</p>
+    <p class="group-footnote">Reload Dock UI refreshes pins and the frontend while keeping native helpers alive; Restart replaces the complete service and its helpers.</p>
   </div>
 
   <div class="group-block">
@@ -145,7 +146,7 @@
 <style>
   .action-row {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(3, 1fr);
     gap: 8px;
     padding: 10px;
   }

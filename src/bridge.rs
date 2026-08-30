@@ -139,6 +139,12 @@ pub enum Command {
     CloseThumbs,
     /// Open the WebKit web inspector on the icon webview (Dev menu, ZPR-11).
     Inspector,
+    /// Re-read externally editable dock content, refresh presentation caches,
+    /// then reload only the dock WebView. Native helpers stay resident.
+    ReloadDock,
+    /// Ask the user service manager to replace the complete Surfboard service,
+    /// including every native helper process in its control group.
+    RestartSurfboard,
     /// Open or raise the lazy related Settings WebView.
     OpenSettings,
     /// Dock float mode (ZPR-9). Forwarded to the plate so it repositions
@@ -415,6 +421,7 @@ pub enum SettingsCommand {
     LoadDefaults,
     ResyncBetterBlur,
     ReloadDock,
+    RestartSurfboard,
     /// Re-probe the running build vs the source tree (Updates section).
     CheckUpdates,
     /// Open an external link in the default browser. The handler only
@@ -739,6 +746,18 @@ mod tests {
         assert!(matches!(
             parse_settings(r#"{"type":"reloaddock"}"#),
             Some(SettingsCommand::ReloadDock)
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"restartsurfboard"}"#),
+            Some(SettingsCommand::RestartSurfboard)
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"reloaddock"}"#),
+            Some(Command::ReloadDock)
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"restartsurfboard"}"#),
+            Some(Command::RestartSurfboard)
         ));
         assert!(matches!(
             parse_settings(r#"{"type":"openurl","url":"https://example.com"}"#),

@@ -857,20 +857,47 @@ pub fn is_default_app_pin_for(pin: &Pin, app_id: &str) -> bool {
             .is_some_and(|pinned| normalize_id(pinned) == normalize_id(app_id))
 }
 
+fn decode_store(text: &str) -> Result<(Vec<Pin>, bool), String> {
+    let current_error = match serde_json::from_str::<PinStore>(text) {
+        Ok(store) => return Ok((store.pins, false)),
+        Err(error) => error,
+    };
+    if let Ok(old) = serde_json::from_str::<Vec<String>>(text) {
+        return Ok((old.iter().map(|app_id| app_pin(app_id)).collect(), true));
+    }
+    Err(format!("Could not parse pins file: {current_error}"))
+}
+
+/// Re-read the pin file without converting any read/parse failure into an
+/// empty layout. Maintenance reloads use this checked path so a half-written or
+/// malformed manual edit cannot erase the valid in-memory dock.
+pub fn load_checked() -> Result<Vec<Pin>, String> {
+    let path = path();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("Could not read {path:?}: {error}")),
+    };
+    decode_store(&text).map(|(pins, _legacy)| pins)
+}
+
 pub fn load() -> Vec<Pin> {
-    let Ok(text) = std::fs::read_to_string(path()) else {
+    let path = path();
+    let Ok(text) = std::fs::read_to_string(&path) else {
         return Vec::new();
     };
-    if let Ok(store) = serde_json::from_str::<PinStore>(&text) {
-        return store.pins;
+    match decode_store(&text) {
+        Ok((pins, legacy)) => {
+            if legacy {
+                save(&pins);
+            }
+            pins
+        }
+        Err(error) => {
+            eprintln!("[pins] {path:?} unparseable; ignoring: {error}");
+            Vec::new()
+        }
     }
-    if let Ok(old) = serde_json::from_str::<Vec<String>>(&text) {
-        let pins: Vec<Pin> = old.iter().map(|app_id| app_pin(app_id)).collect();
-        save(&pins);
-        return pins;
-    }
-    eprintln!("[pins] {:?} unparseable; ignoring", path());
-    Vec::new()
 }
 
 pub fn save(pins: &[Pin]) {
@@ -987,6 +1014,30 @@ mod tests {
             PinMatcher::new(&store.pins).matched_pin_id(&task("org.example.App", "")),
             Some("pin-1")
         );
+    }
+
+    #[test]
+    fn checked_decode_rejects_malformed_content_instead_of_returning_empty() {
+        assert!(decode_store(r#"{"version":2,"pins":["#).is_err());
+    }
+
+    #[test]
+    fn checked_decode_accepts_current_and_legacy_pin_stores() {
+        let current = r#"{
+          "version": 2,
+          "pins": [{
+            "id": "pin-1",
+            "kind": "app",
+            "source": { "app_id": "org.example.App" }
+          }]
+        }"#;
+        let (pins, legacy) = decode_store(current).unwrap();
+        assert_eq!(pins[0].id, "pin-1");
+        assert!(!legacy);
+
+        let (pins, legacy) = decode_store(r#"["org.example.Legacy"]"#).unwrap();
+        assert_eq!(pins[0].app_id(), Some("org.example.Legacy"));
+        assert!(legacy);
     }
 
     #[test]

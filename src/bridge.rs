@@ -623,7 +623,7 @@ mod tests {
         ));
         assert!(matches!(
             parse_settings(
-                r##"{"type":"surfacepreview","patch":{"plate":{"radius":31.5,"outline_style":"glass","outer_outline_color":"#234567","glass_rim_light":0.4}}}"##
+                r##"{"type":"surfacepreview","patch":{"plate":{"radius":31.5,"outline_style":"glass","outer_outline_color":"#234567","glass_rim_light":0.4},"tooltip":{"glass_outer_plus_darker":false,"glass_outer_center_strength":0.8}}}"##
             ),
             Some(SettingsCommand::SurfacePreview { patch })
                 if patch.plate.as_ref().is_some_and(|plate|
@@ -631,6 +631,10 @@ mod tests {
                         && plate.outline_style.as_deref() == Some("glass")
                         && plate.outer_outline_color.as_deref() == Some("#234567")
                         && plate.glass_rim_light == Some(0.4)
+                )
+                && patch.tooltip.as_ref().is_some_and(|tooltip|
+                    tooltip.glass_outer_plus_darker == Some(false)
+                        && tooltip.glass_outer_center_strength == Some(0.8)
                 )
         ));
         assert!(matches!(

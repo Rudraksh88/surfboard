@@ -5,6 +5,9 @@
 //! lets the small pointed surface evolve without coupling its treatment to the
 //! much larger plate.
 
+const DEFAULT_OUTER_CENTER_STRENGTH: f64 = 0.45;
+const DEFAULT_OUTER_CORNER_REACH: f64 = 0.30;
+
 #[derive(Clone, Copy, Debug)]
 pub struct GlassPaint {
     pub deep_depth: f64,
@@ -13,6 +16,9 @@ pub struct GlassPaint {
     pub rim_light: f64,
     pub outer_width: f64,
     pub outer_opacity: f64,
+    pub outer_plus_darker: bool,
+    pub outer_center_strength: f64,
+    pub outer_corner_reach: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -35,6 +41,9 @@ impl Default for GlassPaint {
             rim_light: 0.28,
             outer_width: 1.0,
             outer_opacity: 0.5,
+            outer_plus_darker: true,
+            outer_center_strength: DEFAULT_OUTER_CENTER_STRENGTH,
+            outer_corner_reach: DEFAULT_OUTER_CORNER_REACH,
         }
     }
 }
@@ -47,6 +56,18 @@ impl GlassPaint {
         self.rim_light = finite_clamped(self.rim_light, 0.28, 0.0, 1.0);
         self.outer_width = finite_clamped(self.outer_width, 1.0, 0.25, 3.0);
         self.outer_opacity = finite_clamped(self.outer_opacity, 0.5, 0.0, 1.0);
+        self.outer_center_strength = finite_clamped(
+            self.outer_center_strength,
+            DEFAULT_OUTER_CENTER_STRENGTH,
+            0.0,
+            1.0,
+        );
+        self.outer_corner_reach = finite_clamped(
+            self.outer_corner_reach,
+            DEFAULT_OUTER_CORNER_REACH,
+            0.0,
+            1.0,
+        );
         self
     }
 }
@@ -88,13 +109,85 @@ pub fn draw_glass_outline(
         append_body_path,
     );
 
-    // Replace the outer band instead of blending it with the tint and light
-    // map. This gives the reference's clean, dark glass boundary.
+    if paint.outer_plus_darker {
+        paint_plus_darker_outer_ring(
+            cr,
+            width,
+            body_radius,
+            paint.outer_width,
+            paint.outer_opacity,
+            paint.outer_center_strength,
+            paint.outer_corner_reach,
+            append_path,
+        );
+    } else {
+        paint_legacy_outer_ring(
+            cr,
+            paint.outer_width,
+            paint.outer_opacity,
+            append_path,
+        );
+    }
+}
+
+/// Paint Apple's plus-darker result for a black source over the completed
+/// glass stack. Its equation is `max(0, D + S - 1)`; at full coverage black
+/// (`S = 0`) produces zero, so source-over black at coverage `a` gives the
+/// exact interpolated result `(1 - a) * D`. Unlike SOURCE, OVER also darkens
+/// the tint and highlight already present in this surface.
+///
+/// The horizontal gradient follows the tooltip silhouette: the vertical
+/// sides retain the configured strength, the corner arcs taper it quickly,
+/// and the long upper/lower contours (including the centered pointer) use a
+/// quieter value. Scaling the transition from the corner radius keeps it
+/// stable as label width changes without carrying the dark side treatment
+/// around the whole arc on fully rounded bodies.
+fn paint_plus_darker_outer_ring(
+    cr: &gtk4::cairo::Context,
+    width: f64,
+    body_radius: f64,
+    outer_width: f64,
+    outer_opacity: f64,
+    outer_center_strength: f64,
+    outer_corner_reach: f64,
+    append_path: &dyn Fn(&gtk4::cairo::Context, f64),
+) {
+    if width <= 0.0 || outer_opacity <= 0.0 {
+        return;
+    }
+
+    let side_stop =
+        ((body_radius * outer_corner_reach + outer_width) / width).clamp(0.05, 0.25);
+    let center_opacity = outer_opacity * outer_center_strength;
+    let darken = gtk4::cairo::LinearGradient::new(0.0, 0.0, width, 0.0);
+    darken.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, outer_opacity);
+    darken.add_color_stop_rgba(side_stop, 0.0, 0.0, 0.0, center_opacity);
+    darken.add_color_stop_rgba(1.0 - side_stop, 0.0, 0.0, 0.0, center_opacity);
+    darken.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, outer_opacity);
+
+    let _ = cr.save();
+    cr.set_operator(gtk4::cairo::Operator::Over);
+    append_path(cr, outer_width);
+    let _ = cr.set_source(&darken);
+    cr.set_line_width(outer_width);
+    let _ = cr.stroke();
+    let _ = cr.restore();
+}
+
+/// The pre-plus-darker treatment source-replaced the ring with uniform
+/// translucent black. Keep it as an explicit compatibility path so disabling
+/// the adaptive edge restores the former rendering exactly.
+fn paint_legacy_outer_ring(
+    cr: &gtk4::cairo::Context,
+    outer_width: f64,
+    outer_opacity: f64,
+    append_path: &dyn Fn(&gtk4::cairo::Context, f64),
+) {
     let _ = cr.save();
     cr.set_operator(gtk4::cairo::Operator::Source);
-    append_path(cr, paint.outer_width);
-    cr.set_source_rgba(0.0, 0.0, 0.0, paint.outer_opacity);
-    cr.set_line_width(paint.outer_width);
+    append_path(cr, outer_width);
+    cr.set_source_rgba(0.0, 0.0, 0.0, outer_opacity);
+    cr.set_line_width(outer_width);
     let _ = cr.stroke();
     let _ = cr.restore();
 }
@@ -306,6 +399,9 @@ mod tests {
             rim_light: f64::INFINITY,
             outer_width: 9.0,
             outer_opacity: -2.0,
+            outer_plus_darker: false,
+            outer_center_strength: 3.0,
+            outer_corner_reach: f64::NAN,
         }
         .normalized();
 
@@ -315,5 +411,8 @@ mod tests {
         assert_eq!(paint.rim_light, 0.28);
         assert_eq!(paint.outer_width, 3.0);
         assert_eq!(paint.outer_opacity, 0.0);
+        assert!(!paint.outer_plus_darker);
+        assert_eq!(paint.outer_center_strength, 1.0);
+        assert_eq!(paint.outer_corner_reach, DEFAULT_OUTER_CORNER_REACH);
     }
 }

@@ -7042,7 +7042,7 @@ fn sync_surface_helpers(
     surface_send(
         tooltip,
         &format!(
-            "outline {} {outer_red} {outer_green} {outer_blue} {inner_red} {inner_green} {inner_blue} {} {} {} {} {} {}",
+            "outline {} {outer_red} {outer_green} {outer_blue} {inner_red} {inner_green} {inner_blue} {} {} {} {} {} {} {} {} {}",
             t.outline_style,
             t.glass_deep_depth,
             t.glass_deep_light,
@@ -7050,6 +7050,9 @@ fn sync_surface_helpers(
             t.glass_rim_light,
             t.glass_outer_width,
             t.glass_outer_opacity,
+            u8::from(t.glass_outer_plus_darker),
+            t.glass_outer_center_strength,
+            t.glass_outer_corner_reach,
         ),
     );
 }

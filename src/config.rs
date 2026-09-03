@@ -256,6 +256,16 @@ pub struct TooltipShapeSettings {
     pub glass_outer_width: f64,
     #[serde(default = "default_tooltip_glass_outer_opacity")]
     pub glass_outer_opacity: f64,
+    /// Plus-darker edge with independently quieter horizontal contours.
+    /// Disable to restore the legacy uniform source-replaced ring.
+    #[serde(default = "default_tooltip_glass_outer_plus_darker")]
+    pub glass_outer_plus_darker: bool,
+    /// Opacity multiplier for the top, bottom, and pointer relative to sides.
+    #[serde(default = "default_tooltip_glass_outer_center_strength")]
+    pub glass_outer_center_strength: f64,
+    /// Fraction of the body corner radius occupied by the side-darkness fade.
+    #[serde(default = "default_tooltip_glass_outer_corner_reach")]
+    pub glass_outer_corner_reach: f64,
     #[serde(default = "default_tooltip_arrow_height")]
     pub arrow_height: f64,
     #[serde(default = "default_tooltip_arrow_half")]
@@ -628,6 +638,12 @@ pub struct TooltipShapePatch {
     #[serde(default)]
     pub glass_outer_opacity: Option<f64>,
     #[serde(default)]
+    pub glass_outer_plus_darker: Option<bool>,
+    #[serde(default)]
+    pub glass_outer_center_strength: Option<f64>,
+    #[serde(default)]
+    pub glass_outer_corner_reach: Option<f64>,
+    #[serde(default)]
     pub arrow_height: Option<f64>,
     #[serde(default)]
     pub arrow_half: Option<f64>,
@@ -760,6 +776,15 @@ impl SurfaceSettings {
             }
             if let Some(value) = tooltip.glass_outer_opacity {
                 self.tooltip.glass_outer_opacity = value;
+            }
+            if let Some(value) = tooltip.glass_outer_plus_darker {
+                self.tooltip.glass_outer_plus_darker = value;
+            }
+            if let Some(value) = tooltip.glass_outer_center_strength {
+                self.tooltip.glass_outer_center_strength = value;
+            }
+            if let Some(value) = tooltip.glass_outer_corner_reach {
+                self.tooltip.glass_outer_corner_reach = value;
             }
             if let Some(value) = tooltip.arrow_height {
                 self.tooltip.arrow_height = value;
@@ -912,6 +937,16 @@ impl TooltipShapeSettings {
         self.glass_outer_opacity = finite_or(
             self.glass_outer_opacity,
             default_tooltip_glass_outer_opacity(),
+        )
+        .clamp(0.0, 1.0);
+        self.glass_outer_center_strength = finite_or(
+            self.glass_outer_center_strength,
+            default_tooltip_glass_outer_center_strength(),
+        )
+        .clamp(0.0, 1.0);
+        self.glass_outer_corner_reach = finite_or(
+            self.glass_outer_corner_reach,
+            default_tooltip_glass_outer_corner_reach(),
         )
         .clamp(0.0, 1.0);
         self.arrow_height =
@@ -1278,6 +1313,9 @@ impl Default for TooltipShapeSettings {
             glass_rim_light: default_tooltip_glass_rim_light(),
             glass_outer_width: default_tooltip_glass_outer_width(),
             glass_outer_opacity: default_tooltip_glass_outer_opacity(),
+            glass_outer_plus_darker: default_tooltip_glass_outer_plus_darker(),
+            glass_outer_center_strength: default_tooltip_glass_outer_center_strength(),
+            glass_outer_corner_reach: default_tooltip_glass_outer_corner_reach(),
             arrow_height: default_tooltip_arrow_height(),
             arrow_half: default_tooltip_arrow_half(),
             shoulder: default_tooltip_shoulder(),
@@ -1714,6 +1752,15 @@ fn default_tooltip_glass_outer_width() -> f64 {
 fn default_tooltip_glass_outer_opacity() -> f64 {
     0.5
 }
+fn default_tooltip_glass_outer_plus_darker() -> bool {
+    true
+}
+fn default_tooltip_glass_outer_center_strength() -> f64 {
+    0.45
+}
+fn default_tooltip_glass_outer_corner_reach() -> f64 {
+    0.30
+}
 fn default_tooltip_arrow_height() -> f64 {
     8.0
 }
@@ -1967,6 +2014,9 @@ mod tests {
                 glass_rim_light: 2.0,
                 glass_outer_width: 0.0,
                 glass_outer_opacity: f64::INFINITY,
+                glass_outer_plus_darker: false,
+                glass_outer_center_strength: 2.0,
+                glass_outer_corner_reach: f64::NAN,
                 arrow_height: 4.0,
                 arrow_half: 2.0,
                 shoulder: 10.0,
@@ -2011,6 +2061,9 @@ mod tests {
         assert_eq!(settings.tooltip.glass_rim_light, 1.0);
         assert_eq!(settings.tooltip.glass_outer_width, 0.25);
         assert_eq!(settings.tooltip.glass_outer_opacity, 0.5);
+        assert!(!settings.tooltip.glass_outer_plus_darker);
+        assert_eq!(settings.tooltip.glass_outer_center_strength, 1.0);
+        assert_eq!(settings.tooltip.glass_outer_corner_reach, 0.30);
         assert!(settings.tooltip.squircle_exponent() > 3.0);
         assert_eq!(settings.tooltip.effective_radius(), 32.0);
         assert_eq!(settings.tooltip.padding_x, 48.0);
@@ -2031,6 +2084,9 @@ mod tests {
             tooltip: Some(TooltipShapePatch {
                 arrow_half: Some(2.0),
                 shoulder: Some(9.0),
+                glass_outer_plus_darker: Some(false),
+                glass_outer_center_strength: Some(0.7),
+                glass_outer_corner_reach: Some(0.2),
                 ..Default::default()
             }),
             ..Default::default()
@@ -2045,6 +2101,9 @@ mod tests {
         assert_eq!(settings.plate.blur_mask_inset(), 0.5);
         assert_eq!(settings.tooltip.arrow_half, 2.0);
         assert_eq!(settings.tooltip.shoulder, 9.0);
+        assert!(!settings.tooltip.glass_outer_plus_darker);
+        assert_eq!(settings.tooltip.glass_outer_center_strength, 0.7);
+        assert_eq!(settings.tooltip.glass_outer_corner_reach, 0.2);
         assert_eq!(settings.tooltip.radius, default_tooltip_radius());
     }
 

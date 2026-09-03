@@ -498,6 +498,20 @@ fn build(app: &Application) {
                     let rim_light = it.next().and_then(|value| value.parse().ok());
                     let outer_width = it.next().and_then(|value| value.parse().ok());
                     let outer_opacity = it.next().and_then(|value| value.parse().ok());
+                    let glass_defaults = paint::GlassPaint::default();
+                    let outer_plus_darker = it
+                        .next()
+                        .and_then(|value| value.parse::<u8>().ok())
+                        .map(|value| value != 0)
+                        .unwrap_or(glass_defaults.outer_plus_darker);
+                    let outer_center_strength = it
+                        .next()
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(glass_defaults.outer_center_strength);
+                    let outer_corner_reach = it
+                        .next()
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(glass_defaults.outer_corner_reach);
                     if let (
                         Some(style),
                         Some(outer_red),
@@ -539,6 +553,9 @@ fn build(app: &Application) {
                                     rim_light,
                                     outer_width,
                                     outer_opacity,
+                                    outer_plus_darker,
+                                    outer_center_strength,
+                                    outer_corner_reach,
                                 },
                             }
                             .normalized(),

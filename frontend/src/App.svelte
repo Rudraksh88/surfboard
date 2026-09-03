@@ -813,8 +813,8 @@
   // response was roughly the sum; with that filter gone (see .dock.magnifying) a ramp
   // this short reads as an instant pop. Re-dial by eye with
   // window.__zoomRamp({ in, out, scrub }).
-  let ZOOM_IN_MS = 170;
-  let ZOOM_OUT_MS = 170;
+  let ZOOM_IN_MS = 200;
+  let ZOOM_OUT_MS = 200;
   // Time constant of the per-icon shape chase (see renderShape). This is the smoothing
   // the 110ms CSS transition provided, at its effective constant, now applied where it
   // cannot distort the ramp or desync the plate. 0 = the row is a pure function of

@@ -286,8 +286,8 @@ fn build(app: &Application) {
          font-family: system-ui, sans-serif; \
          font-variation-settings: 'opsz' 19; \
          font-size: 14px; \
-         letter-spacing: -0.2px; \
-         font-weight: 660; }",
+         letter-spacing: 0px; \
+         font-weight: 550; }",
     );
     if let Some(display) = gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(

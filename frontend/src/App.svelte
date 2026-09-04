@@ -113,6 +113,9 @@
       glass_rim_light: 0.38149019607843135,
       glass_outer_width: 1,
       glass_outer_opacity: 0.5,
+      glass_outer_plus_darker: true,
+      glass_outer_center_strength: 0.45,
+      glass_outer_corner_reach: 0.3,
     },
     tooltip: {
       radius: 5,

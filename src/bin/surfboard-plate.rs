@@ -116,6 +116,9 @@ impl PlateOutlineStyle {
     }
 }
 
+const DEFAULT_GLASS_OUTER_CENTER_STRENGTH: f64 = 0.45;
+const DEFAULT_GLASS_OUTER_CORNER_REACH: f64 = 0.30;
+
 #[derive(Clone, Copy)]
 struct PlateOutline {
     style: PlateOutlineStyle,
@@ -127,6 +130,9 @@ struct PlateOutline {
     glass_rim_light: f64,
     glass_outer_width: f64,
     glass_outer_opacity: f64,
+    glass_outer_plus_darker: bool,
+    glass_outer_center_strength: f64,
+    glass_outer_corner_reach: f64,
 }
 
 impl Default for PlateOutline {
@@ -145,6 +151,9 @@ impl Default for PlateOutline {
             glass_rim_light: 0.381_490_196_078_431_35,
             glass_outer_width: 1.0,
             glass_outer_opacity: 0.5,
+            glass_outer_plus_darker: true,
+            glass_outer_center_strength: DEFAULT_GLASS_OUTER_CENTER_STRENGTH,
+            glass_outer_corner_reach: DEFAULT_GLASS_OUTER_CORNER_REACH,
         }
     }
 }
@@ -161,6 +170,18 @@ impl PlateOutline {
             finite_clamped(self.glass_rim_light, 0.381_490_196_078_431_35, 0.0, 1.0);
         self.glass_outer_width = finite_clamped(self.glass_outer_width, 1.0, 0.25, 3.0);
         self.glass_outer_opacity = finite_clamped(self.glass_outer_opacity, 0.5, 0.0, 1.0);
+        self.glass_outer_center_strength = finite_clamped(
+            self.glass_outer_center_strength,
+            DEFAULT_GLASS_OUTER_CENTER_STRENGTH,
+            0.0,
+            1.0,
+        );
+        self.glass_outer_corner_reach = finite_clamped(
+            self.glass_outer_corner_reach,
+            DEFAULT_GLASS_OUTER_CORNER_REACH,
+            0.0,
+            1.0,
+        );
         self
     }
 
@@ -411,11 +432,60 @@ fn draw_glass_outline(
         ],
     );
 
-    // Figma "Fill + Shadow" layer ring, spec 0 0 0 0.5px rgba(0, 0, 0, 0.25);
-    // drawn at double the spec width (user tuning, 2026-07-16). In Figma the
-    // ring sits outside the shape; our surface ends at the shape edge, so
-    // Source-replace the band instead — raw ring color, no blending with the
-    // plate fill or the glass light underneath.
+    if outline.glass_outer_plus_darker {
+        paint_plus_darker_outer_ring(cr, width, height, shape, outline);
+    } else {
+        paint_legacy_outer_ring(cr, width, height, shape, outline);
+    }
+}
+
+/// A black source makes Apple's plus-darker equation reduce to black at full
+/// coverage. OVER at partial coverage therefore interpolates to the same
+/// result while darkening the plate tint and highlight already on the surface.
+fn paint_plus_darker_outer_ring(
+    cr: &gtk4::cairo::Context,
+    width: f64,
+    height: f64,
+    shape: &shape::Shape,
+    outline: &PlateOutline,
+) {
+    if width <= 0.0 || outline.glass_outer_opacity <= 0.0 {
+        return;
+    }
+
+    let path_radius = shape
+        .radius
+        .min(((width - outline.glass_outer_width * 2.0) / 2.0).max(0.0))
+        .min(((height - outline.glass_outer_width * 2.0) / 2.0).max(0.0));
+    let side_stop = ((path_radius * outline.glass_outer_corner_reach
+        + outline.glass_outer_width)
+        / width)
+        .clamp(0.005, 0.25);
+    let center_opacity =
+        outline.glass_outer_opacity * outline.glass_outer_center_strength;
+    let darken = gtk4::cairo::LinearGradient::new(0.0, 0.0, width, 0.0);
+    darken.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, outline.glass_outer_opacity);
+    darken.add_color_stop_rgba(side_stop, 0.0, 0.0, 0.0, center_opacity);
+    darken.add_color_stop_rgba(1.0 - side_stop, 0.0, 0.0, 0.0, center_opacity);
+    darken.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, outline.glass_outer_opacity);
+
+    let _ = cr.save();
+    cr.set_operator(gtk4::cairo::Operator::Over);
+    shape::append_path(cr, width, height, outline.glass_outer_width, shape);
+    let _ = cr.set_source(&darken);
+    cr.set_line_width(outline.glass_outer_width);
+    let _ = cr.stroke();
+    let _ = cr.restore();
+}
+
+/// The original glass edge was one uniform source-replaced black ring.
+fn paint_legacy_outer_ring(
+    cr: &gtk4::cairo::Context,
+    width: f64,
+    height: f64,
+    shape: &shape::Shape,
+    outline: &PlateOutline,
+) {
     let _ = cr.save();
     cr.set_operator(gtk4::cairo::Operator::Source);
     shape::append_path(cr, width, height, outline.glass_outer_width, shape);
@@ -973,6 +1043,20 @@ fn build(app: &Application) {
                     let glass_rim_light = it.next().and_then(|s| s.parse().ok());
                     let glass_outer_width = it.next().and_then(|s| s.parse().ok());
                     let glass_outer_opacity = it.next().and_then(|s| s.parse().ok());
+                    let outline_defaults = PlateOutline::default();
+                    let glass_outer_plus_darker = it
+                        .next()
+                        .and_then(|value| value.parse::<u8>().ok())
+                        .map(|value| value != 0)
+                        .unwrap_or(outline_defaults.glass_outer_plus_darker);
+                    let glass_outer_center_strength = it
+                        .next()
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(outline_defaults.glass_outer_center_strength);
+                    let glass_outer_corner_reach = it
+                        .next()
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(outline_defaults.glass_outer_corner_reach);
                     if let (
                         Some(style),
                         Some(outer_red),
@@ -1013,6 +1097,9 @@ fn build(app: &Application) {
                                 glass_rim_light,
                                 glass_outer_width,
                                 glass_outer_opacity,
+                                glass_outer_plus_darker,
+                                glass_outer_center_strength,
+                                glass_outer_corner_reach,
                             }
                             .normalized(),
                         ));
@@ -1428,6 +1515,9 @@ mod layout_tests {
             glass_rim_light: 2.0,
             glass_outer_width: 0.0,
             glass_outer_opacity: f64::INFINITY,
+            glass_outer_plus_darker: false,
+            glass_outer_center_strength: 2.0,
+            glass_outer_corner_reach: f64::NAN,
         }
         .normalized();
         assert_eq!(outline.outer, (0.0, 0.5, 1.0));
@@ -1438,6 +1528,12 @@ mod layout_tests {
         assert_eq!(outline.glass_rim_light, 1.0);
         assert_eq!(outline.glass_outer_width, 0.25);
         assert_eq!(outline.glass_outer_opacity, 0.5);
+        assert!(!outline.glass_outer_plus_darker);
+        assert_eq!(outline.glass_outer_center_strength, 1.0);
+        assert_eq!(
+            outline.glass_outer_corner_reach,
+            DEFAULT_GLASS_OUTER_CORNER_REACH
+        );
         assert_eq!(outline.blur_mask_inset(), 0.0);
     }
 

@@ -220,6 +220,12 @@ pub struct PlateShapeSettings {
     pub glass_outer_width: f64,
     #[serde(default = "default_glass_outer_opacity")]
     pub glass_outer_opacity: f64,
+    #[serde(default = "default_glass_outer_plus_darker")]
+    pub glass_outer_plus_darker: bool,
+    #[serde(default = "default_glass_outer_center_strength")]
+    pub glass_outer_center_strength: f64,
+    #[serde(default = "default_glass_outer_corner_reach")]
+    pub glass_outer_corner_reach: f64,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
@@ -604,6 +610,12 @@ pub struct PlateShapePatch {
     pub glass_outer_width: Option<f64>,
     #[serde(default)]
     pub glass_outer_opacity: Option<f64>,
+    #[serde(default)]
+    pub glass_outer_plus_darker: Option<bool>,
+    #[serde(default)]
+    pub glass_outer_center_strength: Option<f64>,
+    #[serde(default)]
+    pub glass_outer_corner_reach: Option<f64>,
 }
 
 #[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
@@ -733,6 +745,15 @@ impl SurfaceSettings {
             if let Some(value) = plate.glass_outer_opacity {
                 self.plate.glass_outer_opacity = value;
             }
+            if let Some(value) = plate.glass_outer_plus_darker {
+                self.plate.glass_outer_plus_darker = value;
+            }
+            if let Some(value) = plate.glass_outer_center_strength {
+                self.plate.glass_outer_center_strength = value;
+            }
+            if let Some(value) = plate.glass_outer_corner_reach {
+                self.plate.glass_outer_corner_reach = value;
+            }
         }
         if let Some(tooltip) = &patch.tooltip {
             if let Some(value) = tooltip.radius {
@@ -849,6 +870,16 @@ impl PlateShapeSettings {
             finite_or(self.glass_outer_width, default_glass_outer_width()).clamp(0.25, 3.0);
         self.glass_outer_opacity =
             finite_or(self.glass_outer_opacity, default_glass_outer_opacity()).clamp(0.0, 1.0);
+        self.glass_outer_center_strength = finite_or(
+            self.glass_outer_center_strength,
+            default_glass_outer_center_strength(),
+        )
+        .clamp(0.0, 1.0);
+        self.glass_outer_corner_reach = finite_or(
+            self.glass_outer_corner_reach,
+            default_glass_outer_corner_reach(),
+        )
+        .clamp(0.0, 1.0);
     }
 
     /// Superellipse exponent whose midpoint matches the configured cubic.
@@ -1292,6 +1323,9 @@ impl Default for PlateShapeSettings {
             glass_rim_light: default_glass_rim_light(),
             glass_outer_width: default_glass_outer_width(),
             glass_outer_opacity: default_glass_outer_opacity(),
+            glass_outer_plus_darker: default_glass_outer_plus_darker(),
+            glass_outer_center_strength: default_glass_outer_center_strength(),
+            glass_outer_corner_reach: default_glass_outer_corner_reach(),
         }
     }
 }
@@ -1707,6 +1741,15 @@ fn default_glass_outer_width() -> f64 {
 fn default_glass_outer_opacity() -> f64 {
     0.5
 }
+fn default_glass_outer_plus_darker() -> bool {
+    true
+}
+fn default_glass_outer_center_strength() -> f64 {
+    0.45
+}
+fn default_glass_outer_corner_reach() -> f64 {
+    0.30
+}
 fn normalized_plate_outline_style(value: &str) -> String {
     match value.trim().to_ascii_lowercase().as_str() {
         "glass" => "glass".to_string(),
@@ -1998,6 +2041,9 @@ mod tests {
                 glass_rim_light: 2.0,
                 glass_outer_width: 0.0,
                 glass_outer_opacity: f64::INFINITY,
+                glass_outer_plus_darker: false,
+                glass_outer_center_strength: 2.0,
+                glass_outer_corner_reach: f64::NAN,
             },
             tooltip: TooltipShapeSettings {
                 radius: 5.0,
@@ -2043,6 +2089,9 @@ mod tests {
         assert_eq!(settings.plate.glass_rim_light, 1.0);
         assert_eq!(settings.plate.glass_outer_width, 0.25);
         assert_eq!(settings.plate.glass_outer_opacity, 0.5);
+        assert!(!settings.plate.glass_outer_plus_darker);
+        assert_eq!(settings.plate.glass_outer_center_strength, 1.0);
+        assert_eq!(settings.plate.glass_outer_corner_reach, 0.30);
         assert_eq!(settings.plate.blur_mask_inset(), 0.0);
         assert_eq!(settings.tooltip.shoulder, 10.0);
         assert_eq!(settings.tooltip.tip_radius, 10.0);
@@ -2079,6 +2128,9 @@ mod tests {
                 outline_style: Some("GLASS".into()),
                 outer_outline_color: Some("#234567".into()),
                 glass_rim_light: Some(0.4),
+                glass_outer_plus_darker: Some(false),
+                glass_outer_center_strength: Some(0.6),
+                glass_outer_corner_reach: Some(0.25),
                 ..Default::default()
             }),
             tooltip: Some(TooltipShapePatch {
@@ -2097,6 +2149,9 @@ mod tests {
         assert_eq!(settings.plate.outer_outline_color, "#234567");
         assert_eq!(settings.plate.inner_outline_color, "#FFFFFF");
         assert_eq!(settings.plate.glass_rim_light, 0.4);
+        assert!(!settings.plate.glass_outer_plus_darker);
+        assert_eq!(settings.plate.glass_outer_center_strength, 0.6);
+        assert_eq!(settings.plate.glass_outer_corner_reach, 0.25);
         assert_eq!(settings.plate.glass_deep_depth, default_glass_deep_depth());
         assert_eq!(settings.plate.blur_mask_inset(), 0.5);
         assert_eq!(settings.tooltip.arrow_half, 2.0);

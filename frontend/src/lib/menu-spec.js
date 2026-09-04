@@ -335,7 +335,7 @@ export function dockMenuItems({
     { id: 'dock:mode:docked', label: 'Docked', radio: 'dockstyle', checked: dockMode === 'docked' },
     { type: 'sep' },
     { type: 'section', label: 'Launch Animation' },
-    { id: 'dev:bounce:a', label: 'Double Hop', radio: 'bounce', checked: bounceVariant === 'a' },
+    { id: 'dev:bounce:a', label: 'Bounce', radio: 'bounce', checked: bounceVariant === 'a' },
     { id: 'dev:bounce:c', label: 'Elastic', radio: 'bounce', checked: bounceVariant === 'c' },
     { id: 'dev:bounce:m', label: 'macOS', radio: 'bounce', checked: bounceVariant === 'm' },
     { type: 'sep' },

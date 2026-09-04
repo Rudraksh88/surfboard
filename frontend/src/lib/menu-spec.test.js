@@ -567,7 +567,7 @@ test('dock menu keeps its user controls, settings, and developer tools in distin
       ['dock:mode:docked', 'Docked'],
       ['sep', undefined],
       ['section', 'Launch Animation'],
-      ['dev:bounce:a', 'Double Hop'],
+      ['dev:bounce:a', 'Bounce'],
       ['dev:bounce:c', 'Elastic'],
       ['dev:bounce:m', 'macOS'],
       ['sep', undefined],

@@ -1532,7 +1532,7 @@
   let menuOpenGeneration = 0;
   let launchingKeys = $state({});
   let bounceLinger = $state({});
-  // launch-bounce style: 'a' double-hop (default) · 'c' squash & stretch ·
+  // launch-bounce style: 'a' bounce (default) · 'c' squash & stretch ·
   // 'm' recent-macOS slow single bounce.
   let bounceVariant = $derived(behaviorSettings.launch_animation);
   window.__bounce = (v) => window.__dock.updateBehaviorSettings({ launch_animation: v });
@@ -4871,7 +4871,7 @@
   }
   /* launch-bounce variants — see `bounceVariant` in the script */
   .dock.b-a .icon-bounce.bouncing {
-    animation: launch-bounce-a 900ms cubic-bezier(0.35, 0, 0.2, 1) infinite;
+    animation: launch-bounce-a 600ms linear infinite;
   }
   .dock.b-c .icon-bounce.bouncing {
     animation: launch-bounce-c 940ms cubic-bezier(0.3, 0, 0.3, 1) infinite;
@@ -5065,21 +5065,18 @@
       transform: translate3d(0, 20px, 0) scale(0.3);
     }
   }
-  /* A — current double-hop (big hop, then a small one) */
+  /* A — Bounce: Smer Football's clean flight, with a slightly quicker apex turn. */
   @keyframes launch-bounce-a {
-    0%,
+    0% {
+      transform: translate3d(0, 0, 0);
+      animation-timing-function: cubic-bezier(0, 0, 0.42, 1);
+    }
+    50.85% {
+      transform: translate3d(0, -30px, 0);
+      animation-timing-function: cubic-bezier(0.58, 0, 1, 1);
+    }
     100% {
       transform: translate3d(0, 0, 0);
-    }
-    28% {
-      transform: translate3d(0, calc(var(--icon-size, var(--base)) * -0.24), 0);
-    }
-    48%,
-    72% {
-      transform: translate3d(0, 0, 0);
-    }
-    60% {
-      transform: translate3d(0, calc(var(--icon-size, var(--base)) * -0.1), 0);
     }
   }
   /* C — squash & stretch: anticipate, launch stretched, land squashed */

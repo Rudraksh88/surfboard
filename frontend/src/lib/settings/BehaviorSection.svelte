@@ -93,7 +93,7 @@
         hint="Feedback while an application starts"
         value={behavior.launch_animation}
         options={[
-          { value: 'a', label: 'Double hop' },
+          { value: 'a', label: 'Bounce' },
           { value: 'c', label: 'Elastic' },
           { value: 'm', label: 'macOS' },
         ]}

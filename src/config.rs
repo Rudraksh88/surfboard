@@ -81,9 +81,9 @@ impl VisibilityMode {
 /// verbatim so persisted configs and the settings wire format are unchanged.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LaunchAnimation {
-    /// "Double hop".
+    /// "Bounce".
     #[default]
-    DoubleHop,
+    Bounce,
     /// "Elastic".
     Elastic,
     /// Recent macOS-style slow, single bounce.
@@ -93,7 +93,7 @@ pub enum LaunchAnimation {
 impl LaunchAnimation {
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::DoubleHop => "a",
+            Self::Bounce => "a",
             Self::Elastic => "c",
             Self::MacOs => "m",
         }
@@ -101,7 +101,7 @@ impl LaunchAnimation {
 
     pub fn from_key(key: &str) -> Option<Self> {
         match key {
-            "a" => Some(Self::DoubleHop),
+            "a" => Some(Self::Bounce),
             "c" => Some(Self::Elastic),
             "m" => Some(Self::MacOs),
             _ => None,
@@ -2312,7 +2312,7 @@ mod tests {
 
         let behavior: BehaviorSettings =
             serde_json::from_str(r#"{"launch_animation":"z"}"#).unwrap();
-        assert_eq!(behavior.launch_animation, LaunchAnimation::DoubleHop);
+        assert_eq!(behavior.launch_animation, LaunchAnimation::Bounce);
         let mac_behavior: BehaviorSettings =
             serde_json::from_str(r#"{"launch_animation":"m"}"#).unwrap();
         assert_eq!(mac_behavior.launch_animation, LaunchAnimation::MacOs);

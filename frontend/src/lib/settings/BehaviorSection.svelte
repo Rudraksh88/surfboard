@@ -95,6 +95,7 @@
         options={[
           { value: 'a', label: 'Double hop' },
           { value: 'c', label: 'Elastic' },
+          { value: 'm', label: 'macOS' },
         ]}
         onchange={(mode) => channel.commit('launch_animation', mode)}
         changed={behavior.launch_animation !== baseline.launch_animation} baseline={baseline.launch_animation}

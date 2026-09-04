@@ -86,6 +86,8 @@ pub enum LaunchAnimation {
     DoubleHop,
     /// "Elastic".
     Elastic,
+    /// Recent macOS-style slow, single bounce.
+    MacOs,
 }
 
 impl LaunchAnimation {
@@ -93,6 +95,7 @@ impl LaunchAnimation {
         match self {
             Self::DoubleHop => "a",
             Self::Elastic => "c",
+            Self::MacOs => "m",
         }
     }
 
@@ -100,6 +103,7 @@ impl LaunchAnimation {
         match key {
             "a" => Some(Self::DoubleHop),
             "c" => Some(Self::Elastic),
+            "m" => Some(Self::MacOs),
             _ => None,
         }
     }
@@ -2309,10 +2313,14 @@ mod tests {
         let behavior: BehaviorSettings =
             serde_json::from_str(r#"{"launch_animation":"z"}"#).unwrap();
         assert_eq!(behavior.launch_animation, LaunchAnimation::DoubleHop);
+        let mac_behavior: BehaviorSettings =
+            serde_json::from_str(r#"{"launch_animation":"m"}"#).unwrap();
+        assert_eq!(mac_behavior.launch_animation, LaunchAnimation::MacOs);
 
         assert_eq!(DockMode::from_key("unknown"), None);
         assert_eq!(VisibilityMode::from_key("unknown"), None);
         assert_eq!(LaunchAnimation::from_key("unknown"), None);
+        assert_eq!(LaunchAnimation::from_key("m"), Some(LaunchAnimation::MacOs));
     }
 
     #[test]

@@ -1532,7 +1532,8 @@
   let menuOpenGeneration = 0;
   let launchingKeys = $state({});
   let bounceLinger = $state({});
-  // launch-bounce style: 'a' double-hop (default) · 'c' squash & stretch.
+  // launch-bounce style: 'a' double-hop (default) · 'c' squash & stretch ·
+  // 'm' recent-macOS slow single bounce.
   let bounceVariant = $derived(behaviorSettings.launch_animation);
   window.__bounce = (v) => window.__dock.updateBehaviorSettings({ launch_animation: v });
   let iconShadow = $derived(surfaceSettings.icon_shadow);
@@ -3443,6 +3444,9 @@
       case 'dev:bounce:c':
         window.__dock.updateBehaviorSettings({ launch_animation: 'c' });
         return;
+      case 'dev:bounce:m':
+        window.__dock.updateBehaviorSettings({ launch_animation: 'm' });
+        return;
       case 'dock:mode:floating':
         setDockMode('floating');
         return;
@@ -4872,6 +4876,9 @@
   .dock.b-c .icon-bounce.bouncing {
     animation: launch-bounce-c 940ms cubic-bezier(0.3, 0, 0.3, 1) infinite;
   }
+  .dock.b-m .icon-bounce.bouncing {
+    animation: launch-bounce-m 1120ms linear infinite;
+  }
   /* Rasterize the icon (and its drop-shadow filter) ONCE at the fixed max-zoom size
      (--face-max), then GPU-scale it DOWN to the current magnified size via --ico-scale
      (always <= 1, so it stays crisp). This avoids resizing width/height every frame,
@@ -5094,6 +5101,21 @@
     }
     100% {
       transform: translate3d(0, 0, 0) scale(1, 1);
+    }
+  }
+  /* M — recent macOS: one unwarped, deliberately slow ballistic hop. */
+  @keyframes launch-bounce-m {
+    0% {
+      transform: translate3d(0, 0, 0);
+      animation-timing-function: cubic-bezier(0.3, 0.68, 0.667, 1);
+    }
+    44% {
+      transform: translate3d(0, calc(var(--icon-size, var(--base)) * -0.38), 0);
+      animation-timing-function: cubic-bezier(0.333, 0, 0.667, 0.333);
+    }
+    86%,
+    100% {
+      transform: translate3d(0, 0, 0);
     }
   }
 

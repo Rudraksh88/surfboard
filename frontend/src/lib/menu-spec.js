@@ -337,6 +337,7 @@ export function dockMenuItems({
     { type: 'section', label: 'Launch Animation' },
     { id: 'dev:bounce:a', label: 'Double Hop', radio: 'bounce', checked: bounceVariant === 'a' },
     { id: 'dev:bounce:c', label: 'Elastic', radio: 'bounce', checked: bounceVariant === 'c' },
+    { id: 'dev:bounce:m', label: 'macOS', radio: 'bounce', checked: bounceVariant === 'm' },
     { type: 'sep' },
     { type: 'section', label: 'Dev Tools' },
     { id: 'dev:inspector', label: 'Open Web Inspector' },

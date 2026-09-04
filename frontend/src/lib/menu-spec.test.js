@@ -539,6 +539,7 @@ test('dock menu reflects mode/debug/bounce/recents/thumbnail state', () => {
   assert.ok(items.find((i) => i.id === 'dev:debug').checked);
   assert.ok(items.find((i) => i.id === 'dev:bounce:c').checked);
   assert.ok(!items.find((i) => i.id === 'dev:bounce:a').checked);
+  assert.ok(!items.find((i) => i.id === 'dev:bounce:m').checked);
   assert.equal(items.find((i) => i.id === 'dock:recents').checked, false);
   assert.equal(items.find((i) => i.id === 'dock:thumbsingle').checked, true);
   assert.equal(items.find((i) => i.id === 'dock:settings').disabled, undefined);
@@ -568,6 +569,7 @@ test('dock menu keeps its user controls, settings, and developer tools in distin
       ['section', 'Launch Animation'],
       ['dev:bounce:a', 'Double Hop'],
       ['dev:bounce:c', 'Elastic'],
+      ['dev:bounce:m', 'macOS'],
       ['sep', undefined],
       ['section', 'Dev Tools'],
       ['dev:inspector', 'Open Web Inspector'],
@@ -578,6 +580,17 @@ test('dock menu keeps its user controls, settings, and developer tools in distin
       ['dock:settings', 'Settings…'],
     ],
   );
+});
+
+test('dock menu exposes the macOS launch bounce as its own choice', () => {
+  const items = dockMenuItems({
+    dockMode: 'floating',
+    debug: false,
+    bounceVariant: 'm',
+  });
+  assert.ok(items.find((item) => item.id === 'dev:bounce:m').checked);
+  assert.ok(!items.find((item) => item.id === 'dev:bounce:a').checked);
+  assert.ok(!items.find((item) => item.id === 'dev:bounce:c').checked);
 });
 
 test('dock menu keeps separator actions in one flat context-aware group', () => {

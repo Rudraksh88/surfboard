@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { DESIGN_BASE, dockExclusiveZone, dockGeometry, fitIconSize } from './dock-geometry.js';
+import {
+  DESIGN_BASE,
+  dockExclusiveZone,
+  dockGeometry,
+  fitIconSize,
+  hiddenLaunchBounceClearance,
+  hiddenLaunchBounceOffset,
+} from './dock-geometry.js';
 import { maxZoomMass } from './zoom-envelope.js';
 
 test('default geometry preserves the tuned dock proportions', () => {
@@ -91,6 +98,38 @@ test('host-equivalent bounds keep dependent geometry physically valid', () => {
 test('invalid future settings fall back to finite geometry', () => {
   assert.deepEqual(dockGeometry({ iconSize: 'invalid', padTop: Number.NaN }), dockGeometry());
   assert.equal(dockGeometry({ iconSize: -10, indicatorBottomOffset: -4 }).base, 24);
+});
+
+test('hidden launch-bounce clearance covers magnification and every bounce peak', () => {
+  // Default 50px -> 90px magnification: 40px face overflow + the Elastic
+  // variant's 42% translated/stretched rise (37.8px), rounded outward.
+  assert.equal(hiddenLaunchBounceClearance(50, 90), 78);
+
+  // With no magnification the fixed 30px Bounce peak remains the largest.
+  assert.equal(hiddenLaunchBounceClearance(50, 50), 30);
+
+  // At the normalized layout maximum Elastic remains the limiting variant:
+  // (240 - 96) + 240 * 0.42 = 244.8px, rounded outward.
+  assert.equal(hiddenLaunchBounceClearance(96, 240), 245);
+});
+
+test('hidden launch-bounce offset follows the full slide progress', () => {
+  const clearance = 78;
+  assert.equal(hiddenLaunchBounceOffset(1, clearance), 0);
+  assert.equal(hiddenLaunchBounceOffset(0.5, clearance), clearance / 2);
+  assert.ok(Math.abs(hiddenLaunchBounceOffset(0.2, clearance) - clearance * 0.8) < 1e-9);
+  assert.equal(hiddenLaunchBounceOffset(0, clearance), clearance);
+
+  // Out-of-range bridge values clamp to stable endpoints, and the hide path is
+  // monotonic rather than introducing another late-frame reversal or snap.
+  assert.equal(hiddenLaunchBounceOffset(2, clearance), 0);
+  assert.equal(hiddenLaunchBounceOffset(-1, clearance), clearance);
+  const hideFrames = [1, 0.8, 0.6, 0.4, 0.2, 0].map((progress) =>
+    hiddenLaunchBounceOffset(progress, clearance),
+  );
+  for (let i = 1; i < hideFrames.length; i++) {
+    assert.ok(hideFrames[i] >= hideFrames[i - 1]);
+  }
 });
 
 test('floating margin is cancelled from the raw exclusive zone', () => {

@@ -19,7 +19,32 @@ commit when you do.
 
 ## Backlog
 
-1. **Window matching editor** _(meaty)_
+1. **[NIT/BUG] Align thumbnail-popup and tooltip vertical offsets** _(cheap)_
+   The thumbnail popup currently sits slightly higher than the tooltip. Give
+   both helpers the same body/arrow vertical anchor so their arrow tips land at
+   the same Y position for an equivalent icon anchor.
+
+2. **[FEAT] Larger, configurable indicator dots with plus-lighter blending**
+   _(cheap–moderate)_
+   Increase the default indicator-dot size, render the dots with `plus-lighter`
+   blending, and add a Settings slider for the dot size with live preview and
+   persistence.
+
+3. **[FEAT] Larger, zooming, configurable counter badges** _(moderate)_
+   Increase the counter badge's default size and make its complete presentation
+   zoom with the icon. Add Settings controls for badge appearance, including at
+   least size and color, with live preview and persistence.
+
+4. **[NIT/BUG] Stabilize intermittent tooltip blur-layer changes**
+   _(moderate — external Better Blur DX work)_
+   Roughly 20% of tooltip appearances show a subtly different blur layer,
+   possibly when the effect's blur cache updates. Reproduce and fix this at the
+   compositor-effect layer in Better Blur DX
+   (`/home/rtx/Desktop/kwin-effects-better-blur-dx-2.2.0/`) unless investigation
+   finds a dock-side trigger; keep Surfboard changes limited to a verified
+   integration fix.
+
+5. **Window matching editor** _(meaty)_
    Keep match-rule authoring in the full Settings window, not the dock surface.
    Expose live app/window identity samples, rule validation, priority, match
    mode, and launch timeout; retain lightweight name/icon overrides in the dock.
@@ -57,6 +82,22 @@ commit when you do.
   synchronization from those traces rather than adding another timing handshake.
 
 ## Done (recent)
+
+- **Launch bounces stay below the edge while the dock is hidden** (2026-09-05):
+  the dock row and native plate retain their exact original rigid slide. A
+  separate transform wrapper on actively bouncing icons alone distributes the
+  necessary correction over the original full easing curve, using the live zoom
+  amount so it travels only as far as the current face and animation peak
+  require; once fully hidden it reserves the maximum for config changes. Reveal
+  reverses the same continuous correction. This avoids changing the whole dock's
+  speed, concentrating extra motion at the endpoint, or introducing the clipped
+  hang caused by an endpoint-only bump. The inner bounce remains alive and
+  painted throughout—there is no opacity, visibility, animation-state, or other
+  paint-suppression toggle at the WebKitGTK/KWin boundary. Geometry regressions
+  cover the default, unmagnified, and maximum normalized icon sizes plus the
+  correction's endpoints, midpoint, clamping, and monotonicity; the frontend
+  suite and production build pass, and the final motion was verified live with
+  no remaining nits.
 
 - **Large icons remain painted after magnification ends** (2026-08-30):
   WebKitGTK could discard a canvas backing texture when the post-zoom relayer's

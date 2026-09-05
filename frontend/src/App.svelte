@@ -1,7 +1,13 @@
 <script>
   import { flushSync, tick, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
-  import { dockExclusiveZone, dockGeometry, fitIconSize } from './lib/dock-geometry.js';
+  import {
+    dockExclusiveZone,
+    dockGeometry,
+    fitIconSize,
+    hiddenLaunchBounceClearance,
+    hiddenLaunchBounceOffset,
+  } from './lib/dock-geometry.js';
   import {
     buildTaskGroups,
     launchSatisfiedByRunningSibling,
@@ -207,7 +213,8 @@
   let slideTarget = 1;
   let slideStart = 0;
   let slideDuration = 0;
-  let slideTravel = 0; // px of icon-layer travel, mirrors the CSS 100% + 12px
+  const VISIBILITY_EDGE_GAP = 12;
+  let slideTravel = 0; // px of the shared icon/plate path; bounce correction is separate
   let lastStreamedSlide = -1;
   // Slide tracing under SURFBOARD_REVEAL_DEBUG=1: schedule -> first callback gap
   // and the frame count, because a slide that never renders and one that renders
@@ -216,6 +223,37 @@
   let slideStallMs = 0;
   let slideFirstGap = 0;
   let slideFrames = 0;
+  const launchVisibilityTracks = new Set();
+  let launchVisibilityOffset = 0;
+
+  function setLaunchVisibilityOffset(value) {
+    const next = Math.max(0, Number(value) || 0);
+    launchVisibilityOffset = next;
+    const transform = next > 0.005 ? `translate3d(0, ${next.toFixed(2)}px, 0)` : '';
+    for (const node of launchVisibilityTracks) node.style.transform = transform;
+  }
+
+  function launchVisibilityTrack(node, active) {
+    const update = (enabled) => {
+      if (enabled) {
+        launchVisibilityTracks.add(node);
+        node.style.transform =
+          launchVisibilityOffset > 0.005
+            ? `translate3d(0, ${launchVisibilityOffset.toFixed(2)}px, 0)`
+            : '';
+      } else {
+        launchVisibilityTracks.delete(node);
+        node.style.transform = '';
+      }
+    };
+    update(active);
+    return {
+      update,
+      destroy() {
+        launchVisibilityTracks.delete(node);
+      },
+    };
+  }
 
   // cubic-bezier(0.4, 0, 0.2, 1) — the curve the CSS transition used. Newton
   // iteration on the x polynomial; plenty of precision for slide progress.
@@ -255,18 +293,23 @@
   }
   function applySlideTransform() {
     if (!dockEl) return;
+    const liveFaceMax = BASE * (1 + BUMP * zoomAmount);
+    const bounceClearance = hiddenLaunchBounceClearance(BASE, liveFaceMax);
+    setLaunchVisibilityOffset(hiddenLaunchBounceOffset(slideProgress, bounceClearance));
+    const travel = (1 - slideProgress) * slideTravel;
     dockEl.style.transform =
-      slideProgress >= 1
-        ? ''
-        : `translate3d(0, ${((1 - slideProgress) * slideTravel).toFixed(2)}px, 0)`;
+      slideProgress >= 1 ? '' : `translate3d(0, ${travel.toFixed(2)}px, 0)`;
+  }
+  function measureSlideTravel() {
+    return dockEl ? dockEl.offsetHeight + VISIBILITY_EDGE_GAP : slideTravel;
   }
   function streamSlideProgress(value) {
     const p = Math.min(1, Math.max(0, value));
     if (p === lastStreamedSlide) return;
     lastStreamedSlide = p;
-    // travel rides along so the plate can walk the SAME pixel displacement.
-    // Sharing only the fraction across two different travel distances is
-    // relative motion — the shorter-travel plate led the icons mid-slide.
+    // Travel rides along so the plate walks the SAME main-path displacement.
+    // The icon-only bounce clearance is deliberately absent: its separate
+    // wrapper follows this same progress without changing the dock/plate path.
     toRust({ type: 'slideprogress', generation: slideGeneration, p, travel: slideTravel });
   }
   function startSlideRamp(target, generation) {
@@ -286,7 +329,7 @@
     // Constant speed on retargets: a reversal from 40% travel gets 40% of the
     // configured duration (CSS restarted the full duration and read as slow).
     slideDuration = slideDurationMs() * Math.abs(slideTarget - slideFrom);
-    if (dockEl) slideTravel = dockEl.offsetHeight + 12;
+    slideTravel = measureSlideTravel();
     lastStreamedSlide = -1;
     // Always a fresh schedule. The slot may hold the previous reveal's
     // deferred finish callback, which self-cancels on generation mismatch
@@ -340,6 +383,9 @@
       });
     } else {
       streamSlideProgress(0);
+      // applySlideTransform already landed active bounce wrappers at their
+      // deeper hidden rest. The root class swap one frame later preserves the
+      // original dock transform, so the handoff cannot add an endpoint jump.
       // Let the fully-offscreen frame PRESENT first. The teardown that used to
       // sit in this callback (flushSync's whole-app flush, the hidden-class
       // restyle, the bridge send) delayed the ramp's own last frame, so the
@@ -373,6 +419,7 @@
     cancelSlideRamp();
     slideProgress = shown ? 1 : 0;
     slideTarget = slideProgress;
+    setLaunchVisibilityOffset(shown ? 0 : HIDDEN_BOUNCE_CLEARANCE);
     if (dockEl) dockEl.style.transform = '';
   }
   let windowPreviewSettings = $state({
@@ -590,12 +637,15 @@
         return false;
       }
       if (dockHidden) {
-        flushSync(() => (dockHidden = false));
-        // Hold today's off-screen position with the inline transform the ramp
-        // is about to animate; reading offsetHeight forces the style flush.
+        // Replace the deep hidden-class transform with the identical inline
+        // start pose in one synchronous flush. The reveal ramp then reverses
+        // the per-bounce correction with the same progress as the main path.
         slideProgress = 0;
-        slideTravel = dockEl ? dockEl.offsetHeight + 12 : slideTravel;
-        applySlideTransform();
+        slideTravel = measureSlideTravel();
+        flushSync(() => {
+          dockHidden = false;
+          applySlideTransform();
+        });
       }
       repaintIconCanvases();
       if (revealDebug) startRevealRecord(hiddenSince ? performance.now() - hiddenSince : 0);
@@ -794,6 +844,17 @@
   // it stays crisp) instead of resizing width/height each frame — which re-rasterizes the
   // SVG and, expensively, re-blurs the drop-shadow every frame. See `.ico` in the styles.
   let FACE_MAX = $derived(BASE * (1 + BUMP));
+  // The hidden rest stays far enough below the screen for a bounce that is
+  // already at maximum magnification. This keeps the live composited animation
+  // painted throughout dodge/auto-hide; no opacity/visibility state is involved.
+  let HIDDEN_BOUNCE_CLEARANCE = $derived(hiddenLaunchBounceClearance(BASE, FACE_MAX));
+  // Hidden config changes can enlarge an icon or its zoom ceiling without a
+  // visibility ramp. Refresh only the active bounce tracks; everything is
+  // already below the edge, so this worst-case re-park is not presented.
+  $effect(() => {
+    const clearance = HIDDEN_BOUNCE_CLEARANCE;
+    if (dockHidden && slideProgress === 0) setLaunchVisibilityOffset(clearance);
+  });
   // Height of the invisible anchor surface KWin animates minimize/restore toward.
   // It's anchored to the true screen bottom, so an icon's y within it is
   // ANCHOR_H - bottomFill - PAD_BOTTOM - BASE. MUST match ANCHOR_H in wl.rs.
@@ -4380,7 +4441,7 @@
   class:startup-reveal={startupReveal}
   class:visibility-hidden={dockHidden}
   class:debug
-  style={`--base: ${BASE}px; --face-max: ${FACE_MAX}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-bottom: ${PAD_BOTTOM}px; --indicator-size: ${GEOMETRY.indicatorSize}px; --indicator-bottom: ${GEOMETRY.indicatorBottom}px; --tooltip-bottom: ${TOOLTIP_BOTTOM + bottomFill}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --ico-shadow-filter: ${iconShadowFilterMag}; --drag-follower-lift-filter: ${dragFollowerLiftFilter}; --bottom-fill: ${bottomFill}px; --sep-w: ${SEP_W}px; --visibility-duration: ${behaviorSettings.visibility?.animation_ms ?? 220}ms;`}
+  style={`--base: ${BASE}px; --face-max: ${FACE_MAX}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-bottom: ${PAD_BOTTOM}px; --indicator-size: ${GEOMETRY.indicatorSize}px; --indicator-bottom: ${GEOMETRY.indicatorBottom}px; --tooltip-bottom: ${TOOLTIP_BOTTOM + bottomFill}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --ico-shadow-filter: ${iconShadowFilterMag}; --drag-follower-lift-filter: ${dragFollowerLiftFilter}; --bottom-fill: ${bottomFill}px; --sep-w: ${SEP_W}px; --visibility-edge-gap: ${VISIBILITY_EDGE_GAP}px; --visibility-duration: ${behaviorSettings.visibility?.animation_ms ?? 220}ms;`}
   use:dockPointer
 >
   <div
@@ -4442,29 +4503,35 @@
         >
           <span class="icon-face">
             <span class="icon-enter startup-reveal-icon">
-              <span
-                class="icon-bounce"
-                class:bouncing={shouldBounce(g)}
-                class:flashing={flashKeys[keyOf(g)]}
-                onanimationiteration={() => onBounceIteration(g)}
-              >
-                {#if g.icon}
-                  <!-- canvas, not <img>: the pixels come from an ImageBitmap this
-                       page owns, so WebKit never re-decodes the icon on a repaint
-                       (see iconBitmap — that decode was the reveal stall). -->
-                  <canvas
-                    class="ico"
-                    role="img"
-                    aria-label={g.name}
-                    use:iconCanvas={{ src: g.icon, i }}
-                  ></canvas>
-                {:else}
-                  <span class="fallback">{initial(g)}</span>
-                {/if}
-                {#if g.windows.length > 1}
-                  <span class="count">{g.windows.length}</span>
-                {/if}
-              </span>
+                <span
+                  class="launch-visibility-track"
+                  class:compensating={shouldBounce(g)}
+                  use:launchVisibilityTrack={shouldBounce(g)}
+                >
+                  <span
+                    class="icon-bounce"
+                    class:bouncing={shouldBounce(g)}
+                    class:flashing={flashKeys[keyOf(g)]}
+                    onanimationiteration={() => onBounceIteration(g)}
+                  >
+                    {#if g.icon}
+                      <!-- canvas, not <img>: the pixels come from an ImageBitmap this
+                           page owns, so WebKit never re-decodes the icon on a repaint
+                           (see iconBitmap — that decode was the reveal stall). -->
+                      <canvas
+                        class="ico"
+                        role="img"
+                        aria-label={g.name}
+                        use:iconCanvas={{ src: g.icon, i }}
+                      ></canvas>
+                    {:else}
+                      <span class="fallback">{initial(g)}</span>
+                    {/if}
+                    {#if g.windows.length > 1}
+                      <span class="count">{g.windows.length}</span>
+                    {/if}
+                  </span>
+                </span>
             </span>
           </span>
         </button>
@@ -4550,7 +4617,10 @@
   }
   .dock.visibility-hidden {
     pointer-events: none;
-    transform: translate3d(0, calc(100% + 12px), 0);
+    /* The dock keeps its original hidden rest. A separate transform wrapper
+       parks only live launch bounces below it; opacity/visibility suppression
+       here can corrupt WebKitGTK/KWin compositing across later reveal cycles. */
+    transform: translate3d(0, calc(100% + var(--visibility-edge-gap)), 0);
   }
   /* ZPR-10 debug overlays (window.__dockDebug(true)) */
   .dbg {
@@ -4820,6 +4890,7 @@
     will-change: width, height;
   }
   .icon-enter,
+  .launch-visibility-track,
   .icon-bounce {
     position: relative;
     display: flex;
@@ -4830,6 +4901,11 @@
     pointer-events: none;
     will-change: transform, opacity;
     -webkit-user-drag: none;
+  }
+  .launch-visibility-track.compensating {
+    /* Separate from .icon-bounce so the visibility correction composes with,
+       rather than restarts or rewrites, the running launch animation. */
+    will-change: transform;
   }
   .icon-enter {
     box-sizing: content-box;

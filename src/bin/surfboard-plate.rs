@@ -57,8 +57,9 @@ enum Msg {
     Reserve(bool),
     Hidden(bool),
     /// Frontend-clocked slide progress (0 = hidden rest, 1 = shown rest) and
-    /// the icon layer's travel in px. Entering streamed mode suspends the
-    /// local bottom ease.
+    /// the icon layer's shared-path travel in px. Actively bouncing icons may
+    /// add their own animated-overflow correction on a nested wrapper. Entering
+    /// streamed mode suspends the local bottom ease.
     Slide(f64, f64),
     /// Enter streamed mode without moving: primes a slide so the state flip
     /// that follows cannot run local-ease frames before the stream arrives.
@@ -1400,12 +1401,13 @@ fn build(app: &Application) {
                         s.slide_streamed = true;
                         s.last_slide_at = Some(std::time::Instant::now());
                         s.visibility_motion = true;
-                        // Rigid-assembly motion: displace by the SAME pixels as
-                        // the icon layer, whose travel is longer than ours —
-                        // sharing a fraction of two different travels is
-                        // relative motion, the plate visibly leading. Dipping
-                        // below our own hidden margin on the way down is fine;
-                        // deeper off-screen is still off-screen.
+                        // Rigid visible-path motion: displace by the SAME main
+                        // pixels as the icon layer, whose shared travel is
+                        // longer than ours. Individual bouncing icons add their
+                        // own clearance correction; following that would make
+                        // the whole dock's slide feel deeper.
+                        // Dipping below our own hidden margin is fine; deeper
+                        // off-screen is still off-screen.
                         s.bottom_current = if travel.is_finite() && travel > 0.0 {
                             shown - (1.0 - p) * travel
                         } else {

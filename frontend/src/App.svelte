@@ -5168,6 +5168,15 @@
     border-radius: 100px;
     border: calc(1px * var(--badge-mul, 1)) solid var(--counter-badge-outline, #585858);
     background: var(--counter-badge-background, #000000);
+    /* Subtle lift, so the pill separates from icon art of any lightness -- a black
+       badge on dark art otherwise reads as a hole punched in the icon. The lengths
+       carry --badge-mul like every other metric here, so the shadow grows with the
+       badge instead of thinning out as the icon zooms. It rasterizes twice per
+       hover (once per --badge-mul state), not per frame: only the transform on
+       .count-scale moves during the ramp. */
+    box-shadow:
+      0 calc(1px * var(--badge-mul, 1)) calc(3px * var(--badge-mul, 1)) rgba(0, 0, 0, 0.45),
+      0 0 calc(1px * var(--badge-mul, 1)) rgba(0, 0, 0, 0.35);
     color: var(--counter-badge-text, #ececec);
     /* Centre the glyph with flex rather than `align-content` on a block box, and
        tie the line box to the font size. `line-height: 16px` was written for the

@@ -19,12 +19,7 @@ commit when you do.
 
 ## Backlog
 
-1. **[FEAT] Larger, zooming, configurable counter badges** _(moderate)_
-   Increase the counter badge's default size and make its complete presentation
-   zoom with the icon. Add Settings controls for badge appearance, including at
-   least size and color, with live preview and persistence.
-
-2. **[NIT/BUG] Stabilize intermittent tooltip blur-layer changes**
+1. **[NIT/BUG] Stabilize intermittent tooltip blur-layer changes**
    _(moderate — external Better Blur DX work)_
    Roughly 20% of tooltip appearances show a subtly different blur layer,
    possibly when the effect's blur cache updates. Reproduce and fix this at the
@@ -71,6 +66,17 @@ commit when you do.
   synchronization from those traces rather than adding another timing handshake.
 
 ## Done (recent)
+
+- **Larger, zooming, configurable counter badges** (2026-09-05): badges now
+  default to a 22px pill with 12px type, and their complete presentation and
+  corner offset scale with the icon off the existing per-frame magnification
+  value and bottom-center origin. The badge rides `.ico`'s raster contract --
+  laid out at the max-zoom metrics and GPU-scaled DOWN, resting box unscaled and
+  device-grid-snapped (see docs/high-refresh-rendering.md, Fix 2f) -- so it adds
+  no second animation clock, no per-frame badge layout, and no upsampled layer.
+  Appearance Settings now expose live, persisted badge and text sizes plus fill,
+  text, and outline colors; all values are host-normalized, preset-aware, and
+  independently restorable.
 
 - **Larger, configurable indicator dots** (2026-09-05): the running indicator
   defaults to 6px instead of 4px and has a live, persisted 2–12px Layout slider

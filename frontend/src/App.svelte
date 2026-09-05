@@ -160,6 +160,13 @@
       ambient_blur: 3,
       ambient_opacity: 0.2,
     },
+    counter_badge: {
+      size: 22,
+      font_size: 12,
+      background_color: '#000000',
+      text_color: '#ECECEC',
+      outline_color: '#585858',
+    },
   });
   // Canonical semantic layout inputs. Every allocation/anchor below is derived
   // from this host-normalized snapshot; no native surface keeps its own copy.
@@ -547,6 +554,7 @@
         plate: { ...surfaceSettings.plate, ...(patch.plate || {}) },
         tooltip: { ...surfaceSettings.tooltip, ...(patch.tooltip || {}) },
         icon_shadow: { ...surfaceSettings.icon_shadow, ...(patch.icon_shadow || {}) },
+        counter_badge: { ...surfaceSettings.counter_badge, ...(patch.counter_badge || {}) },
       };
       toRust({ type: 'setsurfacesettings', settings: next });
       return next;
@@ -1737,6 +1745,15 @@
       if (Math.abs(nx - sx) < 1e-3 && Math.abs(ny - sy) < 1e-3) continue;
       node.style.setProperty('--snap-x', `${nx.toFixed(4)}px`);
       node.style.setProperty('--snap-y', `${ny.toFixed(4)}px`);
+      // The counter badge is a sibling box with the same left:50%/bottom:0 anchor
+      // and the same resting size, so it lands on the same fractional phase and
+      // wants the same correction — without it the pill's 1px ring straddles two
+      // device pixels on exactly the tiles whose icon we just snapped.
+      const badge = node.parentElement?.querySelector('.count-scale');
+      if (badge) {
+        badge.style.setProperty('--snap-x', `${nx.toFixed(4)}px`);
+        badge.style.setProperty('--snap-y', `${ny.toFixed(4)}px`);
+      }
     }
   }
   // Re-measure whenever the resting geometry can have moved: the end of a
@@ -2898,8 +2915,10 @@
 
   const iconStyle = (i, g = null) => {
     const scale = scales[i] ?? 1;
-    // --icon-size: visual box size (drives .icon-face width/height, badge, bounce math).
-    // --ico-scale: factor to scale the fixed FACE_MAX-rasterized icon down to that size.
+    // --icon-size: visual box size (drives .icon-face width/height and bounce math).
+    // --ico-scale: factor to scale the fixed FACE_MAX-rasterized icon down to that
+    //   size. The counter badge rides the same two vars, so magnifying costs no
+    //   extra per-frame string work and no second envelope sample.
     return `--tx: ${(view.tx[i] ?? 0).toFixed(2)}px; --drag-shift: ${dragShiftFor(i, g).toFixed(2)}px; --icon-size: ${(BASE * scale).toFixed(2)}px; --ico-scale: ${(scale / (1 + BUMP)).toFixed(4)};`;
   };
 
@@ -4456,7 +4475,7 @@
   class:startup-reveal={startupReveal}
   class:visibility-hidden={dockHidden}
   class:debug
-  style={`--base: ${BASE}px; --face-max: ${FACE_MAX}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-bottom: ${PAD_BOTTOM}px; --indicator-size: ${GEOMETRY.indicatorSize}px; --indicator-bottom: ${GEOMETRY.indicatorBottom}px; --tooltip-bottom: ${TOOLTIP_BOTTOM + bottomFill}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --ico-shadow-filter: ${iconShadowFilterMag}; --drag-follower-lift-filter: ${dragFollowerLiftFilter}; --bottom-fill: ${bottomFill}px; --sep-w: ${SEP_W}px; --visibility-edge-gap: ${VISIBILITY_EDGE_GAP}px; --visibility-duration: ${behaviorSettings.visibility?.animation_ms ?? 220}ms;`}
+  style={`--base: ${BASE}px; --face-max: ${FACE_MAX}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-bottom: ${PAD_BOTTOM}px; --indicator-size: ${GEOMETRY.indicatorSize}px; --indicator-bottom: ${GEOMETRY.indicatorBottom}px; --zoom-mul: ${(1 + BUMP).toFixed(4)}; --counter-badge-size: ${surfaceSettings.counter_badge.size}px; --counter-badge-font-size: ${surfaceSettings.counter_badge.font_size}px; --counter-badge-background: ${surfaceSettings.counter_badge.background_color}; --counter-badge-text: ${surfaceSettings.counter_badge.text_color}; --counter-badge-outline: ${surfaceSettings.counter_badge.outline_color}; --tooltip-bottom: ${TOOLTIP_BOTTOM + bottomFill}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --ico-shadow-filter: ${iconShadowFilterMag}; --drag-follower-lift-filter: ${dragFollowerLiftFilter}; --bottom-fill: ${bottomFill}px; --sep-w: ${SEP_W}px; --visibility-edge-gap: ${VISIBILITY_EDGE_GAP}px; --visibility-duration: ${behaviorSettings.visibility?.animation_ms ?? 220}ms;`}
   use:dockPointer
 >
   <div
@@ -4543,7 +4562,9 @@
                       <span class="fallback">{initial(g)}</span>
                     {/if}
                     {#if g.windows.length > 1}
-                      <span class="count">{g.windows.length}</span>
+                      <span class="count-scale" aria-hidden="true">
+                        <span class="count">{g.windows.length}</span>
+                      </span>
                     {/if}
                   </span>
                 </span>
@@ -5096,23 +5117,70 @@
       opacity 160ms ease-out,
       transform 180ms ease-out;
   }
+  /* Same raster contract as .ico: lay the pill out ONCE at the max-zoom metrics
+     (--badge-mul) and GPU-scale it DOWN by --ico-scale, which is always <= 1. The
+     first cut scaled a --base-sized box UP by the live zoom; --icon-zoom > 1 on a
+     will-change layer is an upsample of an already-rasterized pill, which is what
+     made the badge read soft the moment the icon grew. Geometry is unchanged:
+     FACE_MAX * (scale / (1 + BUMP)) == BASE * scale == --icon-size, and every
+     metric inside carries --badge-mul, so the pill and its corner offset still
+     grow with the icon on one compositor transform. */
+  .count-scale {
+    --badge-mul: var(--zoom-mul, 1);
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    width: var(--face-max);
+    height: var(--face-max);
+    transform: translate3d(var(--snap-x, 0px), var(--snap-y, 0px), 0) translateX(-50%)
+      scale(var(--ico-scale, 1));
+    transform-origin: center bottom;
+    /* Deliberately NO transition. `.icon`/`.ico`/`.icon-face` all declare one and
+       then switch it off while magnifying (see .dock.magnifying) for the reason
+       spelled out there: the JS envelope rewrites --ico-scale every frame, so a
+       transition on top is retargeted before it finishes and becomes a ~62ms
+       first-order lag. The badge carrying one made it wobble as the ramp started
+       (the state flip retargets scale 1 -> 1/(1+BUMP) over 110ms while the box
+       resizes instantly) and trail the icon while scrubbing across the row. Any
+       reorder/enter/leave easing the badge needs it inherits from `.icon`. */
+    will-change: transform;
+    pointer-events: none;
+  }
+  /* Rest is the stared-at state, so drop both resamples exactly like .ico does:
+     the box IS the visual size and the pill rasterizes straight to device pixels.
+     Geometry is identical to the magnifying state, so the hand-off is invisible. */
+  .dock:not(.magnifying) .count-scale {
+    --badge-mul: 1;
+    width: var(--icon-size, var(--base));
+    height: var(--icon-size, var(--base));
+    transform: translate3d(var(--snap-x, 0px), var(--snap-y, 0px), 0) translateX(-50%);
+  }
   .count {
     position: absolute;
-    top: -3px;
-    right: -3px;
-    min-width: 20px;
-    height: 20px;
-    padding: 0 4px;
+    top: calc(-3px * var(--badge-mul, 1));
+    right: calc(-3px * var(--badge-mul, 1));
+    min-width: calc(var(--counter-badge-size, 22px) * var(--badge-mul, 1));
+    height: calc(var(--counter-badge-size, 22px) * var(--badge-mul, 1));
+    /* padding tracks the type, not a constant: at 18px text a flat 4px gutter
+       clips two- and three-digit counts against the pill's round ends. */
+    padding: 0 calc(var(--counter-badge-font-size, 12px) * 0.34 * var(--badge-mul, 1));
     box-sizing: border-box;
     border-radius: 100px;
-    border: 1px solid rgba(88, 88, 88, 1);
-    background: rgba(0, 0, 0, 1);
-    color: #ececec;
-    font-size: 11px;
+    border: calc(1px * var(--badge-mul, 1)) solid var(--counter-badge-outline, #585858);
+    background: var(--counter-badge-background, #000000);
+    color: var(--counter-badge-text, #ececec);
+    /* Centre the glyph with flex rather than `align-content` on a block box, and
+       tie the line box to the font size. `line-height: 16px` was written for the
+       old fixed 11px type; with the size now user-settable it stopped centring
+       (and at 18px the line box was shorter than the text). */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: calc(var(--counter-badge-font-size, 12px) * var(--badge-mul, 1));
     font-weight: 700;
-    line-height: 16px;
-    text-align: center;
-    align-content: center;
+    line-height: 1;
+    /* fixed-advance digits: a 9 -> 10 tick must not re-centre the pill mid-hover */
+    font-variant-numeric: tabular-nums;
   }
   .empty {
     color: rgba(255, 255, 255, 0.4);

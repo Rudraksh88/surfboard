@@ -437,6 +437,7 @@ pub enum SurfaceTarget {
     Plate,
     Tooltip,
     IconShadow,
+    CounterBadge,
     All,
 }
 
@@ -623,7 +624,7 @@ mod tests {
         ));
         assert!(matches!(
             parse_settings(
-                r##"{"type":"surfacepreview","patch":{"plate":{"radius":31.5,"outline_style":"glass","outer_outline_color":"#234567","glass_rim_light":0.4,"glass_outer_plus_darker":false,"glass_outer_corner_reach":0.2},"tooltip":{"glass_outer_plus_darker":false,"glass_outer_center_strength":0.8}}}"##
+                r##"{"type":"surfacepreview","patch":{"plate":{"radius":31.5,"outline_style":"glass","outer_outline_color":"#234567","glass_rim_light":0.4,"glass_outer_plus_darker":false,"glass_outer_corner_reach":0.2},"tooltip":{"glass_outer_plus_darker":false,"glass_outer_center_strength":0.8},"counter_badge":{"size":24,"background_color":"#123456"}}}"##
             ),
             Some(SettingsCommand::SurfacePreview { patch })
                 if patch.plate.as_ref().is_some_and(|plate|
@@ -638,11 +639,21 @@ mod tests {
                     tooltip.glass_outer_plus_darker == Some(false)
                         && tooltip.glass_outer_center_strength == Some(0.8)
                 )
+                && patch.counter_badge.as_ref().is_some_and(|badge|
+                    badge.size == Some(24.0)
+                        && badge.background_color.as_deref() == Some("#123456")
+                )
         ));
         assert!(matches!(
             parse_settings(r#"{"type":"resetsurface","target":"tooltip"}"#),
             Some(SettingsCommand::ResetSurface {
                 target: SurfaceTarget::Tooltip
+            })
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"resetsurface","target":"counterbadge"}"#),
+            Some(SettingsCommand::ResetSurface {
+                target: SurfaceTarget::CounterBadge
             })
         ));
         assert!(

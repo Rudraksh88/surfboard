@@ -189,6 +189,8 @@ pub struct SurfaceSettings {
     pub tooltip: TooltipShapeSettings,
     #[serde(default)]
     pub icon_shadow: IconShadowSettings,
+    #[serde(default)]
+    pub counter_badge: CounterBadgeSettings,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
@@ -312,6 +314,20 @@ pub struct IconShadowSettings {
     pub ambient_blur: f64,
     #[serde(default = "default_icon_shadow_ambient_opacity")]
     pub ambient_opacity: f64,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+pub struct CounterBadgeSettings {
+    #[serde(default = "default_counter_badge_size")]
+    pub size: f64,
+    #[serde(default = "default_counter_badge_font_size")]
+    pub font_size: f64,
+    #[serde(default = "default_counter_badge_background_color")]
+    pub background_color: String,
+    #[serde(default = "default_counter_badge_text_color")]
+    pub text_color: String,
+    #[serde(default = "default_counter_badge_outline_color")]
+    pub outline_color: String,
 }
 
 /// The complete user-visible dock contract stored by a named preset.
@@ -585,6 +601,8 @@ pub struct SurfaceSettingsPatch {
     pub tooltip: Option<TooltipShapePatch>,
     #[serde(default)]
     pub icon_shadow: Option<IconShadowPatch>,
+    #[serde(default)]
+    pub counter_badge: Option<CounterBadgePatch>,
 }
 
 #[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
@@ -702,11 +720,27 @@ pub struct IconShadowPatch {
     pub ambient_opacity: Option<f64>,
 }
 
+#[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CounterBadgePatch {
+    #[serde(default)]
+    pub size: Option<f64>,
+    #[serde(default)]
+    pub font_size: Option<f64>,
+    #[serde(default)]
+    pub background_color: Option<String>,
+    #[serde(default)]
+    pub text_color: Option<String>,
+    #[serde(default)]
+    pub outline_color: Option<String>,
+}
+
 impl SurfaceSettings {
     pub fn normalize(&mut self) {
         self.plate.normalize();
         self.tooltip.normalize();
         self.icon_shadow.normalize();
+        self.counter_badge.normalize();
     }
 
     pub fn apply_patch(&mut self, patch: &SurfaceSettingsPatch) {
@@ -842,6 +876,9 @@ impl SurfaceSettings {
         }
         if let Some(icon_shadow) = &patch.icon_shadow {
             self.icon_shadow.apply_patch(icon_shadow);
+        }
+        if let Some(counter_badge) = &patch.counter_badge {
+            self.counter_badge.apply_patch(counter_badge);
         }
         self.normalize();
     }
@@ -1091,6 +1128,50 @@ impl IconShadowSettings {
     }
 }
 
+impl CounterBadgeSettings {
+    pub fn normalize(&mut self) {
+        self.size = pixel_metric(self.size, default_counter_badge_size(), 16.0, 36.0);
+        // Type is capped by the pill it sits in, so the ceiling tracks `size` --
+        // and is itself floored at the 9px minimum, or a small enough badge would
+        // hand f64::clamp a max below its min and panic.
+        self.font_size = pixel_metric(
+            self.font_size,
+            default_counter_badge_font_size(),
+            9.0,
+            (self.size - 4.0).clamp(9.0, 18.0),
+        );
+        self.background_color = normalize_hex_color(
+            &self.background_color,
+            &default_counter_badge_background_color(),
+        );
+        self.text_color =
+            normalize_hex_color(&self.text_color, &default_counter_badge_text_color());
+        self.outline_color = normalize_hex_color(
+            &self.outline_color,
+            &default_counter_badge_outline_color(),
+        );
+    }
+
+    pub fn apply_patch(&mut self, patch: &CounterBadgePatch) {
+        if let Some(value) = patch.size {
+            self.size = value;
+        }
+        if let Some(value) = patch.font_size {
+            self.font_size = value;
+        }
+        if let Some(value) = &patch.background_color {
+            self.background_color = value.clone();
+        }
+        if let Some(value) = &patch.text_color {
+            self.text_color = value.clone();
+        }
+        if let Some(value) = &patch.outline_color {
+            self.outline_color = value.clone();
+        }
+        self.normalize();
+    }
+}
+
 impl LayoutSettings {
     pub fn normalize(&mut self) {
         self.icon_size = pixel_metric(self.icon_size, default_icon_size(), 24.0, 96.0);
@@ -1319,6 +1400,7 @@ impl Default for SurfaceSettings {
             plate: PlateShapeSettings::default(),
             tooltip: TooltipShapeSettings::default(),
             icon_shadow: IconShadowSettings::default(),
+            counter_badge: CounterBadgeSettings::default(),
         }
     }
 }
@@ -1390,6 +1472,18 @@ impl Default for IconShadowSettings {
             ambient_offset_y: default_icon_shadow_ambient_offset_y(),
             ambient_blur: default_icon_shadow_ambient_blur(),
             ambient_opacity: default_icon_shadow_ambient_opacity(),
+        }
+    }
+}
+
+impl Default for CounterBadgeSettings {
+    fn default() -> Self {
+        Self {
+            size: default_counter_badge_size(),
+            font_size: default_counter_badge_font_size(),
+            background_color: default_counter_badge_background_color(),
+            text_color: default_counter_badge_text_color(),
+            outline_color: default_counter_badge_outline_color(),
         }
     }
 }
@@ -1872,6 +1966,22 @@ fn default_icon_shadow_ambient_opacity() -> f64 {
     0.2
 }
 
+fn default_counter_badge_size() -> f64 {
+    22.0
+}
+fn default_counter_badge_font_size() -> f64 {
+    12.0
+}
+fn default_counter_badge_background_color() -> String {
+    "#000000".to_string()
+}
+fn default_counter_badge_text_color() -> String {
+    "#ECECEC".to_string()
+}
+fn default_counter_badge_outline_color() -> String {
+    "#585858".to_string()
+}
+
 fn default_true() -> bool {
     true
 }
@@ -2094,6 +2204,13 @@ mod tests {
                 padding_y: -2.0,
             },
             icon_shadow: IconShadowSettings::default(),
+            counter_badge: CounterBadgeSettings {
+                size: 99.0,
+                font_size: 99.0,
+                background_color: "invalid".into(),
+                text_color: "#abcdef".into(),
+                outline_color: "also-invalid".into(),
+            },
         };
         settings.normalize();
         assert_eq!(settings.plate.radius, 1.0);
@@ -2138,6 +2255,39 @@ mod tests {
         assert_eq!(settings.tooltip.effective_radius(), 32.0);
         assert_eq!(settings.tooltip.padding_x, 48.0);
         assert_eq!(settings.tooltip.padding_y, 0.0);
+        assert_eq!(settings.counter_badge.size, 36.0);
+        assert_eq!(settings.counter_badge.font_size, 18.0);
+        assert_eq!(settings.counter_badge.background_color, "#000000");
+        assert_eq!(settings.counter_badge.text_color, "#ABCDEF");
+        assert_eq!(settings.counter_badge.outline_color, "#585858");
+    }
+
+    #[test]
+    fn counter_badge_type_is_capped_by_the_pill_it_sits_in() {
+        // The Settings slider mirrors this ceiling (see AppearanceSection's
+        // badgeTextMax); if the two ever diverge the text slider springs back.
+        let mut settings = SurfaceSettings::default();
+        settings.apply_patch(&SurfaceSettingsPatch {
+            counter_badge: Some(CounterBadgePatch {
+                size: Some(16.0),
+                font_size: Some(18.0),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(settings.counter_badge.size, 16.0);
+        assert_eq!(settings.counter_badge.font_size, 12.0);
+
+        // Shrinking the pill later pulls type down with it, and the floor holds.
+        settings.apply_patch(&SurfaceSettingsPatch {
+            counter_badge: Some(CounterBadgePatch {
+                size: Some(0.0),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(settings.counter_badge.size, 16.0);
+        assert_eq!(settings.counter_badge.font_size, 12.0);
     }
 
     #[test]
@@ -2162,6 +2312,12 @@ mod tests {
                 glass_outer_corner_reach: Some(0.2),
                 ..Default::default()
             }),
+            counter_badge: Some(CounterBadgePatch {
+                size: Some(27.6),
+                font_size: Some(15.0),
+                background_color: Some("#123abc".into()),
+                ..Default::default()
+            }),
             ..Default::default()
         });
         assert_eq!(settings.plate.radius, 40.0);
@@ -2181,6 +2337,13 @@ mod tests {
         assert_eq!(settings.tooltip.glass_outer_center_strength, 0.7);
         assert_eq!(settings.tooltip.glass_outer_corner_reach, 0.2);
         assert_eq!(settings.tooltip.radius, default_tooltip_radius());
+        assert_eq!(settings.counter_badge.size, 28.0);
+        assert_eq!(settings.counter_badge.font_size, 15.0);
+        assert_eq!(settings.counter_badge.background_color, "#123ABC");
+        assert_eq!(
+            settings.counter_badge.text_color,
+            default_counter_badge_text_color()
+        );
     }
 
     #[test]

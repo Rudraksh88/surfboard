@@ -11,9 +11,11 @@
   const plate = $derived(surface.plate);
   const tooltip = $derived(surface.tooltip);
   const iconShadow = $derived(surface.icon_shadow);
+  const counterBadge = $derived(surface.counter_badge);
   const baselinePlate = $derived(baseline.plate);
   const baselineTooltip = $derived(baseline.tooltip);
   const baselineIconShadow = $derived(baseline.icon_shadow);
+  const baselineCounterBadge = $derived(baseline.counter_badge);
   const plateChanged = $derived(JSON.stringify(plate) !== JSON.stringify(baselinePlate));
   const tooltipChanged = $derived(
     JSON.stringify(tooltip) !== JSON.stringify(baselineTooltip) ||
@@ -33,6 +35,12 @@
     }
   }
   const iconShadowChanged = $derived(JSON.stringify(iconShadow) !== JSON.stringify(baselineIconShadow));
+  // The host caps type at the pill it has to fit inside; mirror that ceiling here
+  // or the slider silently springs back whenever the badge is smaller than 22px.
+  const badgeTextMax = $derived(Math.min(18, Math.max(9, counterBadge.size - 4)));
+  const counterBadgeChanged = $derived(
+    JSON.stringify(counterBadge) !== JSON.stringify(baselineCounterBadge),
+  );
 </script>
 
 <div class="section-column">
@@ -89,6 +97,23 @@
       <SliderRow label="Ambient blur" hint="Softness of the close shadow" value={iconShadow.ambient_blur} min={0} max={32} step={1} unit="px" changed={iconShadow.ambient_blur !== baselineIconShadow.ambient_blur} baseline={baselineIconShadow.ambient_blur} onpreview={(v) => channel.preview('icon_shadow', 'ambient_blur', v)} oncommit={(v) => channel.commit('icon_shadow', 'ambient_blur', v)} />
       <SliderRow label="Ambient opacity" hint="Strength of the close shadow" value={iconShadow.ambient_opacity} min={0} max={1} step={0.01} changed={iconShadow.ambient_opacity !== baselineIconShadow.ambient_opacity} baseline={baselineIconShadow.ambient_opacity} onpreview={(v) => channel.preview('icon_shadow', 'ambient_opacity', v)} oncommit={(v) => channel.commit('icon_shadow', 'ambient_opacity', v)} />
     </section>
+  </div>
+
+  <div class="group-block">
+    <header class="group-head">
+      <div class="group-title"><h2>Counter badges</h2></div>
+      <button class="ghost-button" disabled={!counterBadgeChanged} onclick={() => channel.reset({ target: 'counterbadge' })} use:tip={counterBadgeChanged ? 'Restore counter badge baseline' : 'Counter badges match the preset baseline'} aria-label="Restore counter badge baseline">
+        <RotateCcw aria-hidden="true" />
+      </button>
+    </header>
+    <section class="group" aria-label="Counter badge appearance">
+      <SliderRow label="Badge size" hint="Diameter of single-digit badges" value={counterBadge.size} min={16} max={36} step={1} unit="px" changed={counterBadge.size !== baselineCounterBadge.size} baseline={baselineCounterBadge.size} onpreview={(v) => channel.preview('counter_badge', 'size', v)} oncommit={(v) => channel.commit('counter_badge', 'size', v)} />
+      <SliderRow label="Text size" hint="Size of the window count" value={counterBadge.font_size} min={9} max={badgeTextMax} step={1} unit="px" changed={counterBadge.font_size !== baselineCounterBadge.font_size} baseline={baselineCounterBadge.font_size} onpreview={(v) => channel.preview('counter_badge', 'font_size', v)} oncommit={(v) => channel.commit('counter_badge', 'font_size', v)} />
+      <ColorRow label="Background color" hint="Fill behind the window count" value={counterBadge.background_color} changed={counterBadge.background_color !== baselineCounterBadge.background_color} baseline={baselineCounterBadge.background_color} onpreview={(v) => channel.preview('counter_badge', 'background_color', v)} oncommit={(v) => channel.commit('counter_badge', 'background_color', v)} />
+      <ColorRow label="Text color" hint="Color of the window count" value={counterBadge.text_color} changed={counterBadge.text_color !== baselineCounterBadge.text_color} baseline={baselineCounterBadge.text_color} onpreview={(v) => channel.preview('counter_badge', 'text_color', v)} oncommit={(v) => channel.commit('counter_badge', 'text_color', v)} />
+      <ColorRow label="Outline color" hint="Edge around the badge" value={counterBadge.outline_color} changed={counterBadge.outline_color !== baselineCounterBadge.outline_color} baseline={baselineCounterBadge.outline_color} onpreview={(v) => channel.preview('counter_badge', 'outline_color', v)} oncommit={(v) => channel.commit('counter_badge', 'outline_color', v)} />
+    </section>
+    <p class="group-footnote">Badges magnify with their icon using the same animation frame and scale.</p>
   </div>
 
   <div class="group-block">

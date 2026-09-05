@@ -2579,6 +2579,9 @@ fn open_settings(
                         bridge::SurfaceTarget::IconShadow => {
                             next.icon_shadow = baseline.icon_shadow
                         }
+                        bridge::SurfaceTarget::CounterBadge => {
+                            next.counter_badge = baseline.counter_badge
+                        }
                         bridge::SurfaceTarget::All => next = baseline,
                     }
                     let next = apply_surface_settings(

@@ -349,6 +349,37 @@ baseline**. The residual ~8% drops are the webview's own vblank/compositor jitte
 wait on this WebKitGTK/KWin setup. That's the platform ceiling; the frontend is
 extracting all available headroom.
 
+### Fix 2f — the counter badge joined the contract (2026-09-05)
+
+When the window-count badge was made to magnify with its icon, the first cut gave
+it its own box: a `--base`-sized wrapper scaled UP by the live zoom
+(`scale(--icon-zoom)`, 1 → 1+BUMP) on a `will-change: transform` layer. That is
+precisely the upsample Fix 2 exists to avoid — the pill and its 1px ring rasterize
+once at rest size and the compositor stretches that texture — and it read as a
+visibly soft badge the moment the icon grew.
+
+The badge now uses the same two vars as `.ico`: a `--face-max` box whose interior
+metrics are pre-multiplied by `--badge-mul` (`1 + BUMP` while magnifying), scaled
+DOWN by `--ico-scale`. `FACE_MAX * scale / (1 + BUMP) == BASE * scale`, so the
+geometry is unchanged — the pill, its type, its border and its corner offset all
+still grow with the icon on one compositor transform, off the existing envelope
+sample, with no second clock and no per-frame relayout. At rest it drops to the
+`--icon-size` box with no scale, the same one-resample path `.ico` takes, and
+`snapRestPhase` writes the tile's measured `--snap-x/y` onto the badge as well:
+it is a sibling box with the same `left: 50%` / `bottom: 0` anchor and the same
+resting size, so it shares the fractional phase the correction cancels.
+
+One trap on the way: the badge was first given `.ico`'s `transition: transform
+110ms ease-out` without also being added to the `.dock.magnifying` list that
+switches it back off. Live, that transition wobbled the badge as the ramp started
+(the rest->magnify flip retargets its scale from 1 to `1/(1+BUMP)` over 110ms
+while the box resizes in one frame) and left it visibly trailing its own icon
+while scrubbing across the row — the same ~62ms first-order lag the `.dock.magnifying`
+comment describes, seen in isolation because only one element had it. The badge now
+declares no transition at all; the reorder/enter/leave easing it actually wants it
+inherits from `.icon`. Note that `.ico`'s own `transition` declaration has been
+inert since Fix 2e added the resting rule — both states now override it.
+
 ## Portability / caveats
 
 - The mm-shim reads the connected connector's EDID at runtime; the card number and

@@ -94,6 +94,36 @@ condition. It also remains generation-gated, so a callback from an older reveal 
 hide a newer one. `wants_hidden()` continues to enforce mode policy, settings/menu/
 thumbnail holds, drag state, obstruction state, and startup choreography.
 
+## Temporary capture after edge contact
+
+With sensitivity set to 1px, moving up by a single pixel used to release the strip
+while icon input was still locked. Pointer contact with the configured edge now
+expands the input band to at least 24px, including during the brief cooldown after a
+hide so rapid retries get the same tolerance. It stays expanded
+through dwell and the reveal animation, then returns to the configured sensitivity
+250ms after reveal completion. Entering the icons, leaving the wider strip, hiding,
+or applying settings clears the expansion early. Sensitivities of 24px or more retain
+their configured height; drag-and-drop does not arm this pointer capture.
+
+The invisible backing surface is allocated at `max(configured sensitivity, 24px)`.
+Only its bottom-aligned input region expands; the remaining area passes input through
+while inactive. Resizing the window at edge contact would itself risk a synthetic
+leave and shift the coordinates used to seed magnification. Keeping its geometry
+stable avoids both. The settings hint still paints the configured strip height.
+
+This expansion never becomes a visibility lease. A pointer that leaves the wider
+band follows the existing exit and hide policy. Icon input still commits before the
+strip cuts its hole. The capture deadline cannot be extended by mouse motion or a
+late completion callback. An initial timeout of reveal delay plus animation duration
+plus 2000ms bounds capture if the frontend stalls before reporting completion.
+
+The additional `reveal_state_tests` cover 1px activation versus movement within the
+expanded band, click-through over the icon handoff hole, larger configured heights,
+and expiry after both normal completion and a stalled reveal. Live acceptance should
+repeat rapid edge approaches with 1px sensitivity in both hiding modes, including a
+small upward movement during dwell/reveal, a full departure, and a stationary pointer
+beside the dock until the band contracts.
+
 ## Regression checks
 
 The pure ownership predicate is covered by `reveal_state_tests`: abandonment is true

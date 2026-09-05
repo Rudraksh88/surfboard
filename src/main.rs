@@ -1015,7 +1015,18 @@ fn build_dock(app: &Application) {
             let alpha = 0.4 * manager.edge_hint_alpha();
             if alpha > 0.0 {
                 use std::f64::consts::{FRAC_PI_2, PI};
-                let (w, h) = (width as f64, height as f64);
+                let configured_height = manager
+                    .0
+                    .config
+                    .borrow()
+                    .behavior
+                    .visibility
+                    .edge_sensitivity_px as i32;
+                let h = f64::from(configured_height.min(height));
+                let w = f64::from(width);
+                // The backing surface also has room for temporary reveal
+                // capture. The settings hint shows only the configured strip.
+                cr.translate(0.0, f64::from(height) - h);
                 let r = (h / 2.0).min(4.0);
                 cr.new_sub_path();
                 cr.arc(w - r, r, r, -FRAC_PI_2, 0.0);
@@ -5186,6 +5197,54 @@ fn edge_geometry_locked(edge_revealed: bool, input_active: bool, handoff_pending
     edge_revealed && (!input_active || handoff_pending)
 }
 
+const EDGE_REVEAL_CAPTURE_PX: i32 = 24;
+const EDGE_REVEAL_SETTLE_MS: u64 = 250;
+
+/// A wider strip only after pointer contact with the configured edge. This changes
+/// spatial tolerance, not pointer ownership or the configured hide delay.
+#[derive(Clone, Copy, Debug, Default)]
+struct EdgeRevealCapture {
+    until: Option<std::time::Instant>,
+}
+
+impl EdgeRevealCapture {
+    fn start(now: std::time::Instant, reveal_delay_ms: u32, animation_ms: u32) -> Self {
+        // Covers dwell, the 1500ms frontend-readiness fallback, and the slide
+        // deadline. Normal completion shortens this to the settling interval.
+        let budget_ms = u64::from(reveal_delay_ms) + u64::from(animation_ms) + 2_000;
+        Self {
+            until: Some(now + std::time::Duration::from_millis(budget_ms)),
+        }
+    }
+
+    fn settled(self, now: std::time::Instant) -> Self {
+        Self {
+            until: self.until.map(|until| {
+                until.min(now + std::time::Duration::from_millis(EDGE_REVEAL_SETTLE_MS))
+            }),
+        }
+    }
+
+    fn active(self, now: std::time::Instant) -> bool {
+        self.until.is_some_and(|until| now < until)
+    }
+}
+
+fn edge_input_band(
+    width: i32,
+    surface_height: i32,
+    configured_height: i32,
+    expanded: bool,
+) -> gtk4::cairo::RectangleInt {
+    let height = if expanded {
+        configured_height.max(EDGE_REVEAL_CAPTURE_PX)
+    } else {
+        configured_height
+    }
+    .clamp(1, surface_height.max(1));
+    gtk4::cairo::RectangleInt::new(0, surface_height.max(1) - height, width.max(1), height)
+}
+
 /// Which surface currently owns an edge-triggered pointer. Cutting the
 /// Overlay strip's hole can produce its leave before KWin replays the enter on
 /// the already-committed icon input region. Preserve that committed ownership
@@ -5374,9 +5433,69 @@ mod preset_view_tests {
 #[cfg(test)]
 mod reveal_state_tests {
     use super::{
-        edge_geometry_locked, edge_hole_ready, edge_hover_seed_abandoned,
-        EdgePointerOwnership, RevealPhase,
+        edge_geometry_locked, edge_hole_ready, edge_hover_seed_abandoned, edge_input_band,
+        EdgePointerOwnership, EdgeRevealCapture, RevealPhase,
     };
+
+    #[test]
+    fn one_pixel_activation_tolerates_jitter_only_during_capture() {
+        use gtk4::cairo::Region;
+
+        let normal = Region::create_rectangle(&edge_input_band(400, 24, 1, false));
+        let capture = Region::create_rectangle(&edge_input_band(400, 24, 1, true));
+        assert!(normal.contains_point(200, 23));
+        assert!(!normal.contains_point(200, 22));
+        assert!(capture.contains_point(200, 22));
+        assert!(capture.contains_point(200, 0));
+        assert!(!capture.contains_point(200, -1));
+        assert!(!capture.contains_point(400, 23));
+
+        // Icon handoff still cuts through the expanded strip; its sides can
+        // retain the pointer briefly without intercepting clicks on icons.
+        capture
+            .subtract_rectangle(&gtk4::cairo::RectangleInt::new(100, 0, 200, 24))
+            .unwrap();
+        assert!(!capture.contains_point(200, 22));
+        assert!(capture.contains_point(50, 22));
+    }
+
+    #[test]
+    fn capture_preserves_larger_sensitivity_and_clips_to_actual_surface() {
+        for configured in [24, 32, 64] {
+            let normal = edge_input_band(400, configured, configured, false);
+            let capture = edge_input_band(400, configured, configured, true);
+            assert_eq!(normal, capture);
+            assert_eq!(capture.height(), configured);
+            assert_eq!(capture.y(), 0);
+        }
+        let configuring = edge_input_band(400, 1, 1, true);
+        assert_eq!(configuring.y(), 0);
+        assert_eq!(configuring.height(), 1);
+    }
+
+    #[test]
+    fn capture_outlasts_dwell_and_slide_then_expires_without_renewal() {
+        use std::time::{Duration, Instant};
+
+        let now = Instant::now();
+        let capture = EdgeRevealCapture::start(now, 2_000, 1_000);
+        let finished = now + Duration::from_millis(3_100);
+        assert!(capture.active(finished));
+        let settled = capture.settled(finished);
+        assert!(settled.active(finished + Duration::from_millis(249)));
+        assert!(!settled.active(finished + Duration::from_millis(250)));
+        assert!(!settled
+            .settled(finished + Duration::from_millis(500))
+            .active(finished + Duration::from_millis(500)));
+
+        // A stalled reveal is bounded, and completion after a leave/reset
+        // cannot re-arm capture for a pointer that has already gone.
+        assert!(!capture.active(now + Duration::from_millis(5_000)));
+        assert!(!EdgeRevealCapture::default().settled(finished).active(finished));
+        let instant = EdgeRevealCapture::start(now, 0, 0).settled(now);
+        assert!(instant.active(now + Duration::from_millis(249)));
+        assert!(!instant.active(now + Duration::from_millis(250)));
+    }
 
     #[test]
     fn icon_input_stays_locked_until_the_slide_finishes() {
@@ -5485,6 +5604,9 @@ struct DockVisibilityInner {
     // the edge holds the dock open) and floors the re-hide grace so a zero
     // hide delay cannot drop the dock mid-travel.
     edge_revealed: Cell<bool>,
+    // The surface is tall enough at rest, but input stays at the user's
+    // sensitivity until a pointer dwell arms this bounded expansion.
+    edge_capture: Cell<EdgeRevealCapture>,
     // Actual trigger-strip presence plus provisional ownership by a committed
     // icon input region. The latter bridges a compositor-dropped enter for a
     // stationary pointer after the strip cuts its hole.
@@ -5564,6 +5686,7 @@ struct DockVisibilityInner {
     raw_zone: Cell<i32>,
     hide_timer: RefCell<Option<glib::SourceId>>,
     reveal_timer: RefCell<Option<glib::SourceId>>,
+    edge_capture_timer: RefCell<Option<glib::SourceId>>,
     // Hover/visibility disagreement watchdog. Hover exits on the silhouette
     // test the moment motion says outside; visibility (pointer_inside)
     // deliberately waits for the real GDK crossing — which the compositor can
@@ -5631,6 +5754,7 @@ impl DockVisibilityManager {
             hover_outside: Cell::new(true),
             obstructed: Cell::new(false),
             edge_revealed: Cell::new(false),
+            edge_capture: Cell::new(EdgeRevealCapture::default()),
             edge_pointer_ownership: Cell::new(EdgePointerOwnership::default()),
             edge_pointer: Cell::new(None),
             edge_handoff_pending: Cell::new(false),
@@ -5654,6 +5778,7 @@ impl DockVisibilityManager {
             raw_zone: Cell::new(0),
             hide_timer: RefCell::new(None),
             reveal_timer: RefCell::new(None),
+            edge_capture_timer: RefCell::new(None),
             pointer_gone_timer: RefCell::new(None),
             edge_handoff_timer: RefCell::new(None),
             plate_reveal_timer: RefCell::new(None),
@@ -5688,8 +5813,46 @@ impl DockVisibilityManager {
         }
     }
 
+    fn set_edge_capture(&self, capture: EdgeRevealCapture) {
+        Self::cancel_timer(&self.0.edge_capture_timer);
+        if self.0.edge_capture.replace(capture).until != capture.until {
+            self.sync_edge_input();
+        }
+        if let Some(until) = capture.until {
+            let manager = self.clone();
+            *self.0.edge_capture_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+                until.saturating_duration_since(std::time::Instant::now()),
+                move || {
+                    manager.0.edge_capture_timer.borrow_mut().take();
+                    if manager.0.edge_capture.get().until == Some(until) {
+                        manager.set_edge_capture(EdgeRevealCapture::default());
+                    }
+                },
+            ));
+        }
+    }
+
+    fn begin_edge_capture(&self) {
+        if !self.edge_inside()
+            || self.0.drag_in_strip.get()
+            || self.0.edge_capture.get().until.is_some()
+        {
+            return;
+        }
+        let settings = self.0.config.borrow().behavior.visibility.clone();
+        if settings.edge_sensitivity_px as i32 >= EDGE_REVEAL_CAPTURE_PX {
+            return;
+        }
+        self.set_edge_capture(EdgeRevealCapture::start(
+            std::time::Instant::now(),
+            settings.reveal_delay_ms,
+            settings.animation_ms,
+        ));
+    }
+
     /// Derive the strip's input region from the current visibility state.
-    /// Hidden: the full strip is the reveal trigger. Edge-revealed (dock up
+    /// Hidden: the configured band is the reveal trigger, briefly expanded
+    /// after a pointer dwell starts. Edge-revealed (dock up
     /// but the pointer never reached it): the strip stays live so lingering
     /// at the screen edge holds the dock open — with a hole cut over the
     /// dock's own window so icon clicks at the very edge pass through.
@@ -5701,10 +5864,16 @@ impl DockVisibilityManager {
         let region = gtk4::cairo::Region::create();
         let width = self.0.edge_window.width().max(1);
         let height = self.0.edge_window.height().max(1);
+        let band = edge_input_band(
+            width,
+            height,
+            self.0.config.borrow().behavior.visibility.edge_sensitivity_px as i32,
+            self.0.edge_capture.get().active(std::time::Instant::now()),
+        );
         if self.hidden() {
-            let _ = region.union_rectangle(&gtk4::cairo::RectangleInt::new(0, 0, width, height));
+            let _ = region.union_rectangle(&band);
         } else if self.0.edge_revealed.get() {
-            let _ = region.union_rectangle(&gtk4::cairo::RectangleInt::new(0, 0, width, height));
+            let _ = region.union_rectangle(&band);
             // The hole matches the dock's interactive row — NOT the icon
             // window (max-zoom envelope, wide enough to swallow the strip)
             // and not the plate (its side padding would leave a dead margin
@@ -5988,6 +6157,7 @@ impl DockVisibilityManager {
             // stream detection plus the timer below.
             self.0.reveal_phase.set(RevealPhase::Retracting(generation));
             self.0.edge_revealed.set(false);
+            self.set_edge_capture(EdgeRevealCapture::default());
             self.0.hidden_at.set(Some(std::time::Instant::now()));
             self.cancel_edge_handoff();
             surface_send(&self.0.plate, "slidehold");
@@ -6018,6 +6188,7 @@ impl DockVisibilityManager {
         // pre-armed zoom publishes new geometry during the visibility slide.
         self.0.reveal_phase.set(RevealPhase::Preparing(generation));
         if !self.0.edge_revealed.get() {
+            self.set_edge_capture(EdgeRevealCapture::default());
             self.sync_edge_input();
         }
         self.sync_frontend();
@@ -6194,6 +6365,7 @@ impl DockVisibilityManager {
             // Keep the trigger's old full-width region until the icon
             // surface has committed its restored input region.
             self.begin_edge_handoff();
+            self.set_edge_capture(self.0.edge_capture.get().settled(std::time::Instant::now()));
         } else {
             self.sync_edge_input();
         }
@@ -6376,6 +6548,9 @@ impl DockVisibilityManager {
 
     fn reconcile(&self) {
         Self::cancel_timer(&self.0.reveal_timer);
+        if self.hidden() {
+            self.set_edge_capture(EdgeRevealCapture::default());
+        }
         if self.wants_hidden() {
             self.schedule_hide();
         } else {
@@ -6399,7 +6574,9 @@ impl DockVisibilityManager {
         self.0.edge_pointer_ownership.set(
             self.edge_ownership().without_committed_icon(),
         );
-        if self.0.edge_revealed.replace(false) {
+        let was_revealed = self.0.edge_revealed.replace(false);
+        self.set_edge_capture(EdgeRevealCapture::default());
+        if was_revealed {
             self.sync_edge_input();
         }
     }
@@ -6597,6 +6774,12 @@ impl DockVisibilityManager {
             Self::cancel_timer(&self.0.hide_timer);
             return;
         }
+        if !self.0.config.borrow().behavior.visibility.can_hide() {
+            return;
+        }
+        // Protect a real approach even during the brief replay cooldown:
+        // waiting until its dwell timer is armed leaves rapid retries at 1px.
+        self.begin_edge_capture();
         // The strip re-arms one commit after the hide; an enter that fast is
         // the compositor replaying focus for a pointer already parked there.
         // A deliberate leave clears the stamp so an instant retry still works.
@@ -6620,9 +6803,6 @@ impl DockVisibilityManager {
                 });
                 return;
             }
-        }
-        if !self.0.config.borrow().behavior.visibility.can_hide() {
-            return;
         }
         self.arm_reveal_timer();
     }
@@ -6673,6 +6853,7 @@ impl DockVisibilityManager {
     /// (Re)start the edge-dwell reveal countdown.
     fn arm_reveal_timer(&self) {
         Self::cancel_timer(&self.0.reveal_timer);
+        self.begin_edge_capture();
         let delay = self.0.config.borrow().behavior.visibility.reveal_delay_ms;
         let manager = self.clone();
         *self.0.reveal_timer.borrow_mut() = Some(glib::timeout_add_local_once(
@@ -6698,6 +6879,7 @@ impl DockVisibilityManager {
     /// here.
     fn drag_strip_enter(&self) {
         self.0.drag_in_strip.set(true);
+        self.set_edge_capture(EdgeRevealCapture::default());
         if !self.hidden() {
             Self::cancel_timer(&self.0.hide_timer);
             return;
@@ -6734,6 +6916,7 @@ impl DockVisibilityManager {
             self.edge_ownership().strip_left(),
         );
         self.0.edge_pointer.set(None);
+        self.set_edge_capture(EdgeRevealCapture::default());
         self.0.hidden_at.set(None);
         Self::cancel_timer(&self.0.reveal_timer);
         if !self.hidden() {
@@ -7021,16 +7204,17 @@ impl DockVisibilityManager {
         // size_request alone only raises the minimum — a narrower span would
         // never shrink the mapped window. Move the default size with it so the
         // layer surface renegotiates in both directions.
-        self.0
-            .edge_window
-            .set_size_request(span, settings.edge_sensitivity_px as i32);
-        self.0
-            .edge_window
-            .set_default_size(span, settings.edge_sensitivity_px as i32);
+        // Allocate the capture headroom before the pointer arrives. Expanding
+        // only the input region avoids resize-generated leave events and keeps
+        // strip-to-icon pointer coordinates stable throughout the reveal.
+        let height = (settings.edge_sensitivity_px as i32).max(EDGE_REVEAL_CAPTURE_PX);
+        self.0.edge_window.set_size_request(span, height);
+        self.0.edge_window.set_default_size(span, height);
     }
 
     fn apply_settings(&self) {
         let settings = self.0.config.borrow().behavior.visibility.clone();
+        self.set_edge_capture(EdgeRevealCapture::default());
         self.sync_edge_geometry();
         let geometry = (
             settings.edge_span_px,
@@ -7062,14 +7246,14 @@ fn create_edge_trigger(
     let window = ApplicationWindow::builder()
         .application(app)
         .default_width(settings.edge_span_px as i32)
-        .default_height(settings.edge_sensitivity_px as i32)
+        .default_height((settings.edge_sensitivity_px as i32).max(EDGE_REVEAL_CAPTURE_PX))
         .build();
     window.init_layer_shell();
     window.set_layer(Layer::Overlay);
     window.set_anchor(Edge::Bottom, true);
     window.set_exclusive_zone(-1);
     window.set_keyboard_mode(KeyboardMode::None);
-    // WindowType::Dock, as for the icon window above — without it this 1px strip
+    // WindowType::Dock, as for the icon window above — without it this invisible strip
     // gets its own tile in the Overview/Present Windows heap. Overlay stacking is
     // unaffected by the type.
     window.set_namespace(Some("dock"));

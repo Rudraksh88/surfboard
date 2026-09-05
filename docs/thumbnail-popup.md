@@ -477,9 +477,13 @@ window uuids, which is fine for chrome/geometry work).
 - **Bottom edge + outline clipped ~1–2px.** Cause is fractional display scaling
   (this laptop is 1.5×): an odd *logical* size or margin maps to a half physical
   pixel, and KWin drops the bottom/right physical row (taking the edge outline
-  with it). Fix = snap both to an even logical value, because even × 1.5 is
-  always integer: `gridSnap()` on the surface size in popup.qml, `snapEven()`
-  on the layer margins in main.cpp. (Even is the pragmatic snap for 1.5×; a
+  with it). The original fix snapped both axes to an even logical value, because
+  even × 1.5 is always integer: `gridSnap()` on the surface size in popup.qml
+  and `snapEven()` on the layer margins in main.cpp. The later shared-arrow
+  alignment keeps that snap for x, but preserves the host's exact integer y so
+  the thumbnail and GTK tooltip tips cannot differ by one pixel; the pointed
+  path is inset from the surface bottom, so its outline remains inside the
+  buffer. (Even is the pragmatic x snap for 1.5×; a
   general fix would snap to `round(v*dpr)/dpr`, but even covers 1.25× partially
   and 1.5×/2× fully.)
 - **Ghost of the popup lingers a few ms after dismissal.** Cause: the host tore

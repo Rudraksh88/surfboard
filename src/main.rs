@@ -1356,11 +1356,11 @@ fn build_dock(app: &Application) {
                     dismiss_native_menu(&menu_helper);
                 }
                 bridge::Command::Thumbs { spec } => {
-                    let spec = thumbs_spec_with_arrow(spec, &config.borrow().surfaces.tooltip);
+                    let spec = thumbs_spec_with_tooltip_geometry(spec, &config.borrow());
                     show_thumbs(&webview, &win, &spec, &thumb_session, &thumb_gen)
                 }
                 bridge::Command::UpdateThumbs { spec } => {
-                    let spec = thumbs_spec_with_arrow(spec, &config.borrow().surfaces.tooltip);
+                    let spec = thumbs_spec_with_tooltip_geometry(spec, &config.borrow());
                     update_thumbs(&thumb_session, &spec);
                 }
                 bridge::Command::ThumbAnchor { offset_x } => {
@@ -4940,16 +4940,83 @@ fn push_thumb_event(webview: &WebView, event: &serde_json::Value) {
     webview.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
 }
 
-/// Send a replacement spec line to the open popup, if any.
-/// The popup draws a tooltip-style pointer, so the live tooltip arrow shape
-/// rides along with every thumbs spec (open and replacement alike) — the two
-/// helpers stay visually in sync without the thumbnailer reading settings.
-fn thumbs_spec_with_arrow(
+fn tooltip_baseline_px(max_zoom: f64) -> i32 {
+    if max_zoom > 1.0 {
+        5
+    } else {
+        10
+    }
+}
+
+fn tooltip_clearance_px(max_zoom: f64, user_offset: i32) -> i32 {
+    tooltip_baseline_px(max_zoom) + user_offset
+}
+
+fn tooltip_floating_margin_px(floating_margin: f64) -> i32 {
+    if floating_margin.is_finite() {
+        floating_margin.round().max(0.0) as i32
+    } else {
+        0
+    }
+}
+
+fn tooltip_zone(
+    raw_zone: i32,
+    reserves_space: bool,
+    floating_margin: f64,
+    max_zoom: f64,
+    user_offset: i32,
+) -> i32 {
+    let margin = tooltip_floating_margin_px(floating_margin);
+    let base = if reserves_space { raw_zone } else { -margin };
+    base - tooltip_clearance_px(max_zoom, user_offset)
+}
+
+/// Convert the frontend's logical tooltip anchor to a margin from the true
+/// screen edge. The GTK tooltip is exclusive-zone 0, so KWin first places it
+/// above the plate strut and the helper cancels that displacement via `zone`.
+/// The Qt thumbnail is exclusive-zone -1 and starts at the screen edge; folding
+/// in the invariant floating-margin displacement plus the same clearance makes
+/// both arrow tips land at the identical screen Y.
+fn tooltip_screen_bottom(
+    frontend_bottom: f64,
+    floating_margin: f64,
+    max_zoom: f64,
+    user_offset: i32,
+) -> i32 {
+    let anchor = if frontend_bottom.is_finite() {
+        frontend_bottom.round().max(0.0) as i32
+    } else {
+        0
+    };
+    let margin = tooltip_floating_margin_px(floating_margin);
+    (anchor + margin + tooltip_clearance_px(max_zoom, user_offset)).max(0)
+}
+
+/// The popup draws a tooltip-style pointer, so every open/replacement spec is
+/// normalized to the tooltip's complete geometry contract: live arrow shape
+/// and the same physical arrow-tip Y. The thumbnailer therefore needs no copy
+/// of dock settings or knowledge of the plate's exclusive zone.
+fn thumbs_spec_with_tooltip_geometry(
     spec: &serde_json::Value,
-    tooltip: &config::TooltipShapeSettings,
+    config: &config::Config,
 ) -> serde_json::Value {
     let mut spec = spec.clone();
     if let Some(map) = spec.as_object_mut() {
+        let frontend_bottom = map
+            .get("bottom")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0);
+        map.insert(
+            "bottom".to_string(),
+            serde_json::json!(tooltip_screen_bottom(
+                frontend_bottom,
+                config.layout.floating_margin,
+                config.layout.max_zoom,
+                config.behavior.tooltip_offset_px,
+            )),
+        );
+        let tooltip = &config.surfaces.tooltip;
         map.insert(
             "arrow".to_string(),
             serde_json::json!({
@@ -4963,6 +5030,67 @@ fn thumbs_spec_with_arrow(
     spec
 }
 
+#[cfg(test)]
+mod tooltip_anchor_tests {
+    use super::{thumbs_spec_with_tooltip_geometry, tooltip_screen_bottom, tooltip_zone};
+
+    #[test]
+    fn direct_popup_margin_matches_the_zoomed_tooltip_tip() {
+        // Shipped geometry: frontend anchor 120, invariant margin 8, zoomed
+        // baseline 5. This is the tooltip's actual screen-edge tip at 133px.
+        assert_eq!(tooltip_screen_bottom(120.0, 8.0, 1.8, 0), 133);
+    }
+
+    #[test]
+    fn direct_popup_margin_tracks_flat_baseline_and_user_offset() {
+        assert_eq!(tooltip_screen_bottom(76.0, 12.0, 1.0, -3), 95);
+        assert_eq!(tooltip_screen_bottom(76.0, 12.0, 1.0, 24), 122);
+    }
+
+    #[test]
+    fn direct_margin_matches_zone_zero_placement_in_every_dock_regime() {
+        // Floating and docked styles have different logical anchors/raw zones,
+        // while reserving and auto-hide modes choose different layer origins.
+        // All four routes must reduce to the same direct screen-edge margin.
+        for (raw_zone, frontend_bottom) in [(82, 120.0), (74, 112.0)] {
+            for reserves_space in [true, false] {
+                let margin = 8;
+                let zone = tooltip_zone(raw_zone, reserves_space, 8.0, 1.8, 0);
+                let layer_origin = if reserves_space {
+                    raw_zone + margin
+                } else {
+                    0
+                };
+                assert_eq!(
+                    layer_origin + frontend_bottom as i32 - zone,
+                    tooltip_screen_bottom(frontend_bottom, 8.0, 1.8, 0)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn thumbnail_spec_receives_the_complete_tooltip_geometry() {
+        let mut config = crate::config::Config::default();
+        config.layout.floating_margin = 8.0;
+        config.layout.max_zoom = 1.8;
+        config.behavior.tooltip_offset_px = 2;
+        config.surfaces.tooltip.arrow_height = 9.0;
+
+        let spec = thumbs_spec_with_tooltip_geometry(
+            &serde_json::json!({"bottom": 120, "windows": [{"uuid": "a"}]}),
+            &config,
+        );
+        assert_eq!(spec["bottom"], 135);
+        assert_eq!(spec["arrow"]["height"], 9.0);
+        assert_eq!(
+            spec["arrow"]["tipRadius"],
+            config.surfaces.tooltip.tip_radius
+        );
+    }
+}
+
+/// Send a replacement spec line to the open popup, if any.
 fn update_thumbs(session: &ThumbSession, spec: &serde_json::Value) {
     use std::io::Write;
     let spec_line = serde_json::to_string(spec).unwrap_or_else(|_| "{}".into());
@@ -6651,19 +6779,19 @@ impl DockVisibilityManager {
         // docked-mode compensation keeps that invariant). Without a strut the
         // surface starts at the screen edge, so bake the same margin in as a
         // negative zone — the helper computes margin as `bottom - zone`.
-        let base = if config.behavior.visibility.reserves_space() {
-            self.0.raw_zone.get()
-        } else {
-            -(config.layout.floating_margin.round() as i32)
-        };
         // The frontend's own tooltip gap is small and the helper's arrow
         // projects back toward the icon, so a host-side baseline provides the
         // designed clearance; the user offset is relative to it. The frontend
         // anchors the tooltip to the max-zoom envelope, so with magnification
         // the envelope headroom already contributes distance (5px reads
         // right), while a flat dock needs the full 10px from us.
-        let baseline = if config.layout.max_zoom > 1.0 { 5 } else { 10 };
-        let zone = base - (baseline + config.behavior.tooltip_offset_px);
+        let zone = tooltip_zone(
+            self.0.raw_zone.get(),
+            config.behavior.visibility.reserves_space(),
+            config.layout.floating_margin,
+            config.layout.max_zoom,
+            config.behavior.tooltip_offset_px,
+        );
         surface_send(&self.0.tooltip, &format!("zone {zone}"));
     }
 

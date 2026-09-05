@@ -913,6 +913,10 @@
   const TOOLTIP_WIDTH_FUDGE = 4;
   const TOOLTIP_CX_NUDGE = 0; // px: tooltip horizontal centering correction (ZPR-27, calibrated by eye)
   let TOOLTIP_BOTTOM = $derived(PAD_BOTTOM + BASE * (1 + BUMP) + TOOLTIP_GAP);
+  // Canonical logical arrow-tip anchor shared by the GTK tooltip and Qt
+  // thumbnail popup. The host converts this to a true screen-edge margin for
+  // helpers that ignore the plate's exclusive zone (the thumbnailer).
+  let TOOLTIP_ANCHOR_BOTTOM = $derived(Math.round(TOOLTIP_BOTTOM + bottomFill));
   const LAUNCH_TIMEOUT_MS = 15000;
   const ENTER_MS = 460;
   const EXIT_MS = 300;
@@ -2620,7 +2624,7 @@
     const cx = Math.round(tooltipX - restingPlateW / 2) + ttNudge;
     const w = Math.min(TOOLTIP_MAX_W, Math.max(1, Math.ceil(tooltipEl.offsetWidth + TOOLTIP_WIDTH_FUDGE)));
     const h = Math.max(1, Math.ceil(tooltipEl.offsetHeight));
-    const bottom = Math.round(TOOLTIP_BOTTOM + bottomFill);
+    const bottom = TOOLTIP_ANCHOR_BOTTOM;
     const key = `1:${cx}:${w}:${h}:${bottom}:${tooltipName}`;
     if (key === lastTooltipPlateKey) return;
 
@@ -3205,7 +3209,7 @@
     tooltipVisible = false; // the popup replaces the name tooltip
     const spec = thumbSpec(g, idx);
     lastThumbArrowOffsetX = spec.arrowOffsetX;
-    lastThumbSpecJson = thumbnailSpecKey(spec);
+    lastThumbSpecJson = thumbSpecCacheKey(spec);
     toRust({ type: 'thumbs', spec });
   }
 
@@ -3217,7 +3221,9 @@
       // The body is stable at rest; the arrow independently follows the live
       // magnified icon centre and relaxes back with it on the way to the popup.
       ...anchors,
-      bottom: bottomFill + ENVELOPE_H + 8, // same shelf as the tooltip / menu
+      // Same logical arrow-tip anchor as sendTooltipPlate(); the host accounts
+      // for the helpers' different layer-shell exclusive-zone semantics.
+      bottom: TOOLTIP_ANCHOR_BOTTOM,
       icon: g.icon || '',
       thumbnailWidth: windowPreviewSettings.thumbnail_width,
       thumbnailHeight: windowPreviewSettings.thumbnail_height,
@@ -3225,6 +3231,13 @@
       panelPadding: windowPreviewSettings.panel_padding,
       windows: buildThumbnailWindows(g),
     };
+  }
+
+  // `bottom` is the shared logical anchor, but the host's physical conversion
+  // also depends on these settings. Include them in the local dedupe key so an
+  // open popup receives a fresh normalized spec when that conversion changes.
+  function thumbSpecCacheKey(spec) {
+    return `${MARGIN_BOTTOM}:${BUMP > 0 ? 1 : 0}:${behaviorSettings.tooltip_offset_px}:${thumbnailSpecKey(spec)}`;
   }
 
   function syncThumbArrowAnchor() {
@@ -3324,7 +3337,7 @@
       return;
     }
     const spec = thumbSpec(g, idx);
-    const json = thumbnailSpecKey(spec);
+    const json = thumbSpecCacheKey(spec);
     if (json === lastThumbSpecJson) return;
     lastThumbSpecJson = json;
     lastThumbArrowOffsetX = spec.arrowOffsetX;

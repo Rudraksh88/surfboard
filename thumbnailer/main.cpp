@@ -395,10 +395,12 @@ int main(int argc, char **argv)
     // Anchor bottom-left with margins, centred on the tile's rest center; the
     // pointer has its own live visual-center anchor. The popup must never take
     // keyboard focus (dismissal is frontend-owned).
-    // Round a logical coordinate down to an even value. At fractional display
-    // scaling (1.5x here) an odd logical margin puts the surface edge on a half
-    // physical pixel, which blurs/clips the outline; even * 1.5 is integer. The
-    // QML side snaps the surface *size* the same way (gridSnap in popup.qml).
+    // Round the horizontal logical coordinate down to an even value. At
+    // fractional display scaling (1.5x here) an odd x margin puts the surface
+    // edge on a half physical pixel, which blurs/clips the side outline; even *
+    // 1.5 is integer. Y deliberately keeps the host's exact integer arrow-tip
+    // anchor so it cannot drift a pixel from the GTK tooltip. The QML side
+    // still snaps the surface *size* (gridSnap in popup.qml).
     const auto snapEven = [](int v) { return v & ~1; };
     const auto setArrowForLeft = [&view, sr, &spec](int left) {
         view.rootContext()->setContextProperty(
@@ -418,7 +420,7 @@ int main(int argc, char **argv)
         int left = sr.width() / 2 + static_cast<int>(spec.offsetX) - w / 2;
         left = snapEven(std::clamp(left, 4, std::max(4, sr.width() - w - 4)));
         const int bottom =
-            snapEven(std::clamp(static_cast<int>(spec.bottom), 4, sr.height() - h - 4));
+            std::clamp(static_cast<int>(std::round(spec.bottom)), 4, sr.height() - h - 4);
         return QMargins(left, 0, 0, bottom);
     };
 

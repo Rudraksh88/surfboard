@@ -19,23 +19,18 @@ commit when you do.
 
 ## Backlog
 
-1. **[NIT/BUG] Align thumbnail-popup and tooltip vertical offsets** _(cheap)_
-   The thumbnail popup currently sits slightly higher than the tooltip. Give
-   both helpers the same body/arrow vertical anchor so their arrow tips land at
-   the same Y position for an equivalent icon anchor.
-
-2. **[FEAT] Larger, configurable indicator dots with plus-lighter blending**
+1. **[FEAT] Larger, configurable indicator dots with plus-lighter blending**
    _(cheap–moderate)_
    Increase the default indicator-dot size, render the dots with `plus-lighter`
    blending, and add a Settings slider for the dot size with live preview and
    persistence.
 
-3. **[FEAT] Larger, zooming, configurable counter badges** _(moderate)_
+2. **[FEAT] Larger, zooming, configurable counter badges** _(moderate)_
    Increase the counter badge's default size and make its complete presentation
    zoom with the icon. Add Settings controls for badge appearance, including at
    least size and color, with live preview and persistence.
 
-4. **[NIT/BUG] Stabilize intermittent tooltip blur-layer changes**
+3. **[NIT/BUG] Stabilize intermittent tooltip blur-layer changes**
    _(moderate — external Better Blur DX work)_
    Roughly 20% of tooltip appearances show a subtly different blur layer,
    possibly when the effect's blur cache updates. Reproduce and fix this at the
@@ -82,6 +77,14 @@ commit when you do.
   synchronization from those traces rather than adding another timing handshake.
 
 ## Done (recent)
+
+- **Thumbnail popup and tooltip share one vertical arrow anchor** (2026-09-05):
+  both helpers now start from the frontend's same logical arrow-tip position.
+  The host converts that once for the thumbnailer's true-screen-edge layer,
+  folding in the tooltip's floating-margin compensation, zoom/no-zoom baseline,
+  and user vertical offset. The thumbnail keeps its fractional-scale x snap but
+  no longer rounds y to a different even pixel, so equivalent arrows land at
+  the same screen Y in floating, docked, reserving, and auto-hide modes.
 
 - **Launch bounces stay below the edge while the dock is hidden** (2026-09-05):
   the dock row and native plate retain their exact original rigid slide. A

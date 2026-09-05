@@ -8,7 +8,7 @@
 
   const GROUPS = {
     icons: ['icon_size', 'auto_fit_icons', 'max_zoom', 'falloff_radius', 'tile_gap'],
-    padding: ['side_padding', 'top_padding', 'bottom_padding', 'indicator_offset'],
+    padding: ['side_padding', 'top_padding', 'bottom_padding', 'indicator_size', 'indicator_offset'],
     placement: ['floating_margin', 'reserved_top_clearance'],
   };
   const groupChanged = (fields) => fields.some((f) => layout[f] !== baseline[f]);
@@ -44,7 +44,8 @@
       <SliderRow label="Sides" hint="Clearance beside the icon row" value={layout.side_padding} min={0} max={64} step={1} unit="px" changed={layout.side_padding !== baseline.side_padding} baseline={baseline.side_padding} onpreview={(v) => channel.preview('side_padding', v)} oncommit={(v) => channel.commit('side_padding', v)} />
       <SliderRow label="Top" hint="Clearance above resting icons" value={layout.top_padding} min={0} max={64} step={1} unit="px" changed={layout.top_padding !== baseline.top_padding} baseline={baseline.top_padding} onpreview={(v) => channel.preview('top_padding', v)} oncommit={(v) => channel.commit('top_padding', v)} />
       <SliderRow label="Bottom" hint="Indicator and lower clearance" value={layout.bottom_padding} min={4} max={64} step={1} unit="px" changed={layout.bottom_padding !== baseline.bottom_padding} baseline={baseline.bottom_padding} onpreview={(v) => channel.preview('bottom_padding', v)} oncommit={(v) => channel.commit('bottom_padding', v)} />
-      <SliderRow label="Indicator offset" hint="Running dot distance from the edge" value={layout.indicator_offset} min={0} max={Math.max(0, layout.bottom_padding - 4)} step={1} unit="px" changed={layout.indicator_offset !== baseline.indicator_offset} baseline={baseline.indicator_offset} onpreview={(v) => channel.preview('indicator_offset', v)} oncommit={(v) => channel.commit('indicator_offset', v)} />
+      <SliderRow label="Indicator size" hint="Running dot diameter" value={layout.indicator_size} min={2} max={Math.min(12, layout.bottom_padding)} step={1} unit="px" changed={layout.indicator_size !== baseline.indicator_size} baseline={baseline.indicator_size} onpreview={(v) => channel.preview('indicator_size', v)} oncommit={(v) => channel.commit('indicator_size', v)} />
+      <SliderRow label="Indicator offset" hint="Running dot distance from the edge" value={layout.indicator_offset} min={0} max={Math.max(0, layout.bottom_padding - layout.indicator_size)} step={1} unit="px" changed={layout.indicator_offset !== baseline.indicator_offset} baseline={baseline.indicator_offset} onpreview={(v) => channel.preview('indicator_offset', v)} oncommit={(v) => channel.commit('indicator_offset', v)} />
     </section>
     <p class="group-footnote">The plate, hit region, work-area strut, popup shelves, and minimize targets all derive from these values.</p>
   </div>

@@ -364,6 +364,8 @@ pub struct LayoutSettings {
     pub top_padding: f64,
     #[serde(default = "default_bottom_padding")]
     pub bottom_padding: f64,
+    #[serde(default = "default_indicator_size")]
+    pub indicator_size: f64,
     #[serde(default = "default_indicator_offset")]
     pub indicator_offset: f64,
     #[serde(default = "default_floating_margin")]
@@ -391,6 +393,8 @@ pub struct LayoutSettingsPatch {
     pub top_padding: Option<f64>,
     #[serde(default)]
     pub bottom_padding: Option<f64>,
+    #[serde(default)]
+    pub indicator_size: Option<f64>,
     #[serde(default)]
     pub indicator_offset: Option<f64>,
     #[serde(default)]
@@ -1098,11 +1102,17 @@ impl LayoutSettings {
         self.top_padding = pixel_metric(self.top_padding, default_top_padding(), 0.0, 64.0);
         self.bottom_padding =
             pixel_metric(self.bottom_padding, default_bottom_padding(), 4.0, 64.0);
+        self.indicator_size = pixel_metric(
+            self.indicator_size,
+            default_indicator_size(),
+            2.0,
+            self.bottom_padding.min(12.0),
+        );
         self.indicator_offset = pixel_metric(
             self.indicator_offset,
             default_indicator_offset(),
             0.0,
-            (self.bottom_padding - 4.0).max(0.0),
+            (self.bottom_padding - self.indicator_size).max(0.0),
         );
         self.floating_margin =
             pixel_metric(self.floating_margin, default_floating_margin(), 0.0, 48.0);
@@ -1138,6 +1148,9 @@ impl LayoutSettings {
         }
         if let Some(value) = patch.bottom_padding {
             self.bottom_padding = value;
+        }
+        if let Some(value) = patch.indicator_size {
+            self.indicator_size = value;
         }
         if let Some(value) = patch.indicator_offset {
             self.indicator_offset = value;
@@ -1392,6 +1405,7 @@ impl Default for LayoutSettings {
             side_padding: default_side_padding(),
             top_padding: default_top_padding(),
             bottom_padding: default_bottom_padding(),
+            indicator_size: default_indicator_size(),
             indicator_offset: default_indicator_offset(),
             floating_margin: default_floating_margin(),
             reserved_top_clearance: default_reserved_top_clearance(),
@@ -1636,6 +1650,9 @@ fn default_top_padding() -> f64 {
 }
 fn default_bottom_padding() -> f64 {
     16.0
+}
+fn default_indicator_size() -> f64 {
+    6.0
 }
 fn default_indicator_offset() -> f64 {
     6.0
@@ -2212,13 +2229,15 @@ mod tests {
             icon_size: Some(61.6),
             auto_fit_icons: Some(false),
             bottom_padding: Some(9.0),
+            indicator_size: Some(7.0),
             indicator_offset: Some(20.0),
             ..Default::default()
         });
         assert_eq!(settings.icon_size, 62.0);
         assert!(!settings.auto_fit_icons);
         assert_eq!(settings.bottom_padding, 9.0);
-        assert_eq!(settings.indicator_offset, 5.0);
+        assert_eq!(settings.indicator_size, 7.0);
+        assert_eq!(settings.indicator_offset, 2.0);
         assert_eq!(settings.tile_gap, default_tile_gap());
         assert_eq!(settings.max_zoom, default_max_zoom());
         assert_eq!(settings.falloff_radius, default_falloff_radius());

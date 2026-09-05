@@ -651,10 +651,12 @@ mod tests {
         );
         assert!(matches!(
             parse_settings(
-                r#"{"type":"layoutpreview","patch":{"icon_size":62,"max_zoom":2.1}}"#
+                r#"{"type":"layoutpreview","patch":{"icon_size":62,"max_zoom":2.1,"indicator_size":7}}"#
             ),
             Some(SettingsCommand::LayoutPreview { patch })
-                if patch.icon_size == Some(62.0) && patch.max_zoom == Some(2.1)
+                if patch.icon_size == Some(62.0)
+                    && patch.max_zoom == Some(2.1)
+                    && patch.indicator_size == Some(7.0)
         ));
         assert!(matches!(
             parse_settings(r#"{"type":"resetlayout"}"#),

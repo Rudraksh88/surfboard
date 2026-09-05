@@ -25,9 +25,9 @@ test('default geometry preserves the tuned dock proportions', () => {
     reservedTopClearance: 0,
     falloffRadius: 120,
     tooltipGap: 6,
-    indicatorSize: 4,
+    indicatorSize: 6,
     indicatorBottomOffset: 6,
-    indicatorGap: 6,
+    indicatorGap: 4,
     indicatorBottom: -10,
     plateHeight: 82,
   });
@@ -39,9 +39,9 @@ test('icon size changes only icon-dependent dimensions', () => {
   assert.equal(geometry.tileGap, 20);
   assert.equal(geometry.padTop, 16);
   assert.equal(geometry.padBottom, 16);
-  assert.equal(geometry.indicatorSize, 4);
+  assert.equal(geometry.indicatorSize, 6);
   assert.equal(geometry.indicatorBottomOffset, 6);
-  assert.equal(geometry.indicatorGap, 6);
+  assert.equal(geometry.indicatorGap, 4);
   assert.equal(geometry.indicatorBottom, -10);
   assert.equal(geometry.plateHeight, 104);
 });
@@ -50,7 +50,7 @@ test('explicit padding determines height while the indicator stays bottom anchor
   const geometry = dockGeometry({ padTop: 20, padBottom: 30 });
   assert.equal(geometry.plateHeight, 100);
   assert.equal(geometry.indicatorBottom, -24);
-  assert.equal(geometry.indicatorGap, 20);
+  assert.equal(geometry.indicatorGap, 18);
 });
 
 test('explicit padding remains absolute and uniform across icon sizes', () => {
@@ -88,7 +88,7 @@ test('host-equivalent bounds keep dependent geometry physically valid', () => {
   assert.equal(geometry.base, 96);
   assert.equal(geometry.maxZoom, 2.5);
   assert.equal(geometry.zoomBump, 1.5);
-  assert.equal(geometry.indicatorBottomOffset, 3);
+  assert.equal(geometry.indicatorBottomOffset, 1);
   assert.equal(geometry.indicatorGap, 0);
   assert.equal(geometry.marginBottom, 48);
   assert.equal(geometry.reservedTopClearance, 48);
@@ -98,6 +98,15 @@ test('host-equivalent bounds keep dependent geometry physically valid', () => {
 test('invalid future settings fall back to finite geometry', () => {
   assert.deepEqual(dockGeometry({ iconSize: 'invalid', padTop: Number.NaN }), dockGeometry());
   assert.equal(dockGeometry({ iconSize: -10, indicatorBottomOffset: -4 }).base, 24);
+});
+
+test('indicator size is bounded by its setting range and available bottom padding', () => {
+  assert.equal(dockGeometry({ indicatorSize: 2 }).indicatorSize, 2);
+  assert.equal(dockGeometry({ indicatorSize: 99 }).indicatorSize, 12);
+  const compact = dockGeometry({ padBottom: 5, indicatorSize: 12, indicatorBottomOffset: 8 });
+  assert.equal(compact.indicatorSize, 5);
+  assert.equal(compact.indicatorBottomOffset, 0);
+  assert.equal(compact.indicatorGap, 0);
 });
 
 test('hidden launch-bounce clearance covers magnification and every bounce peak', () => {

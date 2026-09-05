@@ -19,18 +19,12 @@ commit when you do.
 
 ## Backlog
 
-1. **[FEAT] Larger, configurable indicator dots with plus-lighter blending**
-   _(cheap–moderate)_
-   Increase the default indicator-dot size, render the dots with `plus-lighter`
-   blending, and add a Settings slider for the dot size with live preview and
-   persistence.
-
-2. **[FEAT] Larger, zooming, configurable counter badges** _(moderate)_
+1. **[FEAT] Larger, zooming, configurable counter badges** _(moderate)_
    Increase the counter badge's default size and make its complete presentation
    zoom with the icon. Add Settings controls for badge appearance, including at
    least size and color, with live preview and persistence.
 
-3. **[NIT/BUG] Stabilize intermittent tooltip blur-layer changes**
+2. **[NIT/BUG] Stabilize intermittent tooltip blur-layer changes**
    _(moderate — external Better Blur DX work)_
    Roughly 20% of tooltip appearances show a subtly different blur layer,
    possibly when the effect's blur cache updates. Reproduce and fix this at the
@@ -77,6 +71,16 @@ commit when you do.
   synchronization from those traces rather than adding another timing handshake.
 
 ## Done (recent)
+
+- **Larger, configurable indicator dots** (2026-09-05): the running indicator
+  defaults to 6px instead of 4px and has a live, persisted 2–12px Layout slider
+  that participates in preset baselines and group restore. Size and offset are
+  normalized together against bottom padding in both host and frontend geometry,
+  so every accepted combination stays inside the indicator lane. CSS
+  `plus-lighter` was deliberately rejected: the dot is painted into WebKit's
+  transparent icon surface while its intended destination—the dock plate—is a
+  separate native KWin surface, so CSS blending cannot sample those plate pixels;
+  applying it would be a misleading no-op rather than the requested blend.
 
 - **Thumbnail popup and tooltip share one vertical arrow anchor** (2026-09-05):
   both helpers now start from the frontend's same logical arrow-tip position.

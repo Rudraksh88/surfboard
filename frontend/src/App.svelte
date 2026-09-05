@@ -171,6 +171,7 @@
     side_padding: 16,
     top_padding: 16,
     bottom_padding: 16,
+    indicator_size: 6,
     indicator_offset: 6,
     floating_margin: 8,
     reserved_top_clearance: 0,
@@ -757,6 +758,7 @@
     padX: layoutSettings.side_padding,
     padTop: layoutSettings.top_padding,
     padBottom: layoutSettings.bottom_padding,
+    indicatorSize: layoutSettings.indicator_size,
     indicatorBottomOffset: layoutSettings.indicator_offset,
     marginBottom: layoutSettings.floating_margin,
     reservedTopClearance: layoutSettings.reserved_top_clearance,
@@ -5045,7 +5047,9 @@
     color: white;
     background: rgba(255, 255, 255, 0.14);
   }
-  /* all apps full opacity; the dot alone signals running/active */
+  /* All apps stay at full opacity; the dot alone signals running/active.
+     Do not add mix-blend-mode: plus-lighter here: this WebKit icon surface
+     cannot blend against the separate native plate surface beneath it. */
   .icon::after {
     content: '';
     position: absolute;

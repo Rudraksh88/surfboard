@@ -109,6 +109,35 @@ impl LaunchAnimation {
     }
 }
 
+/// Label inside a multi-window badge; hiding the badge is independent so the
+/// chosen label survives toggling visibility off and back on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CounterBadgeLabel {
+    #[default]
+    Count,
+    Asterisk,
+    None,
+}
+
+impl CounterBadgeLabel {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Count => "count",
+            Self::Asterisk => "asterisk",
+            Self::None => "none",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "count" => Some(Self::Count),
+            "asterisk" => Some(Self::Asterisk),
+            "none" => Some(Self::None),
+            _ => None,
+        }
+    }
+}
+
 /// Persist these enums as their stable string keys, and read them leniently:
 /// a hand-edited or stale value must degrade to the default rather than kill
 /// the config load. Load-time normalization used to do this by hand.
@@ -138,6 +167,7 @@ macro_rules! key_string_enum_serde {
 key_string_enum_serde!(DockMode);
 key_string_enum_serde!(VisibilityMode);
 key_string_enum_serde!(LaunchAnimation);
+key_string_enum_serde!(CounterBadgeLabel);
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Config {
@@ -318,10 +348,16 @@ pub struct IconShadowSettings {
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
 pub struct CounterBadgeSettings {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub label: CounterBadgeLabel,
     #[serde(default = "default_counter_badge_size")]
     pub size: f64,
     #[serde(default = "default_counter_badge_font_size")]
     pub font_size: f64,
+    #[serde(default = "default_counter_badge_asterisk_size")]
+    pub asterisk_size: f64,
     #[serde(default = "default_counter_badge_background_color")]
     pub background_color: String,
     #[serde(default = "default_counter_badge_text_color")]
@@ -724,9 +760,15 @@ pub struct IconShadowPatch {
 #[serde(deny_unknown_fields)]
 pub struct CounterBadgePatch {
     #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub label: Option<CounterBadgeLabel>,
+    #[serde(default)]
     pub size: Option<f64>,
     #[serde(default)]
     pub font_size: Option<f64>,
+    #[serde(default)]
+    pub asterisk_size: Option<f64>,
     #[serde(default)]
     pub background_color: Option<String>,
     #[serde(default)]
@@ -1140,6 +1182,14 @@ impl CounterBadgeSettings {
             9.0,
             (self.size - 4.0).clamp(9.0, 18.0),
         );
+        // The SVG has its own pixel box, independent of digit typography. Leave
+        // room for the circular badge's border instead of widening it to fit.
+        self.asterisk_size = pixel_metric(
+            self.asterisk_size,
+            default_counter_badge_asterisk_size(),
+            6.0,
+            self.size - 4.0,
+        );
         self.background_color = normalize_hex_color(
             &self.background_color,
             &default_counter_badge_background_color(),
@@ -1153,11 +1203,20 @@ impl CounterBadgeSettings {
     }
 
     pub fn apply_patch(&mut self, patch: &CounterBadgePatch) {
+        if let Some(value) = patch.enabled {
+            self.enabled = value;
+        }
+        if let Some(value) = patch.label {
+            self.label = value;
+        }
         if let Some(value) = patch.size {
             self.size = value;
         }
         if let Some(value) = patch.font_size {
             self.font_size = value;
+        }
+        if let Some(value) = patch.asterisk_size {
+            self.asterisk_size = value;
         }
         if let Some(value) = &patch.background_color {
             self.background_color = value.clone();
@@ -1479,8 +1538,11 @@ impl Default for IconShadowSettings {
 impl Default for CounterBadgeSettings {
     fn default() -> Self {
         Self {
+            enabled: true,
+            label: CounterBadgeLabel::default(),
             size: default_counter_badge_size(),
             font_size: default_counter_badge_font_size(),
+            asterisk_size: default_counter_badge_asterisk_size(),
             background_color: default_counter_badge_background_color(),
             text_color: default_counter_badge_text_color(),
             outline_color: default_counter_badge_outline_color(),
@@ -1972,6 +2034,9 @@ fn default_counter_badge_size() -> f64 {
 fn default_counter_badge_font_size() -> f64 {
     12.0
 }
+fn default_counter_badge_asterisk_size() -> f64 {
+    12.0
+}
 fn default_counter_badge_background_color() -> String {
     "#000000".to_string()
 }
@@ -2210,6 +2275,7 @@ mod tests {
                 background_color: "invalid".into(),
                 text_color: "#abcdef".into(),
                 outline_color: "also-invalid".into(),
+                ..Default::default()
             },
         };
         settings.normalize();
@@ -2260,6 +2326,128 @@ mod tests {
         assert_eq!(settings.counter_badge.background_color, "#000000");
         assert_eq!(settings.counter_badge.text_color, "#ABCDEF");
         assert_eq!(settings.counter_badge.outline_color, "#585858");
+    }
+
+    #[test]
+    fn counter_badge_old_configs_keep_enabled_counts_and_appearance() {
+        let config: Config = serde_json::from_str(
+            r##"{"surfaces":{"counter_badge":{"size":28,"text_color":"#ABCDEF"}}}"##,
+        )
+        .unwrap();
+        let badge = config.surfaces.counter_badge;
+        assert!(badge.enabled);
+        assert_eq!(badge.label, CounterBadgeLabel::Count);
+        assert_eq!(badge.size, 28.0);
+        assert_eq!(badge.asterisk_size, 12.0);
+        assert_eq!(badge.text_color, "#ABCDEF");
+        assert_eq!(
+            serde_json::from_str::<CounterBadgeSettings>("{}").unwrap(),
+            CounterBadgeSettings::default()
+        );
+        let unknown: CounterBadgeSettings =
+            serde_json::from_str(r#"{"label":"custom-text"}"#).unwrap();
+        assert_eq!(unknown.label, CounterBadgeLabel::Count);
+    }
+
+    #[test]
+    fn counter_badge_visibility_and_labels_round_trip_in_config_and_presets() {
+        for label in [
+            CounterBadgeLabel::Count,
+            CounterBadgeLabel::Asterisk,
+            CounterBadgeLabel::None,
+        ] {
+            for enabled in [true, false] {
+                let mut config = Config::default();
+                config.surfaces.counter_badge.enabled = enabled;
+                config.surfaces.counter_badge.label = label;
+                config.surfaces.counter_badge.asterisk_size = 16.0;
+                let value = serde_json::to_value(&config).unwrap();
+                assert_eq!(value["surfaces"]["counter_badge"]["enabled"], enabled);
+                assert_eq!(value["surfaces"]["counter_badge"]["label"], label.as_str());
+                assert_eq!(value["surfaces"]["counter_badge"]["asterisk_size"], 16.0);
+                let loaded: Config = serde_json::from_value(value).unwrap();
+                assert_eq!(loaded.surfaces.counter_badge, config.surfaces.counter_badge);
+
+                let saved = config.dock_settings();
+                let json = serde_json::to_string(&saved).unwrap();
+                let preset: DockSettings = serde_json::from_str(&json).unwrap();
+                let mut restored = Config::default();
+                preset.apply_to(&mut restored);
+                assert_eq!(restored.surfaces.counter_badge, config.surfaces.counter_badge);
+            }
+        }
+    }
+
+    #[test]
+    fn counter_badge_sparse_patches_preserve_hidden_label_and_appearance() {
+        let mut settings = SurfaceSettings::default();
+        settings.counter_badge.size = 28.0;
+        settings.counter_badge.background_color = "#123ABC".into();
+        for patch in [
+            r#"{"counter_badge":{"label":"asterisk"}}"#,
+            r#"{"counter_badge":{"enabled":false}}"#,
+            r#"{"counter_badge":{"label":"none"}}"#,
+        ] {
+            settings.apply_patch(&serde_json::from_str(patch).unwrap());
+        }
+        assert!(!settings.counter_badge.enabled);
+        assert_eq!(settings.counter_badge.label, CounterBadgeLabel::None);
+        settings.apply_patch(
+            &serde_json::from_str(r#"{"counter_badge":{"enabled":true}}"#).unwrap(),
+        );
+        assert!(settings.counter_badge.enabled);
+        assert_eq!(settings.counter_badge.label, CounterBadgeLabel::None);
+        assert_eq!(settings.counter_badge.size, 28.0);
+        assert_eq!(settings.counter_badge.background_color, "#123ABC");
+        assert_eq!(settings.plate, PlateShapeSettings::default());
+    }
+
+    #[test]
+    fn counter_badge_asterisk_size_is_independent_and_fits_the_circle() {
+        let mut settings = CounterBadgeSettings::default();
+        let patch: CounterBadgePatch = serde_json::from_str(
+            r#"{"label":"asterisk","asterisk_size":17.6}"#,
+        )
+        .unwrap();
+        settings.apply_patch(&patch);
+        assert_eq!(settings.asterisk_size, 18.0);
+        assert_eq!(settings.font_size, 12.0);
+        assert_eq!(settings.size, 22.0);
+
+        settings.apply_patch(&CounterBadgePatch {
+            font_size: Some(9.0),
+            label: Some(CounterBadgeLabel::Count),
+            ..Default::default()
+        });
+        assert_eq!(settings.asterisk_size, 18.0);
+        settings.apply_patch(&CounterBadgePatch {
+            label: Some(CounterBadgeLabel::Asterisk),
+            asterisk_size: Some(8.0),
+            ..Default::default()
+        });
+        assert_eq!(settings.font_size, 9.0);
+
+        settings.apply_patch(&CounterBadgePatch {
+            size: Some(36.0),
+            asterisk_size: Some(99.0),
+            ..Default::default()
+        });
+        assert_eq!(settings.asterisk_size, 32.0);
+        settings.apply_patch(&CounterBadgePatch {
+            size: Some(16.0),
+            ..Default::default()
+        });
+        assert_eq!(settings.asterisk_size, 12.0);
+
+        for (requested, expected) in [(0.0, 6.0), (f64::NAN, 12.0), (f64::INFINITY, 12.0)] {
+            settings.apply_patch(&CounterBadgePatch {
+                asterisk_size: Some(requested),
+                ..Default::default()
+            });
+            assert_eq!(settings.asterisk_size, expected);
+            assert_eq!(settings.size, 16.0);
+            assert_eq!(settings.font_size, 9.0);
+        }
     }
 
     #[test]

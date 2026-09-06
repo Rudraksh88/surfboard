@@ -1,6 +1,7 @@
 <script>
   import SliderRow from './SliderRow.svelte';
   import ToggleRow from './ToggleRow.svelte';
+  import PopupRow from './PopupRow.svelte';
   import ColorRow from './ColorRow.svelte';
   import OutlineStyleRow from './OutlineStyleRow.svelte';
   import { tip } from './tooltip.js';
@@ -38,6 +39,7 @@
   // The host caps type at the pill it has to fit inside; mirror that ceiling here
   // or the slider silently springs back whenever the badge is smaller than 22px.
   const badgeTextMax = $derived(Math.min(18, Math.max(9, counterBadge.size - 4)));
+  const badgeAsteriskMax = $derived(counterBadge.size - 4);
   const counterBadgeChanged = $derived(
     JSON.stringify(counterBadge) !== JSON.stringify(baselineCounterBadge),
   );
@@ -107,11 +109,33 @@
       </button>
     </header>
     <section class="group" aria-label="Counter badge appearance">
-      <SliderRow label="Badge size" hint="Diameter of single-digit badges" value={counterBadge.size} min={16} max={36} step={1} unit="px" changed={counterBadge.size !== baselineCounterBadge.size} baseline={baselineCounterBadge.size} onpreview={(v) => channel.preview('counter_badge', 'size', v)} oncommit={(v) => channel.commit('counter_badge', 'size', v)} />
-      <SliderRow label="Text size" hint="Size of the window count" value={counterBadge.font_size} min={9} max={badgeTextMax} step={1} unit="px" changed={counterBadge.font_size !== baselineCounterBadge.font_size} baseline={baselineCounterBadge.font_size} onpreview={(v) => channel.preview('counter_badge', 'font_size', v)} oncommit={(v) => channel.commit('counter_badge', 'font_size', v)} />
-      <ColorRow label="Background color" hint="Fill behind the window count" value={counterBadge.background_color} changed={counterBadge.background_color !== baselineCounterBadge.background_color} baseline={baselineCounterBadge.background_color} onpreview={(v) => channel.preview('counter_badge', 'background_color', v)} oncommit={(v) => channel.commit('counter_badge', 'background_color', v)} />
-      <ColorRow label="Text color" hint="Color of the window count" value={counterBadge.text_color} changed={counterBadge.text_color !== baselineCounterBadge.text_color} baseline={baselineCounterBadge.text_color} onpreview={(v) => channel.preview('counter_badge', 'text_color', v)} oncommit={(v) => channel.commit('counter_badge', 'text_color', v)} />
-      <ColorRow label="Outline color" hint="Edge around the badge" value={counterBadge.outline_color} changed={counterBadge.outline_color !== baselineCounterBadge.outline_color} baseline={baselineCounterBadge.outline_color} onpreview={(v) => channel.preview('counter_badge', 'outline_color', v)} oncommit={(v) => channel.commit('counter_badge', 'outline_color', v)} />
+      <ToggleRow label="Show badges" hint="Mark icons with multiple open windows" checked={counterBadge.enabled} changed={counterBadge.enabled !== baselineCounterBadge.enabled} baseline={baselineCounterBadge.enabled} onchange={(v) => channel.commit('counter_badge', 'enabled', v)} />
+      {#if counterBadge.enabled}
+        <PopupRow
+          label="Badge label"
+          hint="None keeps the badge without text"
+          value={counterBadge.label}
+          options={[
+            { value: 'count', label: 'Count' },
+            { value: 'asterisk', label: 'Asterisk (*)' },
+            { value: 'none', label: 'None' },
+          ]}
+          changed={counterBadge.label !== baselineCounterBadge.label}
+          baseline={baselineCounterBadge.label}
+          onchange={(v) => channel.commit('counter_badge', 'label', v)}
+        />
+        <SliderRow label="Badge size" hint="Minimum diameter of the badge" value={counterBadge.size} min={16} max={36} step={1} unit="px" changed={counterBadge.size !== baselineCounterBadge.size} baseline={baselineCounterBadge.size} onpreview={(v) => channel.preview('counter_badge', 'size', v)} oncommit={(v) => channel.commit('counter_badge', 'size', v)} />
+        {#if counterBadge.label === 'asterisk'}
+          <SliderRow label="Asterisk size" hint="SVG size inside the circular badge" value={counterBadge.asterisk_size} min={6} max={badgeAsteriskMax} step={1} unit="px" changed={counterBadge.asterisk_size !== baselineCounterBadge.asterisk_size} baseline={baselineCounterBadge.asterisk_size} onpreview={(v) => channel.preview('counter_badge', 'asterisk_size', v)} oncommit={(v) => channel.commit('counter_badge', 'asterisk_size', v)} />
+        {:else if counterBadge.label === 'count'}
+          <SliderRow label="Text size" hint="Size of the badge label" value={counterBadge.font_size} min={9} max={badgeTextMax} step={1} unit="px" changed={counterBadge.font_size !== baselineCounterBadge.font_size} baseline={baselineCounterBadge.font_size} onpreview={(v) => channel.preview('counter_badge', 'font_size', v)} oncommit={(v) => channel.commit('counter_badge', 'font_size', v)} />
+        {/if}
+        <ColorRow label="Background color" hint="Fill inside the badge" value={counterBadge.background_color} changed={counterBadge.background_color !== baselineCounterBadge.background_color} baseline={baselineCounterBadge.background_color} onpreview={(v) => channel.preview('counter_badge', 'background_color', v)} oncommit={(v) => channel.commit('counter_badge', 'background_color', v)} />
+        {#if counterBadge.label !== 'none'}
+          <ColorRow label="Text color" hint="Color of the badge label" value={counterBadge.text_color} changed={counterBadge.text_color !== baselineCounterBadge.text_color} baseline={baselineCounterBadge.text_color} onpreview={(v) => channel.preview('counter_badge', 'text_color', v)} oncommit={(v) => channel.commit('counter_badge', 'text_color', v)} />
+        {/if}
+        <ColorRow label="Outline color" hint="Edge around the badge" value={counterBadge.outline_color} changed={counterBadge.outline_color !== baselineCounterBadge.outline_color} baseline={baselineCounterBadge.outline_color} onpreview={(v) => channel.preview('counter_badge', 'outline_color', v)} oncommit={(v) => channel.commit('counter_badge', 'outline_color', v)} />
+      {/if}
     </section>
     <p class="group-footnote">Badges magnify with their icon using the same animation frame and scale.</p>
   </div>

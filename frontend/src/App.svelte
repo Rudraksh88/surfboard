@@ -28,6 +28,7 @@
   } from './lib/menu-session.js';
   import { createRecentRequestGate, recentsEnabledFor } from './lib/recent-requests.js';
   import { cellZoomFalloff } from './lib/zoom-envelope.js';
+  import { counterBadgeLabel } from './lib/counter-badge.js';
   import {
     areaResample,
     RASTER_STEP,
@@ -161,8 +162,11 @@
       ambient_opacity: 0.2,
     },
     counter_badge: {
+      enabled: true,
+      label: 'count',
       size: 22,
       font_size: 12,
+      asterisk_size: 12,
       background_color: '#000000',
       text_color: '#ECECEC',
       outline_color: '#585858',
@@ -4477,6 +4481,7 @@
   class:debug
   style={`--base: ${BASE}px; --face-max: ${FACE_MAX}px; --gap: ${GAP}px; --pad-x: ${PADX}px; --pad-bottom: ${PAD_BOTTOM}px; --indicator-size: ${GEOMETRY.indicatorSize}px; --indicator-bottom: ${GEOMETRY.indicatorBottom}px; --zoom-mul: ${(1 + BUMP).toFixed(4)}; --counter-badge-size: ${surfaceSettings.counter_badge.size}px; --counter-badge-font-size: ${surfaceSettings.counter_badge.font_size}px; --counter-badge-background: ${surfaceSettings.counter_badge.background_color}; --counter-badge-text: ${surfaceSettings.counter_badge.text_color}; --counter-badge-outline: ${surfaceSettings.counter_badge.outline_color}; --tooltip-bottom: ${TOOLTIP_BOTTOM + bottomFill}px; --tooltip-pad-x: ${TOOLTIP_PAD_X}px; --tooltip-pad-y: ${TOOLTIP_PAD_Y}px; --icon-shadow-filter: ${iconShadowFilter}; --ico-shadow-filter: ${iconShadowFilterMag}; --drag-follower-lift-filter: ${dragFollowerLiftFilter}; --bottom-fill: ${bottomFill}px; --sep-w: ${SEP_W}px; --visibility-edge-gap: ${VISIBILITY_EDGE_GAP}px; --visibility-duration: ${behaviorSettings.visibility?.animation_ms ?? 220}ms;`}
   use:dockPointer
+  style:--counter-badge-asterisk-size={`${surfaceSettings.counter_badge.asterisk_size}px`}
 >
   <div
     class="row"
@@ -4562,8 +4567,20 @@
                       <span class="fallback">{initial(g)}</span>
                     {/if}
                     {#if g.windows.length > 1}
-                      <span class="count-scale" aria-hidden="true">
-                        <span class="count">{g.windows.length}</span>
+                      {@const badgeLabel = counterBadgeLabel(g.windows.length, surfaceSettings.counter_badge)}
+                      <!-- Keep the wrapper's pixel-snap offsets while hidden. -->
+                      <span class="count-scale" hidden={badgeLabel === null} aria-hidden="true">
+                        <span class="count" class:asterisk={badgeLabel === '*'}>
+                          {#if badgeLabel === '*'}
+                            <svg class="count-asterisk" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                              <path d="M12 5v14" />
+                              <path d="m18.065 8.496-12.125 7" />
+                              <path d="m5.94 8.504 12.125 7" />
+                            </svg>
+                          {:else}
+                            <span class="count-label">{badgeLabel ?? ''}</span>
+                          {/if}
+                        </span>
                       </span>
                     {/if}
                   </span>
@@ -5178,18 +5195,37 @@
       0 calc(1px * var(--badge-mul, 1)) calc(3px * var(--badge-mul, 1)) rgba(0, 0, 0, 0.45),
       0 0 calc(1px * var(--badge-mul, 1)) rgba(0, 0, 0, 0.35);
     color: var(--counter-badge-text, #ececec);
-    /* Centre the glyph with flex rather than `align-content` on a block box, and
-       tie the line box to the font size. `line-height: 16px` was written for the
-       old fixed 11px type; with the size now user-settable it stopped centring
-       (and at 18px the line box was shorter than the text). */
+    /* Centre the line box; .count-label compensates for the glyph's optical
+       centre separately without moving the badge's fill, outline or shadow. */
     display: flex;
     align-items: center;
     justify-content: center;
     font-size: calc(var(--counter-badge-font-size, 12px) * var(--badge-mul, 1));
-    font-weight: 700;
+    font-weight: 600;
     line-height: 1;
     /* fixed-advance digits: a 9 -> 10 tick must not re-centre the pill mid-hover */
     font-variant-numeric: tabular-nums;
+  }
+  .count-label {
+    position: relative;
+    /* A small optical lift for digits, magnified with the badge's raster box
+       so the resting 0.75px correction stays consistent throughout zoom. */
+    top: calc(-0.5px * var(--badge-mul, 1));
+  }
+  .count.asterisk {
+    /* Symbols stay in a circle: digit padding must not stretch this into a
+       pill as the SVG grows. Only count text may widen the badge. */
+    width: calc(var(--counter-badge-size, 22px) * var(--badge-mul, 1));
+    padding: 0;
+  }
+  .count-asterisk {
+    /* The supplied SVG is centred in its viewBox: no font baseline or optical
+       offset. Its pixel size is independent of text, but still scales with
+       the badge's raster box and follows the label color. */
+    display: block;
+    width: calc(var(--counter-badge-asterisk-size, 12px) * var(--badge-mul, 1));
+    height: calc(var(--counter-badge-asterisk-size, 12px) * var(--badge-mul, 1));
+    flex: none;
   }
   .empty {
     color: rgba(255, 255, 255, 0.4);

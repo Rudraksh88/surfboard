@@ -6,6 +6,18 @@ Files and Menus, and Advanced diagnostics are implemented.
 
 ## Implementation progress
 
+Counter badges expose a **Show badges** switch and a **Badge label** choice in
+Appearance: Count (the default), Asterisk (`*`), or None (fill and outline only).
+Badges still appear only for icons with multiple windows and retain the existing
+zoom and pixel-snap behavior. Hiding badges preserves their label and appearance;
+text controls are hidden when there is no label. Both settings live under
+`surfaces.counter_badge` (`enabled` and `label`) and use the normal live update,
+auto-save, preset, and baseline-reset paths. Older configs and presets default to
+enabled, numeric badges. Asterisk mode uses a centred SVG with its own pixel-size
+setting (`asterisk_size`), capped to fit inside the badge. Its badge remains
+circular regardless of symbol or digit text size; numeric counts can still widen
+into a pill. Asterisk and digit sizes are saved independently.
+
 The first vertical slice landed on 2026-07-14:
 
 - the dock menu's `Settings...` action is live;

@@ -656,6 +656,17 @@ mod tests {
                 target: SurfaceTarget::CounterBadge
             })
         ));
+        assert!(matches!(
+            parse_settings(
+                r#"{"type":"surfacecommit","patch":{"counter_badge":{"enabled":false,"label":"asterisk","asterisk_size":16}}}"#
+            ),
+            Some(SettingsCommand::SurfaceCommit { patch })
+                if patch.counter_badge.as_ref().is_some_and(|badge|
+                    badge.enabled == Some(false)
+                        && badge.label == Some(crate::config::CounterBadgeLabel::Asterisk)
+                        && badge.asterisk_size == Some(16.0)
+                )
+        ));
         assert!(
             parse_settings(r#"{"type":"surfacepreview","patch":{"plate":{"unknown":1}}}"#)
                 .is_none()

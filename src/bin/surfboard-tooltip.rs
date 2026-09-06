@@ -1,10 +1,9 @@
 //! Native tooltip surface for the dock. It is a separate process so KWin and
 //! Better Blur DX can identify and configure it independently from the plate.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io::BufRead;
 use std::rc::Rc;
-use std::time::Duration;
 
 use base64::prelude::*;
 use gtk4::prelude::*;
@@ -15,6 +14,8 @@ use gtk4_layer_shell::{Edge, Layer, LayerShell};
 mod wayland_mask;
 #[path = "surfboard_tooltip/paint.rs"]
 mod paint;
+#[path = "surfboard_tooltip/fade.rs"]
+mod fade;
 
 const APP_ID: &str = "org.surfboard.tooltip";
 const DEFAULT_PADDING_X: f64 = 15.0;
@@ -428,30 +429,93 @@ fn build(app: &Application) {
     // the compositor briefly reuse stale blur content at tooltip boundaries.
     window.set_margin(Edge::Left, monitor_width() + 64);
     window.set_margin(Edge::Bottom, 0);
+    // Install alpha before the first buffer is mapped. Content and Better
+    // Blur consume the same committed multiplier, including the final zero.
+    WidgetExt::realize(&window);
+    if let Some(surface) = window.surface() {
+        surface.set_input_region(&gtk4::cairo::Region::create());
+    }
+    let effect = Rc::new(RefCell::new(wayland_mask::SurfaceEffect::with_opacity(
+        &window, 0.0,
+    )));
+    {
+        let effect = effect.clone();
+        window.connect_unrealize(move |_| {
+            // Alpha objects must be destroyed before GTK destroys wl_surface.
+            effect.borrow_mut().take();
+        });
+    }
     window.present();
 
-    let effect = Rc::new(RefCell::new(None::<wayland_mask::SurfaceEffect>));
+    let start_fade: Rc<dyn Fn(bool)> = {
+        let window = window.clone();
+        let bubble = bubble.clone();
+        let effect = effect.clone();
+        let fade = Rc::new(RefCell::new(fade::Fade::default()));
+        let ticking = Rc::new(Cell::new(false));
+        Rc::new(move |visible| {
+            if !effect
+                .borrow()
+                .as_ref()
+                .is_some_and(|effect| effect.has_opacity())
+            {
+                // Older compositors retain the immediate show/hide behavior;
+                // a widget-only fade would leave compositor blur behind.
+                if !visible {
+                    window.set_margin(Edge::Left, monitor_width() + 64);
+                }
+                return;
+            }
+            fade.borrow_mut().retarget(visible, glib::monotonic_time());
+            if ticking.replace(true) {
+                return;
+            }
+            let effect = effect.clone();
+            let bubble = bubble.clone();
+            let fade = fade.clone();
+            let ticking = ticking.clone();
+            window.add_tick_callback(move |window, clock| {
+                let now = clock.frame_time();
+                let fade = *fade.borrow();
+                if let Some(effect) = effect.borrow().as_ref() {
+                    effect.set_opacity(fade.value(now));
+                }
+                if fade.hidden(now) {
+                    window.set_margin(Edge::Left, monitor_width() + 64);
+                }
+                // Invalidate the Cairo node itself, not just its parent.
+                // This also commits the protocol alpha and full damage.
+                bubble.queue_draw();
+                if let Some(surface) = window.surface() {
+                    surface.queue_render();
+                }
+                if fade.finished(now) {
+                    ticking.set(false);
+                    glib::ControlFlow::Break
+                } else {
+                    glib::ControlFlow::Continue
+                }
+            });
+        })
+    };
+
+    // Apply the mask to the allocation that is actually being painted. A
+    // requested size can precede its Wayland configure by a frame.
     {
         let effect = effect.clone();
         let tooltip_shape = tooltip_shape.clone();
         let tooltip_outline = tooltip_outline.clone();
-        window.add_tick_callback(move |window, _| {
-            if let Some(surface) = window.surface() {
-                surface.set_input_region(&gtk4::cairo::Region::create());
-            }
-            if let Some(surface_effect) = wayland_mask::SurfaceEffect::new(window) {
+        bubble.connect_resize(move |_, w, h| {
+            if let Some(effect) = effect.borrow().as_ref() {
                 let shape = *tooltip_shape.borrow();
-                let cubic_k = tooltip_outline.borrow().cubic_k(shape);
-                surface_effect.apply(&tooltip_region_spans(
-                    1,
-                    1 + shape.arrow_height_px(),
+                effect.apply(&tooltip_region_spans(
+                    w,
+                    h,
                     &shape,
-                    cubic_k,
+                    tooltip_outline.borrow().cubic_k(shape),
                 ));
-                *effect.borrow_mut() = Some(surface_effect);
-                window.queue_draw();
+                effect.damage();
             }
-            glib::ControlFlow::Break
         });
     }
 
@@ -651,7 +715,7 @@ fn build(app: &Application) {
                 Msg::Zone(zone) => current_zone = zone,
                 Msg::Style(next_fill) => {
                     *tooltip_fill.borrow_mut() = next_fill;
-                    window.queue_draw();
+                    bubble.queue_draw();
                 }
                 Msg::Outline(next_outline) => {
                     *tooltip_outline.borrow_mut() = next_outline;
@@ -667,7 +731,7 @@ fn build(app: &Application) {
                             ));
                         }
                     }
-                    window.queue_draw();
+                    bubble.queue_draw();
                 }
                 Msg::Shape(next_shape) => {
                     *tooltip_shape.borrow_mut() = next_shape;
@@ -684,6 +748,7 @@ fn build(app: &Application) {
                             (body_h - next_shape.padding_y_px() * 2).max(1),
                         );
                         window.set_size_request(w, total_h);
+                        window.set_default_size(w, total_h);
                         if let Some(effect) = effect.borrow().as_ref() {
                             effect.apply(&tooltip_region_spans(
                                 w,
@@ -692,7 +757,7 @@ fn build(app: &Application) {
                                 tooltip_outline.borrow().cubic_k(next_shape),
                             ));
                         }
-                        window.queue_draw();
+                        bubble.queue_draw();
                     }
                 }
                 Msg::Tooltip {
@@ -705,7 +770,7 @@ fn build(app: &Application) {
                 } => {
                     if !visible {
                         current_tooltip = None;
-                        window.set_margin(Edge::Left, monitor_width() + 64);
+                        start_fade(false);
                         continue;
                     }
 
@@ -722,6 +787,7 @@ fn build(app: &Application) {
                         (body_h - shape.padding_y_px() * 2).max(1),
                     );
                     window.set_size_request(w, total_h);
+                    window.set_default_size(w, total_h);
                     if let Some(effect) = effect.borrow().as_ref() {
                         effect.apply(&tooltip_region_spans(
                             w,
@@ -729,18 +795,18 @@ fn build(app: &Application) {
                             &shape,
                             tooltip_outline.borrow().cubic_k(shape),
                         ));
+                        // Label-only changes need full background damage too.
+                        effect.damage();
                     }
                     window.set_margin(Edge::Left, (monitor_width() / 2 + cx - w / 2).max(0));
                     window.set_margin(Edge::Bottom, (bottom - current_zone).max(0));
 
-                    for delay in [16u64, 48, 100, 180, 320] {
-                        let window = window.clone();
-                        glib::timeout_add_local_once(Duration::from_millis(delay), move || {
-                            window.queue_draw();
-                        });
-                    }
+                    bubble.queue_draw();
+                    start_fade(true);
                 }
                 Msg::Quit => {
+                    // Parking also makes teardown immediate during a fade.
+                    window.set_margin(Edge::Left, monitor_width() + 64);
                     app.quit();
                     break;
                 }

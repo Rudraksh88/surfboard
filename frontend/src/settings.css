@@ -121,7 +121,7 @@ button:focus { outline: none; }
   height: 15px;
   /* padding: 0; */
   border-radius: 50%;
-  border: 0.5px solid rgba(0, 0, 0, 0.5);
+  border: none!important;
   /* box-shadow: inset 0 0 0 0.px rgba(0, 0, 0, 0.5); */
 }
 .window-dot svg {
@@ -131,16 +131,16 @@ button:focus { outline: none; }
      visible dot. Hit target is now exactly the button box. */
   pointer-events: none;
   opacity: 0;
-  transition: opacity 140ms ease;
+  transition: opacity 200ms ease-out;
   will-change: opacity;
 }
 /* JS-driven hover (SettingsApp): a plain :hover sticks lit after the window
    zooms, because WebKit doesn't re-resolve :hover without pointer motion. The
    .is-hovered class is cleared on resize so the glyphs fade with the zoom. */
 .window-chrome.is-hovered .window-dot svg { opacity: 1; }
-.close-dot { background: #ed695e; }
-.minimize-dot { background: #f5bf4f; }
-.neutral-dot { background: #30D158; }
+.close-dot { background: rgb(255, 96, 92); }
+.minimize-dot { background: rgb(255, 189, 68); }
+.neutral-dot { background: rgb(0, 202, 78); }
 
 /* macOS 27 tooltip (Figma node 4331-12271): Ultrathick-Dark material, white
    15% inner stroke, Labels/Primary #f5f5f5. Replaces the GTK-native `title`

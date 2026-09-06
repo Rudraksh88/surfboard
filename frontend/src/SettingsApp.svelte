@@ -203,13 +203,13 @@
       onpointerenter={() => (chromeHovered = true)}
       onpointerleave={() => (chromeHovered = false)}
     >
-      <button use:tip={'Close'} class="window-dot flex items-center justify-center p-px close-dot text-black/50" onclick={close} aria-label="Close Settings">
-        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" class="size-6 stroke-4"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" /></svg>
+      <button use:tip={'Close'} class="window-dot flex items-center justify-center p-0.5 close-dot text-black/50" onclick={close} aria-label="Close Settings">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" class="size-4 stroke-4"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" /></svg>
       </button>
-      <button use:tip={'Minimize'} class="window-dot flex items-center justify-center p-px minimize-dot" onclick={minimize} aria-label="Minimize Settings">
-        <svg class="size-full stroke-black/50 stroke-2" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.3 5h5.4"></path></svg>
+      <button use:tip={'Minimize'} class="window-dot flex items-center justify-center p-0 minimize-dot" onclick={minimize} aria-label="Minimize Settings">
+        <svg class="size-full stroke-black/50" viewBox="0 0 10 10" aria-hidden="true" stroke-width="1.5"><path d="M2.3 5h5.4"></path></svg>
       </button>
-      <button use:tip={'Zoom'} class="window-dot flex items-center justify-center p-px neutral-dot text-black/50" onclick={zoom} aria-label="Zoom Settings to full height">
+      <button use:tip={'Zoom'} class="window-dot flex items-center justify-center p-px neutral-dot text-black/50 rotate-y-180" onclick={zoom} aria-label="Zoom Settings to full height">
         <svg width="143" height="143" viewBox="0 0 143 143" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M108.242 32.8833C108.797 32.8817 109.247 33.3317 109.245 33.8862L109.092 87.5891C109.09 88.4786 108.014 88.9223 107.385 88.2933L53.8351 34.7432C53.2061 34.1142 53.6498 33.0387 54.5394 33.0361L108.242 32.8833Z" fill="currentColor"/><path d="M33.8862 109.245C33.3317 109.247 32.8818 108.797 32.8833 108.242L33.0361 54.5394C33.0387 53.6499 34.1142 53.2061 34.7432 53.8351L88.2933 107.385C88.9223 108.014 88.4786 109.09 87.5891 109.092L33.8862 109.245Z" fill="currentColor"/></svg>
       </button>
     </div>

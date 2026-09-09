@@ -37,6 +37,17 @@ commits. This covers label changes with identical dimensions and opacity frames,
 without depending on the normal background-cache refresh interval. Other windows
 retain their existing cache policy.
 
+## Screen edges
+
+The tooltip body stays within its output with a 4px horizontal margin, including
+when automatic icon resizing lets the dock fill the screen. Near either edge,
+the body shifts inward while the arrow follows the icon, limited by the space
+needed for the bubble's rounded corners. The native outlines and blur region
+share that arrow offset; Better Blur DX reads its position from the bottom blur
+span as it does for thumbnail popups. Width is capped to the output's available
+space, with the label's existing ellipsis handling any overflow. Centered
+tooltips keep their usual placement.
+
 ## Companion effect update
 
 `patches/better-blur-dx-tooltip-opacity.patch` applies to the local Better Blur DX

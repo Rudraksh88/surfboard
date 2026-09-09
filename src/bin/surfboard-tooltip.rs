@@ -31,6 +31,7 @@ const DEFAULT_FEATHER: f64 = 1.0;
 const ARROW_FLANK_BUDGET: f64 = 0.98;
 const ARROW_SHOULDER_RESERVE: f64 = 0.125;
 const ARROW_BODY_CLEARANCE: f64 = 2.0;
+const SCREEN_EDGE_MARGIN: i32 = 4;
 
 #[derive(Clone, Copy, Debug)]
 struct TooltipShape {
@@ -154,6 +155,12 @@ impl ArrowCurve {
     fn extent(self) -> f64 {
         self.half + self.shoulder
     }
+
+    fn center_x(self, width: f64, inset: f64, radius: f64, offset: f64) -> f64 {
+        let room =
+            (width / 2.0 - inset - radius - self.extent() - ARROW_BODY_CLEARANCE).max(0.0);
+        width / 2.0 + offset.clamp(-room, room)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -276,6 +283,7 @@ fn main() -> glib::ExitCode {
 
 fn build(app: &Application) {
     let tooltip_shape = Rc::new(RefCell::new(TooltipShape::default()));
+    let arrow_offset = Rc::new(Cell::new(0.0));
     let provider = gtk4::CssProvider::new();
     provider.load_from_string(
         "window, window.background, window.csd, window.solid-csd { \
@@ -323,6 +331,7 @@ fn build(app: &Application) {
         let tooltip_shape = tooltip_shape.clone();
         let tooltip_fill = tooltip_fill.clone();
         let tooltip_outline = tooltip_outline.clone();
+        let arrow_offset = arrow_offset.clone();
         bubble.set_draw_func(move |_, cr, width, height| {
             cr.set_antialias(gtk4::cairo::Antialias::Best);
             let shape = *tooltip_shape.borrow();
@@ -330,8 +339,11 @@ fn build(app: &Application) {
             let outline = *tooltip_outline.borrow();
             let cubic_k = outline.cubic_k(shape);
             let (width, height) = (width as f64, height as f64);
+            let arrow_offset = arrow_offset.get();
 
-            append_tooltip_path(cr, width, height, shape.inset, &shape, cubic_k);
+            append_tooltip_path(
+                cr, width, height, shape.inset, &shape, cubic_k, arrow_offset,
+            );
             cr.set_source_rgba(fill.rgb.0, fill.rgb.1, fill.rgb.2, fill.opacity);
             match outline.style {
                 TooltipOutlineStyle::Dual => {
@@ -347,6 +359,7 @@ fn build(app: &Application) {
                         shape.inset + 1.0,
                         &shape,
                         cubic_k,
+                        arrow_offset,
                     );
                     cr.set_source_rgba(
                         outline.inner.0,
@@ -378,7 +391,11 @@ fn build(app: &Application) {
                         shape.radius,
                         paint::GlassGeometry {
                             body_bottom,
-                            arrow_center_x: width / 2.0,
+                            arrow_center_x: arrow
+                                .map(|curve| {
+                                    curve.center_x(width, shape.inset, body_radius, arrow_offset)
+                                })
+                                .unwrap_or(width / 2.0),
                             arrow_gap_half: arrow.map(ArrowCurve::extent).unwrap_or(0.0),
                             arrow_shoulder: arrow.map(|curve| curve.shoulder).unwrap_or(0.0),
                             arrow_height: arrow.map(|curve| curve.apex_height).unwrap_or(0.0),
@@ -392,6 +409,7 @@ fn build(app: &Application) {
                                 inset.max(shape.inset),
                                 &shape,
                                 cubic_k,
+                                arrow_offset,
                             )
                         },
                         &|cr, inset| {
@@ -427,7 +445,7 @@ fn build(app: &Application) {
 
     // Keep one mapped surface and park it offscreen when hidden. Remapping made
     // the compositor briefly reuse stale blur content at tooltip boundaries.
-    window.set_margin(Edge::Left, monitor_width() + 64);
+    window.set_margin(Edge::Left, monitor_width(&window) + 64);
     window.set_margin(Edge::Bottom, 0);
     // Install alpha before the first buffer is mapped. Content and Better
     // Blur consume the same committed multiplier, including the final zero.
@@ -462,7 +480,7 @@ fn build(app: &Application) {
                 // Older compositors retain the immediate show/hide behavior;
                 // a widget-only fade would leave compositor blur behind.
                 if !visible {
-                    window.set_margin(Edge::Left, monitor_width() + 64);
+                    window.set_margin(Edge::Left, monitor_width(&window) + 64);
                 }
                 return;
             }
@@ -481,7 +499,7 @@ fn build(app: &Application) {
                     effect.set_opacity(fade.value(now));
                 }
                 if fade.hidden(now) {
-                    window.set_margin(Edge::Left, monitor_width() + 64);
+                    window.set_margin(Edge::Left, monitor_width(window) + 64);
                 }
                 // Invalidate the Cairo node itself, not just its parent.
                 // This also commits the protocol alpha and full damage.
@@ -505,6 +523,7 @@ fn build(app: &Application) {
         let effect = effect.clone();
         let tooltip_shape = tooltip_shape.clone();
         let tooltip_outline = tooltip_outline.clone();
+        let arrow_offset = arrow_offset.clone();
         bubble.connect_resize(move |_, w, h| {
             if let Some(effect) = effect.borrow().as_ref() {
                 let shape = *tooltip_shape.borrow();
@@ -513,6 +532,7 @@ fn build(app: &Application) {
                     h,
                     &shape,
                     tooltip_outline.borrow().cubic_k(shape),
+                    arrow_offset.get(),
                 ));
                 effect.damage();
             }
@@ -728,6 +748,7 @@ fn build(app: &Application) {
                                 total_h,
                                 &shape,
                                 next_outline.cubic_k(shape),
+                                arrow_offset.get(),
                             ));
                         }
                     }
@@ -755,6 +776,7 @@ fn build(app: &Application) {
                                 total_h,
                                 &next_shape,
                                 tooltip_outline.borrow().cubic_k(next_shape),
+                                arrow_offset.get(),
                             ));
                         }
                         bubble.queue_draw();
@@ -774,7 +796,15 @@ fn build(app: &Application) {
                         continue;
                     }
 
-                    let w = w.max(1);
+                    // Auto-fit can put icons close to either screen edge. Keep
+                    // the body inside the output and move its pointer back
+                    // toward the icon by the amount the body was displaced.
+                    let screen_w = monitor_width(&window).max(1);
+                    let edge = SCREEN_EDGE_MARGIN.min((screen_w - 1) / 2);
+                    let w = w.clamp(1, screen_w - edge * 2);
+                    let centered_left = screen_w / 2 + cx - w / 2;
+                    let left = centered_left.clamp(edge, screen_w - w - edge);
+                    arrow_offset.set(f64::from(centered_left - left));
                     let body_h = h.max(1);
                     current_tooltip = Some((w, body_h));
                     let shape = *tooltip_shape.borrow();
@@ -794,11 +824,12 @@ fn build(app: &Application) {
                             total_h,
                             &shape,
                             tooltip_outline.borrow().cubic_k(shape),
+                            arrow_offset.get(),
                         ));
                         // Label-only changes need full background damage too.
                         effect.damage();
                     }
-                    window.set_margin(Edge::Left, (monitor_width() / 2 + cx - w / 2).max(0));
+                    window.set_margin(Edge::Left, left);
                     window.set_margin(Edge::Bottom, (bottom - current_zone).max(0));
 
                     bubble.queue_draw();
@@ -806,7 +837,7 @@ fn build(app: &Application) {
                 }
                 Msg::Quit => {
                     // Parking also makes teardown immediate during a fade.
-                    window.set_margin(Edge::Left, monitor_width() + 64);
+                    window.set_margin(Edge::Left, monitor_width(&window) + 64);
                     app.quit();
                     break;
                 }
@@ -822,6 +853,7 @@ fn append_tooltip_path(
     inset: f64,
     shape: &TooltipShape,
     cubic_k: f64,
+    arrow_offset: f64,
 ) {
     let left = inset;
     let top = inset;
@@ -834,8 +866,10 @@ fn append_tooltip_path(
         .min((body_bottom - top) / 2.0)
         .max(0.0);
     let handle = radius * cubic_k;
-    let cx = (left + right) / 2.0;
     let arrow = ArrowCurve::new(shape, right - left, radius);
+    let cx = arrow
+        .map(|curve| curve.center_x(width, inset, radius, arrow_offset))
+        .unwrap_or(width / 2.0);
 
     cr.new_sub_path();
     cr.move_to(left + radius, top);
@@ -989,6 +1023,7 @@ fn tooltip_region_spans(
     height: i32,
     shape: &TooltipShape,
     cubic_k: f64,
+    arrow_offset: f64,
 ) -> Vec<wayland_mask::SpanRect> {
     if width <= 0 || height <= 0 {
         return Vec::new();
@@ -1011,6 +1046,7 @@ fn tooltip_region_spans(
         0.0,
         shape,
         cubic_k,
+        arrow_offset,
     );
 
     let mut rows = Vec::with_capacity(height as usize);
@@ -1043,10 +1079,20 @@ fn tooltip_region_spans(
     merged
 }
 
-fn monitor_width() -> i32 {
-    gdk::Display::default()
-        .and_then(|display| display.monitors().item(0))
-        .and_then(|obj| obj.downcast::<gdk::Monitor>().ok())
+fn monitor_width(window: &ApplicationWindow) -> i32 {
+    window
+        .monitor()
+        .or_else(|| {
+            let surface = window.surface()?;
+            surface.display().monitor_at_surface(&surface)
+        })
+        .or_else(|| {
+            gdk::Display::default()?
+                .monitors()
+                .item(0)?
+                .downcast::<gdk::Monitor>()
+                .ok()
+        })
         .map(|monitor| monitor.geometry().width())
         .unwrap_or(1920)
 }
@@ -1060,7 +1106,7 @@ mod tests {
         let width = 120;
         let height = 36;
         let shape = TooltipShape::default();
-        let spans = tooltip_region_spans(width, height, &shape, 0.552_284_749_8);
+        let spans = tooltip_region_spans(width, height, &shape, 0.552_284_749_8, 0.0);
 
         assert!(spans.iter().any(|span| {
             span.y <= 12

@@ -26,8 +26,16 @@ Text {
     font.variableAxes: ({ "wght": __fontWeight })
 
     layer.enabled: visible
+    // Secondary text starts at 8/255 alpha. RGBA8 leaves only eight nonzero
+    // coverage steps before MultiEffect amplifies them into visible jaggies.
+    layer.format: ShaderEffectSource.RGBA16F
     layer.smooth: true
-    layer.textureSize: Qt.size(width * 2.2, height * 2.2)
+    layer.mipmap: true
+    // Explicit textureSize is in physical pixels; Qt does not apply the
+    // output scale to it. Keep a 2x sample grid at every DPR and filter its
+    // reduction, including while the card animates, instead of skipping texels.
+    layer.textureSize: Qt.size(Math.max(1, Math.ceil(width * Screen.devicePixelRatio)) * 2,
+                               Math.max(1, Math.ceil(height * Screen.devicePixelRatio)) * 2)
     layer.effect: MultiEffect {
         brightness: control.__sub ? 10.0 : 0.88
         contrast: control.__sub ? 8.8 : 0.1

@@ -737,11 +737,24 @@ Window {
 
                     readonly property bool applicable:
                         root.previewKind !== "theme" && root.previewValue !== ""
+                    // Qt applies DPR to SVG file requests itself, but cannot
+                    // infer the format from a data URI (the host's usual path).
+                    readonly property real rasterScale:
+                        root.previewKind === "path" && /\.(svg|svgz)$/.test(root.previewValue)
+                            ? 1 : Screen.devicePixelRatio
 
                     anchors.fill: parent
                     visible: applicable && status !== Image.Error
                     source: applicable ? root.previewSource : ""
                     fillMode: Image.PreserveAspectFit
+                    // SVG/data-URI previews may have a tiny intrinsic size.
+                    // Decode once above the displayed physical size, with
+                    // headroom for hover/entrance zoom. Mipmaps also filter
+                    // large raster overrides without shimmering as they scale.
+                    sourceSize: Qt.size(Math.ceil(width * rasterScale) * 2,
+                                        Math.ceil(height * rasterScale) * 2)
+                    smooth: true
+                    mipmap: true
                     asynchronous: true
                     cache: false
                 }

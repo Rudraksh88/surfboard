@@ -148,9 +148,13 @@ they follow the drag.
   computed manually with the macdialog 16%-of-screen-height upward bias.
 - Typography: `Inter Variable` (weight + `variableAxes` set redundantly),
   `MacWhiteLabel.qml` ported whole — root MUST stay `QtQuick.Text` (Plasma
-  Label wrapper = soft glyphs; load-bearing, documented in macdialog), 2.2×
-  flat `layer.textureSize`. Do NOT port `additive-text.frag` (orphaned;
-  shipped text is MultiEffect brightness/contrast).
+  Label wrapper = soft glyphs; load-bearing, documented in macdialog).
+  MultiEffect brightness/contrast stays enabled. Its source layer uses RGBA16F
+  to preserve antialiased coverage in the 8/255-alpha secondary text before
+  amplification. The texture is 2× the displayed physical size (explicit
+  `layer.textureSize` bypasses Qt's automatic DPR scaling), with mipmaps for
+  filtered reduction at rest and during the card animation. Do NOT port
+  `additive-text.frag` (orphaned; shipped text is MultiEffect brightness/contrast).
 - Layout top-to-bottom (v3, 2026-08-20 — the parked v2 card was reviewed and
   revised here): **64px icon slot** (macdialog `Plate.qml:886` position —
   `Kirigami.Icon` for theme names, `Image` for data-URIs/paths), which is the
@@ -171,6 +175,11 @@ they follow the drag.
     builds while the preview script looked fine. `DialogBridge::fileUrl()`
     (`QUrl::fromLocalFile`, which also percent-encodes spaces and `#`) is the
     single conversion point; data URIs are absolute and pass through untouched.
+    Preview images decode at 2× their displayed physical size, including the
+    output DPR, so small SVG intrinsic sizes do not limit sharpness. SVG file
+    requests let Qt supply the DPR; data URIs and ordinary rasters supply it
+    explicitly. Mipmap filtering keeps raster images smooth while reducing
+    them into the icon slot and during hover/entrance scaling.
   - A value that resolves to nothing — bad theme name, missing file, malformed
     URI — renders the theme's **`unknown` icon**, never an empty hole, which
     reads as the dialog losing the icon rather than the value being wrong. The

@@ -47,6 +47,22 @@ Window {
     function snapNear(value) {
         return Math.round(value / pixelGrid) * pixelGrid
     }
+    // Wayland fractional scales are expressed in 120ths. Find the smallest
+    // whole logical step that also lands on whole physical pixels, so the
+    // integer QRegion blur mask and the painted border translate together.
+    readonly property int dragGrid: {
+        let numerator = Math.round(dialogBridge.surfaceScale * 120)
+        let denominator = 120
+        while (denominator !== 0) {
+            const remainder = numerator % denominator
+            numerator = denominator
+            denominator = remainder
+        }
+        return 120 / numerator
+    }
+    function snapDragPosition(value, limit) {
+        return Math.max(0, Math.min(Math.floor(limit / dragGrid), Math.round(value / dragGrid))) * dragGrid
+    }
 
     readonly property int cardWidth: Math.max(
         240, Math.min(snapUp(340),
@@ -153,18 +169,19 @@ Window {
     readonly property int restingLeft: snapNear((Screen.width - cardWidth) / 2)
     readonly property int restingTop: snapNear(
         (Screen.height - cardHeight) / 2 - Math.round(Screen.height * 0.16))
-    // Whole pixels while dragging so the card tracks the pointer exactly; the
-    // 4px grid — which is about keeping the shadow and stroke crisp at rest —
-    // reapplies the moment the button comes up. The clamp keeps the card
-    // itself on the output; its shadow may run off the edge.
-    readonly property int placedLeft: Math.max(0, Math.min(
-        Screen.width - cardWidth,
-        dragging ? Math.round(restingLeft + dragOffsetX)
-                 : snapNear(restingLeft + dragOffsetX)))
-    readonly property int placedTop: Math.max(0, Math.min(
-        Screen.height - cardHeight,
-        dragging ? Math.round(restingTop + dragOffsetY)
-                 : snapNear(restingTop + dragOffsetY)))
+    // Move paint and blur on their shared grid: 2 logical / 3 physical pixels
+    // at 150%. Physical-only snapping leaves fractional logical coordinates
+    // that the blur mask rounds separately. Use the window's actual scale,
+    // not Screen.devicePixelRatio, and retain the 4px rest grid on release.
+    // Clamp the card to the output; its shadow may run off the edge.
+    readonly property int placedLeft: dragging
+        ? snapDragPosition(restingLeft + dragOffsetX, Screen.width - cardWidth)
+        : Math.max(0, Math.min(Screen.width - cardWidth,
+                             snapNear(restingLeft + dragOffsetX)))
+    readonly property int placedTop: dragging
+        ? snapDragPosition(restingTop + dragOffsetY, Screen.height - cardHeight)
+        : Math.max(0, Math.min(Screen.height - cardHeight,
+                             snapNear(restingTop + dragOffsetY)))
 
     LayerShell.Window.margins: ({ "left": 0, "top": 0, "right": 0, "bottom": 0 })
     LayerShell.Window.keyboardInteractivity:

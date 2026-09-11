@@ -123,10 +123,17 @@ pointer positions are surface-local, and motion events arrive faster than the
 compositor applies a margin change, so each event re-applied a delta measured
 against a stale position and the card bolted across the screen. No amount of
 correction math fixes that from inside the surface — the fix is for the surface
-to hold still. Whole pixels while dragging, back onto the 4px grid on release,
-clamped so the card itself stays on the output (its shadow may run off), and
-each open starts centred again. The mask and blur region track `card.x/y`, so
-they follow the drag.
+to hold still. Drag positions use the smallest step that is a whole number of
+both logical and physical pixels: 2 logical / 3 physical pixels at 150%, or
+4 logical / 5 physical pixels at 125%. This keeps the painted outline and its
+integer `QRegion` blur boundary moving together. Physical-only snapping leaves
+fractional logical positions that the mask rounds separately. The bridge reads
+`QQuickWindow::effectiveDevicePixelRatio()` and notifies QML when it changes;
+`Screen.devicePixelRatio` can report 2 even when the Wayland surface uses 1.5.
+The grid is derived from the protocol's scale in 120ths. Release returns to the
+4px logical grid. Positions are clamped so the card itself stays on the output
+(its shadow may run off), and each open starts centred again. The mask and blur
+region track `card.x/y`, so they follow the drag.
 
 **Card composition** (macdialog `Plate.qml` language, adapted to a form):
 - Squircle: one cubic Bézier per corner, `k = 0.757`, radius 32 — factor the

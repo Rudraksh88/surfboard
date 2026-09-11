@@ -16,6 +16,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QEvent>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonDocument>
@@ -156,6 +157,7 @@ private:
 class DialogBridge final : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(qreal surfaceScale READ surfaceScale NOTIFY surfaceScaleChanged)
 
 public:
     explicit DialogBridge(QObject *parent = nullptr)
@@ -177,6 +179,16 @@ public:
     {
         m_root = root;
         m_window = window;
+        if (m_window)
+            m_window->installEventFilter(this);
+        Q_EMIT surfaceScaleChanged();
+    }
+
+    qreal surfaceScale() const
+    {
+        // QScreen may report the integer buffer scale while the Wayland window
+        // uses a fractional viewport scale (2 vs 1.5 on a 150% output).
+        return m_window ? m_window->effectiveDevicePixelRatio() : 1.0;
     }
 
     void handleRequestLine(const QByteArray &line)
@@ -305,6 +317,17 @@ public:
         KWindowEffects::enableBlurBehind(m_window, true, region);
         KWindowEffects::enableBackgroundContrast(
             m_window, true, 1.0, 1.0, 1.0, region);
+    }
+
+Q_SIGNALS:
+    void surfaceScaleChanged();
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (watched == m_window && event->type() == QEvent::DevicePixelRatioChange)
+            Q_EMIT surfaceScaleChanged();
+        return QObject::eventFilter(watched, event);
     }
 
 private:

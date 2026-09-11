@@ -50,6 +50,10 @@
 #include <QJsonObject>
 #include <QJsonArray>
 
+#include "pointedmenu.h"
+#include <KWindowEffects>
+#include <QWindow>
+
 #include <QSocketNotifier>
 
 #include <LayerShellQt/Window>
@@ -67,6 +71,7 @@
 // Test hook: SURFBOARD_MENU_NO_FOCUS_DISMISS=1 keeps the menu up when it loses focus (so a
 // screenshot tool grabbing focus doesn't dismiss it). Off in normal use.
 static bool g_noFocusDismiss = false;
+static bool g_pointedStyleInstalled = false;
 
 // ZPR-29 (menu variant): with SURFBOARD_HOVER_DEBUG=1 the dock traces who owns the
 // pointer while a menu is up — it has measured the compositor still feeding the DOCK
@@ -400,14 +405,15 @@ static QWidgetAction *createHeaderAction(QMenu *menu, const QString &label, cons
     return action;
 }
 
-// NOTE — submenu offset (cosmetic, deferred): the visible gap between a menu
+// NOTE — native-root submenu offset (cosmetic, deferred): the visible gap between a menu
 // and its submenu is Kvantum's menu-shadow padding, which lives INSIDE both
 // popup surfaces; with the shadow disabled in Kvantum the submenu sits flush.
 // Position-compensation attempts that did NOT work on Wayland with the shadow
 // on: a PM_SubMenuOverlap QProxyStyle override, a relative move on
 // QEvent::Show (xdg_popup already placed), and a pre-show move on the first
 // hidden-geometry pass (positioner still wins). Details in
-// docs/context-menu.md.
+// docs/context-menu.md. The optional pointed root removes its shadow padding;
+// Kvantum's configured submenu overlap works in that mode.
 
 // A QMenu that dismisses itself when its window loses activation (i.e. the user
 // clicked/focused something else). We only act after it has been activated once,
@@ -421,6 +427,44 @@ public:
     bool seenActive = false;
     int paints = 0;
     int openSubmenus = 0;
+
+    PointedMenu::Arrow arrow;
+    qreal arrowCenter = 0;
+    int screenLeft = 0;
+    int screenWidth = 0;
+
+    void setArrowAnchor(double offset)
+    {
+        if (!PointedMenu::Style::pointed(this) || !std::isfinite(offset))
+            return;
+        arrowCenter = screenWidth / 2.0 + offset - screenLeft;
+        update();
+    }
+
+    void paintPointedFrame()
+    {
+        if (!PointedMenu::Style::pointed(this))
+            return;
+        const auto *pointedStyle = static_cast<const PointedMenu::Style *>(style());
+        const auto &frame = pointedStyle->frame;
+        const auto outer = PointedMenu::outline(size(), arrow, frame.radius, arrowCenter);
+        const auto inner = PointedMenu::outline(size(), arrow, frame.radius, arrowCenter, 2);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setBrush(frame.fill);
+        painter.setPen(frame.outerWidth > 0 ? QPen(frame.outer, frame.outerWidth) : QPen(Qt::NoPen));
+        painter.drawPath(outer.path);
+        if (frame.innerWidth > 0) {
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(frame.inner, frame.innerWidth));
+            painter.drawPath(inner.path);
+        }
+        if (windowHandle()) {
+            windowHandle()->setMask(QRegion(outer.path.toFillPolygon().toPolygon()));
+            KWindowEffects::enableBlurBehind(
+                windowHandle(), true, PointedMenu::blurMetadata(size(), arrow, outer));
+        }
+    }
 
     // Tracing only: which pointer/activation events this window is actually handed,
     // so "the menu never highlights a row" can be told apart from "it highlights the
@@ -485,6 +529,7 @@ public:
 protected:
     void paintEvent(QPaintEvent *e) override
     {
+        paintPointedFrame();
         DetailMenu::paintEvent(e);
         // The first paint means the layer surface is mapped on screen. KWin's
         // blur only registers a translucent surface once it damages *after*
@@ -654,6 +699,14 @@ static void showMenu(const QJsonObject &spec)
     const QJsonArray items = spec.value(QStringLiteral("items")).toArray();
 
     const QRect sr = QGuiApplication::primaryScreen()->geometry();
+    const QString kind = spec.value(QStringLiteral("kind")).toString();
+    const bool pointed = (kind == QLatin1String("icon") || kind == QLatin1String("dock"))
+        && spec.value(QStringLiteral("arrow")).isObject();
+    if (pointed && !g_pointedStyleInstalled) {
+        const auto frame = PointedMenu::Frame::fromTheme();
+        qApp->setStyle(new PointedMenu::Style(qApp->style(), frame));
+        g_pointedStyleInstalled = true;
+    }
 
     auto *s = new MenuSession;
     g_session = s;
@@ -661,6 +714,12 @@ static void showMenu(const QJsonObject &spec)
     s->menu = new DockMenu;
     DockMenu &menu = *s->menu;
     g_childPopupDone = false; // no stale compositor-dismiss flag across menus
+
+    if (pointed) {
+        menu.setProperty(PointedMenu::property, true);
+        menu.arrow = PointedMenu::Arrow::fromJson(spec.value(QStringLiteral("arrow")).toObject());
+        menu.setContentsMargins(0, 0, 0, static_cast<int>(std::ceil(menu.arrow.height)));
+    }
 
     menu.setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
     menu.setMinimumWidth(kMenuMinWidth);
@@ -692,6 +751,10 @@ static void showMenu(const QJsonObject &spec)
     int bottomMargin = std::clamp(static_cast<int>(bottom), 4,
                                   std::max(4, sr.height() - sz.height() - 4));
 
+    menu.screenLeft = left;
+    menu.screenWidth = sr.width();
+    menu.setArrowAnchor(spec.value(QStringLiteral("arrowOffsetX")).toDouble(offsetX));
+
     menu.winId(); // realise the platform window so LayerShellQt can wrap it
     if (auto *ls = LayerShellQt::Window::get(menu.windowHandle())) {
         ls->setLayer(LayerShellQt::Window::LayerOverlay);
@@ -721,6 +784,13 @@ static void showMenu(const QJsonObject &spec)
 static void handleRequest(const QByteArray &line)
 {
     const QJsonObject request = QJsonDocument::fromJson(line).object();
+    if (request.value(QStringLiteral("op")).toString() == QLatin1String("anchor")) {
+        if (g_session && g_session->menu->isVisible()
+            && request.value(QStringLiteral("token")).toString() == g_session->token
+            && request.value(QStringLiteral("arrowOffsetX")).isDouble())
+            g_session->menu->setArrowAnchor(request.value(QStringLiteral("arrowOffsetX")).toDouble());
+        return; // An anchor update never opens a menu.
+    }
     if (request.value(QStringLiteral("op")).toString() == QLatin1String("dismiss")) {
         if (g_session)
             g_session->menu->hide();

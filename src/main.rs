@@ -1361,7 +1361,26 @@ fn build_dock(app: &Application) {
                     );
                 }
                 bridge::Command::Menu { spec } => {
-                    show_native_menu(&webview, spec, &menu_helper, &menu_open)
+                    let spec = menu_spec_with_tooltip_geometry(spec, &config.borrow());
+                    show_native_menu(&webview, &spec, &menu_helper, &menu_open)
+                }
+                bridge::Command::MenuAnchor { token, offset_x } => {
+                    if config.borrow().menus.arrows
+                        && offset_x.is_finite()
+                        && menu_open.borrow().as_deref() == Some(token.as_str())
+                    {
+                        use std::io::Write;
+                        if let Some(stdin) = menu_helper
+                            .borrow_mut()
+                            .as_mut()
+                            .and_then(|child| child.stdin.as_mut())
+                        {
+                            let request = serde_json::json!({
+                                "op": "anchor", "token": token, "arrowOffsetX": offset_x,
+                            });
+                            let _ = writeln!(stdin, "{request}").and_then(|_| stdin.flush());
+                        }
+                    }
                 }
                 bridge::Command::CloseMenu => {
                     dismiss_native_menu(&menu_helper);
@@ -5044,9 +5063,59 @@ fn thumbs_spec_with_tooltip_geometry(
     spec
 }
 
+/// The host owns the runtime switch. Native menus keep their original anchor;
+/// pointed root menus share the tooltip's shape and screen-edge placement.
+fn menu_spec_with_tooltip_geometry(
+    spec: &serde_json::Value,
+    config: &config::Config,
+) -> serde_json::Value {
+    let kind = spec.get("kind").and_then(serde_json::Value::as_str);
+    if !config.menus.arrows || !matches!(kind, Some("icon" | "dock")) {
+        return spec.clone();
+    }
+    let Some(bottom) = spec
+        .get("tooltipBottom")
+        .and_then(serde_json::Value::as_f64)
+        .filter(|bottom| bottom.is_finite())
+    else {
+        return spec.clone();
+    };
+    let mut spec = spec.clone();
+    spec["bottom"] = serde_json::json!(bottom);
+    thumbs_spec_with_tooltip_geometry(&spec, config)
+}
+
 #[cfg(test)]
 mod tooltip_anchor_tests {
-    use super::{thumbs_spec_with_tooltip_geometry, tooltip_screen_bottom, tooltip_zone};
+    use super::{
+        menu_spec_with_tooltip_geometry, thumbs_spec_with_tooltip_geometry, tooltip_screen_bottom,
+        tooltip_zone,
+    };
+
+    #[test]
+    fn menu_arrow_runtime_switch_and_scope_preserve_ordinary_menus() {
+        let mut config = crate::config::Config::default();
+        for enabled in [false, true, false] {
+            config.menus.arrows = enabled;
+            for kind in ["icon", "dock", "settings", "submenu", ""] {
+                let spec = serde_json::json!({
+                    "kind": kind, "bottom": 140, "tooltipBottom": 120,
+                    "offsetX": -80, "arrowOffsetX": -90, "token": "current", "items": [],
+                });
+                let result = menu_spec_with_tooltip_geometry(&spec, &config);
+                if enabled && matches!(kind, "icon" | "dock") {
+                    let mut popup = spec.clone();
+                    popup["bottom"] = serde_json::json!(120);
+                    assert_eq!(result, thumbs_spec_with_tooltip_geometry(&popup, &config));
+                } else {
+                    assert_eq!(result, spec);
+                }
+            }
+        }
+        config.menus.arrows = true;
+        let legacy = serde_json::json!({"kind": "icon", "bottom": 140, "items": []});
+        assert_eq!(menu_spec_with_tooltip_geometry(&legacy, &config), legacy);
+    }
 
     #[test]
     fn direct_popup_margin_matches_the_zoomed_tooltip_tip() {

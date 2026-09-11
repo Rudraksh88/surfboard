@@ -10,6 +10,92 @@ This is the continuation of pin-model **phase 5** ([pin-model.md](pin-model.md))
 each feature below is a menu *contributor* that adds a section to the spec the
 frontend assembles per tile. Nothing here changes pins, matching, or storage.
 
+## Optional root menu arrows
+
+**Settings → Files and menus → Context menus → Show menu arrows** controls
+`menus.arrows`. It defaults off for existing configurations and new installs,
+persists with other menu settings, and participates in presets and baseline
+restoration. Changes apply on the next menu opening in the resident helper;
+no rebuild or restart is needed. There is no compile-time feature flag.
+
+Only root specs with `kind: "icon"` or `kind: "dock"` receive pointed frames.
+Submenus remain native QMenus, and settings controls and other applications
+are unaffected. The host reads the current setting for each request and sends
+arrow geometry only when enabled. Disabled menus perform no arrow tracking or
+pointed-mask drawing. The native-style adapter is installed lazily on the first
+pointed menu and leaves subsequent unmarked menus on their native path.
+
+The body remains anchored to the icon's rest center (or the dock background
+click). `arrowOffsetX` starts at the icon's visual center; token-checked
+`{op:"anchor", token, arrowOffsetX}` updates move only the arrow as zoom
+relaxes. Dock background arrows stay at the clicked x. The rendered center is
+clamped away from the body's rounded corners after screen-edge placement.
+Anchor updates neither rebuild the action snapshot nor reopen the menu.
+
+Specs retain their legacy `bottom` and additionally carry `tooltipBottom`.
+When arrows are enabled the host converts the latter using the same geometry helper
+as thumbnails: floating margin, zoom-dependent baseline, user tooltip offset,
+and all four tooltip arrow shape parameters. The Qt surface remains at
+exclusive zone -1. Its 1px outer path inset and rounded tip fillet match the
+thumbnail path, so their visible tips share the same screen Y. Screen bounds
+still constrain menus that would otherwise extend off screen.
+
+The optional frame uses one continuous rounded body/arrow path, with the
+thumbnail's fill and dual outlines as defaults. When the active Kvantum theme
+provides custom menu background, outline, radius and top-inset values (as
+Rancho does), the frame reads those values. It uses the popup's shadow-free
+surface geometry rather than Kvantum's rectangular shadow padding. Item
+painting, keyboard navigation, checks, headers and submenu behavior continue
+through the native style. The painted silhouette supplies the input region.
+The separate blur region carries a full-width body rectangle and a narrow
+rectangle in the bottom arrow band, like the thumbnail popup's metadata. Its
+half-pixel centre tracks the clamped painted arrow; the region bounds cover the
+whole surface, including a one-pixel marker band when arrow height is zero.
+
+The companion [Better Blur DX patch](../integrations/better-blur-dx/menu-arrows.patch)
+recognises that geometry only on non-popup `surfboard-menu` root surfaces.
+It expands the coarse region and applies the existing antialiased pointed
+mask, using the menu radius and the frame's fixed 1px inset. The body radius
+uses Better Blur DX's **Menu radius**, as native menus do; it should match the
+Kvantum theme. Arrow dimensions come from the shared tooltip settings. Native
+submenus and root menus with arrows off cannot match the metadata contract.
+No application-class-wide pointed override is installed. The compositor update
+is required for smooth pointed blur; ordinary builds of KWin cannot represent
+antialiased edges through the integer Wayland blur region alone.
+
+The pointed shader evaluates the arrow curves only near their bounding box.
+Its padded evaluation area includes derivative neighbours so clipping that
+work cannot change edge coverage. It reuses the existing blur cache and final
+mask pass. An isolated GPU comparison on an AMD Radeon 880M at 150% scale
+measured approximately 55µs before and 14.5µs after for a 510×594 mask; all 192
+tested combinations of scale, arrow height, offset, and feather were pixel
+identical. These are mask timings, not total menu latency.
+
+The marked root uses Kvantum's detached-menu geometry via
+`WA_X11NetWmWindowTypeMenu`, while keeping its Wayland layer surface. This also
+removes the native shadow inset from row painting: Kvantum restores outlines
+over separators and hovered rows, and using its old inset there would draw
+stray vertical edges inside the pointed body. Submenus retain their native
+popup geometry and shadows. Live verification also confirmed that Kvantum's
+configured submenu overlap works with arrows enabled: the pointed root no
+longer reserves the native shadow padding between its visible edge and the
+submenu. The root remains a layer surface and submenus remain `xdg_popup`s.
+
+Standalone helper checks cover both runtime modes in the same binary:
+
+```sh
+cmake -S menu -B /tmp/surfboard-menu-test -DSURFBOARD_MENU_TESTS=ON
+cmake --build /tmp/surfboard-menu-test --parallel
+ctest --test-dir /tmp/surfboard-menu-test --output-on-failure
+```
+
+For direct helper clients, `kind` and an `arrow` object are required in the
+request, with `bottom` already normalized by the host. Legacy specs
+retain their native frames. The offscreen checks cover native submenu scope,
+last-row clearance, arrow pixels, extreme geometry, stale tokens and stable
+layout during anchor updates. Live acceptance additionally checks blur and
+pointer travel from a zoomed icon into the root and its native submenus.
+
 ## Already shipped (for orientation)
 
 - Native Qt/Kvantum menu helper (`menu/`, RESIDENT since the pre-release pass:

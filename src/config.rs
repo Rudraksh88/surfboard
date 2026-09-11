@@ -580,6 +580,8 @@ pub struct WindowPreviewSettingsPatch {
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
 pub struct MenuSettings {
+    #[serde(default)]
+    pub arrows: bool,
     #[serde(default = "default_true")]
     pub media_controls: bool,
     #[serde(default = "default_true")]
@@ -616,6 +618,8 @@ impl SettingsWindowSettings {
 #[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FilesMenuSettingsPatch {
+    #[serde(default)]
+    pub arrows: Option<bool>,
     #[serde(default)]
     pub recent_enabled: Option<bool>,
     #[serde(default)]
@@ -1431,6 +1435,9 @@ impl WindowPreviewSettings {
 
 impl MenuSettings {
     pub fn apply_patch(&mut self, patch: &FilesMenuSettingsPatch) {
+        if let Some(value) = patch.arrows {
+            self.arrows = value;
+        }
         if let Some(value) = patch.media_controls {
             self.media_controls = value;
         }
@@ -1614,6 +1621,7 @@ impl Default for WindowPreviewSettings {
 impl Default for MenuSettings {
     fn default() -> Self {
         Self {
+            arrows: false,
             media_controls: true,
             places_and_devices: true,
         }
@@ -2190,7 +2198,33 @@ mod tests {
         assert_eq!(config.recent_files.limit, RECENT_FILES_LIMIT_MAX);
         assert!(!config.menus.media_controls);
         assert!(config.menus.places_and_devices);
+        assert!(!config.menus.arrows);
         assert_eq!(config.layout, LayoutSettings::default());
+    }
+
+    #[test]
+    fn menu_arrows_default_off_and_survive_settings_roundtrip() {
+        let legacy: MenuSettings = serde_json::from_str(
+            r#"{"media_controls":false,"places_and_devices":true}"#,
+        )
+        .unwrap();
+        assert!(!legacy.arrows);
+        let mut config = Config::default();
+        config.menus = legacy;
+        config.apply_files_menu_patch(&FilesMenuSettingsPatch {
+            arrows: Some(true),
+            ..Default::default()
+        });
+        assert!(config.menus.arrows);
+        assert!(!config.menus.media_controls);
+        let saved = serde_json::to_string(&config.dock_settings()).unwrap();
+        let restored: DockSettings = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored.menus, config.menus);
+        config.apply_files_menu_patch(&FilesMenuSettingsPatch {
+            arrows: Some(false),
+            ..Default::default()
+        });
+        assert!(!config.menus.arrows);
     }
 
     #[test]

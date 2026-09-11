@@ -111,10 +111,16 @@ pub enum Command {
         focus: String,
     },
     /// Open the native (Qt/Kvantum) right-click context menu. `spec` (offsetX /
-    /// bottom / items) is forwarded verbatim to the surfboard-menu helper; the
-    /// chosen action id comes back via window.__dock.menuResult.
+    /// bottom / items) goes to the surfboard-menu helper, with tooltip geometry
+    /// added for root icon/dock menus when menu arrows are enabled. The chosen action
+    /// id comes back via window.__dock.menuResult.
     Menu {
         spec: serde_json::Value,
+    },
+    /// Move the optional root menu arrow without rebuilding its action snapshot.
+    MenuAnchor {
+        token: String,
+        offset_x: f64,
     },
     /// Dismiss any currently-open native context menu without running an action.
     CloseMenu,

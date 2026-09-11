@@ -101,7 +101,7 @@
   // Lazy Recent Files settings. The list itself is requested only for the app
   // whose menu is opening; no global recents payload lives in frontend state.
   let recentFilesConfig = $state({ enabled: true, limit: 10, app_overrides: {} });
-  let menuSettings = $state({ media_controls: true, places_and_devices: true });
+  let menuSettings = $state({ arrows: false, media_controls: true, places_and_devices: true });
   // One geometry contract for the native Cairo paths and Better Blur's SDFs.
   // updateSurfaceSettings is the runtime API used by the eventual settings UI.
   let surfaceSettings = $state({
@@ -524,6 +524,7 @@
     setMenuSettings: (settings) => {
       if (!settings || typeof settings !== 'object') return;
       menuSettings = {
+        arrows: settings.arrows === true,
         media_controls: settings.media_controls !== false,
         places_and_devices: settings.places_and_devices !== false,
       };
@@ -1608,6 +1609,7 @@
   let tooltipX = $state(0);
   let tooltipVisible = $state(false);
   let menu = $state(null); // current native menu snapshot + session-scoped helper token
+  let lastMenuArrowOffsetX = null;
   let menuOpenGeneration = 0;
   let launchingKeys = $state({});
   let bounceLinger = $state({});
@@ -2339,6 +2341,7 @@
     thumbVisualCenterOffsets = nextVisualCenterOffsets;
     scales = s;
     syncThumbArrowAnchor();
+    syncMenuArrowAnchor();
     setTooltipForTiles(nextTiles, nearest, nearestX);
     noteThumbHover(nearest >= 0 ? nextTiles[nearest] : null);
     sendPlateW(plateEnvelope);
@@ -3120,6 +3123,7 @@
     const generation = ++menuOpenGeneration;
     recentRequests.cancelAll();
     menu = { g, key, token, pending: true };
+    lastMenuArrowOffsetX = null;
     hlog(`menu open ${key} token=${token} — ${hoverState()}`);
 
     let recents = [];
@@ -3149,6 +3153,9 @@
       spec: {
         token,
         ...menuAnchor(currentIdx),
+        kind: 'icon',
+        tooltipBottom: TOOLTIP_ANCHOR_BOTTOM,
+        arrowOffsetX: thumbVisualCenterOffsets.get(key) ?? menuAnchor(currentIdx).offsetX,
         name: currentGroup.name,
         items: appMenuItems(currentGroup, { desktops, players, places, recents, menuSettings }), // composed in lib/menu-spec.js
       },
@@ -3161,6 +3168,7 @@
     menuOpenGeneration++;
     recentRequests.cancelAll();
     menu = null;
+    lastMenuArrowOffsetX = null;
     // don't force a zoom reset: if the cursor is still on an icon (e.g. Escape),
     // leave it magnified; the normal hover/leave handlers keep the dock in sync.
     // re-arm the thumbnail dwell: with the cursor parked on a grouped icon the
@@ -3276,6 +3284,16 @@
     if (arrowOffsetX === lastThumbArrowOffsetX) return;
     lastThumbArrowOffsetX = arrowOffsetX;
     toRust({ type: 'thumbanchor', offset_x: arrowOffsetX });
+  }
+
+  function syncMenuArrowAnchor() {
+    if (!menuSettings.arrows || !menu || menu.pending || menu.dock) return;
+    const raw = thumbVisualCenterOffsets.get(menu.key);
+    if (!Number.isFinite(raw)) return;
+    const offsetX = Math.round(raw * 4) / 4;
+    if (offsetX === lastMenuArrowOffsetX) return;
+    lastMenuArrowOffsetX = offsetX;
+    toRust({ type: 'menuanchor', token: menu.token, offset_x: offsetX });
   }
 
   function startThumbGrace() {
@@ -3408,6 +3426,8 @@
         token,
         offsetX: e.clientX - window.innerWidth / 2,
         bottom: bottomFill + ENVELOPE_H + 8,
+        kind: 'dock',
+        tooltipBottom: TOOLTIP_ANCHOR_BOTTOM,
         items: dockMenuItems({
           dockMode,
           debug,
@@ -5278,7 +5298,7 @@
       animation-timing-function: cubic-bezier(0, 0, 0.42, 1);
     }
     50.85% {
-      transform: translate3d(0, -30px, 0);
+      transform: translate3d(0, -27px, 0);
       animation-timing-function: cubic-bezier(0.58, 0, 1, 1);
     }
     100% {

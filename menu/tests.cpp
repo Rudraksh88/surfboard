@@ -1,0 +1,116 @@
+// Exercise the real root widget and request handler without a Wayland session.
+#define main menuHelperMain
+#include "main.cpp"
+#undef main
+
+#include <cstdlib>
+
+static void check(bool condition, const char *message)
+{
+    if (!condition) {
+        std::cerr << message << std::endl;
+        std::exit(1);
+    }
+}
+
+static void populate(QMenu &menu)
+{
+    menu.setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
+    menu.setMinimumWidth(kMenuMinWidth);
+    menu.setAttribute(Qt::WA_TranslucentBackground);
+    menu.addAction(QStringLiteral("Open window"));
+    menu.addAction(QStringLiteral("Keep in dock"))->setCheckable(true);
+    menu.addSeparator();
+    menu.addAction(QStringLiteral("Close window"));
+    menu.ensurePolished();
+    menu.adjustSize();
+}
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    app.setQuitOnLastWindowClosed(false);
+    g_noFocusDismiss = true;
+    QSize ordinarySize;
+    {
+        DetailMenu ordinary;
+        populate(ordinary);
+        ordinarySize = ordinary.size();
+    }
+    const auto frame = PointedMenu::Frame::fromTheme();
+    app.setStyle(new PointedMenu::Style(app.style(), frame));
+    g_pointedStyleInstalled = true;
+    {
+        DockMenu ordinary;
+        populate(ordinary);
+        check(ordinary.size() == ordinarySize, "Unmarked menus must retain native geometry");
+    }
+
+    DockMenu root;
+    root.setProperty(PointedMenu::property, true);
+    root.setContentsMargins(0, 0, 0, 8);
+    populate(root);
+    root.screenWidth = 1920;
+    root.screenLeft = 830;
+    root.setArrowAnchor(0);
+    const QSize stableSize = root.size();
+    const QRect lastRow = root.actionGeometry(root.actions().last());
+    check(lastRow.bottom() < root.height() - root.arrow.height - frame.padding + 1,
+          "Arrow reservation must keep the last row inside the body");
+    DetailMenu submenu(&root);
+    populate(submenu);
+    check(!PointedMenu::Style::pointed(&submenu), "Submenus must never inherit the arrow");
+    check(submenu.size() == ordinarySize, "Submenus must retain native layout");
+    root.show();
+    app.processEvents();
+    MenuSession session{&root, {}, QStringLiteral("current")};
+    g_session = &session;
+    handleRequest(R"({"op":"anchor","token":"stale","arrowOffsetX":200})");
+    check(root.arrowCenter == 130, "Stale anchor must not move the current arrow");
+    handleRequest(R"({"op":"anchor","token":"current","arrowOffsetX":30})");
+    check(root.arrowCenter == 160, "Current anchor must move the pointer");
+    check(root.size() == stableSize && root.actionGeometry(root.actions().last()) == lastRow,
+          "Moving the arrow must not resize the menu or move its actions");
+    const auto outer = PointedMenu::outline(root.size(), root.arrow, frame.radius, root.arrowCenter);
+    const QRegion metadata = PointedMenu::blurMetadata(root.size(), root.arrow, outer);
+    check(metadata.rectCount() == 2 && metadata.boundingRect() == root.rect(),
+          "Blur metadata must distinguish the full-width body from its arrow band");
+    const qreal apex = root.height() - 1
+        - (std::hypot(6.3, 8.0) - 6.3) / 8.0 * 1.6;
+    check(std::abs(outer.path.boundingRect().bottom() - apex) < 0.001,
+          "Rounded apex must match the tooltip's tip inset");
+    QImage rendered(root.size(), QImage::Format_ARGB32_Premultiplied);
+    rendered.fill(Qt::transparent);
+    root.render(&rendered);
+    check(qAlpha(rendered.pixel(160, root.height() - 4)) > 0, "Arrow must be painted");
+    check(qAlpha(rendered.pixel(30, root.height() - 4)) == 0,
+          "Space beside the arrow must stay transparent");
+    if (argc > 1)
+        check(rendered.save(QString::fromLocal8Bit(argv[1])), "Could not save render");
+    for (qreal height : {0.0, 0.1, 8.0, 32.0}) {
+        for (qreal tip : {0.0, 1.6, 32.0}) {
+            const PointedMenu::Arrow arrow{height, 6.3, 4, tip};
+            const auto left = PointedMenu::outline(root.size(), arrow, frame.radius, -1000);
+            const auto right = PointedMenu::outline(root.size(), arrow, frame.radius, 1000);
+            check(left.center > frame.radius && right.center < root.width() - frame.radius,
+                  "Screen-edge arrows must clamp clear of rounded corners");
+            check(left.path.boundingRect().bottom() <= root.height() - 1.0 + 0.001,
+                  "Extreme arrow settings must remain within the surface");
+        }
+    }
+    g_session = nullptr;
+    root.hide();
+    {
+        DockMenu nativeAgain;
+        populate(nativeAgain);
+        check(nativeAgain.size() == ordinarySize,
+              "Switching back to native menus must restore the original geometry");
+        check(!PointedMenu::Style::pointed(&nativeAgain)
+                  && !nativeAgain.testAttribute(Qt::WA_X11NetWmWindowTypeMenu),
+              "Pointed frame state must not leak into the next native menu");
+    }
+    handleRequest(R"({"op":"anchor","token":"old","arrowOffsetX":30})");
+    check(g_session == nullptr, "An anchor must not open a closed menu");
+    std::cout << "Menu geometry, scope, rendering and anchor checks passed\n";
+    return 0;
+}

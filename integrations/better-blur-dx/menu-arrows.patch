@@ -1,0 +1,251 @@
+--- a/src/window.hpp
++++ b/src/window.hpp
+@@ -79,6 +79,9 @@
+     // channel; unset means "centre the arrow on the body" (the tooltip
+     // helper's case, and every client that sets no region).
+     std::optional<qreal> m_pointedArrowCenterX{};
++    // Only the dock's root layer surface can opt in via body+arrow metadata.
++    // Native submenus keep their ordinary blur region and corner treatment.
++    bool m_pointedMenu{false};
+
+     // track whether this window requested a blur region
+     // and where it came from
+@@ -159,6 +162,7 @@
+     std::optional<KWin::RegionF> forceBlurContent() const { return m_forceBlurContent; };
+     std::optional<KWin::RegionF> forceBlurFrame() const { return m_forceBlurFrame; };
+     std::optional<qreal> pointedArrowCenterX() const { return m_pointedArrowCenterX; }
++    bool isPointedMenu() const { return m_pointedMenu; }
+     bool shouldBlurWhileTransformed() const;
+     bool isBlurFullyCovered() const { return m_isBlurFullyCovered; }
+
+--- a/src/window.cpp
++++ b/src/window.cpp
+@@ -475,7 +475,29 @@
+     // the full content bounds as the coarse region; the final mask pass clips
+     // it to the configured squircle. Restrict this to undecorated surfaces so
+     // decorations and content offsets never get silently folded together.
+-    if ((m_windowManager->usesSquircleMask(effectwindow())
++    // The menu helper opts in per surface, not by a class-wide override (its
++    // submenus share the same class). A full-width body followed by one narrow
++    // bottom rectangle is the explicit metadata shape, including a 1px band
++    // when the configured arrow height is zero. Native Kvantum regions have
++    // shadow insets or rounded scanlines and cannot match this contract.
++    m_pointedMenu = false;
++    if (content.has_value() && !effectwindow()->isPopupWindow()
++        && effectwindow()->window()->resourceClass() == QStringLiteral("surfboard-menu")
++        && !effectwindow()->hasDecoration()) {
++        const auto rects = content->rects();
++        if (rects.size() == 2) {
++            const auto &body = rects[0].top() < rects[1].top() ? rects[0] : rects[1];
++            const auto &tip = rects[0].top() < rects[1].top() ? rects[1] : rects[0];
++            const auto bounds = effectwindow()->contentsRect();
++            m_pointedMenu = body.left() == 0 && body.top() == 0
++                && body.width() == bounds.width() && body.height() > 0
++                && tip.top() == body.bottom() && tip.bottom() == bounds.height()
++                && tip.height() >= 1 && tip.height() <= 32
++                && tip.left() > 0 && tip.right() < body.right()
++                && tip.width() > 0 && tip.width() < body.width();
++        }
++    }
++    if ((m_pointedMenu || m_windowManager->usesSquircleMask(effectwindow())
+          || m_windowManager->usesPointedTooltipMask(effectwindow()))
+         && !effectwindow()->hasDecoration()) {
+         // The pointed mask centres its arrow on the body. A client that wants
+@@ -485,7 +507,7 @@
+         // discarded just below (force-blur owns the area), so mine the arrow's
+         // center x out of it first. `content` is contents-local here; store
+         // frame-local to match the mask rect the draw pass works in.
+-        if (m_windowManager->usesPointedTooltipMask(effectwindow())) {
++        if (m_pointedMenu || m_windowManager->usesPointedTooltipMask(effectwindow())) {
+             std::optional<qreal> arrowCenterX;
+             if (content.has_value()) {
+                 const auto rects = content->rects();
+@@ -506,8 +528,15 @@
+         }
+         content = KWin::RegionF{};
+         frame.reset();
+-        blurOriginSet(BlurOrigin::ForcedContent);
+-        blurOriginUnset(BlurOrigin::RequestedContent);
++        // Menu close animations keep the client-requested blur with the
++        // fading buffer, just like their native counterparts.
++        if (m_pointedMenu) {
++            blurOriginSet(BlurOrigin::RequestedContent);
++            blurOriginUnset(BlurOrigin::ForcedContent);
++        } else {
++            blurOriginSet(BlurOrigin::ForcedContent);
++            blurOriginUnset(BlurOrigin::RequestedContent);
++        }
+         blurOriginUnset(BlurOrigin::RequestedFrame);
+         blurOriginUnset(BlurOrigin::ForcedFrame);
+         if (m_blurOriginMask != oldBlurOriginMask) {
+--- a/src/window_manager.hpp
++++ b/src/window_manager.hpp
+@@ -194,6 +194,8 @@
+
+     /** Whether this surface uses the dock's integrated pointed-tooltip mask. */
+     bool usesPointedTooltipMask(const KWin::EffectWindow *w) const;
++    bool usesPointedMenuMask(const KWin::EffectWindow *w) const;
++    qreal pointedMaskInset(const KWin::EffectWindow *w) const;
+     /**
+      * Body corner radius for a pointed-mask window: the override's radius
+      * when set (e.g. the thumbnail popup's 10), else the shared tooltip
+--- a/src/window_manager.cpp
++++ b/src/window_manager.cpp
+@@ -339,6 +339,9 @@
+ }
+
+ bool BBDX::WindowManager::usesPointedTooltipMask(const KWin::EffectWindow *w) const {
++    if (usesPointedMenuMask(w)) {
++        return true;
++    }
+     const WindowOverride *o = overrideFor(w);
+     if (o && o->pointed) {
+         return true;
+@@ -346,7 +349,19 @@
+     return w->window()->resourceClass() == QStringLiteral("surfboard-tooltip");
+ }
+
++bool BBDX::WindowManager::usesPointedMenuMask(const KWin::EffectWindow *w) const {
++    const Window *window = findWindow(w);
++    return window && window->isPointedMenu();
++}
++
++qreal BBDX::WindowManager::pointedMaskInset(const KWin::EffectWindow *w) const {
++    return usesPointedMenuMask(w) ? 1.0 : m_pointedTooltipInset;
++}
++
+ qreal BBDX::WindowManager::pointedMaskBodyRadius(const KWin::EffectWindow *w) const {
++    if (usesPointedMenuMask(w)) {
++        return m_menuRadius;
++    }
+     const WindowOverride *o = overrideFor(w);
+     if (o && o->cornerRadius) {
+         return *o->cornerRadius;
+--- a/src/blur.cpp
++++ b/src/blur.cpp
+@@ -1285,7 +1285,7 @@
+                    ? BorderRadius(m_windowManager->menuRadius() * viewport.scale())
+                    : cornerRadius.scaled(viewport.scale()).rounded());
+         const qreal tooltipInsetDevice =
+-            m_windowManager->pointedTooltipInset() * viewport.scale();
++            m_windowManager->pointedMaskInset(w) * viewport.scale();
+         const qreal arrowHeightDevice =
+             m_windowManager->pointedTooltipArrowHeight() * viewport.scale();
+         const qreal bodyHalfWidth = std::max(0.0, nativeBox.width() * 0.5 - tooltipInsetDevice);
+@@ -1344,7 +1344,7 @@
+             }
+         }
+         const QVector4D tooltipStyle(
+-            m_windowManager->pointedTooltipInset() * viewport.scale(),
++            tooltipInsetDevice,
+             m_windowManager->pointedTooltipFeather(),
+             static_cast<float>(arrowOffsetDevice),
+             m_windowManager->pointedTooltipSquircleExponent(w));
+--- a/src/shaders/rounded_corners.frag
++++ b/src/shaders/rounded_corners.frag
+@@ -115,7 +115,7 @@
+     return inside ? -edgeDistance : edgeDistance;
+ }
+
+-vec2 sdfPointedTooltipParts(vec2 p, vec4 bounds, float radius)
++vec3 sdfPointedTooltipParts(vec2 p, vec4 bounds, float radius)
+ {
+     float inset = tooltipStyle.x;
+     float arrowHeight = tooltipGeometry.x;
+@@ -133,13 +133,26 @@
+     }
+
+     if (arrowHeight <= 0.000001) {
+-        return vec2(body, 1e20);
++        return vec3(body, 1e20, 0.0);
+     }
+
+     float bodyBottom = bounds.y + bounds.w - inset - arrowHeight;
+-    float arrow = sdfTooltipArrow(
+-        p - vec2(bounds.x + tooltipStyle.z, bodyBottom), tooltipGeometry);
+-    return vec2(body, arrow);
++    vec2 local = p - vec2(bounds.x + tooltipStyle.z, bodyBottom);
++    // Curved-arrow distance is much more expensive than the rounded body.
++    // Evaluate it only near its conservative bounding box. Compute derivatives
++    // before branching, and leave two derivative-neighbour pixels around the
++    // coverage box: the sentinel transition then cannot affect visible AA.
++    vec2 pixel = max(abs(dFdx(p)) + abs(dFdy(p)), vec2(0.0001));
++    vec2 padding = pixel * max(2.0, tooltipStyle.y * 2.0);
++    vec2 outsideArrow = vec2(
++        abs(local.x) - (tooltipGeometry.y + tooltipGeometry.z),
++        max(-local.y, local.y - arrowHeight));
++    bool coversArrow = all(lessThanEqual(outsideArrow, padding));
++    float arrow = 1e20;
++    if (all(lessThanEqual(outsideArrow, padding + 2.0 * pixel))) {
++        arrow = sdfTooltipArrow(local, tooltipGeometry);
++    }
++    return vec3(body, arrow, coversArrow ? 1.0 : 0.0);
+ }
+
+ float antialiasedCoverage(float distance, float feather)
+@@ -173,9 +186,9 @@
+         - radius;
+     float alpha;
+     if (shape == 2) {
+-        vec2 tooltipParts = sdfPointedTooltipParts(vertex, box, cornerRadius.x);
++        vec3 tooltipParts = sdfPointedTooltipParts(vertex, box, cornerRadius.x);
+         float bodyAlpha = antialiasedCoverage(tooltipParts.x, tooltipStyle.y);
+-        float arrowAlpha = antialiasedCoverage(tooltipParts.y, tooltipStyle.y);
++        float arrowAlpha = antialiasedCoverage(tooltipParts.y, tooltipStyle.y) * tooltipParts.z;
+         // Union coverage once in this fragment. max() neither double-composites
+         // the overlap nor exposes a derivative seam where the primitives meet.
+         alpha = max(bodyAlpha, arrowAlpha);
+--- a/src/shaders/rounded_corners_core.frag
++++ b/src/shaders/rounded_corners_core.frag
+@@ -117,7 +117,7 @@
+     return inside ? -edgeDistance : edgeDistance;
+ }
+
+-vec2 sdfPointedTooltipParts(vec2 p, vec4 bounds, float radius)
++vec3 sdfPointedTooltipParts(vec2 p, vec4 bounds, float radius)
+ {
+     float inset = tooltipStyle.x;
+     float arrowHeight = tooltipGeometry.x;
+@@ -135,13 +135,26 @@
+     }
+
+     if (arrowHeight <= 0.000001) {
+-        return vec2(body, 1e20);
++        return vec3(body, 1e20, 0.0);
+     }
+
+     float bodyBottom = bounds.y + bounds.w - inset - arrowHeight;
+-    float arrow = sdfTooltipArrow(
+-        p - vec2(bounds.x + tooltipStyle.z, bodyBottom), tooltipGeometry);
+-    return vec2(body, arrow);
++    vec2 local = p - vec2(bounds.x + tooltipStyle.z, bodyBottom);
++    // Curved-arrow distance is much more expensive than the rounded body.
++    // Evaluate it only near its conservative bounding box. Compute derivatives
++    // before branching, and leave two derivative-neighbour pixels around the
++    // coverage box: the sentinel transition then cannot affect visible AA.
++    vec2 pixel = max(abs(dFdx(p)) + abs(dFdy(p)), vec2(0.0001));
++    vec2 padding = pixel * max(2.0, tooltipStyle.y * 2.0);
++    vec2 outsideArrow = vec2(
++        abs(local.x) - (tooltipGeometry.y + tooltipGeometry.z),
++        max(-local.y, local.y - arrowHeight));
++    bool coversArrow = all(lessThanEqual(outsideArrow, padding));
++    float arrow = 1e20;
++    if (all(lessThanEqual(outsideArrow, padding + 2.0 * pixel))) {
++        arrow = sdfTooltipArrow(local, tooltipGeometry);
++    }
++    return vec3(body, arrow, coversArrow ? 1.0 : 0.0);
+ }
+
+ float antialiasedCoverage(float distance, float feather)
+@@ -175,9 +188,9 @@
+         - radius;
+     float alpha;
+     if (shape == 2) {
+-        vec2 tooltipParts = sdfPointedTooltipParts(vertex, box, cornerRadius.x);
++        vec3 tooltipParts = sdfPointedTooltipParts(vertex, box, cornerRadius.x);
+         float bodyAlpha = antialiasedCoverage(tooltipParts.x, tooltipStyle.y);
+-        float arrowAlpha = antialiasedCoverage(tooltipParts.y, tooltipStyle.y);
++        float arrowAlpha = antialiasedCoverage(tooltipParts.y, tooltipStyle.y) * tooltipParts.z;
+         // Union coverage once in this fragment. max() neither double-composites
+         // the overlap nor exposes a derivative seam where the primitives meet.
+         alpha = max(bodyAlpha, arrowAlpha);

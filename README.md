@@ -71,6 +71,13 @@ cargo run         # loads DOCK_URL, default http://localhost:5173
 A translucent bar anchors to the bottom screen edge and reserves space.
 Clicking an icon posts a message the host prints to stdout — proves the bridge.
 
+Enable **Show menu arrows** in **Settings → Files and menus → Context menus**
+to add a tooltip-style pointer to root icon and dock menus. The setting
+defaults off, is included in presets, and applies on the next menu opening
+without restarting. Submenus keep their native frames. Smooth pointed blur
+uses the companion Better Blur DX update described in the
+[context-menu notes](docs/context-menu.md#optional-root-menu-arrows).
+
 ## Roadmap
 
 - M2 — window management via `org_kde_plasma_window_management` (live tasks, activate/minimize/close)

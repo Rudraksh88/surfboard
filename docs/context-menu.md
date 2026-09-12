@@ -76,10 +76,14 @@ The marked root uses Kvantum's detached-menu geometry via
 removes the native shadow inset from row painting: Kvantum restores outlines
 over separators and hovered rows, and using its old inset there would draw
 stray vertical edges inside the pointed body. Submenus retain their native
-popup geometry and shadows. Live verification also confirmed that Kvantum's
-configured submenu overlap works with arrows enabled: the pointed root no
-longer reserves the native shadow padding between its visible edge and the
-submenu. The root remains a layer surface and submenus remain `xdg_popup`s.
+popup geometry and shadows. For a submenu of a pointed root, the helper removes
+Kvantum's obsolete parent-shadow compensation from the Wayland popup anchor,
+using the style's reported shadow margin for the opening side. This preserves
+the theme's configured overlap without pulling the submenu too far inward.
+Vertical alignment, popup direction and compositor screen constraints remain
+as supplied by Kvantum. The original anchor is restored on hide so reopening
+cannot accumulate an offset. Native parents and deeper submenus need no
+correction. The root remains a layer surface and submenus remain `xdg_popup`s.
 
 Standalone helper checks cover both runtime modes in the same binary:
 

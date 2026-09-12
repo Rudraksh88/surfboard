@@ -212,6 +212,49 @@ public:
     using QMenu::QMenu;
 
 protected:
+    void showEvent(QShowEvent *e) override
+    {
+        QMenu::showEvent(e);
+        const auto *parentMenu = qobject_cast<const QMenu *>(parentWidget());
+        if (!PointedMenu::Style::pointed(parentMenu) || !windowHandle())
+            return;
+        const auto *proxy = qobject_cast<const QProxyStyle *>(parentMenu->style());
+        if (!proxy)
+            return;
+
+        // Kvantum's Show filter has already supplied Qt's Wayland popup anchor.
+        // It compensates for both menus' shadows, but our pointed parent has
+        // no shadow padding. Remove only that parent's compensation, keeping
+        // the theme's overlap, child shadow, vertical alignment and constraints.
+        const QList<int> shadow = proxy->baseStyle()->property("menu_shadow").value<QList<int>>();
+        const QRect anchor = windowHandle()->property(kSubmenuAnchorProperty).toRect();
+        const Qt::Edges gravity = windowHandle()->property("_q_waylandPopupGravity").value<Qt::Edges>();
+        const bool left = gravity.testFlag(Qt::LeftEdge);
+        const bool right = gravity.testFlag(Qt::RightEdge);
+        if (shadow.size() != 4 || !anchor.isValid() || left == right)
+            return; // Other styles / Qt paths retain their own positioning.
+        const int margin = shadow[left ? 0 : 2];
+        if (margin <= 0)
+            return;
+
+        m_originalSubmenuAnchor = anchor;
+        m_adjustedSubmenuAnchor = anchor.translated(left ? -margin : margin, 0);
+        windowHandle()->setProperty(kSubmenuAnchorProperty, m_adjustedSubmenuAnchor);
+    }
+
+    void hideEvent(QHideEvent *e) override
+    {
+        // Restore our input so reopening cannot accumulate a correction, even
+        // if the style leaves its previous anchor in place on the next Show.
+        if (m_originalSubmenuAnchor.isValid()) {
+            if (windowHandle()
+                && windowHandle()->property(kSubmenuAnchorProperty).toRect() == m_adjustedSubmenuAnchor)
+                windowHandle()->setProperty(kSubmenuAnchorProperty, m_originalSubmenuAnchor);
+            m_originalSubmenuAnchor = {};
+        }
+        QMenu::hideEvent(e);
+    }
+
     void closeEvent(QCloseEvent *e) override
     {
         // A compositor dismissal (popup_done → handleCloseEvent) arrives as a
@@ -258,6 +301,9 @@ protected:
     }
 
 private:
+    static constexpr char kSubmenuAnchorProperty[] = "_q_waylandPopupAnchorRect";
+    QRect m_originalSubmenuAnchor;
+    QRect m_adjustedSubmenuAnchor;
     QHash<const QAction *, QImage> m_glyphCache;
 };
 
@@ -413,7 +459,8 @@ static QWidgetAction *createHeaderAction(QMenu *menu, const QString &label, cons
 // QEvent::Show (xdg_popup already placed), and a pre-show move on the first
 // hidden-geometry pass (positioner still wins). Details in
 // docs/context-menu.md. The optional pointed root removes its shadow padding;
-// Kvantum's configured submenu overlap works in that mode.
+// Its submenus correct Kvantum's parent-shadow anchor compensation in
+// DetailMenu::showEvent, preserving the configured visible overlap.
 
 // A QMenu that dismisses itself when its window loses activation (i.e. the user
 // clicked/focused something else). We only act after it has been activated once,

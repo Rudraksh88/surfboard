@@ -26,6 +26,58 @@ static void populate(QMenu &menu)
     menu.adjustSize();
 }
 
+static void checkSubmenuAnchors()
+{
+    // Model the metadata supplied by Kvantum's Show filter. Asymmetric shadow
+    // margins expose using the child's edge instead of the parent's edge.
+    auto *baseStyle = qobject_cast<QProxyStyle *>(qApp->style())->baseStyle();
+    const QVariant previousShadow = baseStyle->property("menu_shadow");
+    baseStyle->setProperty("menu_shadow", QVariant::fromValue(QList<int>{7, 9, 11, 13}));
+    const QRect original(100, 40, 1, 1);
+    for (bool pointed : {false, true}) {
+        QMenu parent;
+        parent.setProperty(PointedMenu::property, pointed);
+        for (bool left : {false, true}) {
+            DetailMenu child(&parent);
+            populate(child);
+            child.winId();
+            const Qt::Edges gravity = Qt::BottomEdge | (left ? Qt::LeftEdge : Qt::RightEdge);
+            child.windowHandle()->setProperty("_q_waylandPopupAnchorRect", original);
+            child.windowHandle()->setProperty("_q_waylandPopupGravity", QVariant::fromValue(gravity));
+            child.windowHandle()->setProperty("_q_waylandPopupConstraintAdjustment", 3u);
+            const QRect expected = original.translated(pointed ? (left ? -7 : 11) : 0, 0);
+            for (int opening = 0; opening < 2; ++opening) {
+                child.show();
+                check(child.windowHandle()->property("_q_waylandPopupAnchorRect").toRect() == expected,
+                      "Only pointed parents should change the anchor, using the opening side's shadow");
+                check(child.windowHandle()->property("_q_waylandPopupGravity").value<Qt::Edges>() == gravity
+                          && child.windowHandle()->property("_q_waylandPopupConstraintAdjustment").toUInt() == 3u,
+                      "Overlap correction must preserve popup direction and screen constraints");
+                child.hide();
+                check(child.windowHandle()->property("_q_waylandPopupAnchorRect").toRect() == original,
+                      "Reopening a submenu must not accumulate an anchor offset");
+            }
+            // Grandchildren have native parents even when the root is pointed.
+            DetailMenu grandchild(&child);
+            populate(grandchild);
+            grandchild.winId();
+            grandchild.windowHandle()->setProperty("_q_waylandPopupAnchorRect", original);
+            grandchild.windowHandle()->setProperty("_q_waylandPopupGravity", QVariant::fromValue(gravity));
+            grandchild.show();
+            check(grandchild.windowHandle()->property("_q_waylandPopupAnchorRect").toRect() == original,
+                  "Nested native submenus must retain their anchor");
+            grandchild.hide();
+
+            child.windowHandle()->setProperty("_q_waylandPopupAnchorRect", QVariant());
+            child.show();
+            check(!child.windowHandle()->property("_q_waylandPopupAnchorRect").isValid(),
+                  "Styles without Wayland anchor metadata must keep their normal placement");
+            child.hide();
+        }
+    }
+    baseStyle->setProperty("menu_shadow", previousShadow);
+}
+
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
@@ -111,6 +163,7 @@ int main(int argc, char **argv)
     }
     handleRequest(R"({"op":"anchor","token":"old","arrowOffsetX":30})");
     check(g_session == nullptr, "An anchor must not open a closed menu");
+    checkSubmenuAnchors();
     std::cout << "Menu geometry, scope, rendering and anchor checks passed\n";
     return 0;
 }

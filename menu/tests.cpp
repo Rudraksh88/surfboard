@@ -84,10 +84,18 @@ int main(int argc, char **argv)
     app.setQuitOnLastWindowClosed(false);
     g_noFocusDismiss = true;
     QSize ordinarySize;
+    int nativeSideMargin = 0;
+    const bool kvantum = app.style()->objectName().contains(QLatin1String("kvantum"), Qt::CaseInsensitive);
     {
         DetailMenu ordinary;
         populate(ordinary);
         ordinarySize = ordinary.size();
+    }
+    if (kvantum) {
+        DetailMenu detached;
+        detached.setAttribute(Qt::WA_X11NetWmWindowTypeMenu);
+        populate(detached);
+        nativeSideMargin = detached.actionGeometry(detached.actions().first()).left();
     }
     const auto frame = PointedMenu::Frame::fromTheme();
     app.setStyle(new PointedMenu::Style(app.style(), frame));
@@ -106,9 +114,16 @@ int main(int argc, char **argv)
     root.screenLeft = 830;
     root.setArrowAnchor(0);
     const QSize stableSize = root.size();
+    const QRect firstRow = root.actionGeometry(root.actions().first());
     const QRect lastRow = root.actionGeometry(root.actions().last());
-    check(lastRow.bottom() < root.height() - root.arrow.height - frame.padding + 1,
-          "Arrow reservation must keep the last row inside the body");
+    const qreal bodyBottom = root.height() - root.arrow.height - PointedMenu::bodyInset;
+    check(firstRow.top() - PointedMenu::bodyInset == frame.padding
+              && bodyBottom - (lastRow.y() + lastRow.height()) == frame.padding,
+          "First and last rows must retain the theme padding inside the painted body");
+    const int sideMargin = kvantum ? nativeSideMargin + PointedMenu::bodyInset : frame.padding;
+    check(firstRow.left() == sideMargin
+              && root.width() - (lastRow.x() + lastRow.width()) == sideMargin,
+          "Side clearance must match Kvantum's native margin inside the painted body");
     DetailMenu submenu(&root);
     populate(submenu);
     check(!PointedMenu::Style::pointed(&submenu), "Submenus must never inherit the arrow");

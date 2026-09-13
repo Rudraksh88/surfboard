@@ -46,7 +46,14 @@ provides custom menu background, outline, radius and top-inset values (as
 Rancho does), the frame reads those values. It uses the popup's shadow-free
 surface geometry rather than Kvantum's rectangular shadow padding. Item
 painting, keyboard navigation, checks, headers and submenu behavior continue
-through the native style. The painted silhouette supplies the input region.
+through the native style. Vertical item padding is measured inside the body's
+1px outline inset, with the arrow's height reserved separately below it.
+Side padding uses Kvantum's native shadow-free horizontal margin plus that
+same outline inset, independently of the theme's top padding.
+Custom frame values are read when the resident helper first creates a pointed
+menu; restart the dock after editing them. Both vertical margins use
+`menu_top_inset` (clamped to 4–32px), rather than a separate bottom-inset value.
+The painted silhouette supplies the input region.
 The separate blur region carries a full-width body rectangle and a narrow
 rectangle in the bottom arrow band, like the thumbnail popup's metadata. Its
 half-pixel centre tracks the clamped painted arrow; the region bounds cover the

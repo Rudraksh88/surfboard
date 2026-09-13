@@ -16,6 +16,7 @@
 namespace PointedMenu {
 
 inline constexpr char property[] = "surfboardPointedMenu";
+inline constexpr int bodyInset = 1;
 
 struct Arrow {
     qreal height = 8;
@@ -44,7 +45,7 @@ struct Outline {
 // surfboard-tooltip.rs and thumbnailer/popup.qml. Insets deliberately remain
 // 1/2px, including at the tip, so the shared screen-bottom anchor is exact.
 inline Outline outline(QSizeF size, const Arrow &a, qreal radius, qreal rawCenter,
-                       qreal inset = 1)
+                       qreal inset = bodyInset)
 {
     const qreal left = inset, top = inset;
     const qreal right = std::max(left, size.width() - inset);
@@ -174,7 +175,8 @@ struct Frame {
 class Style : public QProxyStyle
 {
 public:
-    Style(QStyle *base, Frame frame) : QProxyStyle(base), frame(frame) {}
+    Style(QStyle *base, Frame frame) : QProxyStyle(base), frame(frame),
+        m_kvantum(base->objectName().contains(QLatin1String("kvantum"), Qt::CaseInsensitive)) {}
     const Frame frame;
 
     static bool pointed(const QWidget *w) { return w && w->property(PointedMenu::property).toBool(); }
@@ -198,8 +200,19 @@ public:
         if (pointed(widget)) {
             if (metric == PM_MenuPanelWidth)
                 return 0;
-            if (metric == PM_MenuHMargin || metric == PM_MenuVMargin)
-                return frame.padding;
+            if (metric == PM_MenuHMargin) {
+                // Kvantum's side margin is independent of its top inset.
+                // polish() selects its shadow-free geometry; measure that
+                // margin inside our body's inset, as for vertical clearance.
+                return m_kvantum
+                    ? QProxyStyle::pixelMetric(metric, option, widget) + bodyInset
+                    : frame.padding;
+            }
+            // Qt measures margins from the surface edge; our body's outline
+            // sits inside it. Keep the theme's vertical clearance inside that
+            // outline, in addition to the space reserved for the arrow.
+            if (metric == PM_MenuVMargin)
+                return frame.padding + bodyInset;
         }
         return QProxyStyle::pixelMetric(metric, option, widget);
     }
@@ -227,6 +240,9 @@ public:
             return;
         QProxyStyle::drawControl(element, option, painter, widget);
     }
+
+private:
+    const bool m_kvantum;
 };
 
 } // namespace PointedMenu

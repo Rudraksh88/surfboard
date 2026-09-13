@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::wl::{Task, WindowGeometry};
+use crate::wl::{Task, WindowGeometry, STATE_KEEP_ABOVE, STATE_KEEP_BELOW};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
@@ -11,6 +11,27 @@ pub struct Rect {
 }
 
 impl Rect {
+    pub fn contains_point(self, x: f64, y: f64) -> bool {
+        x >= f64::from(self.x)
+            && y >= f64::from(self.y)
+            && x < f64::from(self.x + self.width)
+            && y < f64::from(self.y + self.height)
+    }
+
+    pub fn intersection(self, other: Self) -> Option<Self> {
+        if !self.intersects(other) {
+            return None;
+        }
+        let x = self.x.max(other.x);
+        let y = self.y.max(other.y);
+        Some(Self {
+            x,
+            y,
+            width: (self.x + self.width).min(other.x + other.width) - x,
+            height: (self.y + self.height).min(other.y + other.height) - y,
+        })
+    }
+
     pub fn expanded(self, amount: i32) -> Self {
         Self {
             x: self.x - amount,
@@ -70,6 +91,35 @@ pub fn task_is_on_current_desktop(task: &Task, current: &HashSet<String>) -> boo
             .any(|desktop| current.contains(desktop))
 }
 
+/// Windows that can cover the Top-layer icons must also block the Overlay
+/// trigger. Maximization alone does not put a window above the dock.
+pub fn input_occlusions(
+    tasks: &[Task],
+    current_desktops: &HashSet<String>,
+    showing_desktop: bool,
+) -> Vec<Rect> {
+    if showing_desktop {
+        return Vec::new();
+    }
+    let mut rects: Vec<Rect> = tasks
+        .iter()
+        .filter(|task| {
+            !task.minimized
+                && task.state & STATE_KEEP_BELOW == 0
+                && (task.fullscreen_above_dock || task.state & STATE_KEEP_ABOVE != 0)
+                && task_is_on_current_desktop(task, current_desktops)
+                && task.geometry.width > 0
+                && task.geometry.height > 0
+        })
+        .map(|task| task.geometry.into())
+        .collect();
+    // Snapshot order is not stacking order. Keep the cache stable when only
+    // task ordering changes, avoiding needless input-region commits.
+    rects.sort_unstable_by_key(|rect| (rect.x, rect.y, rect.width, rect.height));
+    rects.dedup();
+    rects
+}
+
 pub fn is_obstructed(
     tasks: &[Task],
     current_desktops: &HashSet<String>,
@@ -106,6 +156,7 @@ mod tests {
             process: crate::process::Identity::default(),
             active: false,
             minimized: false,
+            fullscreen_above_dock: false,
             state: 0,
             desktops: Vec::new(),
             geometry: WindowGeometry {
@@ -115,6 +166,61 @@ mod tests {
                 height: rect.height,
             },
         }
+    }
+
+    #[test]
+    fn maximization_dodges_but_only_fullscreen_or_keep_above_blocks_input() {
+        let rect = Rect { x: 0, y: 0, width: 1920, height: 1080 };
+        let mut window = task(rect);
+        window.state = crate::wl::STATE_MAXIMIZED;
+        let desktop = HashSet::new();
+        assert!(is_obstructed(&[window.clone()], &desktop, rect, 0, false));
+        assert!(input_occlusions(&[window.clone()], &desktop, false).is_empty());
+
+        for flag in [crate::wl::STATE_FULLSCREEN, STATE_KEEP_ABOVE] {
+            window.state = crate::wl::STATE_MAXIMIZED | flag;
+            window.fullscreen_above_dock = flag == crate::wl::STATE_FULLSCREEN;
+            // An inactive Keep Above window (or fullscreen on another output)
+            // can still cover the dock; focus alone isn't the criterion.
+            window.active = false;
+            assert_eq!(input_occlusions(&[window.clone()], &desktop, false), vec![rect]);
+        }
+        window.state = crate::wl::STATE_FULLSCREEN;
+        window.fullscreen_above_dock = false;
+        assert!(input_occlusions(&[window], &desktop, false).is_empty());
+    }
+
+    #[test]
+    fn input_occlusion_respects_desktops_minimization_and_show_desktop() {
+        let rect = Rect { x: 300, y: 400, width: 600, height: 500 };
+        let mut window = task(rect);
+        window.state = STATE_KEEP_ABOVE;
+        let desktop = HashSet::from(["current".into()]);
+        assert_eq!(input_occlusions(&[window.clone()], &desktop, false), vec![rect]);
+        assert!(input_occlusions(&[window.clone()], &desktop, true).is_empty());
+        window.minimized = true;
+        assert!(input_occlusions(&[window.clone()], &desktop, false).is_empty());
+        window.minimized = false;
+        window.desktops = vec!["elsewhere".into()];
+        assert!(input_occlusions(&[window.clone()], &desktop, false).is_empty());
+        window.desktops = vec!["current".into()];
+        assert_eq!(input_occlusions(&[window.clone()], &desktop, false), vec![rect]);
+        window.geometry.width = 0;
+        assert!(input_occlusions(&[window], &desktop, false).is_empty());
+    }
+
+    #[test]
+    fn occlusion_clips_only_the_covered_part_of_an_offset_output() {
+        let monitor = Rect { x: 1920, y: -100, width: 1280, height: 720 };
+        let strip = dock_rect(monitor, (640, 24), 0, true);
+        let covered = Rect { x: 2400, y: 0, width: 200, height: 700 };
+        let overlap = strip.intersection(covered).unwrap();
+        assert_eq!(overlap, Rect { x: 2400, y: 596, width: 200, height: 24 });
+        assert_eq!((overlap.x - strip.x, overlap.y - strip.y), (160, 0));
+        assert!(!covered.contains_point(2399.5, 619.5));
+        assert!(covered.contains_point(2400.0, 619.5));
+        assert!(!covered.contains_point(2600.0, 619.5));
+        assert!(strip.intersection(Rect { x: 0, y: 0, width: 1920, height: 1080 }).is_none());
     }
 
     #[test]

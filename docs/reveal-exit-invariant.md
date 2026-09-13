@@ -124,6 +124,21 @@ repeat rapid edge approaches with 1px sensitivity in both hiding modes, includin
 small upward movement during dwell/reveal, a full departure, and a stationary pointer
 beside the dock until the band contracts.
 
+## Foreground window coverage
+
+The trigger stays on the Overlay layer. Moving it to Top lets the sliding plate's
+input region take the pointer while icon input is still locked, interrupting the
+reveal. Fullscreen and Keep Above coverage is instead subtracted from the trigger's
+input region using compositor window snapshots. Only covered portions are removed;
+normal maximization remains eligible for edge reveal.
+
+The coverage cache respects minimization, desktops, Show Desktop, and fullscreen
+stacking. An inactive fullscreen window yields to another active window on its
+output, while an active transient keeps its fullscreen parent raised. Coordinates
+are global logical pixels, including on offset and fractionally scaled outputs.
+If coverage appears during a reveal or hover, the host releases pointer ownership
+and explicitly clears the synthetic hover seed. No polling timer is involved.
+
 ## Regression checks
 
 The pure ownership predicate is covered by `reveal_state_tests`: abandonment is true

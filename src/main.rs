@@ -357,6 +357,7 @@ fn main() -> glib::ExitCode {
                 process: process::Identity::default(),
                 active: false,
                 minimized: false,
+                fullscreen_above_dock: false,
                 state: 0,
                 desktops: Vec::new(),
                 geometry: wl::WindowGeometry::default(),
@@ -991,7 +992,7 @@ fn build_dock(app: &Application) {
         // icon window holds it up until WebKit's drop path finishes.
         let manager = visibility_manager.clone();
         let drag = gtk4::DropControllerMotion::new();
-        drag.connect_enter(move |_, _, _| manager.drag_strip_enter());
+        drag.connect_enter(move |_, x, y| manager.drag_strip_enter(x, y));
         let manager = visibility_manager.clone();
         drag.connect_leave(move |_| manager.drag_strip_leave());
         edge_target.add_controller(drag);
@@ -5703,6 +5704,10 @@ struct DockVisibilityInner {
     // relay throttles on it, and the enter-seed suppression trusts a prior
     // seed only while it is fresh enough to still match the pointer.
     last_pointer_seed: Cell<Option<std::time::Instant>>,
+    // Retain a synthetic handoff position even if GTK drops the icon enter;
+    // a covering window must still be able to retire that hover seed.
+    last_icon_pointer: Cell<Option<(f64, f64)>>,
+    input_occlusions: RefCell<Vec<visibility::Rect>>,
     edge_handoff_generation: Cell<u64>,
     // A drag-and-drop is hovering the strip / the icon window. Tracked apart
     // from the pointer flags because the compositor routes a DnD session
@@ -5830,6 +5835,8 @@ impl DockVisibilityManager {
             edge_handoff_hole_open: Cell::new(false),
             edge_handoff_pointer_seeded: Cell::new(false),
             last_pointer_seed: Cell::new(None),
+            last_icon_pointer: Cell::new(None),
+            input_occlusions: RefCell::new(Vec::new()),
             edge_handoff_generation: Cell::new(0),
             drag_in_strip: Cell::new(false),
             drag_in_dock: Cell::new(false),
@@ -5919,6 +5926,78 @@ impl DockVisibilityManager {
         ));
     }
 
+    /// Both input surfaces are centered on their output's bottom edge with
+    /// exclusive_zone(-1), so task geometry and pointer coordinates can be
+    /// compared in global logical pixels, including on offset/scaled outputs.
+    fn bottom_surface_bounds(window: &ApplicationWindow) -> Option<visibility::Rect> {
+        let surface = window.surface()?;
+        let monitor = surface.display().monitor_at_surface(&surface)?;
+        let geometry = monitor.geometry();
+        Some(visibility::dock_rect(
+            visibility::Rect {
+                x: geometry.x(),
+                y: geometry.y(),
+                width: geometry.width(),
+                height: geometry.height(),
+            },
+            (window.width(), window.height()),
+            0,
+            true,
+        ))
+    }
+
+    fn pointer_occluded(&self, window: &ApplicationWindow, x: f64, y: f64) -> bool {
+        let occlusions = self.0.input_occlusions.borrow();
+        if occlusions.is_empty() {
+            return false;
+        }
+        Self::bottom_surface_bounds(window).is_some_and(|bounds| {
+            occlusions.iter().any(|rect| {
+                rect.contains_point(f64::from(bounds.x) + x, f64::from(bounds.y) + y)
+            })
+        })
+    }
+
+    fn release_occluded_pointer(&self) {
+        self.0.pointer_inside.set(false);
+        self.0.edge_pointer_ownership.set(EdgePointerOwnership::default());
+        self.0.edge_pointer.set(None);
+        self.0.drag_in_strip.set(false);
+        self.0.drag_in_dock.set(false);
+        Self::cancel_timer(&self.0.reveal_timer);
+        self.cancel_edge_handoff();
+        self.set_edge_capture(EdgeRevealCapture::default());
+        // No native leave is guaranteed for a synthetic reveal seed. Retire
+        // it explicitly when a covering window appears, even mid-handoff.
+        self.send_pointer_left();
+        self.reconcile();
+    }
+
+    /// Called by compositor snapshots, never by a polling timer. Cache the
+    /// covering rectangles so ordinary task updates don't repaint the strip.
+    fn refresh_input_occlusions(&self) {
+        let occlusions = visibility::input_occlusions(
+            &self.0.tasks.borrow(),
+            &self.0.current_desktops.borrow(),
+            self.0.showing_desktop.get(),
+        );
+        if *self.0.input_occlusions.borrow() == occlusions {
+            return;
+        }
+        *self.0.input_occlusions.borrow_mut() = occlusions;
+        let pointer_occluded = if let Some((x, y)) = self.0.edge_pointer.get() {
+            self.pointer_occluded(&self.0.edge_window, x, y)
+        } else if let Some((x, y)) = self.0.last_icon_pointer.get() {
+            self.pointer_occluded(&self.0.window, x, y)
+        } else {
+            false
+        };
+        if pointer_occluded {
+            self.release_occluded_pointer();
+        }
+        self.sync_edge_input();
+    }
+
     /// Derive the strip's input region from the current visibility state.
     /// Hidden: the configured band is the reveal trigger, briefly expanded
     /// after a pointer dwell starts. Edge-revealed (dock up
@@ -5962,6 +6041,18 @@ impl DockVisibilityManager {
                 if let Some((left, hole_width)) = self.edge_hole(width) {
                     let hole = gtk4::cairo::RectangleInt::new(left, 0, hole_width, height);
                     let _ = region.subtract_rectangle(&hole);
+                }
+            }
+        }
+        if let Some(bounds) = Self::bottom_surface_bounds(&self.0.edge_window) {
+            for blocked in self.0.input_occlusions.borrow().iter() {
+                if let Some(overlap) = bounds.intersection(*blocked) {
+                    let _ = region.subtract_rectangle(&gtk4::cairo::RectangleInt::new(
+                        overlap.x - bounds.x,
+                        overlap.y - bounds.y,
+                        overlap.width,
+                        overlap.height,
+                    ));
                 }
             }
         }
@@ -6651,6 +6742,10 @@ impl DockVisibilityManager {
     }
 
     fn pointer_enter(&self, x: f64, y: f64) {
+        if self.pointer_occluded(&self.0.window, x, y) {
+            self.release_occluded_pointer();
+            return;
+        }
         hover_debug(&format!(
             "enter {x:.0},{y:.0} hidden={} edge_inside={}",
             self.hidden(),
@@ -6707,6 +6802,11 @@ impl DockVisibilityManager {
     /// deliberately hover-only — `pointer_inside`, and with it auto-hide, still
     /// follows the real crossings.
     fn pointer_motion(&self, x: f64, y: f64) {
+        if self.pointer_occluded(&self.0.window, x, y) {
+            self.release_occluded_pointer();
+            return;
+        }
+        self.0.last_icon_pointer.set(Some((x, y)));
         let outside = !self.inside_silhouette(x, y);
         let committed_icon = self
             .edge_ownership()
@@ -6764,6 +6864,11 @@ impl DockVisibilityManager {
     }
 
     fn send_pointer_seed(&self, x: f64, y: f64) {
+        if self.pointer_occluded(&self.0.window, x, y) {
+            self.release_occluded_pointer();
+            return;
+        }
+        self.0.last_icon_pointer.set(Some((x, y)));
         Self::cancel_timer(&self.0.pointer_gone_timer);
         self.0.last_pointer_seed.set(Some(std::time::Instant::now()));
         self.0.hover_outside.set(false);
@@ -6776,6 +6881,7 @@ impl DockVisibilityManager {
     }
 
     fn send_pointer_left(&self) {
+        self.0.last_icon_pointer.set(None);
         self.0.hover_outside.set(true);
         self.0.webview.evaluate_javascript(
             "window.__dock && window.__dock.pointerLeft && window.__dock.pointerLeft();",
@@ -6833,6 +6939,11 @@ impl DockVisibilityManager {
     }
 
     fn edge_enter(&self, x: f64, y: f64) {
+        // Window updates and input-region commits are asynchronous; ignore a
+        // crossing that was already queued for a now-covered part of the strip.
+        if self.pointer_occluded(&self.0.edge_window, x, y) {
+            return;
+        }
         self.0.edge_pointer.set(Some((x, y)));
         self.0.edge_pointer_ownership.set(
             self.edge_ownership().strip_entered(),
@@ -6877,6 +6988,10 @@ impl DockVisibilityManager {
     }
 
     fn edge_motion(&self, x: f64, y: f64) {
+        if self.pointer_occluded(&self.0.edge_window, x, y) {
+            self.release_occluded_pointer();
+            return;
+        }
         if !self.edge_inside() {
             // Motion is enough to repair a dropped strip enter just as icon
             // motion repairs the other half of the handoff.
@@ -6946,7 +7061,10 @@ impl DockVisibilityManager {
     /// replay-swallow — DnD enters are always deliberate). The strip only has
     /// an input region while hidden or in hole mode, so fixed mode never gets
     /// here.
-    fn drag_strip_enter(&self) {
+    fn drag_strip_enter(&self, x: f64, y: f64) {
+        if self.pointer_occluded(&self.0.edge_window, x, y) {
+            return;
+        }
         self.0.drag_in_strip.set(true);
         self.set_edge_capture(EdgeRevealCapture::default());
         if !self.hidden() {
@@ -7127,6 +7245,7 @@ impl DockVisibilityManager {
     /// when the mode ends, which is what the Plasma panel does.
     fn update_showing_desktop(&self, showing: bool) {
         if self.0.showing_desktop.replace(showing) != showing {
+            self.refresh_input_occlusions();
             self.refresh_obstruction();
         }
     }
@@ -7138,6 +7257,7 @@ impl DockVisibilityManager {
             .map(|desktop| desktop.id.clone())
             .collect();
         let first_snapshot = !self.0.geometry_settled.replace(true);
+        self.refresh_input_occlusions();
         self.refresh_obstruction();
         if first_snapshot {
             // The unsettled state counted as obstructed; now that geometry is
@@ -7318,6 +7438,9 @@ fn create_edge_trigger(
         .default_height((settings.edge_sensitivity_px as i32).max(EDGE_REVEAL_CAPTURE_PX))
         .build();
     window.init_layer_shell();
+    // Stay above the moving plate until the icon input handoff finishes.
+    // Covering fullscreen/Keep Above windows are excluded from the strip's
+    // input region; lowering its layer lets the plate steal the reveal dwell.
     window.set_layer(Layer::Overlay);
     window.set_anchor(Edge::Bottom, true);
     window.set_exclusive_zone(-1);

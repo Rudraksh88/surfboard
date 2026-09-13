@@ -978,6 +978,7 @@ mod tests {
             process: crate::process::Identity::default(),
             active: false,
             minimized: false,
+            fullscreen_above_dock: false,
             state: 0,
             desktops: Vec::new(),
             geometry: crate::wl::WindowGeometry::default(),

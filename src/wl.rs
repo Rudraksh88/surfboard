@@ -119,6 +119,9 @@ pub struct Task {
     pub process: crate::process::Identity,
     pub active: bool,
     pub minimized: bool,
+    /// Fullscreen is above panels only while it (or a transient) is active,
+    /// or focus is on another output. This is separate from the menu's flag.
+    pub fullscreen_above_dock: bool,
     /// Full org_kde_plasma_window state bitfield (STATE_* consts above):
     /// window-control toggles + capability gating for the context menu.
     pub state: u32,
@@ -167,6 +170,7 @@ struct WinEntry {
     state: u32,
     desktops: Vec<String>,
     geometry: WindowGeometry,
+    parent_uuid: Option<String>,
     // AppIdChanged can arrive before StateChanged. Until the state is known, a
     // skip-taskbar helper/portal can briefly look like a normal task and make
     // the dock grow for a window that should never get a tile.
@@ -296,7 +300,35 @@ fn run(
     Ok(())
 }
 
+/// KWin's Window::isActiveFullScreen rule. A fullscreen window's geometry
+/// covers its output, so intersection also identifies focus on that output.
+/// Keep Below takes precedence in Window::belongsToLayer.
+fn fullscreen_above_dock(
+    flags: u32,
+    geometry: WindowGeometry,
+    active_geometry: Option<WindowGeometry>,
+    active_or_transient: bool,
+) -> bool {
+    flags & STATE_FULLSCREEN != 0
+        && flags & STATE_KEEP_BELOW == 0
+        && active_geometry.is_some_and(|active| {
+            active_or_transient
+                || !crate::visibility::Rect::from(geometry).intersects(active.into())
+        })
+}
+
 fn snapshot(state: &AppData) -> Snapshot {
+    // Use the unfiltered window map: a fullscreen app's active dialog may
+    // skip the taskbar and still keep its parent above the dock.
+    let active = state.map.values().find(|entry| entry.state & STATE_ACTIVE != 0);
+    let mut active_parents = std::collections::HashSet::new();
+    let mut parent = active.and_then(|entry| entry.parent_uuid.as_deref());
+    while let Some(uuid) = parent {
+        if !active_parents.insert(uuid) {
+            break;
+        }
+        parent = state.map.get(uuid).and_then(|entry| entry.parent_uuid.as_deref());
+    }
     let windows = state
         .order
         .iter()
@@ -315,6 +347,12 @@ fn snapshot(state: &AppData) -> Snapshot {
                     process: e.process.clone(),
                     active: e.state & STATE_ACTIVE != 0,
                     minimized: e.state & STATE_MINIMIZED != 0,
+                    fullscreen_above_dock: fullscreen_above_dock(
+                        e.state,
+                        e.geometry,
+                        active.map(|entry| entry.geometry),
+                        e.state & STATE_ACTIVE != 0 || active_parents.contains(uuid.as_str()),
+                    ),
                     state: e.state,
                     desktops: e.desktops.clone(),
                     geometry: e.geometry,
@@ -454,6 +492,7 @@ impl Dispatch<OrgKdePlasmaWindowManagement, ()> for AppData {
                     state: 0,
                     desktops: Vec::new(),
                     geometry: WindowGeometry::default(),
+                    parent_uuid: None,
                     state_known: false,
                 },
             );
@@ -499,6 +538,12 @@ impl Dispatch<OrgKdePlasmaWindow, WinUData> for AppData {
                 if let Some(e) = state.map.get_mut(&data.uuid) {
                     e.state = flags;
                     e.state_known = true;
+                }
+            }
+            Event::ParentWindow { parent } => {
+                if let Some(e) = state.map.get_mut(&data.uuid) {
+                    e.parent_uuid = parent
+                        .and_then(|proxy| proxy.data::<WinUData>().map(|data| data.uuid.clone()));
                 }
             }
             Event::VirtualDesktopEntered { id } => {
@@ -748,6 +793,24 @@ impl Dispatch<ZwlrLayerShellV1, ()> for AppData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fullscreen_stacking_follows_focus_transients_and_output() {
+        let screen = WindowGeometry { x: 0, y: 0, width: 1920, height: 1080 };
+        let other_output = WindowGeometry { x: 1920, ..screen };
+        assert!(fullscreen_above_dock(STATE_FULLSCREEN, screen, Some(screen), true));
+        // A different active window on this output lowers inactive fullscreen.
+        assert!(!fullscreen_above_dock(STATE_FULLSCREEN, screen, Some(screen), false));
+        assert!(fullscreen_above_dock(STATE_FULLSCREEN, screen, Some(other_output), false));
+        // An active transient keeps its fullscreen parent raised.
+        let dialog = WindowGeometry { x: 500, y: 300, width: 400, height: 200 };
+        assert!(fullscreen_above_dock(STATE_FULLSCREEN, screen, Some(dialog), true));
+        assert!(!fullscreen_above_dock(STATE_FULLSCREEN, screen, None, false));
+        assert!(!fullscreen_above_dock(STATE_MAXIMIZED, screen, Some(screen), true));
+        assert!(!fullscreen_above_dock(
+            STATE_FULLSCREEN | STATE_KEEP_BELOW, screen, Some(screen), true,
+        ));
+    }
 
     #[test]
     fn settings_toplevel_is_visible_but_render_helpers_are_not() {

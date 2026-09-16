@@ -1308,7 +1308,7 @@
 
   // --- idle refine: exact-size rasters for a paused magnification -------------
   // A held magnification parks most tiles BETWEEN rungs: the rung is GPU-
-  // upsampled by a fractional 1..1.12x, and the leakage of that interpolation is
+  // upsampled by a fractional 1..1.06x, and the leakage of that interpolation is
   // one more thing for the composite downscale to speckle. Invisible while the
   // row moves — but a hand resting on the mouse micro-jitters the subpixel
   // phase, and the strokes boil in place. So when the envelope goes quiet while
@@ -1326,7 +1326,7 @@
   // fixed slack made small tiles cross — and pop rung->exact->rung — several
   // times over a slow deliberate drift that a big tile absorbed entirely. The
   // floor keeps sub-pixel tremor covered on the smallest sizes; the whole range
-  // stays far under the 12% rung step, so real motion still rejoins the ladder
+  // stays under the 6% rung step, so real motion still rejoins the ladder
   // immediately.
   const refineSlackFor = (shownPx) => Math.max(2.5, shownPx * 0.02);
   let refineTimer = 0;

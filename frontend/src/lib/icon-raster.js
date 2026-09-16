@@ -5,14 +5,15 @@
 // Bilinear takes four taps: minifying past ~1.2x drops source texels, and which
 // ones it drops depends on the subpixel phase — which moves whenever the row
 // does. That is what shimmers. So a tile never paints pixels finer than the size
-// it is seen at; it paints the first rung at or above it and lets the smooth
+// it is seen at; it paints the highest rung at or below it and lets the smooth
 // direction (upsampling) do the rest.
 
 // Rungs are this far apart. A tile paints from the rung at or BELOW its current
 // size, so the only resample left is an upsample of at most this ratio — which is
-// a little softness, and never aliasing. Tighter rungs cost memory and mip builds
-// for softness nobody can see mid-zoom; 1.12 keeps the worst case at 12%.
-export const RASTER_STEP = 1.12;
+// a little softness, and never aliasing. With worker resampling, tighter rungs
+// trade cache memory for a smaller quality change when scrubbing stops and the
+// exact-size refinement arrives. 1.06 halves the old 12% upsample gap.
+export const RASTER_STEP = 1.06;
 
 const finite = (value, fallback) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
 
@@ -38,7 +39,7 @@ export function rasterLadder({ base, faceMax, dpr = 1, step = RASTER_STEP } = {}
   const min = Math.max(8, Math.round(Math.max(1, finite(base, 1)) * scale));
   const max = Math.max(min, Math.round(Math.max(1, finite(faceMax, 1)) * scale));
   const rungs = [];
-  for (let px = min; px < max; px = Math.round(px * ratio)) rungs.push(px);
+  for (let px = min; px < max; px = Math.max(px + 1, Math.round(px * ratio))) rungs.push(px);
   rungs.push(max);
   return rungs;
 }

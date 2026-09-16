@@ -413,6 +413,20 @@ stay off the animation thread, and scale-1 neighbours must keep their resting
 rendering path. Merely deferring all raster work until idle removed the stutter
 but introduced visible sharpening, so that is a fallback, not the preferred path.
 
+### Scrub-to-hold quality tuning (2026-09-16)
+
+After verifying the worker fix, the user noticed a smaller shimmer just as
+scrubbing stopped while magnified. The moving raster can be coarser than the
+exact-size held raster, so their handoff remains a possible source of the change.
+The raster ladder now uses 6% steps instead of 12%, reducing that quality gap
+while preserving worker resampling, the exact held raster, and its tremor slack.
+This increases cached rung count, warm-up work, and cached raster swaps during
+zoom; it does not change zoom timing or add per-frame resampling on the main
+thread. Live verification (2026-09-16): the user confirmed the 6% version looks
+crisper and higher fidelity while remaining "buttery smooth" on their setup.
+All 15 frontend test files and the production build pass. Tests also cover the
+6% quality bound with pixel rounding and forward progress for tiny raster sizes.
+
 ## Portability / caveats
 
 - The mm-shim reads the connected connector's EDID at runtime; the card number and

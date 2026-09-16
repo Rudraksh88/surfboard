@@ -56,6 +56,25 @@ test('no zoom means a single rung', () => {
   assert.deepEqual(rasterLadder({ base: 50, faceMax: 50, dpr: 2 }), [100]);
 });
 
+test('small rasters make progress even when a step rounds to the same pixel', () => {
+  const ladder = rasterLadder({ base: 8, faceMax: 12, step: 1.05 });
+  assert.deepEqual(ladder, [8, 9, 10, 11, 12]);
+});
+
+test('moving rasters stay within 6% plus pixel rounding of the held size', () => {
+  for (const base of [24, 48, 60, 96]) {
+    for (const dpr of [1, 1.5, 2]) {
+      const ladder = rasterLadder({ base, faceMax: base * 2.5, dpr });
+      for (let scale = 1; scale <= 2.5; scale += 0.003) {
+        const px = rasterRungFor(ladder, { base, scale, dpr });
+        const shown = base * scale * dpr;
+        assert.ok(shown <= px * 1.06 + 0.5);
+        assert.ok(px <= shown + 0.5);
+      }
+    }
+  }
+});
+
 test('the states you can stare at land exactly on a rung', () => {
   const ladder = rasterLadder({ base: 60, faceMax: 108, dpr: 2 });
   assert.equal(rasterRungFor(ladder, { base: 60, scale: 1, dpr: 2 }), 120); // rest

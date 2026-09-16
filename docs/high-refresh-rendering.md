@@ -380,6 +380,39 @@ declares no transition at all; the reorder/enter/leave easing it actually wants 
 inherits from `.icon`. Note that `.ico`'s own `transition` declaration has been
 inert since Fix 2e added the resting rule — both states now override it.
 
+### Transition raster scheduling (2026-09-16)
+
+The quiet-refine timer previously survived resumed pointer motion and zoom-out.
+It could resample several icons together while the envelope was still moving.
+Scheduling a zoom frame now cancels that timer and invalidates pending refinements;
+a tile is marked refined only after its raster actually paints.
+
+The initial fix queued cold zoom mips and exact-size refinements one per idle turn.
+Live feedback confirmed the stutter was gone, but exposed sequential sharpening
+and resting neighbours that still shimmered. Resampling now runs in a worker,
+using the same area-average algorithm and uploading each master only once. The
+idle queue remains as a fallback if the worker is unavailable. Cached rung swaps
+and the initial resting raster remain immediate.
+
+Refinement starts 16ms after settling and publishes the ready pose together.
+Per-canvas request versions prevent an older ladder request from overwriting a
+new exact raster; pending refinements no longer claim an unpainted size. Icons
+at scale 1 retain their resting CSS box even while neighbours magnify. The
+footprint is captured with the mip cache key so delayed builds cannot mix
+display-scale settings. Tests cover queue admission, worker source reuse,
+out-of-order replies, and worker failure.
+
+Live verification (2026-09-16): the user tested the final worker implementation
+in the running dock and reported: "Verified and its flawless." This confirms
+the reported enter/leave stutters, visible delayed sharpening, and resting-icon
+shimmer are resolved in that session. All 15 frontend test files and the
+production build also pass; no new numerical frame-time measurements were taken.
+
+For future changes, preserve both sides of this fix: expensive resampling must
+stay off the animation thread, and scale-1 neighbours must keep their resting
+rendering path. Merely deferring all raster work until idle removed the stutter
+but introduced visible sharpening, so that is a fallback, not the preferred path.
+
 ## Portability / caveats
 
 - The mm-shim reads the connected connector's EDID at runtime; the card number and

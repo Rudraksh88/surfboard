@@ -28,6 +28,8 @@
   } from './lib/menu-session.js';
   import { createRecentRequestGate, recentsEnabledFor } from './lib/recent-requests.js';
   import { cellZoomFalloff } from './lib/zoom-envelope.js';
+  import { createRasterWorkQueue } from './lib/raster-work.js';
+  import { createRasterWorkerClient } from './lib/raster-worker-client.js';
   import { counterBadgeLabel } from './lib/counter-badge.js';
   import {
     areaResample,
@@ -1152,6 +1154,31 @@
     return out;
   }
 
+  let rasterWorkerClient;
+  function shrinkIconArea(master, px, footprint) {
+    if (rasterWorkerClient === undefined) {
+      try {
+        rasterWorkerClient = createRasterWorkerClient(
+          new Worker(new URL('./lib/icon-raster.worker.js', import.meta.url), { type: 'module' }),
+        );
+      } catch {
+        rasterWorkerClient = null;
+      }
+    }
+    const fallback = () => queueRasterWork(() =>
+      shrinkArea(master, ICON_RASTER_PX, ICON_RASTER_PX, px, px, footprint));
+    if (!rasterWorkerClient) return fallback();
+    return rasterWorkerClient(master, () => {
+      const canvas = shrinkStep(master, ICON_RASTER_PX, ICON_RASTER_PX);
+      return canvas.getContext('2d').getImageData(0, 0, ICON_RASTER_PX, ICON_RASTER_PX);
+    }, px, footprint).then((pixels) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = px;
+      canvas.getContext('2d').putImageData(new ImageData(pixels, px, px), 0, 0);
+      return canvas;
+    }).catch(fallback);
+  }
+
   /// A mip of the master: sized to `px` device pixels, band-limited to the
   /// output grid (mipFootprint). Built once per (icon, rung, footprint) and
   /// held like the master is — these are the pixels tiles actually paint.
@@ -1168,17 +1195,21 @@
     const key = `${src}@f${mipFootprint}@${px}`;
     let entry = iconMips.get(key);
     if (entry) return entry;
-    entry = (async () => {
-      const master = await iconBitmap(src);
+    const footprint = mipFootprint;
+    entry = iconBitmap(src).then((master) => {
       if (!master) return null;
-      try {
-        return await createImageBitmap(
-          shrinkArea(master, ICON_RASTER_PX, ICON_RASTER_PX, px, px, mipFootprint),
-        );
-      } catch {
-        return null;
-      }
-    })();
+      const build = async () => {
+        try {
+          const canvas = px === rasterLadder[0]
+            ? shrinkArea(master, ICON_RASTER_PX, ICON_RASTER_PX, px, px, footprint)
+            : await shrinkIconArea(master, px, footprint);
+          return await createImageBitmap(canvas);
+        } catch {
+          return null;
+        }
+      };
+      return build();
+    });
     iconMips.set(key, entry);
     return entry;
   }
@@ -1235,11 +1266,13 @@
   /// it if the tile has moved on (or changed icon) in the meantime.
   function setIconRaster(rec, px) {
     const src = rec.src;
+    const request = rec.rasterRequest = (rec.rasterRequest ?? 0) + 1;
     rec.want = px;
     rec.refined = null; // the ladder owns this tile again
     const mip = iconMip(src, px);
     mip.then((bmp) => {
-      if (rec.src !== src || rec.want !== px) return;
+      if (!liveIconCanvases.has(rec) || rec.rasterRequest !== request
+          || rec.src !== src || rec.want !== px) return;
       paintIconCanvas(rec, bmp, px);
     });
   }
@@ -1284,7 +1317,9 @@
   // keeps that raster through tremor instead of thrashing rung repaints and
   // rebuilds at the tremor rate; crossing it is a real move and rejoins the
   // ladder on the next sync.
-  const REFINE_QUIET_MS = 90;
+  // Resampling runs off-thread, so a settled pose no longer needs a long quiet
+  // delay to protect the next animation frame.
+  const REFINE_QUIET_MS = 16;
   // How far the shown size may drift from a refined raster before the tile
   // rejoins the ladder. Proportional, not fixed: what the eye tolerates is the
   // relative scale error of showing a u!=1 texture (2% reads as nothing), and a
@@ -1295,7 +1330,9 @@
   // immediately.
   const refineSlackFor = (shownPx) => Math.max(2.5, shownPx * 0.02);
   let refineTimer = 0;
+  let refineGeneration = 0;
   function cancelIconRefine() {
+    refineGeneration++;
     if (refineTimer) {
       clearTimeout(refineTimer);
       refineTimer = 0;
@@ -1305,9 +1342,12 @@
     cancelIconRefine();
     refineTimer = window.setTimeout(refineIconRasters, REFINE_QUIET_MS);
   }
-  function refineIconRasters() {
+  async function refineIconRasters() {
     refineTimer = 0;
-    if (!magnifying || rawIcons) return;
+    if (!magnifying || rawIcons || rasterMotionBusy() || !hoverInside) return;
+    const generation = refineGeneration;
+    const footprint = mipFootprint;
+    const refinements = [];
     for (const rec of liveIconCanvases) {
       const shown = BASE * (scales[rec.i] ?? 1) * deviceScale;
       // floor, not round: rounding up would minify by a fraction of a texel,
@@ -1318,23 +1358,36 @@
       // already exists — rebuilding it 1px different on every tremor lull IS
       // the boil this pass is here to remove
       if (rec.refined != null && Math.abs(shown - rec.refined) < refineSlackFor(shown)) continue;
+      if (rec.px === px && rec.want === px) {
+        rec.refined = px;
+        continue;
+      }
       const src = rec.src;
-      rec.want = px;
-      rec.refined = px;
+      // Do not claim the target until it paints. Pending exact rasters must
+      // neither suppress a ladder update nor be overwritten by an older mip.
       // an exact rung reuses its cached mip (rest and peak zoom land here);
       // anything else is a one-off build straight from the master, uncached —
       // arbitrary hold sizes would silt up the mip cache
       const source = rasterLadder.includes(px)
         ? iconMip(src, px)
-        : iconBitmap(src).then((master) =>
-            master
-              ? shrinkArea(master, ICON_RASTER_PX, ICON_RASTER_PX, px, px, mipFootprint)
-              : null,
-          );
-      source.then((bmp) => {
-        if (rec.src !== src || rec.want !== px) return;
-        paintIconCanvas(rec, bmp, px);
-      });
+        : (async () => {
+            const master = await iconBitmap(src);
+            if (!master || generation !== refineGeneration) return null;
+            return shrinkIconArea(master, px, footprint);
+          })();
+      refinements.push(source.then((bmp) => ({ rec, src, px, bmp }),
+        () => ({ rec, src, px, bmp: null })));
+    }
+    // Publish a settled pose together instead of visibly sharpening left to right.
+    const ready = await Promise.all(refinements);
+    if (generation !== refineGeneration || rasterMotionBusy() || !hoverInside
+        || !magnifying || footprint !== mipFootprint) return;
+    for (const { rec, src, px, bmp } of ready) {
+      if (!bmp || !liveIconCanvases.has(rec) || rec.src !== src) continue;
+      rec.rasterRequest = (rec.rasterRequest ?? 0) + 1;
+      rec.want = px;
+      paintIconCanvas(rec, bmp, px);
+      rec.refined = px;
     }
   }
 
@@ -1362,7 +1415,11 @@
   // In practice this runs once, at the first Ready after startup rasters.
   $effect(() => {
     mipFootprint;
-    for (const rec of liveIconCanvases) rec.want = 0;
+    cancelIconRefine();
+    for (const rec of liveIconCanvases) {
+      rec.want = 0;
+      rec.refined = null;
+    }
     untrack(syncIconRasters);
   });
 
@@ -1418,6 +1475,11 @@
     typeof requestIdleCallback === 'function'
       ? (fn) => requestIdleCallback(fn, { timeout: 500 })
       : (fn) => window.setTimeout(fn, 32);
+  const rasterMotionBusy = () => Boolean(
+    raf || zoomAmount !== zoomTarget || shapesSettling
+    || slideRaf || slideProgress !== slideTarget,
+  );
+  const queueRasterWork = createRasterWorkQueue(idle, rasterMotionBusy);
   let warmGeneration = 0;
   function warmZoomRungs(srcs = [...new Set(displayTiles.map((g) => g.icon).filter(Boolean))]) {
     const work = [];
@@ -2163,6 +2225,7 @@
     }, HOVER_INTENT_MS);
   }
   function scheduleRecompute() {
+    cancelIconRefine();
     if (!raf) raf = requestAnimationFrame(revealRun ? recomputeTimed : recompute);
   }
   // Immediate teardown, no ramp: drag/edit/hide paths that must freeze the row now,
@@ -4543,6 +4606,7 @@
         {:else if startupRenderIcons}
         <button
           class="icon"
+          class:resting-raster={(scales[i] ?? 1) === 1}
           class:active={isActive(g)}
           class:running={isRunning(g)}
           class:minimized={allMinimized(g)}
@@ -5059,7 +5123,9 @@
     -webkit-user-drag: none;
     pointer-events: none;
   }
-  /* At rest the FACE_MAX box costs an upsample (mip -> box) and a GPU minify
+  /* Icons at scale 1 keep this path even while a neighbour magnifies. Switching
+     the whole row to FACE_MAX needlessly resampled untouched resting icons.
+     At rest the FACE_MAX box costs an upsample (mip -> box) and a GPU minify
      (box -> screen) that cancel in size but not in sharpness. Resting is the state
      that gets stared at, so drop both: the box IS the visual size and the canvas
      backing is exactly its device pixels, which is the same one-resample path the
@@ -5068,7 +5134,8 @@
      docs/high-refresh-rendering.md) and the motion hides the difference. Geometry
      is identical in both states — `--icon-size` is the rendered size — so the
      hand-off at the start and end of a hover is invisible. */
-  .dock:not(.magnifying) .ico {
+  .dock:not(.magnifying) .ico,
+  .icon.resting-raster .ico {
     width: var(--icon-size, var(--base));
     height: var(--icon-size, var(--base));
     /* --snap-x/y: the measured sub-pixel correction that parks the resting raster
@@ -5186,7 +5253,8 @@
   /* Rest is the stared-at state, so drop both resamples exactly like .ico does:
      the box IS the visual size and the pill rasterizes straight to device pixels.
      Geometry is identical to the magnifying state, so the hand-off is invisible. */
-  .dock:not(.magnifying) .count-scale {
+  .dock:not(.magnifying) .count-scale,
+  .icon.resting-raster .count-scale {
     --badge-mul: 1;
     width: var(--icon-size, var(--base));
     height: var(--icon-size, var(--base));

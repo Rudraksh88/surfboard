@@ -5,7 +5,49 @@ import {
   rasterRungFor,
   RASTER_STEP,
   rebuildCanvasLayers,
+  restingRasterMode,
+  keepRefinedRaster,
 } from './icon-raster.js';
+import { cellZoomFalloff } from './zoom-envelope.js';
+
+test('barely entering the zoom envelope keeps the resting rendering path', () => {
+  const base = 50, dpr = 2, radius = 120, pitch = 70;
+  for (const inset of [0, 0.1, 1, 3, 5]) {
+    const scale = 1 + 0.8 * cellZoomFalloff(radius + pitch / 2 - inset, radius, pitch);
+    assert.equal(restingRasterMode(false, base, scale, dpr), true);
+  }
+});
+
+test('edge rendering hysteresis resists tremor and scales with device pixels', () => {
+  for (const base of [24, 50, 96]) {
+    for (const dpr of [1, 1.5, 2]) {
+      let resting = false;
+      const sequence = [[0.4, true], [0.7, true], [0.9, true], [1.1, false],
+        [0.9, false], [0.6, false], [0.4, true], [0, true]];
+      for (const [growth, expected] of sequence) {
+        resting = restingRasterMode(resting, base, 1 + growth / (base * dpr), dpr);
+        assert.equal(resting, expected);
+      }
+    }
+  }
+});
+
+test('refined textures cannot remain oversized on a resting neighbour', () => {
+  assert.equal(keepRefinedRaster(102, 100, 100), false);
+  assert.equal(keepRefinedRaster(102, 100.2, 100), false);
+  assert.equal(keepRefinedRaster(100, 100, 100), true);
+  assert.equal(keepRefinedRaster(null, 100, 100), false);
+  // A rounded resting rung is still valid on a fractional device grid.
+  assert.equal(keepRefinedRaster(101, 100.6, 101), true);
+});
+
+test('refinement keeps growth slack but limits shrinking to pixel rounding', () => {
+  assert.equal(keepRefinedRaster(150, 152, 100), true);
+  assert.equal(keepRefinedRaster(150, 154, 100), false);
+  assert.equal(keepRefinedRaster(152, 150, 100), false);
+  assert.equal(keepRefinedRaster(150, 149.6, 100), true);
+  assert.equal(keepRefinedRaster(150, 149.4, 100), false);
+});
 
 test('canvas relayer repaints every backing store after restoring display', () => {
   const events = [];

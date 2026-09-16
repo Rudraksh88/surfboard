@@ -17,6 +17,24 @@ export const RASTER_STEP = 1.06;
 
 const finite = (value, fallback) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
 
+// Choose the resting CSS path by visible growth, not exact floating-point scale.
+// Separate thresholds prevent hand tremor from repeatedly switching box sizes.
+// Units are device pixels; the icon's actual geometry remains continuous.
+export function restingRasterMode(wasResting, base, scale, dpr) {
+  const growth = base * (scale - 1) * dpr;
+  return growth <= (wasResting ? 1 : 0.5);
+}
+
+// A refined texture can survive slight growth, but must not remain oversized as
+// an icon shrinks. Allow only the ladder's existing half-pixel rounding margin.
+// At the resting size, require the resting raster even if neighbours still zoom.
+export function keepRefinedRaster(refined, shown, restingPx) {
+  if (refined == null) return false;
+  if (shown <= restingPx + 0.5) return refined === restingPx;
+  return refined <= shown + 0.5
+    && shown - refined < Math.max(2.5, shown * 0.02);
+}
+
 /// Rebuild composited canvas layers after a magnification ends. WebKitGTK can
 /// discard a canvas backing texture when `display: none` crosses its larger
 /// layer-size path (notably just above 128 device pixels), so restoring display

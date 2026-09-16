@@ -441,6 +441,35 @@ guarantee of presentation timing. All 15 frontend test files and the production
 build pass; the user verified the tuned bounce and reported it "Feels perfect
 now." No dedicated frame-time measurements were taken for this change.
 
+### Outer-envelope raster handoff (2026-09-17)
+
+Review of residual shimmer at the envelope edge found two gaps: any scale above
+exactly 1 switched to the max-size CSS box, even for invisible growth, and the
+refinement tolerance could retain a 102px texture on a 100px icon while another
+icon kept the dock magnified.
+
+The resting CSS path now uses per-icon hysteresis in device pixels: enter within
+0.5px of resting size, leave above 1px of growth. Visual sizes and row positions
+still follow the continuous envelope. Sync and quiet refinement share an
+asymmetric retention rule: keep the existing growth slack, but permit at most
+the ladder's 0.5px rounding margin when shrinking; at resting size require the
+resting raster. No new animation loop or forced layout was added.
+
+Regression tests cover the actual falloff near its boundary, threshold hysteresis
+at multiple sizes/scales, oversized resting textures, and growth versus shrink
+tolerance. All 15 frontend test files and the production build pass. Live
+verification (2026-09-17): the user repeatedly stress-tested the dock and reported
+crisp icons across their usage scenarios while remaining buttery smooth. No
+dedicated frame-time measurements were taken for this patch.
+
+Per-icon pixel alignment and WebKit layer cleanup remain deferred; their existing
+whole-dock rest guards are unchanged. This is a potential contributor to investigate
+if artifacts recur while one icon stays zoomed and neighbours settle, not a
+confirmed remaining visual defect. Avoid adding positional snapping or forced
+layout during zoom without a reproducer. The current tradeoffs are bounded CSS
+box resizing near rest and earlier raster replacement when shrinking; neither
+adds a cache or animation loop.
+
 ## Portability / caveats
 
 - The mm-shim reads the connected connector's EDID at runtime; the card number and

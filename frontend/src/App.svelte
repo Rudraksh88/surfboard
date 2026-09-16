@@ -38,6 +38,8 @@
     rebuildCanvasLayers,
     rasterLadder as buildRasterLadder,
     rasterRungFor,
+    restingRasterMode,
+    keepRefinedRaster,
   } from './lib/icon-raster.js';
   import {
     buildThumbnailWindows,
@@ -1299,7 +1301,7 @@
         // a refined (exact-size) raster survives hand tremor and slow drift;
         // only a real move re-enters the ladder (see refineIconRasters)
         const shown = BASE * scale * deviceScale;
-        if (magnifying && Math.abs(shown - rec.refined) < refineSlackFor(shown)) continue;
+        if (magnifying && keepRefinedRaster(rec.refined, shown, rasterLadder[0])) continue;
         rec.refined = null;
       }
       const px = rasterPxFor(scale);
@@ -1321,15 +1323,8 @@
   // Resampling runs off-thread, so a settled pose no longer needs a long quiet
   // delay to protect the next animation frame.
   const REFINE_QUIET_MS = 16;
-  // How far the shown size may drift from a refined raster before the tile
-  // rejoins the ladder. Proportional, not fixed: what the eye tolerates is the
-  // relative scale error of showing a u!=1 texture (2% reads as nothing), and a
-  // fixed slack made small tiles cross — and pop rung->exact->rung — several
-  // times over a slow deliberate drift that a big tile absorbed entirely. The
-  // floor keeps sub-pixel tremor covered on the smallest sizes; the whole range
-  // stays under the 6% rung step, so real motion still rejoins the ladder
-  // immediately.
-  const refineSlackFor = (shownPx) => Math.max(2.5, shownPx * 0.02);
+  // keepRefinedRaster shares growth tolerance between sync and refine. Shrinking
+  // only permits half-pixel rounding, and reaching rest requires the rest mip.
   let refineTimer = 0;
   let refineGeneration = 0;
   function cancelIconRefine() {
@@ -1358,7 +1353,7 @@
       // the same slack the sync uses: a raster refined for (almost) this size
       // already exists — rebuilding it 1px different on every tremor lull IS
       // the boil this pass is here to remove
-      if (rec.refined != null && Math.abs(shown - rec.refined) < refineSlackFor(shown)) continue;
+      if (keepRefinedRaster(rec.refined, shown, rasterLadder[0])) continue;
       if (rec.px === px && rec.want === px) {
         rec.refined = px;
         continue;
@@ -1438,6 +1433,18 @@
       warmZoomRungs();
     }, RASTER_SETTLE_MS);
   });
+
+  // Keep barely enlarged edge icons on the resting CSS path. The per-button
+  // action preserves hysteresis across updates without changing the zoom math.
+  function iconRasterMode(node, geometry) {
+    let resting = false;
+    function update({ base, scale, dpr }) {
+      resting = restingRasterMode(resting, base, scale, dpr);
+      node.classList.toggle('resting-raster', resting);
+    }
+    update(geometry);
+    return { update };
+  }
 
   /// Tile icon: paints from the owned mips, repaints when the icon changes.
   function iconCanvas(node, param) {
@@ -4608,7 +4615,7 @@
         {:else if startupRenderIcons}
         <button
           class="icon"
-          class:resting-raster={(scales[i] ?? 1) === 1}
+          use:iconRasterMode={{ base: BASE, scale: scales[i] ?? 1, dpr: deviceScale }}
           class:active={isActive(g)}
           class:running={isRunning(g)}
           class:minimized={allMinimized(g)}
@@ -5125,8 +5132,9 @@
     -webkit-user-drag: none;
     pointer-events: none;
   }
-  /* Icons at scale 1 keep this path even while a neighbour magnifies. Switching
-     the whole row to FACE_MAX needlessly resampled untouched resting icons.
+  /* Icons within half a device pixel of rest enter this path; they stay here
+     until growth exceeds one device pixel. The action owns that hysteresis.
+     Switching to FACE_MAX for invisible growth needlessly resamples edge icons.
      At rest the FACE_MAX box costs an upsample (mip -> box) and a GPU minify
      (box -> screen) that cancel in size but not in sharpness. Resting is the state
      that gets stared at, so drop both: the box IS the visual size and the canvas
@@ -5137,7 +5145,7 @@
      is identical in both states — `--icon-size` is the rendered size — so the
      hand-off at the start and end of a hover is invisible. */
   .dock:not(.magnifying) .ico,
-  .icon.resting-raster .ico {
+  .icon:global(.resting-raster) .ico {
     width: var(--icon-size, var(--base));
     height: var(--icon-size, var(--base));
     /* --snap-x/y: the measured sub-pixel correction that parks the resting raster
@@ -5256,7 +5264,7 @@
      the box IS the visual size and the pill rasterizes straight to device pixels.
      Geometry is identical to the magnifying state, so the hand-off is invisible. */
   .dock:not(.magnifying) .count-scale,
-  .icon.resting-raster .count-scale {
+  .icon:global(.resting-raster) .count-scale {
     --badge-mul: 1;
     width: var(--icon-size, var(--base));
     height: var(--icon-size, var(--base));

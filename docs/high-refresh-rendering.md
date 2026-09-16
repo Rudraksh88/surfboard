@@ -427,6 +427,20 @@ crisper and higher fidelity while remaining "buttery smooth" on their setup.
 All 15 frontend test files and the production build pass. Tests also cover the
 6% quality bound with pixel rounding and forward progress for tiny raster sizes.
 
+### Launch bounce follows zoom (2026-09-16)
+
+The default bounce now uses `27 * (1 + (zoom - 1) * 0.5)` pixels of rise:
+27px at rest and 37.8px at 1.8x zoom. Full proportional scaling felt too intense
+in live testing; half-strength zoom growth preserves the resting feel while
+giving magnified icons more lift. The existing duration and easing remain intact.
+The same rise calculation informs hidden-dock clearance and surface headroom.
+
+The animation still drives a transform on the existing bounce wrapper, with no
+new animation loop or image resampling. GPU compositing is intended, not a
+guarantee of presentation timing. All 15 frontend test files and the production
+build pass; the user verified the tuned bounce and reported it "Feels perfect
+now." No dedicated frame-time measurements were taken for this change.
+
 ## Portability / caveats
 
 - The mm-shim reads the connected connector's EDID at runtime; the card number and

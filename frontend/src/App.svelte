@@ -7,6 +7,7 @@
     fitIconSize,
     hiddenLaunchBounceClearance,
     hiddenLaunchBounceOffset,
+    launchBounceRise,
   } from './lib/dock-geometry.js';
   import {
     buildTaskGroups,
@@ -2989,7 +2990,7 @@
     // --ico-scale: factor to scale the fixed FACE_MAX-rasterized icon down to that
     //   size. The counter badge rides the same two vars, so magnifying costs no
     //   extra per-frame string work and no second envelope sample.
-    return `--tx: ${(view.tx[i] ?? 0).toFixed(2)}px; --drag-shift: ${dragShiftFor(i, g).toFixed(2)}px; --icon-size: ${(BASE * scale).toFixed(2)}px; --ico-scale: ${(scale / (1 + BUMP)).toFixed(4)};`;
+    return `--tx: ${(view.tx[i] ?? 0).toFixed(2)}px; --drag-shift: ${dragShiftFor(i, g).toFixed(2)}px; --icon-size: ${(BASE * scale).toFixed(2)}px; --bounce-rise: ${launchBounceRise(scale).toFixed(2)}px; --ico-scale: ${(scale / (1 + BUMP)).toFixed(4)};`;
   };
 
   // Reserve a fixed window big enough for full zoom and reorder-drag headroom;
@@ -3040,7 +3041,8 @@
     // + bottomFill extends the window DOWN to the screen edge (the icon window's Rust
     // margin is 0). The window top is unchanged, so top-anchored content doesn't move
     // (ZPR-10). The row is re-floated by .dock's padding-bottom.
-    const maxH = Math.ceil(Math.max(hoverHeadroomH, dragSafeH)) + bottomFill;
+    const bounceSafeH = PAD_BOTTOM + BASE + hiddenLaunchBounceClearance(BASE, FACE_MAX);
+    const maxH = Math.ceil(Math.max(hoverHeadroomH, dragSafeH, bounceSafeH)) + bottomFill;
     winW = maxW;
     winH = maxH;
     // The native plate's layer-shell margin also contributes to the effective
@@ -5366,7 +5368,7 @@
       animation-timing-function: cubic-bezier(0, 0, 0.42, 1);
     }
     50.85% {
-      transform: translate3d(0, -27px, 0);
+      transform: translate3d(0, calc(-1 * var(--bounce-rise, 27px)), 0);
       animation-timing-function: cubic-bezier(0.58, 0, 1, 1);
     }
     100% {

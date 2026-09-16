@@ -8,6 +8,7 @@ import {
   fitIconSize,
   hiddenLaunchBounceClearance,
   hiddenLaunchBounceOffset,
+  launchBounceRise,
 } from './dock-geometry.js';
 import { maxZoomMass } from './zoom-envelope.js';
 
@@ -109,12 +110,24 @@ test('indicator size is bounded by its setting range and available bottom paddin
   assert.equal(compact.indicatorGap, 0);
 });
 
+test('launch bounce preserves rest and softens the magnified rise', () => {
+  assert.equal(launchBounceRise(1), 27);
+  assert.ok(Math.abs(launchBounceRise(1.8) - 37.8) < 1e-9);
+  for (const base of [24, 50, 96]) {
+    for (const scale of [1, 1.3, 1.8, 2.5]) {
+      assert.ok(launchBounceRise(scale) >= 27);
+      if (scale > 1) assert.ok(launchBounceRise(scale) < 27 * scale);
+      assert.ok(base + hiddenLaunchBounceClearance(base, base * scale)
+        >= base * scale + launchBounceRise(scale));
+    }
+  }
+});
+
 test('hidden launch-bounce clearance covers magnification and every bounce peak', () => {
-  // Default 50px -> 90px magnification: 40px face overflow + the Elastic
-  // variant's 42% translated/stretched rise (37.8px), rounded outward.
+  // Default 50px -> 90px: 40px face overflow + 37.8px peak rise.
   assert.equal(hiddenLaunchBounceClearance(50, 90), 78);
 
-  // With no magnification the fixed 30px Bounce peak remains the largest.
+  // With no magnification the existing 30px safety floor remains the largest.
   assert.equal(hiddenLaunchBounceClearance(50, 50), 30);
 
   // At the normalized layout maximum Elastic remains the limiting variant:

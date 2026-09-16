@@ -49,6 +49,13 @@ export function dockGeometry(options = {}) {
   };
 }
 
+// Default launch bounce: preserve the tuned resting rise, adding half the zoom
+// growth so magnified icons lift more without an oversized hop. Shared by the
+// CSS pose and surface-clearance calculation.
+export function launchBounceRise(scale = 1) {
+  return 27 * (1 + (Math.max(1, finite(scale, 1)) - 1) * 0.5);
+}
+
 // Extra downward travel needed beyond the dock's own layout box before a live
 // launch animation is guaranteed to stay below the screen edge. Launch bounces
 // deliberately keep running while the dock is hidden, so the hidden rest must
@@ -58,14 +65,19 @@ export function dockGeometry(options = {}) {
 //   2. the bounce wrapper rises above the face's already-overflowing top.
 //
 // Keep the peak terms synchronized with App.svelte's launch keyframes. Bounce A
-// rises a fixed 30px; Elastic rises 30% and stretches 12% from a bottom origin;
+// uses launchBounceRise; Elastic rises 30% and stretches 12% from a bottom origin;
 // macOS rises 38%. Taking the largest variant makes changing the setting while
 // hidden a geometry-only operation, with no animation or paint-state toggle.
 export function hiddenLaunchBounceClearance(restingIconSize, maxIconSize) {
   const resting = Math.max(0, finite(restingIconSize, DESIGN_BASE));
   const maximum = Math.max(resting, finite(maxIconSize, resting));
   const magnificationOverflow = maximum - resting;
-  const bounceOverflow = Math.max(30, maximum * (0.3 + 0.12), maximum * 0.38);
+  const bounceOverflow = Math.max(
+    30, // retain the existing minimum hidden clearance
+    launchBounceRise(maximum / Math.max(1, resting)),
+    maximum * (0.3 + 0.12),
+    maximum * 0.38,
+  );
   return Math.ceil(magnificationOverflow + bounceOverflow);
 }
 

@@ -470,6 +470,11 @@ layout during zoom without a reproducer. The current tradeoffs are bounded CSS
 box resizing near rest and earlier raster replacement when shrinking; neither
 adds a cache or animation loop.
 
+Follow-up: the [isolated neighbour-cleanup investigation](neighbour-cleanup-investigation.md)
+measured a small alignment difference, but stationary holds were pixel-stable
+and per-neighbour layer resets made no difference in WebKit snapshots. Production
+cleanup behavior remains unchanged; see that report for reproduction and limits.
+
 ## Portability / caveats
 
 - The mm-shim reads the connected connector's EDID at runtime; the card number and

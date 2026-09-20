@@ -1,0 +1,89 @@
+"""Small image-only preview cache. Unsupported media keeps its themed icon."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+import warnings
+
+from PIL import Image, ImageOps, UnidentifiedImageError
+
+# Inspect the header before enforcing the *decoded* working-set limit. JPEG's
+# native reduced-resolution decode handles large photos without a full raster.
+Image.MAX_IMAGE_PIXELS = None
+MAX_DECODE_PIXELS = 40_000_000
+
+
+def signature(path):
+    info = path.stat()
+    return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size)
+
+
+class PreviewCache:
+    def __init__(self, root, entries=64, byte_limit=32 * 1024 * 1024, edge=256):
+        self.root = Path(root).expanduser().absolute()
+        self.entries = entries
+        self.byte_limit = byte_limit
+        self.edge = edge
+
+    def preview(self, source, expected_mtime=None, expected_size=None):
+        before = signature(source)
+        if expected_mtime is not None and (str(before[2]) != expected_mtime or before[3] != expected_size):
+            return None, False
+        key = hashlib.sha256(json.dumps([str(source), before, self.edge, 1]).encode()).hexdigest()
+        self.root.mkdir(parents=True, exist_ok=True)
+        destination = self.root / (key + ".png")
+        if destination.is_file():
+            try:
+                with Image.open(destination) as cached:
+                    cached.verify()
+                if signature(source) != before:
+                    return None, False
+                destination.touch()
+                return destination, True
+            except (OSError, SyntaxError, ValueError):
+                destination.unlink(missing_ok=True)
+        temporary = None
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", Image.DecompressionBombWarning)
+                with Image.open(source) as original:
+                    original.draft("RGB", (self.edge, self.edge))
+                    if original.width * original.height > MAX_DECODE_PIXELS:
+                        return None, False
+                    original.seek(0)
+                    original.thumbnail((self.edge, self.edge))
+                    thumb = ImageOps.exif_transpose(original).convert("RGBA")
+                    with tempfile.NamedTemporaryFile(dir=self.root, prefix=".preview-", suffix=".tmp", delete=False) as output:
+                        temporary = Path(output.name)
+                        thumb.save(output, format="PNG")
+            if signature(source) != before:
+                return None, False
+            temporary.replace(destination)
+            self.prune()
+            return destination, False
+        except (OSError, ValueError, SyntaxError, UnidentifiedImageError,
+                Image.DecompressionBombError, Image.DecompressionBombWarning):
+            return None, False
+        finally:
+            if temporary:
+                temporary.unlink(missing_ok=True)
+
+    def prune(self):
+        # Only our own hashed files. Concurrent openings may evict/recreate files;
+        # source signatures and atomic rename prevent publishing partial images.
+        files = []
+        for path in self.root.glob("*.png"):
+            if len(path.stem) != 64 or any(c not in "0123456789abcdef" for c in path.stem):
+                continue
+            try:
+                info = path.stat()
+                files.append((info.st_mtime_ns, path, info.st_size))
+            except FileNotFoundError:
+                pass
+        files.sort(reverse=True)
+        used = 0
+        for index, (_, path, size) in enumerate(files):
+            used += size
+            if index >= self.entries or used > self.byte_limit:
+                path.unlink(missing_ok=True)

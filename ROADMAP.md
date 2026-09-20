@@ -33,12 +33,26 @@ commit when you do.
    Expose live app/window identity samples, rule validation, priority, match
    mode, and launch timeout; retain lightweight name/icon overrides in the dock.
 
+## Active — bounded folder stacks (2026-09-21)
+
+- Fan and Grid as quick recent-file utilities, capped at 50 items (Fan fewer).
+  Quickshell presentation, small asynchronous folder adapter, bounded thumbnail
+  cache, shared tooltip/plate surfaces, native actions and drag-out.
+  Restart from `df1855e`; the earlier stack implementation was discarded.
+  [Current scope, delivery and acceptance plan](docs/stacks-plan.md).
+  First standalone slice now runs on Wayland with real-folder Fan/Grid and cached
+  image previews. Downloads: 50 selected from 8,970 entries, 46 image previews;
+  warm adapter completes in ~54ms. Six backend tests and the request-generation
+  check pass. Native menus/drag, final visuals and dock integration remain open.
+  User checkpoint (2026-09-21): performance and filtering accepted with no observed
+  hiccups. Next: UI/behavior tuning and blur teardown artifacts / one-frame retention.
+
 ## Far Future / On Demand
 
 - **Pin model phase 6 — provider seam → plugin framework**
-  Badges, stacks, live icons, jump lists ([docs/pin-model.md](docs/pin-model.md)).
-  Mostly a formality until the focus shifts fully to plugin/provider work; its
-  own epic when it does.
+  External providers, live icons and jump lists ([docs/pin-model.md](docs/pin-model.md)).
+  Folder stacks now have their own bounded active scope above; existing
+  window-count badges remain, unread providers defer.
 
 - **Non-Arch distro packaging (deb/rpm/AUR-publish)**
   Today: pacman package (local-tree PKGBUILD) or run-from-checkout via

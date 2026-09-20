@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""One opening, one bounded selection; newline-delimited JSON, never shell text."""
+import argparse
+import heapq
+import json
+import mimetypes
+import os
+from pathlib import Path
+import signal
+import stat
+import time
+
+
+def select(folder, limit=50, query="", hidden=False):
+    """Scan metadata but retain only limit candidates. No preview or MIME work here."""
+    if not 1 <= limit <= 50:
+        raise ValueError("limit must be between 1 and 50")
+    folder = Path(folder).expanduser().absolute()
+    counts = {"entries": 0, "matches": 0, "skipped": 0}
+    query = query.casefold()
+
+    def candidates():
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if not hidden and entry.name.startswith("."):
+                    continue
+                counts["entries"] += 1
+                if query not in entry.name.casefold():
+                    continue
+                try:
+                    info = entry.stat()
+                except OSError:
+                    counts["skipped"] += 1
+                    continue
+                if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+                    continue
+                counts["matches"] += 1
+                yield (-info.st_mtime_ns, entry.name, entry.path, info)
+
+    best = heapq.nsmallest(limit, candidates(), key=lambda item: item[:2])
+    items = []
+    for _, name, path, info in best:
+        uri = Path(path).as_uri()
+        directory = stat.S_ISDIR(info.st_mode)
+        mime = "inode/directory" if directory else mimetypes.guess_type(name)[0] or "application/octet-stream"
+        category = mime.split("/")[0]
+        icon = "folder" if directory else {
+            "image": "image-x-generic", "video": "video-x-generic",
+            "audio": "audio-x-generic", "text": "text-x-generic",
+        }.get(category, "application-pdf" if mime == "application/pdf" else "application-x-generic")
+        items.append(dict(id=uri, uri=uri, path=path, name=name, directory=directory,
+                          mime=mime, icon=icon, preview="", size=info.st_size,
+                          mtime_ns=str(info.st_mtime_ns)))
+    return dict(folder=str(folder), uri=folder.as_uri(), items=items, **counts)
+
+
+def main():
+    # Quickshell cancels this one process on replacement/closure. Unwind active
+    # preview generation so its temporary cache file is removed as well.
+    def terminate(_signal, _frame):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, terminate)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder")
+    parser.add_argument("--limit", type=int, default=50)
+    parser.add_argument("--query", default="")
+    parser.add_argument("--generation", type=int, default=0)
+    parser.add_argument("--hidden", action="store_true")
+    parser.add_argument("--no-previews", action="store_true")
+    parser.add_argument("--cache", type=Path, default=Path(os.environ.get(
+        "XDG_CACHE_HOME", str(Path.home() / ".cache"))) / "surfboard/stack-previews")
+    args = parser.parse_args()
+
+    def emit(kind, **data):
+        print(json.dumps(dict(type=kind, generation=args.generation, **data)), flush=True)
+
+    started = time.monotonic()
+    try:
+        result = select(args.folder, args.limit, args.query, args.hidden)
+    except (OSError, ValueError) as error:
+        emit("error", message=str(error))
+        return 1
+    emit("selection", **result, elapsed_ms=round((time.monotonic() - started) * 1000, 2))
+    hits = generated = 0
+    if not args.no_previews:
+        from previews import PreviewCache
+        cache = PreviewCache(args.cache)
+        for item in result["items"]:
+            if item["directory"] or not item["mime"].startswith("image/"):
+                continue
+            try:
+                preview, hit = cache.preview(Path(item["path"]), item["mtime_ns"], item["size"])
+            except (OSError, ValueError):
+                continue  # source changed/disappeared or cache cannot be written
+            if preview:
+                hits += int(hit)
+                generated += int(not hit)
+                emit("preview", id=item["id"], uri=preview.as_uri())
+        try:
+            cache.prune()
+        except OSError:
+            pass
+    emit("done", hits=hits, generated=generated,
+         elapsed_ms=round((time.monotonic() - started) * 1000, 2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

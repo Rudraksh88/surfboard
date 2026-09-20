@@ -1,0 +1,205 @@
+# Bounded folder stacks — implementation plan
+
+Recorded 2026-09-21. Restart from `df1855eda8777be49f02a496ed5a0133bd2c3226`.
+This supersedes the discarded September 17–20 stack/provider implementation and
+its full-folder model. A working build or isolated rendering test is not feature
+completion. The first acceptance folder is the user's Downloads (8,500+ entries).
+
+## Product contract
+
+Fan and Grid are quick utilities for recent files, previews, opening, contextual
+actions and dragging files into other applications. Both belong in the first
+release. They are not a file-manager replacement.
+
+- Grid displays at most 50 files/folders; Fan a smaller configurable, space-aware
+  subset (initial default 8). More items remain available through Open in Dolphin.
+- Refresh the selection on each opening. No recursive scan, full-folder UI model,
+  background indexing daemon, or persistent arrival-history database.
+- Initial recent order matches `ls -t`: modified time descending, with deterministic
+  filename ties. This deliberately replaces the earlier arrival-history policy.
+  Call the setting **Recently modified**, not Date Added. Name/size sorting can
+  follow without redesigning the adapter.
+- Hidden entries are off by default. Local folders, mounted paths, and symlinked
+  folders use the same adapter. Unavailable/denied/empty are explicit states.
+- Grid type-to-filter searches folder entry names before selecting the best 50
+  matches, asynchronously and debounced. It does not construct a full-folder UI
+  model. Fan has no search. Escape clears Grid filtering first, then dismisses.
+- Choose Fan/Grid in settings or the folder pin menu. No in-popup mode switch.
+- Opening a child folder launches the file manager. Native single-file menus and
+  drag-out are required; recursive navigation, multi-selection and drop-in defer.
+- Preserve existing window-count badges. Unread providers and an external plugin
+  framework are not dependencies of this work.
+
+## Small data path
+
+Use a short-lived utility adapter launched asynchronously by Quickshell. Python
+`os.scandir` plus bounded selection and JSON is an initial implementation choice:
+the same metadata task as the shell snippet, with safe filename transport and no
+shell interpolation. Keep only N candidates, enrich only the selected records.
+It must accept folder/limit/filter arguments independently of the UI.
+
+The directory must be examined to determine a correct newest selection; `head`
+does not avoid that work. Keep enumeration away from UI/animation threads. Emit
+the selected names/URIs promptly, then deliver thumbnail updates by item identity.
+Cancel the previous utility when a request is superseded; tag responses with a
+generation and reject stale updates. Time out stalled requests. No process per
+directory entry and no more than 50 preview candidates per request.
+
+## Thumbnails
+
+- Use a small Surfboard-owned disk cache, initially 64 entries / 32 MiB across
+  folders, 256px previews. Limits apply across openings, not just one popup.
+- Key by source identity/path, modification time, size and preview dimensions.
+  A changed file is a miss even at the same path. Validate the source again after
+  decoding; do not publish a preview of a replaced file as current.
+- Generate only selected previews. Emit icons/names before preview completion;
+  reopenings reuse valid cached results. Use atomic writes and prune oldest usage.
+- First runnable slice: static PNG/JPEG/WebP and other Pillow-supported still
+  images, correct EXIF orientation, preserved alpha, bounded image dimensions.
+- Next slice: validated freedesktop-cache reuse and KDE thumbnail generation for
+  PDFs/video/other supported formats, bounded concurrency and cancellation. An
+  unsupported/corrupt file keeps an appropriate theme icon and cannot kill the UI.
+- Never write into the source folder. Test file changes/actions in disposable
+  directories; use Downloads read-only for acceptance and performance evidence.
+
+## Presentation and ownership
+
+Quickshell 0.3.1 hosts only stacks. Existing Rust/GTK/WebKit dock helpers stay
+unchanged during this slice. A small launcher supplies folder, view, output and
+anchor. Initial standalone invocation must remain usable for visual review;
+folder-pin wiring follows once the real-folder view is accepted.
+
+Suggested focused files (keep responsibilities, not arbitrary abstraction):
+
+```
+stacks/folder.py                 bounded selection and streaming protocol
+stacks/previews.py               cache validation, image preview generation
+stacks/ui/shell.qml              Quickshell window/session composition
+stacks/ui/FolderSource.qml       async process, generations, timeout
+stacks/ui/FanView.qml            curved bounded layout and reversible motion
+stacks/ui/GridView.qml           bounded grid, filter and keyboard selection
+stacks/ui/StackItem.qml          preview/icon, identity, activation/drag gestures
+stacks/ui/surfaces/              shared shape, label/plate styling and geometry
+scripts/stacks-run.sh            argument-safe development entry point
+```
+
+Shared surfaces expose fill/color, squircle radius and corner ratio, outline,
+glass highlight/specular parameters, optional arrow position/height/half-width,
+shoulder rounding and tip rounding. Fan labels use the arrowless tooltip variant;
+Grid uses the plate/popup variant with the established tooltip arrow construction.
+Use the existing tooltip's rounded shoulder/tip equations, not a new triangle.
+All new stack surfaces consume one implementation; adapting existing native
+helpers to shared data is a later deliberate migration, not a claim that QML
+components can directly replace their renderers.
+
+Blur is compositor-owned. Quickshell provides ext-background-effect regions;
+the updated Better Blur D-Bus contract provides analytic or alpha masks. Read
+the fork's current capabilities rather than assuming the older alpha threshold.
+Silhouette masking includes in-surface shadows: do not ship soft shadows inside
+an alpha-blurred surface. Shadow implementation must prove separate coverage
+(compositor shadows or analytically clipped blur) before enabling it. Painted
+geometry and blur parameters must share resolved values. Do not change desktop
+effect settings, install an effect, or restart KWin to make a test pass.
+
+Native menus and drag are an early integration gate. Reuse KDE file actions and
+Qt native URI drags through a focused QML/native bridge where needed; do not
+reimplement a file manager in JavaScript or promise full menus from `xdg-open`.
+Keep menus outside stack alpha/shadow treatment. Accepted file jobs and launched
+apps must outlive popup closure. Active drag sources must survive until completion.
+
+## Delivery and acceptance
+
+1. **Real-folder visual slice:** this plan, bounded adapter/cache, reusable label
+   and panel surfaces, runnable Fan/Grid with real image previews. Test Downloads
+   immediately. Record counts, selection time, cache hit/miss work, and screenshots.
+2. **Usable interactions:** drag into Dolphin and another app; full native file
+   menus including submenus; PDF/video thumbnails; outside click, Escape, keyboard
+   focus and rapid close/reopen. Validate shadow exclusion and arrow matching on
+   actual Wayland. These are first-release requirements, not optional polish.
+3. **Dock integration:** typed folder pins, per-pin view/limit, anchor/output
+   transfer, helper supervision and packaging. Keep host/frontend changes thin.
+4. **Acceptance:** intended reference appearance, fractional-scale crispness,
+   smooth repeated open/close/reversal, bounds near screen edges, correct cache
+   invalidation, unavailable folders, and large folders. Record what is measured
+   separately from user visual acceptance. Both Fan and Grid must pass.
+
+Run meaningful pure tests for selection limits/order/unusual filenames, stale
+responses and cache invalidation/eviction. Run QML scene checks and live Wayland
+checks for changed UI behavior. Full Rust/frontend suites are required when those
+components change, not for independent Python/QML changes. No new probe framework
+or general plugin infrastructure before the utility is accepted.
+
+## Progress
+
+- Plan and first standalone slice implemented. Fan/Grid, shared GlassSurface /
+  FileLabel / rounded-arrow geometry, bounded selection, streaming previews, Grid
+  filtering and file activation are present. Folder pins, native contextual menus,
+  drag-out, output selection, outside-click/focus behavior, shadow treatment,
+  animation reversal via host requests and PDF/video generation remain unfinished.
+- Grid uses at most 50 visual records; the inactive presentation creates no item
+  delegates. Fan uses the configured/space-limited subset plus its overflow action.
+- Desktop Wayland startup and content capture pass for both views. All 46 image
+  candidates among Downloads' selected 50 receive previews after enabling native
+  JPEG reduced-resolution decoding before enforcing the decoded-pixel limit.
+  The other four entries use icons. This is not final appearance acceptance.
+- Six Python tests pass, including an 8,600-entry fixture, filtering before the
+  result cap, unusual filenames, symlinked folders, cache hits/replacement/corrupt
+  entries, alpha preservation, JPEG reduced decoding and count/byte eviction.
+  `stacks/ui/SourceTest.qml` passes under the local Quickshell runtime, verifying
+  a replacement query and rejection of a superseded generation's error response.
+- Downloads now contains 8,970 visible entries. A warm adapter invocation selected
+  50 in 35.93 ms, delivered 46 cache hits, generated zero previews, and finished
+  in 53.51 ms. These are adapter timings, not popup presentation latency or FPS.
+  The initial partially populated cache run generated 30 previews in ~3.54s;
+  15 previously rejected large JPEG previews subsequently generated in ~1.71s.
+  No source files were changed. Artifacts live under ignored `build/`.
+- Blur currently uses Quickshell's ordinary covering request and the desktop
+  effect's default eligible-window alpha path; explicit D-Bus shape publication,
+  capability negotiation, restart recovery and dismissal-remnant validation are
+  still integration work. No global effect settings or installed library changed.
+- There are no in-surface soft shadows, to avoid the known blurred-shadow issue.
+  Glass/specular controls are initial shared parameters; the native helpers have
+  not yet been migrated and final appearance is not accepted.
+
+## Run and review the first slice
+
+### User checkpoint — 2026-09-21
+
+The user tested the standalone views and accepted performance and filtering:
+results arrived quickly with no observed hiccups. This is a checkpoint for the
+bounded data/preview path, not final UI or feature acceptance. User-reported next
+work: tune appearance and behavior, then fix blur teardown artifacts and occasional
+one-frame retention. Preserve the accepted responsiveness while addressing these.
+The runtime used is the local Quickshell build described below, with the existing
+desktop Better Blur effect; no effect installation or restart accompanied this
+checkpoint. Native menus, drag-out and dock integration remain open as listed above.
+
+Requires Python 3 + Pillow and Quickshell 0.3.1 built against the installed Qt.
+The distro binary on this machine has a private Qt ABI mismatch. A compatible
+source build was made under `build/quickshell-local` with Wayland/layer-shell
+enabled; crash reporting and unused desktop service modules disabled. This is a
+development runtime, not a bundled or installed release dependency. Sources are
+the upstream `v0.3.1` archive; its auto-detected revision accidentally reflects
+the enclosing Surfboard checkout, so do not use that string as its source commit.
+Launcher prefers this local binary, then a system `quickshell`; an explicit
+`SURFBOARD_QUICKSHELL` executable path overrides either.
+
+```sh
+bash scripts/stacks-run.sh --folder ~/Downloads --view fan
+bash scripts/stacks-run.sh --folder ~/Downloads --view grid
+# Output-local logical placement and bounded content:
+bash scripts/stacks-run.sh --folder ~/Pictures --view fan --limit 6 --pin-x 900 --bottom 90
+python3 -m unittest discover -s stacks -p 'test_*.py'
+```
+
+Escape closes the standalone view (Grid clears its filter first). Open in Dolphin
+and clicking a file launch its URI with `xdg-open`. `--timeout 6000` closes after
+six seconds; `--capture /absolute/path.png` saves content only, excluding compositor
+blur. Use `--cache build/stack-preview-cache` for scratch preview storage. A desktop
+capture at `build/stacks-grid-desktop.png` includes compositor output. A portal
+warning about the uninstalled `org.quickshell` desktop ID remains for packaging.
+
+References: [pin model](pin-model.md), [tooltip geometry/fade](tooltip-fade-blur.md),
+[Quickshell blur](https://quickshell.org/docs/v0.3.1/types/Quickshell.Wayland/BackgroundEffect/),
+[Quickshell process API](https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/Process/).
+Effect contract: `/home/rtx/Desktop/kwin-effects-better-blur-dx-2.2.0/docs/surfboard-integration.md`.

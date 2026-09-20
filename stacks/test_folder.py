@@ -1,0 +1,99 @@
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from PIL import Image
+from folder import select
+from previews import PreviewCache
+
+
+class FolderTests(unittest.TestCase):
+    def test_large_folder_selection_and_filter_before_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for i in range(8600):
+                file = root / f"entry-{i:05}.txt"
+                file.touch()
+                os.utime(file, ns=(i * 1000000, i * 1000000))
+            result = select(root)
+            self.assertEqual(result["entries"], 8600)
+            self.assertEqual(len(result["items"]), 50)
+            self.assertEqual(result["items"][0]["name"], "entry-08599.txt")
+            self.assertEqual(select(root, 8, "00001")["items"][0]["name"], "entry-00001.txt")
+
+    def test_unusual_names_ties_hidden_and_symlink_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / "folder"
+            folder.mkdir()
+            names = ["a\nline.png", " leading space ", "quote'$.png", "日本語.png"]
+            for name in names + [".hidden"]:
+                path = folder / name
+                path.touch()
+                os.utime(path, ns=(100, 100))
+            link = root / "link"
+            link.symlink_to(folder)
+            result = select(link)
+            self.assertEqual([item["name"] for item in result["items"]], sorted(names))
+            self.assertIn("%0A", next(item["uri"] for item in result["items"] if "\n" in item["name"]))
+            self.assertEqual(len(select(link, hidden=True)["items"]), 5)
+
+    def test_invalid_limit_and_missing_folder(self):
+        with self.assertRaises(ValueError):
+            select("/tmp", 51)
+        with self.assertRaises(FileNotFoundError):
+            select("/nonexistent-surfboard-test-folder")
+
+
+class PreviewTests(unittest.TestCase):
+    def test_jpeg_downsamples_before_working_set_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            image = Image.new("RGB", (2048, 1024), "green")
+            image.save(root / "photo.jpg")
+            image.save(root / "photo.png")
+            cache = PreviewCache(root / "cache")
+            with patch("previews.MAX_DECODE_PIXELS", 1_000_000):
+                self.assertIsNotNone(cache.preview(root / "photo.jpg")[0])
+                self.assertEqual(cache.preview(root / "photo.png"), (None, False))
+
+    def test_hit_replacement_and_corrupt_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "image.png"
+            Image.new("RGBA", (900, 450), (255, 0, 0, 128)).save(source)
+            cache = PreviewCache(root / "cache")
+            path, hit = cache.preview(source)
+            self.assertFalse(hit)
+            with Image.open(path) as preview:
+                self.assertEqual(preview.size, (256, 128))
+                self.assertEqual(preview.getpixel((0, 0))[3], 128)
+            self.assertEqual(cache.preview(source), (path, True))
+            path.write_bytes(b"broken")
+            self.assertEqual(cache.preview(source), (path, False))
+            old = source.stat()
+            Image.new("RGB", (100, 200), "blue").save(source)
+            self.assertEqual(cache.preview(source, str(old.st_mtime_ns), old.st_size), (None, False))
+            self.assertNotEqual(cache.preview(source)[0], path)
+
+    def test_eviction_is_bounded_across_files_and_bad_images_fall_back(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = PreviewCache(root / "cache", entries=2)
+            for i in range(5):
+                source = root / f"{i}.png"
+                Image.new("RGB", (50, 50), (i, 0, 0)).save(source)
+                cache.preview(source)
+            self.assertEqual(len(list(cache.root.glob("*.png"))), 2)
+            broken = root / "broken.png"
+            broken.write_bytes(b"not an image")
+            self.assertEqual(cache.preview(broken), (None, False))
+            cache.byte_limit = 1
+            cache.prune()
+            self.assertEqual(list(cache.root.glob("*.png")), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

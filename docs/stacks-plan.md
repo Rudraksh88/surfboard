@@ -419,6 +419,43 @@ PASS, live Fan runs on the icon fixture and Downloads (read-only) exiting
 through the terminal frame. Visual acceptance of the frame and fade is the
 user's.
 
+### Fan sharpness pass — 2026-09-22
+
+Nit pass `5e1918d` accepted by the user with follow-ups: pills and text still
+soft, thumbnails soft, hairline a little thicker, fade previews in.
+
+- **Cause of the softness**: every row went through the 2× layer. Qt
+  rasterizes text at the window's 1.5× regardless of the layer, so glyphs were
+  upscaled 2× then box-filtered back; mipmap sampling added a second box
+  filter; and layer quads at odd logical coordinates sit on half device pixels
+  at 1.5× scale.
+- **Untilted row**: no layer, `supersample: 1`, item position snapped to the
+  device grid (`FanView` `snap`), and `TooltipLabel` rounds its size to the grid,
+  so the cairo texture maps 1:1 like the tooltip helper. Crop:
+  `build/fan-crisp-row0.png`.
+- **Tilted rows**: the label's `Text` is rasterized at 2× (`font.pixelSize × 2`,
+  `scale: 0.5`) so the 2× layer holds real 2× glyphs; layers use bilinear 2:1
+  sampling without mipmaps. Pill size is measured by a hidden 1× probe so every
+  row's pill height matches. Crop: `build/fan-crisp-rotated.png`.
+- **Thumbnails**: previews decode at 192px (`previewDecodeSize`, near the 2×
+  layer's 186 device px) with bilinear sampling instead of trilinear blending
+  from the 256px cache file; hairline is 2px (`frameWidth`) with the mask inset
+  to match; the framed preview crossfades over the theme icon in 220ms
+  (`previewFadeMs`). Crop: `build/fan-crisp-thumb.png`. The fade itself is not
+  verifiable from a still capture.
+
+Evidence: interaction test PASS, live Fan run on Downloads (read-only) exiting
+through the terminal frame, crops above. Uncommitted for the user's check.
+
+Deferred by the user until the visual rounds finish:
+
+- Video thumbnails via a thumbfast-style extractor (as mpv uses) with a
+  filmstrip mask instead of the hairline frame.
+- Periodic preview-cache clearing as a dock background task, with access
+  heuristics (hit counts or click tracking) deciding what to keep.
+- Outside-click policy: host-owned dock regions (option 2) is the agreed
+  direction; the user may revisit focus-only dismissal (option 3).
+
 ## Run and review the first slice
 
 ### User checkpoint — 2026-09-21

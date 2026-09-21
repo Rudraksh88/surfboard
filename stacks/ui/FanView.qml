@@ -25,8 +25,14 @@ Item {
             readonly property real pose: Layout.pose(root.progress, index, root.count)
             readonly property bool hovered: labelPointer.containsMouse || fileIcon.hovered
                 || moreLabel.containsMouse || moreIcon.containsMouse
-            x: root.originX - width/2 + Layout.offset(index, root.count) * pose
-            y: root.height - Layout.bottomPadding - height - index * Layout.step * pose
+            // Tilted rows resample anyway; the untilted row renders directly,
+            // snapped to the device grid so its textures map 1:1 (1.5x scale
+            // puts odd logical coordinates on half device pixels).
+            readonly property bool tilted: Layout.angle(index, root.count) > 0
+            readonly property real dpr: Screen.devicePixelRatio
+            function snap(v) { return Math.round(v * dpr) / dpr; }
+            x: snap(root.originX - width/2 + Layout.offset(index, root.count) * pose)
+            y: snap(root.height - Layout.bottomPadding - height - index * Layout.step * pose)
             width: root.iconSize; height: root.iconSize
             rotation: Layout.angle(index, root.count) * pose
             // Preserve the stagger without applying the whole-window fade twice.
@@ -42,15 +48,14 @@ Item {
                 maximumWidth: Layout.maximumLabelWidth(root.width)
                 elide: pair.more ? Text.ElideRight : Text.ElideMiddle
                 hovered: pair.hovered
-                // Native-hinted glyphs alias under the row tilt; resample the
-                // finished pill as one supersampled, mipmapped texture instead
-                // of rotating raw glyphs. The surface renders at the same scale.
-                supersample: 2
-                layer.enabled: true
+                // Native-hinted glyphs alias under the row tilt; tilted rows
+                // resample one 2x texture (surface and text both rasterized
+                // at 2x) with bilinear 2:1 sampling. Mipmaps would add a second
+                // box filter on top.
+                supersample: pair.tilted ? 2 : 1
+                layer.enabled: pair.tilted
                 layer.smooth: true
-                layer.mipmap: true
-                layer.textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio * 2),
-                    Math.ceil(height * Screen.devicePixelRatio * 2))
+                layer.textureSize: Qt.size(Math.ceil(width * pair.dpr * 2), Math.ceil(height * pair.dpr * 2))
                 FilePointer {
                     id: labelPointer
                     anchors.fill: parent
@@ -90,7 +95,7 @@ Item {
                 anchors.fill: parent
                 visible: !pair.more
                 hoverHighlight: false
-                supersample: 2
+                supersample: pair.tilted ? 2 : 1
                 directory: pair.record ? !!pair.record.directory : false
                 name: pair.record ? pair.record.name : ""
                 uri: pair.record ? pair.record.uri : ""

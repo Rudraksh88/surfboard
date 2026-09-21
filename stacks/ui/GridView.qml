@@ -7,7 +7,13 @@ Item {
     property real progress: 0
     property real contentOpacity: progress
     property real arrowX: width/2
-    property int currentIndex: 0
+    property bool filterPending: false
+    property string currentId: ""
+    readonly property int currentIndex: {
+        for (let i = 0; i < source.model.count; i++)
+            if (source.model.get(i).id === currentId) return i;
+        return -1;
+    }
     property int columns: 5
     property int cellWidth: 100
     property int cellHeight: 100
@@ -15,19 +21,48 @@ Item {
     signal dismissed()
     signal filterChanged(string query)
     focus: true
+
+    function select(index, reveal) {
+        const count = source.model.count;
+        if (!count) { currentId = ""; return; }
+        index = Math.max(0, Math.min(count - 1, index));
+        currentId = source.model.get(index).id;
+        if (reveal) {
+            const top = Math.floor(index / columns) * cellHeight;
+            let y = scroll.contentY;
+            if (top < y) y = top;
+            else if (top + cellHeight > y + scroll.height) y = top + cellHeight - scroll.height;
+            scroll.contentY = Math.max(0, Math.min(Math.max(0, scroll.contentHeight-scroll.height), y));
+        }
+    }
+    function moveSelection(delta) {
+        if (filterPending) return;
+        select((currentIndex < 0 ? 0 : currentIndex) + delta, true);
+    }
+    function activateSelection() {
+        if (!filterPending && currentIndex >= 0)
+            activated(source.model.get(currentIndex).uri);
+    }
+    Connections {
+        target: root.source
+        function onSelectionReady() { root.select(root.currentIndex < 0 ? 0 : root.currentIndex, true); }
+    }
     Keys.onPressed: event => {
         if (event.key === Qt.Key_Escape) {
             if (search.text) search.clear(); else root.dismissed();
-        } else if (event.key === Qt.Key_Right) currentIndex++;
-        else if (event.key === Qt.Key_Left) currentIndex--;
-        else if (event.key === Qt.Key_Down) currentIndex += columns;
-        else if (event.key === Qt.Key_Up) currentIndex -= columns;
+        } else if (event.key === Qt.Key_Right) moveSelection(1);
+        else if (event.key === Qt.Key_Left) moveSelection(-1);
+        else if (event.key === Qt.Key_Down) moveSelection(columns);
+        else if (event.key === Qt.Key_Up) moveSelection(-columns);
+        else if (event.key === Qt.Key_Home) moveSelection(-source.model.count);
+        else if (event.key === Qt.Key_End) moveSelection(source.model.count);
+        else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) search.forceActiveFocus();
         else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-            if (source.model.count) root.activated(source.model.get(currentIndex).uri);
-        } else if (event.text && !event.modifiers) {
+            activateSelection();
+        } else if (event.text && event.text.charCodeAt(0) >= 32
+            && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
             search.forceActiveFocus(); search.text += event.text;
         } else return;
-        currentIndex = Math.max(0,Math.min(source.model.count-1,currentIndex));
         event.accepted = true;
     }
     GlassSurface {
@@ -58,7 +93,11 @@ Item {
                 selectByMouse: true
                 onTextChanged: root.filterChanged(text)
                 Keys.onEscapePressed: { if (text) clear(); else root.dismissed(); }
-                Keys.onDownPressed: root.forceActiveFocus()
+                Keys.onDownPressed: { root.forceActiveFocus(); root.moveSelection(0); }
+                Keys.onTabPressed: { root.forceActiveFocus(); root.moveSelection(0); }
+                Keys.onBacktabPressed: { root.forceActiveFocus(); root.moveSelection(0); }
+                Keys.onReturnPressed: root.activateSelection()
+                Keys.onEnterPressed: root.activateSelection()
                 Text { text: "Filter files…"; color: "#aaffffff"; visible: !search.text }
             }
         }
@@ -89,7 +128,8 @@ Item {
                     x: (parent.width-width)/2; y: 6; width: 62; height: 62
                     name: cell.name; uri: cell.uri; preview: cell.preview; icon: cell.icon
                     selected: cell.index === root.currentIndex
-                    onFocused: root.currentIndex = cell.index
+                    enabled: !root.filterPending
+                    onFocused: root.select(cell.index, false)
                     onActivated: uri => root.activated(uri)
                 }
                 Text {

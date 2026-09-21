@@ -45,13 +45,19 @@ commit when you do.
   warm adapter completes in ~54ms. Six backend tests and the request-generation
   check pass. Native menus/drag, final visuals and dock integration remain open.
   User checkpoint (2026-09-21): performance and filtering accepted with no observed
-  hiccups. Next: UI/behavior tuning and blur teardown artifacts / one-frame retention.
+  hiccups. UI/behavior tuning continues; native file actions remain the next gate.
   [Surface fade/teardown fix](docs/stacks-blur-teardown.md): use `wp_alpha_modifier`
   for shared content/blur opacity and commit zero before destroying the surface.
   The first ordering-only fix failed user verification. Combined protocol traces
   pass for Fan/Grid; user confirms the blur artifacts are gone. Follow-up uses
   KWin's `utility` layer-shell type to avoid compositor-added rectangular outlines;
   user visually verified the classification fix: no remaining teardown artifacts.
+  Focus-loss dismissal and Grid keyboard/filter handling now have behavioral and
+  live focus-transfer checks and user acceptance. Selection
+  follows file identity, navigation reveals rows, and query edits reject old
+  results immediately. User confirmed that panel/dock clicks without focus transfer
+  and clicks in transparent Fan gaps leave the stack open. Explicit outside-click
+  dismissal is open.
 
 ## Far Future / On Demand
 

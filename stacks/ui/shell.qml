@@ -99,8 +99,17 @@ Scope {
         Item {
             id: content
             anchors.fill: parent
+            enabled: !app.closing
             focus: true
             Keys.onEscapePressed: app.close()
+            FocusDismissal {
+                enabled: panel.visible && !app.closing
+                active: content.Window.active
+                onDismissed: {
+                    console.log("Stack focus left; dismissing");
+                    app.close();
+                }
+            }
             SurfaceFade {
                 id: surfaceFade
                 multiplier: app.progress
@@ -134,9 +143,16 @@ Scope {
                 arrowX: panel.pinX-panel.margins.left
                 progress: app.progress
                 contentOpacity: surfaceFade.available ? 1 : app.progress
+                filterPending: filterDelay.running || !source.selected
                 onActivated: uri => app.activate(uri)
                 onDismissed: app.close()
-                onFilterChanged: query => { source.query = query; filterDelay.restart(); }
+                onFilterChanged: query => {
+                    // Reject old results as soon as text changes, including
+                    // during the debounce interval before the replacement scan.
+                    source.cancel();
+                    source.query = query;
+                    filterDelay.restart();
+                }
             }
             FileLabel {
                 anchors.centerIn: parent

@@ -76,6 +76,7 @@ stacks/folder.py                 bounded selection and streaming protocol
 stacks/previews.py               cache validation, image preview generation
 stacks/ui/shell.qml              Quickshell window/session composition
 stacks/ui/FolderSource.qml       async process, generations, timeout
+stacks/ui/FocusDismissal.qml     dismiss after established window focus is lost
 stacks/ui/FanView.qml            curved bounded layout and reversible motion
 stacks/ui/GridView.qml           bounded grid, filter and keyboard selection
 stacks/ui/StackItem.qml          preview/icon, identity, activation/drag gestures
@@ -134,7 +135,7 @@ or general plugin infrastructure before the utility is accepted.
 - Plan and first standalone slice implemented. Fan/Grid, shared GlassSurface /
   FileLabel / rounded-arrow geometry, bounded selection, streaming previews, Grid
   filtering and file activation are present. Folder pins, native contextual menus,
-  drag-out, output selection, outside-click/focus behavior, shadow treatment,
+  drag-out, output selection, complete outside-click coverage, shadow treatment,
   animation reversal via host requests and PDF/video generation remain unfinished.
 - Grid uses at most 50 visual records; the inactive presentation creates no item
   delegates. Fan uses the configured/space-limited subset plus its overflow action.
@@ -169,6 +170,55 @@ or general plugin infrastructure before the utility is accepted.
 - There are no in-surface soft shadows, to avoid the known blurred-shadow issue.
   Glass/specular controls are initial shared parameters; the native helpers have
   not yet been migrated and final appearance is not accepted.
+
+### Focus and keyboard interaction follow-up
+
+The verified fade/teardown checkpoint is committed as `96c0eb9`.
+
+- Fan/Grid now dismiss through the existing fade when their window loses focus.
+  `FocusDismissal.qml` arms only after initial focus, rechecks a loss on the next
+  event-loop turn, and discards queued dismissal when disabled or focus returns.
+  Closing disables content input and stops outstanding folder/filter work.
+- Grid keeps keyboard selection by file identity across replacement results.
+  If the selected file disappears, choose the first result; empty results have
+  no activation target. Arrows, Home and End reveal the selected row. Tab moves
+  between the filter and results; Down from the filter returns to the results.
+  Enter works from either location. Shift-modified printable text can start a
+  filter. Escape clears a filter first, then dismisses.
+- Query edits immediately invalidate/cancel the old worker before the debounce
+  delay, so old results cannot be accepted during that interval. Old cells and
+  keyboard activation are disabled until replacement selection arrives; preview
+  generation does not block activation once selection is ready.
+- `InteractionTest.qml` passes under the local Quickshell runtime with QtTest:
+  stable identity across reorder/shrink, empty results, activation during pending
+  filtering, startup/transient/lost focus, and actual Qt keyboard events for
+  navigation, uppercase filtering, Enter and two-stage Escape. Run with
+  `QT_QPA_PLATFORM=offscreen build/quickshell-local/src/quickshell --path stacks/ui/InteractionTest.qml`.
+  `SourceTest.qml` also passes, including stale responses during the debounce gap.
+- Live Wayland runs for both views received keyboard focus and dismissed on focus
+  transfer to a small test window. Traces `build/stack-focus-fan.log` and
+  `build/stack-focus-grid.log` show focus leave followed by the final zero-alpha
+  mapped commit and unmap. No QML/protocol errors; the known missing Quickshell
+  desktop-file portal warning remains. No compositor configuration was changed.
+
+The user verified these interaction changes and confirmed they behave as expected.
+They also confirmed two remaining dismissal cases: panel/dock clicks that do not
+transfer focus, and clicks in transparent gaps between Fan items, leave the stack
+open. Both belong in outside-click acceptance checks. Desktop-click behavior has
+not been separately confirmed.
+Native menus and active drags must join the popup's interaction lifetime before
+landing, so their focus changes do not prematurely end a menu or drag. Rapid
+host-driven reopen/reversal remains part of dock integration, not this standalone
+one-opening-per-process slice. Final appearance and native file actions remain open.
+
+Outside-click follow-up: the current layer surface observes focus changes only.
+Quickshell's `PopupWindow.grabFocus` supports outside-click dismissal, but its
+`onClosed` path hides the popup directly. [KWin's popup dismissal](https://github.com/KDE/kwin/blob/master/src/xdgshellwindow.cpp)
+also destroys the compositor window when sending `popup_done`. Therefore simply
+swapping window types is not equivalent to our verified client-owned exit fade.
+Resolve outside-click ownership with the native menu/drag lifetime work and retain
+the terminal alpha/commit acceptance tests. No surface-type or input-region change
+was made in response to this feedback.
 
 ## Run and review the first slice
 

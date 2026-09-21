@@ -29,6 +29,9 @@ Scope {
         interval: 1
         onTriggered: {
             const oldGeneration = source.generation;
+            source.cancel(); // text changed, replacement debounce has not fired
+            source.receive(JSON.stringify({type: "error", generation: oldGeneration, message: "stale during debounce"}));
+            if (source.error) Qt.exit(4);
             source.query = "target";
             source.refresh();
             source.receive(JSON.stringify({type: "error", generation: oldGeneration, message: "stale"}));

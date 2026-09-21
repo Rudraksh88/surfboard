@@ -41,7 +41,8 @@ def main():
                SURFBOARD_STACK_BACKEND=str(repo / "stacks/folder.py"),
                SURFBOARD_STACK_CACHE=str(args.cache.absolute()) if args.cache else "",
                SURFBOARD_STACK_CAPTURE=str(args.capture.absolute()) if args.capture else "")
-    os.execve(binary, [binary, "--no-duplicate", "--path", str(repo / "stacks/ui/shell.qml")], env)
+    # An older, hidden opening may still own an accepted file job or clipboard.
+    os.execve(binary, [binary, "--path", str(repo / "stacks/ui/shell.qml")], env)
 
 
 if __name__ == "__main__":

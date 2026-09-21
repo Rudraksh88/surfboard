@@ -1,0 +1,42 @@
+#pragma once
+#include <QQuickItem>
+#include <QPointer>
+#include <QUrl>
+#include <QtQml/qqmlregistration.h>
+
+class KJob;
+class KFileItem;
+class QMenu;
+
+class FileActions : public QQuickItem {
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(bool interacting READ interacting NOTIFY interactingChanged)
+    Q_PROPERTY(bool dragging READ dragging NOTIFY interactingChanged)
+public:
+    explicit FileActions(QQuickItem *parent = nullptr);
+    ~FileActions() override;
+    bool interacting() const;
+    bool dragging() const { return m_dragging; }
+    Q_INVOKABLE void showMenu(QQuickItem *anchor, const QUrl &url, const QPointF &point);
+    Q_INVOKABLE void open(const QUrl &url);
+    Q_INVOKABLE void startDrag(const QUrl &url, const QString &iconName, const QUrl &preview = {});
+    Q_INVOKABLE void finishPopup();
+signals:
+    void interactingChanged();
+    void actionAccepted();
+    void dragFinished();
+    void finished();
+    void failed(const QString &message);
+private:
+    void buildMenu(QQuickItem *anchor, const KFileItem &item, const QPointF &point);
+    void checkFinished();
+    void cancelLookup();
+    bool validTarget(const QUrl &url) const;
+    QPointer<KJob> m_lookup;
+    QPointer<QMenu> m_menu;
+    quint64 m_revision = 0;
+    bool m_dragging = false;
+    bool m_closing = false;
+    bool m_finished = false;
+};

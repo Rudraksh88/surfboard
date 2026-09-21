@@ -11,6 +11,11 @@ Scope {
     property string activatedUri: ""
     property string query: ""
     property int gridDismissals: 0
+    property string pointerUri: ""
+    property int pointerDrags: 0
+    property int pointerMenus: 0
+    property int pointerClicks: 0
+    property int gridDrags: 0
     property int stage: 0
     ListModel { id: rows }
     QtObject {
@@ -28,9 +33,20 @@ Scope {
             id: grid
             anchors.fill: parent
             source: source
+            progress: 1
             onActivated: uri => { test.activations++; test.activatedUri = uri; }
             onDismissed: test.gridDismissals++
             onFilterChanged: query => { test.query = query; filterPending = true; }
+            onDragRequested: (uri, icon, preview) => test.gridDrags++
+        }
+        FilePointer {
+            id: pointer
+            visible: false
+            width: 150; height: 150
+            uri: "file:///fixture/original"
+            onActivated: uri => { test.pointerUri = uri; test.pointerClicks++; }
+            onDragRequested: (uri, icon) => { test.pointerUri = uri; test.pointerDrags++; }
+            onMenuRequested: (anchor, uri, position) => { test.pointerUri = uri; test.pointerMenus++; }
         }
     }
     FocusDismissal {
@@ -90,8 +106,16 @@ Scope {
             } else if (test.stage === 3) {
                 test.verify(test.dismissals === 1, "disabling cancels queued dismissal");
                 guard.enabled = true;
-            } else {
+            } else if (test.stage === 4) {
                 test.verify(test.dismissals === 1, "re-enable must receive fresh focus");
+                guard.active = true;
+                guard.suspended = true;
+                guard.active = false;
+            } else if (test.stage === 5) {
+                test.verify(test.dismissals === 1, "native interaction suspends focus loss");
+                guard.suspended = false;
+            } else {
+                test.verify(test.dismissals === 2, "resume handles focus lost during native interaction");
                 for (let i = 0; i < 50; i++) rows.append(test.row(i));
                 source.selectionReady();
                 window.show();
@@ -104,6 +128,7 @@ Scope {
         }
     }
     TestEvent { id: events }
+    TestResult { id: lookup }
     Timer {
         id: keyboard
         interval: 100
@@ -111,9 +136,17 @@ Scope {
             grid.forceActiveFocus();
             test.verify(events.keyClick(Qt.Key_End, Qt.NoModifier, 0), "keyboard delivery");
             test.verify(grid.currentIndex === 49, "End selects the last result");
+            const viewport = lookup.findChild(grid, "stackGridViewport");
+            test.verify(viewport.contentY > 0, "End reveals the selected row");
             events.keyClick(Qt.Key_Home, Qt.NoModifier, 0);
             events.keyClick(Qt.Key_Down, Qt.NoModifier, 0);
             test.verify(grid.currentIndex === grid.columns, "Down advances a row");
+            const beforeDragY = viewport.contentY;
+            events.mousePress(grid, 30, 124, Qt.LeftButton, Qt.NoModifier, 0);
+            events.mouseMove(grid, 30, 184, 0, Qt.LeftButton, Qt.NoModifier);
+            events.mouseRelease(grid, 30, 184, Qt.LeftButton, Qt.NoModifier, 0);
+            test.verify(test.gridDrags === 1 && test.activations === 2, "vertical Grid gesture drags a file without clicking");
+            test.verify(viewport.contentY === beforeDragY, "Flickable does not steal the file drag");
             events.keyClickChar("A", Qt.ShiftModifier, 0);
             test.verify(test.query === "A", "Shift typing starts an uppercase filter");
             events.keyClick(Qt.Key_Return, Qt.NoModifier, 0);
@@ -126,7 +159,19 @@ Scope {
             test.verify(test.query === "" && test.gridDismissals === 0, "first Escape clears filter");
             events.keyClick(Qt.Key_Escape, Qt.NoModifier, 0);
             test.verify(test.gridDismissals === 1, "second Escape dismisses");
-            console.log("PASS: selection identity, filtering, focus dismissal and keyboard events");
+            grid.visible = false;
+            pointer.visible = true;
+            events.mousePress(pointer, 20, 20, Qt.LeftButton, Qt.NoModifier, 0);
+            pointer.uri = "file:///fixture/replacement";
+            events.mouseRelease(pointer, 20, 20, Qt.LeftButton, Qt.NoModifier, 0);
+            test.verify(test.pointerUri === "file:///fixture/original", "click captures identity at press");
+            events.mouseClick(pointer, 20, 20, Qt.RightButton, Qt.NoModifier, 0);
+            test.verify(test.pointerMenus === 1 && test.pointerUri === pointer.uri, "right click requests native menu");
+            events.mousePress(pointer, 20, 20, Qt.LeftButton, Qt.NoModifier, 0);
+            events.mouseMove(pointer, 100, 100, 0, Qt.LeftButton, Qt.NoModifier);
+            events.mouseRelease(pointer, 100, 100, Qt.LeftButton, Qt.NoModifier, 0);
+            test.verify(test.pointerDrags === 1 && test.pointerClicks === 1, "drag crosses threshold once without a click");
+            console.log("PASS: selection, filtering, focus suspension, keyboard and file gestures");
             Qt.quit();
         }
     }

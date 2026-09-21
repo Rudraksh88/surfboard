@@ -1,7 +1,9 @@
 cmake_minimum_required(VERSION 3.21)
 project(surfboard_stacks_native LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
-find_package(Qt6 REQUIRED COMPONENTS Core Quick Qml GuiPrivate WaylandClient)
+find_package(Qt6 REQUIRED COMPONENTS Core Quick Qml GuiPrivate WaylandClient Widgets)
+find_package(KF6KIO REQUIRED)
+find_package(KF6WindowSystem REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(Wayland REQUIRED IMPORTED_TARGET wayland-client)
 pkg_get_variable(WaylandProtocols wayland-protocols pkgdatadir)
@@ -11,11 +13,13 @@ qt_add_qml_module(stacks-native
     URI Surfboard.Stacks.Native
     VERSION 1.0
     OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/Surfboard/Stacks/Native"
-    SOURCES framecompletion.h framecompletion.cpp surfacefade.h surfacefade.cpp)
+    SOURCES framecompletion.h framecompletion.cpp surfacefade.h surfacefade.cpp
+        fileactions.h fileactions.cpp actionlifetime.h actionlifetime.cpp)
 qt6_generate_wayland_protocol_client_sources(stacks-native FILES
     "${WaylandProtocols}/staging/alpha-modifier/alpha-modifier-v1.xml")
 target_link_libraries(stacks-native PUBLIC Qt6::Quick)
 target_link_libraries(stacks-native PRIVATE Qt6::GuiPrivate Qt6::WaylandClient PkgConfig::Wayland)
+target_link_libraries(stacks-native PRIVATE Qt6::Widgets KF6::KIOWidgets KF6::KIOFileWidgets KF6::WindowSystem)
 target_include_directories(stacks-native PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 
 include(CTest)
@@ -26,4 +30,10 @@ if(BUILD_TESTING)
     add_test(NAME framecompletion COMMAND framecompletion-test)
     set_tests_properties(framecompletion PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    qt_add_executable(fileactions-test fileactions_test.cpp)
+    target_link_libraries(fileactions-test PRIVATE stacks-native Qt6::Test Qt6::Widgets KF6::KIOWidgets)
+    add_test(NAME fileactions COMMAND fileactions-test)
+    set_tests_properties(fileactions PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software"
+        TIMEOUT 30)
 endif()

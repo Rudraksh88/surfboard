@@ -18,6 +18,8 @@ Item {
     property int cellWidth: 100
     property int cellHeight: 100
     signal activated(string uri)
+    signal menuRequested(var anchor, string uri, point position)
+    signal dragRequested(string uri, string icon, string preview)
     signal dismissed()
     signal filterChanged(string query)
     focus: true
@@ -71,6 +73,7 @@ Item {
         arrowX: root.arrowX
         radius: 18
         opacity: root.contentOpacity
+        MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
     }
     Column {
         x: 18; y: 15
@@ -104,6 +107,7 @@ Item {
     }
     Flickable {
         id: scroll
+        objectName: "stackGridViewport"
         x: 12; y: 94; width: parent.width - 24; height: parent.height - y - 48
         contentHeight: Math.ceil(root.source.model.count/root.columns) * root.cellHeight
         clip: true
@@ -128,14 +132,21 @@ Item {
                     x: (parent.width-width)/2; y: 6; width: 62; height: 62
                     name: cell.name; uri: cell.uri; preview: cell.preview; icon: cell.icon
                     selected: cell.index === root.currentIndex
-                    enabled: !root.filterPending
-                    onFocused: root.select(cell.index, false)
-                    onActivated: uri => root.activated(uri)
+                    interactive: false
                 }
                 Text {
                     x: 4; y: 74; width: parent.width-8
                     text: cell.name; color: "white"; font.pixelSize: 12
                     elide: Text.ElideMiddle; horizontalAlignment: Text.AlignHCenter
+                }
+                FilePointer {
+                    anchors.fill: parent
+                    enabled: !root.filterPending
+                    uri: cell.uri; icon: cell.icon; preview: cell.preview
+                    onEntered: root.select(cell.index, false)
+                    onActivated: uri => root.activated(uri)
+                    onMenuRequested: (anchor, uri, position) => root.menuRequested(anchor, uri, position)
+                    onDragRequested: (uri, icon, preview) => root.dragRequested(uri, icon, preview)
                 }
             }
         }

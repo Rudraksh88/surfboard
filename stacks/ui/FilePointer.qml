@@ -1,0 +1,37 @@
+import QtQuick
+
+MouseArea {
+    id: root
+    property string uri: ""
+    property string icon: "folder"
+    property string preview: ""
+    property string pressedUri: ""
+    property string pressedIcon: ""
+    property string pressedPreview: ""
+    property point pressPoint
+    property bool dragged: false
+    signal activated(string uri)
+    signal menuRequested(var anchor, string uri, point position)
+    signal dragRequested(string uri, string icon, string preview)
+    acceptedButtons: Qt.LeftButton | Qt.RightButton
+    hoverEnabled: true
+    preventStealing: true // a vertical file drag must not turn into Grid scrolling
+    onPressed: mouse => {
+        pressedUri = uri;
+        pressedIcon = icon;
+        pressedPreview = preview;
+        pressPoint = Qt.point(mouse.x, mouse.y);
+        dragged = false;
+    }
+    onPositionChanged: mouse => {
+        if (!pressed || !(pressedButtons & Qt.LeftButton) || dragged || !pressedUri) return;
+        if (Math.abs(mouse.x-pressPoint.x) + Math.abs(mouse.y-pressPoint.y) < drag.threshold) return;
+        dragged = true;
+        dragRequested(pressedUri, pressedIcon, pressedPreview);
+    }
+    onClicked: mouse => {
+        if (dragged || !pressedUri) return;
+        if (mouse.button === Qt.RightButton) menuRequested(root, pressedUri, Qt.point(mouse.x, mouse.y));
+        else activated(pressedUri);
+    }
+}

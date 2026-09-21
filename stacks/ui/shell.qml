@@ -1,3 +1,5 @@
+//@ pragma UseQApplication
+//@ pragma RespectSystemStyle
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -11,24 +13,26 @@ Scope {
     readonly property bool grid: Quickshell.env("SURFBOARD_STACK_VIEW") === "grid"
     property real progress: 0
     property bool closing: false
+    property string actionError: ""
+    Component.onCompleted: QuickshellSettings.watchFiles = false
     readonly property int bottomMargin: Number(Quickshell.env("SURFBOARD_STACK_BOTTOM") || "90")
     readonly property real requestedX: Number(Quickshell.env("SURFBOARD_STACK_X") || "-1")
     readonly property int requestedLimit: Number(Quickshell.env("SURFBOARD_STACK_LIMIT") || (grid ? "50" : "8"))
 
     function close() {
         if (closing) return;
+        if (fileActions.dragging) return; // dragFinished closes after the native source is released
         closing = true;
         filterDelay.stop();
         captureDelay.stop();
         source.cancel();
-        if (!panel.visible) { Qt.quit(); return; }
+        if (!panel.visible) { fileActions.finishPopup(); return; }
         motion.to = 0;
         motion.restart();
     }
     function activate(uri) {
         if (!uri) return;
-        Quickshell.execDetached(["xdg-open", uri]);
-        close();
+        fileActions.open(uri);
     }
     NumberAnimation {
         id: motion
@@ -73,8 +77,14 @@ Scope {
         running: interval > 0
         onTriggered: app.close()
     }
+    OutsideClickGuard {
+        target: panel
+        enabled: panel.visible && !app.closing && !fileActions.interacting
+        onDismissed: app.close()
+    }
     PanelWindow {
         id: panel
+        objectName: "stackWindow"
         visible: false
         color: "transparent"
         anchors { bottom: true; left: true }
@@ -92,19 +102,38 @@ Scope {
         readonly property real originX: app.grid ? width/2 : width-110
         margins.bottom: app.bottomMargin
         margins.left: Math.round(Math.max(8, Math.min(screen.width-width-8, pinX-originX)))
-        mask: app.grid || source.error || !source.model.count ? wholeRegion : fan.inputRegion
+        // Fan gaps are dismissal targets; the separate guard covers other windows.
+        mask: wholeRegion
         Region { id: wholeRegion; item: content }
         BackgroundEffect.blurRegion: app.progress > 0 ? wholeRegion : null
 
         Item {
             id: content
+            objectName: "stackContent"
             anchors.fill: parent
             enabled: !app.closing
             focus: true
             Keys.onEscapePressed: app.close()
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.AllButtons
+                onPressed: app.close()
+            }
+            FileActions {
+                id: fileActions
+                objectName: "stackFileActions"
+                onActionAccepted: app.close()
+                onDragFinished: app.close()
+                onFinished: Qt.quit()
+                onFailed: message => { app.actionError = message; actionErrorTimer.restart(); }
+                onInteractingChanged: {
+                    if (dragging) { filterDelay.stop(); source.cancel(); }
+                }
+            }
             FocusDismissal {
                 enabled: panel.visible && !app.closing
                 active: content.Window.active
+                suspended: fileActions.interacting
                 onDismissed: {
                     console.log("Stack focus left; dismissing");
                     app.close();
@@ -121,7 +150,7 @@ Scope {
                     if (!app.closing) return;
                     console.log("Stack terminal frame submitted; dismissing");
                     panel.visible = false;
-                    Qt.quit();
+                    fileActions.finishPopup();
                 }
             }
             FanView {
@@ -132,6 +161,8 @@ Scope {
                 progress: app.progress
                 nativeFade: surfaceFade.available
                 onActivated: uri => app.activate(uri)
+                onMenuRequested: (anchor, uri, position) => fileActions.showMenu(anchor, uri, position)
+                onDragRequested: (uri, icon, preview) => fileActions.startDrag(uri, icon, preview)
             }
             StackViews.GridView {
                 id: gridView
@@ -145,6 +176,8 @@ Scope {
                 contentOpacity: surfaceFade.available ? 1 : app.progress
                 filterPending: filterDelay.running || !source.selected
                 onActivated: uri => app.activate(uri)
+                onMenuRequested: (anchor, uri, position) => fileActions.showMenu(anchor, uri, position)
+                onDragRequested: (uri, icon, preview) => fileActions.startDrag(uri, icon, preview)
                 onDismissed: app.close()
                 onFilterChanged: query => {
                     // Reject old results as soon as text changes, including
@@ -161,6 +194,14 @@ Scope {
                 maximumWidth: parent.width-20
                 opacity: surfaceFade.available ? 1 : app.progress
             }
+            FileLabel {
+                anchors.top: parent.top
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: !!app.actionError
+                text: app.actionError
+                maximumWidth: parent.width-20
+            }
+            Timer { id: actionErrorTimer; interval: 5000; onTriggered: app.actionError = "" }
         }
     }
 }

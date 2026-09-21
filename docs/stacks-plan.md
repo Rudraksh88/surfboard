@@ -134,8 +134,9 @@ or general plugin infrastructure before the utility is accepted.
 
 - Plan and first standalone slice implemented. Fan/Grid, shared GlassSurface /
   FileLabel / rounded-arrow geometry, bounded selection, streaming previews, Grid
-  filtering and file activation are present. Folder pins, native contextual menus,
-  drag-out, output selection, complete outside-click coverage, shadow treatment,
+  filtering and file activation are present. Native menus, drag-out and explicit
+  outside-click dismissal are implemented (validation below). Folder pins,
+  output selection, shadow treatment,
   animation reversal via host requests and PDF/video generation remain unfinished.
 - Grid uses at most 50 visual records; the inactive presentation creates no item
   delegates. Fan uses the configured/space-limited subset plus its overflow action.
@@ -202,7 +203,7 @@ The verified fade/teardown checkpoint is committed as `96c0eb9`.
   desktop-file portal warning remains. No compositor configuration was changed.
 
 The user verified these interaction changes and confirmed they behave as expected.
-They also confirmed two remaining dismissal cases: panel/dock clicks that do not
+At that checkpoint they also confirmed two remaining dismissal cases: panel/dock clicks that do not
 transfer focus, and clicks in transparent gaps between Fan items, leave the stack
 open. Both belong in outside-click acceptance checks. Desktop-click behavior has
 not been separately confirmed.
@@ -216,9 +217,100 @@ Quickshell's `PopupWindow.grabFocus` supports outside-click dismissal, but its
 `onClosed` path hides the popup directly. [KWin's popup dismissal](https://github.com/KDE/kwin/blob/master/src/xdgshellwindow.cpp)
 also destroys the compositor window when sending `popup_done`. Therefore simply
 swapping window types is not equivalent to our verified client-owned exit fade.
-Resolve outside-click ownership with the native menu/drag lifetime work and retain
-the terminal alpha/commit acceptance tests. No surface-type or input-region change
-was made in response to this feedback.
+The native follow-up below resolves outside-click ownership with separate input
+surfaces, retaining the existing stack surface and terminal alpha/commit ordering.
+
+### Native interactions follow-up — 2026-09-21
+
+Focus/keyboard checkpoint: `7244b93`. Native follow-up accepted by the user for
+commit; visual tuning begins from this verified interaction state.
+
+- `FileActions` asynchronously stats only the captured local URI (including MIME
+  metadata through the KIO worker), then builds KDE Open/Open With, clipboard,
+  Rename, Trash/Delete, service, Copy To/Move To and Properties actions. Both
+  ordinary activation and menu Open use `KIO::OpenUrlJob`.
+- `ActionLifetime` retains accepted KIO jobs, dialogs and owned clipboard data
+  after the stack fades. Menus delete asynchronously so nested dialog handling
+  remains valid. Reopening can create another process while an earlier opening
+  owns a job/clipboard. Third-party actions that launch work without a tracked
+  delegate are not generically covered; no arbitrary timeout kills accepted jobs.
+- Shared `FilePointer` captures identity at press. Grid prevents Flickable from
+  stealing vertical file drags. Native URI drags use a bounded cached preview or
+  theme icon; the source stays alive until drop/cancel, then the stack closes.
+  Fan overflow remains an activation-only Open in Dolphin action.
+- User chose **dismiss only**: the first outside press is consumed. Transparent
+  per-output Overlay windows cover outside input; the Fan window handles its
+  transparent gaps. Guards disappear during native menus/drags; focus dismissal
+  is suspended for those interactions. Grid panel blank space stays interactive.
+- User reported full-screen blur that disappeared with the menu and returned
+  afterward. The guard requested no blur, but Better Blur DX's configured
+  `BlurNonMatching` force-blurred it. `OutsideClickGuard` now uses the existing
+  `SurfaceFade` at constant zero: the effect honors `wp_alpha_modifier` even for
+  forced blur, independently of input regions. No compositor settings changed.
+  This relies on the updated effect's alpha contract; transparent pixels alone
+  cannot opt out of arbitrary compositor force-blur rules.
+
+Evidence and remaining acceptance:
+
+- Native build and both CTest executables pass. Five file-action cases cover
+  captured unusual URLs/clipboard, cancellation, Copy To/Move To submenu and
+  Properties lifetime, accepted copy lifetime, and drag-source lifetime.
+  Mutations use temporary fixtures. QML interaction checks pass, including
+  vertical Grid drag vs scrolling, captured press identity and focus suspension.
+- User verified actual drops from Fan and Grid into Dolphin and another app:
+  **drops succeed and the stack closes**. Offscreen QDrag alone did not establish
+  that result. Escape-cancel and dropping back onto the source still need live
+  acceptance.
+- `NativeMenuTest.qml` exercises the production shell on Wayland: native popup
+  grab, Escape, restored outside guard, dismissal through the terminal frame.
+  Bottom-edge runs in both views fit the menu body within the 1920×1200 logical
+  output (1.5 scale). These use Qt-injected events. User subsequently verified
+  the guard fix and expected dismissal behavior; final native menu appearance
+  and shadows remain part of visual acceptance.
+- `build/stack-native-zero-guard-{fan,grid}.log` verifies zero alpha precedes the
+  first mapped buffer on both the initial and post-menu guard surfaces. Neither
+  requests blur. Menu dismissal and guard dismissal still pass. User visually
+  verified the full-screen blur fix: all behaves as expected.
+- Menu opening follow-up: user reported blur appearing only after hover. The
+  earlier trace confirmed the style's blur request followed the last opening
+  commit, leaving double-buffered state pending. `FileActions` now initializes
+  KDE's effect connection at construction via `KWindowEffects::isEffectAvailable`.
+  Capability discovery happens while the stack opens; the style still owns its
+  blur region and shadow exclusion. No redraw timers or manual surface commits.
+  Native build and both CTest executables pass. New live Fan/Grid traces
+  `build/stack-native-menu-initial-blur-{fan,grid}.log` show a full menu damage and
+  mapped commit 1.3ms / 2.0ms after the blur request without pointer motion;
+  menu dismissal and guard restoration still pass. This fixes the indefinite
+  wait for hover; it does not assert blur precedes the very first mapped buffer.
+  User visually verified menu blur now appears without hover.
+- Live execution of every action (including destructive confirmation and Open
+  With), multi-output behavior and final style remain open. Tests and build
+  success do not imply complete feature acceptance.
+- Five sequential launches per view with the three-text-file fixture all exited
+  successfully through terminal frame submission. Wayland protocol initialization
+  to first mapped stack commit: Fan 250–288ms (median 268ms), Grid 263–296ms
+  (median 285ms). Logs: `build/stack-reopen-{fan,grid}-{0..4}.log`. These are
+  current warm-process-launch observations, not click-to-visible latency, a
+  controlled before/after comparison, FPS, or host-driven reversal acceptance.
+
+Run the live menu check with a disposable folder containing `one.txt`:
+
+```sh
+QML_IMPORT_PATH="$PWD/build/stacks-native" \
+SURFBOARD_STACK_FOLDER="$PWD/build/stack-native-fixture" \
+SURFBOARD_STACK_BACKEND="$PWD/stacks/folder.py" \
+SURFBOARD_STACK_VIEW=fan SURFBOARD_STACK_TEST_BOTTOM=1 \
+build/quickshell-local/src/quickshell --path stacks/ui/NativeMenuTest.qml
+# Repeat with SURFBOARD_STACK_VIEW=grid.
+ctest --test-dir build/stacks-native --output-on-failure
+```
+
+Deferred to dock integration: coordinate input exclusion/host dismissal with
+the dock's hover, zoom and edge trigger; the standalone full-screen catcher
+currently intercepts those inputs while open. It also allocates a static output-
+sized Qt Quick buffer per screen. Helper reuse/supervision, output transfer and
+reversal belong to the host integration slice. Do not remove the user-approved
+first-click consumption policy as an incidental integration fix.
 
 ## Run and review the first slice
 
@@ -234,9 +326,11 @@ desktop Better Blur effect; no effect installation or restart accompanied this
 checkpoint. Native menus, drag-out and dock integration remain open as listed above.
 
 Requires Python 3 + Pillow and Quickshell 0.3.1 built against the installed Qt.
-The launcher now builds the small `stacks/native` frame-completion module on
+The launcher now builds the `stacks/native` fade/frame/file-action module on
 first use or source changes (CMake, C++17 compiler, Qt6 Core/Quick/Qml/Test,
-WaylandClient, GuiPrivate headers and wayland-protocols).
+WaylandClient, Widgets, GuiPrivate headers, KF6 KIOWidgets/KIOFileWidgets,
+KWindowSystem and
+wayland-protocols).
 Unchanged subsequent launches skip the build; no system-wide installation occurs.
 The distro binary on this machine has a private Qt ABI mismatch. A compatible
 source build was made under `build/quickshell-local` with Wayland/layer-shell
@@ -256,7 +350,7 @@ python3 -m unittest discover -s stacks -p 'test_*.py'
 ```
 
 Escape closes the standalone view (Grid clears its filter first). Open in Dolphin
-and clicking a file launch its URI with `xdg-open`. `--timeout 6000` closes after
+and clicking a file launch its URI with KDE's native URL job. `--timeout 6000` closes after
 six seconds; `--capture /absolute/path.png` saves content only, excluding compositor
 blur. Use `--cache build/stack-preview-cache` for scratch preview storage. A desktop
 capture at `build/stacks-grid-desktop.png` includes compositor output. A portal

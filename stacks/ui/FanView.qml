@@ -1,5 +1,4 @@
 import QtQuick
-import Quickshell
 import "surfaces"
 
 Item {
@@ -11,11 +10,10 @@ Item {
     property real step: 78
     property real originX: width - 110
     signal activated(string uri)
+    signal menuRequested(var anchor, string uri, point position)
+    signal dragRequested(string uri, string icon, string preview)
     readonly property bool overflow: source.matches > source.model.count
     readonly property int count: source.model.count + (overflow ? 1 : 0)
-    property alias inputRegion: inputRegion
-    Region { id: inputRegion }
-    Component { id: regionFactory; Region {} }
 
     Repeater {
         model: root.visible ? root.count : 0
@@ -32,17 +30,6 @@ Item {
             // Preserve the stagger without applying the whole-window fade twice.
             opacity: root.nativeFade ? (root.progress > 0 ? pose/root.progress : 0) : pose
             scale: 0.65 + 0.35 * pose
-            property var hitRegion: null
-            Component.onCompleted: {
-                hitRegion = regionFactory.createObject(inputRegion, {item: hitBox});
-                inputRegion.regions.push(hitRegion);
-            }
-            Component.onDestruction: { if (hitRegion) hitRegion.destroy(); }
-            Item {
-                id: hitBox
-                x: -label.width-15; y: 0
-                width: label.width+15+pair.width; height: pair.height
-            }
             FileLabel {
                 id: label
                 anchors.right: parent.left
@@ -50,9 +37,20 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 text: pair.more ? (root.source.matches-root.source.model.count) + " more in Dolphin" : pair.record.name
                 maximumWidth: Math.max(90, root.originX - root.iconSize/2 - 24)
+                FilePointer {
+                    anchors.fill: parent
+                    enabled: !pair.more
+                    uri: pair.record ? pair.record.uri : ""
+                    icon: pair.record ? pair.record.icon : "folder"
+                    preview: pair.record ? pair.record.preview : ""
+                    onActivated: uri => root.activated(uri)
+                    onMenuRequested: (anchor, uri, position) => root.menuRequested(anchor, uri, position)
+                    onDragRequested: (uri, icon, preview) => root.dragRequested(uri, icon, preview)
+                }
                 MouseArea {
                     anchors.fill: parent
-                    onClicked: root.activated(pair.more ? root.source.folderUri : pair.record.uri)
+                    enabled: pair.more
+                    onClicked: root.activated(root.source.folderUri)
                 }
             }
             GlassSurface {
@@ -61,7 +59,10 @@ Item {
                 radius: width / 2
                 cornerRatio: 0.55228475
                 Text { anchors.centerIn: parent; text: "↗"; color: "white"; font.pixelSize: 32 }
-                MouseArea { anchors.fill: parent; onClicked: root.activated(root.source.folderUri) }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: root.activated(root.source.folderUri)
+                }
             }
             StackItem {
                 anchors.fill: parent
@@ -71,6 +72,8 @@ Item {
                 preview: pair.record ? pair.record.preview : ""
                 icon: pair.record ? pair.record.icon : "folder"
                 onActivated: uri => root.activated(uri)
+                onMenuRequested: (anchor, uri, position) => root.menuRequested(anchor, uri, position)
+                onDragRequested: (uri, icon, preview) => root.dragRequested(uri, icon, preview)
             }
         }
     }

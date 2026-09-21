@@ -8,7 +8,10 @@ Item {
     property string preview: ""
     property string icon: "application-x-generic"
     property bool selected: false
+    property bool interactive: true
     signal activated(string uri)
+    signal menuRequested(var anchor, string uri, point position)
+    signal dragRequested(string uri, string icon, string preview)
     signal focused()
     Rectangle {
         anchors.fill: parent
@@ -27,11 +30,16 @@ Item {
         smooth: true
         mipmap: true
     }
-    MouseArea {
+    FilePointer {
         id: pointer
         anchors.fill: parent
-        hoverEnabled: true
-        onClicked: root.activated(root.uri)
+        enabled: root.interactive
+        uri: root.uri
+        icon: root.icon
+        preview: root.preview
+        onActivated: uri => root.activated(uri)
+        onMenuRequested: (anchor, uri, position) => root.menuRequested(anchor, uri, position)
+        onDragRequested: (uri, icon, preview) => root.dragRequested(uri, icon, preview)
         onEntered: root.focused()
     }
 }

@@ -43,9 +43,11 @@ commit when you do.
   First standalone slice now runs on Wayland with real-folder Fan/Grid and cached
   image previews. Downloads: 50 selected from 8,970 entries, 46 image previews;
   warm adapter completes in ~54ms. Six backend tests and the request-generation
-  check pass. Native menus/drag, final visuals and dock integration remain open.
+  check pass. Native menus and drag-out are implemented; final visuals,
+  broader thumbnails and dock integration remain open.
   User checkpoint (2026-09-21): performance and filtering accepted with no observed
-  hiccups. UI/behavior tuning continues; native file actions remain the next gate.
+  hiccups. User also verified Fan/Grid drops into Dolphin and another app:
+  drops succeed and the stack closes. Full native-action acceptance remains open.
   [Surface fade/teardown fix](docs/stacks-blur-teardown.md): use `wp_alpha_modifier`
   for shared content/blur opacity and commit zero before destroying the surface.
   The first ordering-only fix failed user verification. Combined protocol traces
@@ -55,9 +57,16 @@ commit when you do.
   Focus-loss dismissal and Grid keyboard/filter handling now have behavioral and
   live focus-transfer checks and user acceptance. Selection
   follows file identity, navigation reveals rows, and query edits reject old
-  results immediately. User confirmed that panel/dock clicks without focus transfer
-  and clicks in transparent Fan gaps leave the stack open. Explicit outside-click
-  dismissal is open.
+  results immediately. Outside presses now dismiss and consume the click, including
+  Fan gaps and panel/dock clicks without focus transfer. A separate input catcher
+  suspends during native menus/drags. User reported full-screen force-blur on that
+  catcher; zero surface alpha now suppresses its blur. Initial mapping and menu
+  restoration pass Wayland protocol checks; user verified the fix and dismissal
+  behavior. Follow-up initializes KDE's effect connection before menus open, so
+  their blur request reaches an opening commit instead of waiting for hover.
+  Fan/Grid traces pass; user verified that menu blur now appears without hover.
+  Native interactions are ready for the verified checkpoint. Next: Fan reference
+  appearance, followed by Grid polish, broader previews and dock integration.
 
 ## Far Future / On Demand
 

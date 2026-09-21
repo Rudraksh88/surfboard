@@ -68,9 +68,9 @@ Scope {
         id: captureDelay; interval: 1500
         onTriggered: {
             const destination = Quickshell.env("SURFBOARD_STACK_CAPTURE");
-            if (destination) content.grabToImage(result => {
+            if (destination && !content.grabToImage(result => {
                 console.log("Stack capture:", result.saveToFile(destination));
-            });
+            })) console.warn("Stack capture could not be scheduled");
         }
     }
     Timer {

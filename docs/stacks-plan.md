@@ -434,9 +434,20 @@ soft, thumbnails soft, hairline a little thicker, fade previews in.
   so the cairo texture maps 1:1 like the tooltip helper. Crop:
   `build/fan-crisp-row0.png`.
 - **Tilted rows**: the label's `Text` is rasterized at 2× (`font.pixelSize × 2`,
-  `scale: 0.5`) so the 2× layer holds real 2× glyphs; layers use bilinear 2:1
-  sampling without mipmaps. Pill size is measured by a hidden 1× probe so every
-  row's pill height matches. Crop: `build/fan-crisp-rotated.png`.
+  `scale: 0.5`) so the 2× layer holds real 2× glyphs. Pill size is measured by
+  a hidden 1× probe so every row's pill height matches. Crop:
+  `build/fan-crisp-rotated.png`. Follow-up (`e2f76c0` accepted, then): bilinear
+  2:1 alone under-filtered the rotated 2× glyphs (user saw jaggies from
+  oversharpening); the layer's mipmap box filter is back on for tilted rows,
+  which is what makes the 2× render a supersample. Crop: `build/fan-aa-rotated.png`.
+  The shell now warns when a content capture cannot be scheduled (the one
+  missed capture was the user dismissing the Fan by hand).
+  Second follow-up: the mipmapped layer blurred the pill again (user), so the
+  label layer is back on bilinear 2:1 and only the `Text` gets a nested layer
+  at 4× with the mipmap box filter, pre-filtering hinted glyph edges before
+  the rotated resample. Distance-field text was tried in between and was
+  rougher. Crops at 4×, 3.5× and 3× (`build/fan-text{4x,3.5,3}-rotated.png`);
+  the user chose `textSupersample: 3.2`.
 - **Thumbnails**: previews decode at 192px (`previewDecodeSize`, near the 2×
   layer's 186 device px) with bilinear sampling instead of trilinear blending
   from the 256px cache file; hairline is 2px (`frameWidth`) with the mask inset
@@ -446,6 +457,21 @@ soft, thumbnails soft, hairline a little thicker, fade previews in.
 
 Evidence: interaction test PASS, live Fan run on Downloads (read-only) exiting
 through the terminal frame, crops above. Uncommitted for the user's check.
+
+**Blur silhouette jaggies (effect side).** Compositor screenshot
+`build/desktop-fan.png` (crops `desktop-fan-{tilted,thumb,row0}.png`): the blur
+behind tilted pills and thumbnail hairlines steps along the edge while the
+untilted row is clean. Better Blur DX reports `alpha-mask-mode=silhouette`,
+`alpha-mask-floor=0.02`. In `src/shaders/alpha_mask_core.frag` the silhouette
+kernel gives the outermost partial pixel `a / neighbourhoodMax`, but any pixel
+whose eight neighbours are all above the floor counts as interior and gets
+coverage 1. Rotated or resampled edges are two pixels wide, so the second
+pixel snaps to full blur: a one-pixel step that the client cannot smooth.
+Threshold mode would use the client's ramp directly but ties blur strength to
+fill alpha globally. Both remedies are effect settings or an effect kernel
+change (for example a two-texel `lo` radius, or `a / hi` whenever `hi`
+exceeds `a` by more than the floor), so they are recorded here and left to the
+user's fork; no compositor setting was changed.
 
 Deferred by the user until the visual rounds finish:
 

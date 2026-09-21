@@ -48,10 +48,9 @@ Item {
                 maximumWidth: Layout.maximumLabelWidth(root.width)
                 elide: pair.more ? Text.ElideRight : Text.ElideMiddle
                 hovered: pair.hovered
-                // Native-hinted glyphs alias under the row tilt; tilted rows
-                // resample one 2x texture (surface and text both rasterized
-                // at 2x) with bilinear 2:1 sampling. Mipmaps would add a second
-                // box filter on top.
+                // Tilted rows resample one 2x texture with bilinear 2:1
+                // sampling, which keeps the pill crisp (mipmaps blurred it);
+                // the label pre-filters its glyphs in a nested layer.
                 supersample: pair.tilted ? 2 : 1
                 layer.enabled: pair.tilted
                 layer.smooth: true

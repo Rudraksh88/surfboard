@@ -10,6 +10,10 @@ TooltipBubble {
     property real paddingX: TooltipStyle.paddingX
     property real paddingY: TooltipStyle.paddingY
     property int elide: Text.ElideRight
+    property int textRenderType: TooltipStyle.textRenderType
+    // Overall raster multiple for the glyphs when supersampled (the nested
+    // text layer runs at textSupersample / supersample of the 2x text).
+    property real textSupersample: 3.2
     property alias textItem: title
 
     // Sizes land on the device pixel grid so the surface texture maps 1:1.
@@ -32,12 +36,21 @@ TooltipBubble {
 
     // With supersample > 1 the glyphs are rasterized at that multiple and the
     // item scaled back, so a 2x layer captures real 2x text, not upscaled 1x.
+    // The text also gets its own layer at twice that again with a mipmap box
+    // filter, so hinted glyph edges are pre-filtered before the enclosing
+    // layer's bilinear resample under rotation; the bubble itself stays on the
+    // sharper bilinear path.
     Text {
         id: title
         x: root.paddingX
         y: root.paddingY
         transformOrigin: Item.TopLeft
         scale: 1 / root.supersample
+        layer.enabled: root.supersample > 1
+        layer.smooth: true
+        layer.mipmap: true
+        layer.textureSize: Qt.size(Math.ceil(width * root.dpr * root.textSupersample / root.supersample),
+            Math.ceil(height * root.dpr * root.textSupersample / root.supersample))
         width: Math.max(0, root.width - root.paddingX * 2) * root.supersample
         height: Math.max(0, root.height - root.paddingY * 2 - root.arrowHeight) * root.supersample
         text: root.text
@@ -46,7 +59,7 @@ TooltipBubble {
         font.pixelSize: TooltipStyle.fontPixelSize * root.supersample
         font.weight: TooltipStyle.fontWeight
         font.variableAxes: TooltipStyle.fontVariableAxes
-        renderType: TooltipStyle.textRenderType
+        renderType: root.textRenderType
         elide: root.elide
         maximumLineCount: 1
         verticalAlignment: Text.AlignVCenter

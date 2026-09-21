@@ -1,0 +1,70 @@
+#pragma once
+#include <cairo.h>
+
+class QImage;
+
+// Port of the dock tooltip renderer (src/bin/surfboard-tooltip.rs and
+// src/bin/surfboard_tooltip/paint.rs). Keep the two in step: any tuning change
+// to the helper's geometry or glass equations must land here as well.
+//
+// Values, clamps and defaults mirror the helper's `TooltipShape`, `TooltipFill`,
+// `TooltipOutline` and `GlassPaint` so a QML surface fed the dock's live
+// `surfaces.tooltip` settings paints the same pixels the tooltip helper does.
+namespace tooltip {
+
+struct Shape {
+    double radius = 5.0;
+    double k = 0.8;
+    double arrowHeight = 8.0;
+    double arrowHalf = 6.3;
+    double shoulder = 4.0;
+    double tipRadius = 1.6;
+    double inset = 1.0;
+    Shape normalized() const;
+};
+
+struct GlassPaint {
+    double deepDepth = 12.0;
+    double deepLight = 0.055;
+    double rimDepth = 1.8;
+    double rimLight = 0.28;
+    double outerWidth = 1.0;
+    double outerOpacity = 0.5;
+    bool outerPlusDarker = true;
+    double outerCenterStrength = 0.45;
+    double outerCornerReach = 0.30;
+    GlassPaint normalized() const;
+};
+
+enum class OutlineStyle { Dual, Glass };
+
+struct Paint {
+    OutlineStyle outline = OutlineStyle::Dual;
+    double fillRgb[3] = {5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0};
+    double fillOpacity = 0.5;
+    double outerRgb[3] = {0x12 / 255.0, 0x12 / 255.0, 0x12 / 255.0};
+    double innerRgb[3] = {1.0, 1.0, 1.0};
+    GlassPaint glass;
+    Paint normalized() const;
+    double cubicK(const Shape &shape) const;
+};
+
+// The complete squircle body plus pointer at `inset`. `arrowOffset` moves the
+// pointer from the horizontal centre, limited by the body's rounded corners.
+void appendPath(cairo_t *cr, double width, double height, double inset, const Shape &shape,
+                double cubicK, double arrowOffset);
+// The closed body without the pointer opening.
+void appendBodyPath(cairo_t *cr, double width, double height, double inset, const Shape &shape,
+                    double cubicK);
+
+// Paint the tooltip into a context whose user space is logical pixels. The
+// caller applies any device scale first, as GTK does for the helper.
+void paint(cairo_t *cr, double width, double height, const Shape &shape, const Paint &paint,
+           double arrowOffset);
+
+// Convenience for tests and the QML item: paint into a premultiplied ARGB32
+// QImage of `width * scale` by `height * scale` device pixels.
+void render(QImage &image, double width, double height, double scale, const Shape &shape,
+            const Paint &paint, double arrowOffset);
+
+} // namespace tooltip

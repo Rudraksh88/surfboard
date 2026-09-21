@@ -66,10 +66,11 @@ commit when you do.
   their blur request reaches an opening commit instead of waiting for hover.
   Fan/Grid traces pass; user verified that menu blur now appears without hover.
   Native interactions committed as `25cfc73`. Alternative light-glass Fan styling
-  is parked at `cda6957` on `parked/fan-light-glass-2026-09-21` for possible future
-  refinement. User's current direction: exact dock tooltip styling in reusable
-  components, with arrow height zero for Fan pills. Work paused by the user;
-  resume with that styling, then Grid polish, broader previews and integration.
+  is parked at `cda6957` on `parked/fan-light-glass-2026-09-21`; its layout is
+  restored on master. Fan labels (2026-09-22) are the dock tooltip's own cairo
+  painter ported to a shared `TooltipSurface`/`TooltipLabel` component pair with
+  arrow height zero, fed the live tooltip settings; awaiting the user's visual
+  acceptance. Next: Grid polish on the same surface, broader previews, integration.
 
 ## Far Future / On Demand
 

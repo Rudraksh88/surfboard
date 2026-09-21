@@ -6,6 +6,7 @@ find_package(KF6KIO REQUIRED)
 find_package(KF6WindowSystem REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(Wayland REQUIRED IMPORTED_TARGET wayland-client)
+pkg_check_modules(Cairo REQUIRED IMPORTED_TARGET cairo)
 pkg_get_variable(WaylandProtocols wayland-protocols pkgdatadir)
 qt_standard_project_setup(REQUIRES 6.5)
 qt_add_library(stacks-native SHARED)
@@ -14,11 +15,12 @@ qt_add_qml_module(stacks-native
     VERSION 1.0
     OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/Surfboard/Stacks/Native"
     SOURCES framecompletion.h framecompletion.cpp surfacefade.h surfacefade.cpp
-        fileactions.h fileactions.cpp actionlifetime.h actionlifetime.cpp)
+        fileactions.h fileactions.cpp actionlifetime.h actionlifetime.cpp
+        tooltippaint.h tooltippaint.cpp tooltipsurface.h tooltipsurface.cpp)
 qt6_generate_wayland_protocol_client_sources(stacks-native FILES
     "${WaylandProtocols}/staging/alpha-modifier/alpha-modifier-v1.xml")
 target_link_libraries(stacks-native PUBLIC Qt6::Quick)
-target_link_libraries(stacks-native PRIVATE Qt6::GuiPrivate Qt6::WaylandClient PkgConfig::Wayland)
+target_link_libraries(stacks-native PRIVATE Qt6::GuiPrivate Qt6::WaylandClient PkgConfig::Wayland PkgConfig::Cairo)
 target_link_libraries(stacks-native PRIVATE Qt6::Widgets KF6::KIOWidgets KF6::KIOFileWidgets KF6::WindowSystem)
 target_include_directories(stacks-native PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 
@@ -36,4 +38,9 @@ if(BUILD_TESTING)
     set_tests_properties(fileactions PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software"
         TIMEOUT 30)
+    qt_add_executable(tooltipsurface-test tooltipsurface_test.cpp)
+    target_link_libraries(tooltipsurface-test PRIVATE stacks-native Qt6::Test PkgConfig::Cairo)
+    add_test(NAME tooltipsurface COMMAND tooltipsurface-test)
+    set_tests_properties(tooltipsurface PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 endif()

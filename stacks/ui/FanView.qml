@@ -1,14 +1,14 @@
 import QtQuick
 import "surfaces"
+import "FanLayout.js" as Layout
 
 Item {
     id: root
     required property var source
     property real progress: 0
     property bool nativeFade: false
-    property int iconSize: 64
-    property real step: 78
-    property real originX: width - 110
+    readonly property int iconSize: Layout.iconSize
+    readonly property real originX: Layout.originX(width)
     signal activated(string uri)
     signal menuRequested(var anchor, string uri, point position)
     signal dragRequested(string uri, string icon, string preview)
@@ -22,22 +22,32 @@ Item {
             required property int index
             readonly property bool more: index === root.source.model.count
             readonly property var record: more ? null : root.source.model.get(index)
-            readonly property real pose: Math.max(0, Math.min(1, (root.progress - index * 0.025) / (1 - index * 0.025)))
-            x: root.originX - width/2 + Math.pow(index / Math.max(1, root.count-1), 2) * 50 * pose
-            y: root.height - height - index * root.step * pose
+            readonly property real pose: Layout.pose(root.progress, index, root.count)
+            readonly property bool hovered: labelPointer.containsMouse || fileIcon.hovered
+                || moreLabel.containsMouse || moreIcon.containsMouse
+            x: root.originX - width/2 + Layout.offset(index, root.count) * pose
+            y: root.height - Layout.bottomPadding - height - index * Layout.step * pose
             width: root.iconSize; height: root.iconSize
-            rotation: index * 1.35 * pose
+            rotation: Layout.angle(index, root.count) * pose
             // Preserve the stagger without applying the whole-window fade twice.
             opacity: root.nativeFade ? (root.progress > 0 ? pose/root.progress : 0) : pose
-            scale: 0.65 + 0.35 * pose
-            FileLabel {
+            scale: 0.8 + 0.2 * pose
+            // Filename pills are the dock tooltip without its arrow.
+            TooltipLabel {
                 id: label
                 anchors.right: parent.left
-                anchors.rightMargin: 15
+                anchors.rightMargin: Layout.labelGap
                 anchors.verticalCenter: parent.verticalCenter
-                text: pair.more ? (root.source.matches-root.source.model.count) + " more in Dolphin" : pair.record.name
-                maximumWidth: Math.max(90, root.originX - root.iconSize/2 - 24)
+                text: pair.more ? (root.source.matches-root.source.model.count) + " More in Dolphin" : pair.record.name
+                maximumWidth: Layout.maximumLabelWidth(root.width)
+                elide: pair.more ? Text.ElideRight : Text.ElideMiddle
+                hovered: pair.hovered
+                // Native-hinted glyphs alias under the row tilt; resample the
+                // finished pill as one texture instead of rotating raw glyphs.
+                layer.enabled: true
+                layer.smooth: true
                 FilePointer {
+                    id: labelPointer
                     anchors.fill: parent
                     enabled: !pair.more
                     uri: pair.record ? pair.record.uri : ""
@@ -48,25 +58,33 @@ Item {
                     onDragRequested: (uri, icon, preview) => root.dragRequested(uri, icon, preview)
                 }
                 MouseArea {
+                    id: moreLabel
                     anchors.fill: parent
                     enabled: pair.more
+                    hoverEnabled: true
                     onClicked: root.activated(root.source.folderUri)
                 }
             }
-            GlassSurface {
+            TooltipBubble {
                 anchors.fill: parent
                 visible: pair.more
                 radius: width / 2
-                cornerRatio: 0.55228475
-                Text { anchors.centerIn: parent; text: "↗"; color: "white"; font.pixelSize: 32 }
+                cornerRatio: 0.55228475 // a true circle; the tooltip's squircle handle would bulge it
+                hovered: pair.hovered
+                OpenFolderGlyph { anchors.centerIn: parent; width: 36; height: 36; color: TooltipStyle.textColor }
                 MouseArea {
+                    id: moreIcon
                     anchors.fill: parent
+                    enabled: pair.more
+                    hoverEnabled: true
                     onClicked: root.activated(root.source.folderUri)
                 }
             }
             StackItem {
+                id: fileIcon
                 anchors.fill: parent
                 visible: !pair.more
+                hoverHighlight: false
                 name: pair.record ? pair.record.name : ""
                 uri: pair.record ? pair.record.uri : ""
                 preview: pair.record ? pair.record.preview : ""

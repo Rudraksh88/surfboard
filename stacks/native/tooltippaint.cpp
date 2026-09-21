@@ -1,0 +1,429 @@
+#include "tooltippaint.h"
+#include <QImage>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <optional>
+
+namespace tooltip {
+namespace {
+
+constexpr double kDualCubicK = 0.552'284'749'8;
+constexpr double kArrowFlankBudget = 0.98;
+constexpr double kArrowShoulderReserve = 0.125;
+constexpr double kArrowBodyClearance = 2.0;
+
+double finiteOr(double value, double fallback) { return std::isfinite(value) ? value : fallback; }
+
+double finiteClamped(double value, double fallback, double min, double max) {
+    return std::isfinite(value) ? std::clamp(value, min, max) : fallback;
+}
+
+double channel(double value) { return std::isfinite(value) ? std::clamp(value, 0.0, 1.0) : 0.0; }
+
+// One coherent rounded-arrow solution (helper `ArrowCurve`). Shoulder and tip
+// rounding both consume distance along the same flank.
+struct ArrowCurve {
+    double half, shoulder, tip, tipControl, apexHeight, ux, uy;
+
+    static std::optional<ArrowCurve> make(const Shape &shape, double bodyWidth, double bodyRadius) {
+        const double height = std::max(shape.arrowHeight, 0.0);
+        if (height <= std::numeric_limits<double>::epsilon()) return std::nullopt;
+        const double half = std::max(std::min(shape.arrowHalf, bodyWidth * 0.22), 0.0);
+        const double flank = std::hypot(half, height);
+        if (flank <= std::numeric_limits<double>::epsilon()) return std::nullopt;
+
+        const double bodyRoom = std::max(bodyWidth * 0.5 - bodyRadius - half - kArrowBodyClearance, 0.0);
+        const double requestedShoulder = std::min(std::max(shape.shoulder, 0.0), bodyRoom);
+        const double requestedTip = std::max(shape.tipRadius, 0.0);
+        const double budget = flank * kArrowFlankBudget;
+        const double shoulderReserve = std::min(requestedShoulder, budget * kArrowShoulderReserve);
+        const double tip = std::min(requestedTip, std::max(budget - shoulderReserve, 0.0));
+        const double shoulder = std::min(requestedShoulder, std::max(budget - tip, 0.0));
+        const double tipCircleRadius = tip * half / height;
+        const double tipHalfArc = std::atan2(height, half);
+        const double tipControl = 4.0 / 3.0 * tipCircleRadius * std::tan(tipHalfArc / 4.0);
+        const double apexHeight = std::max(height - (flank - half) / height * tip, 0.0);
+        return ArrowCurve{half, shoulder, tip, tipControl, apexHeight, -half / flank, height / flank};
+    }
+
+    double extent() const { return half + shoulder; }
+
+    double centerX(double width, double inset, double radius, double offset) const {
+        const double room = std::max(width / 2.0 - inset - radius - extent() - kArrowBodyClearance, 0.0);
+        return width / 2.0 + std::clamp(offset, -room, room);
+    }
+};
+
+double glassInnerEffectEdge(double outerWidth) { return std::max(outerWidth + outerWidth / 2.0, 0.5); }
+
+struct GlassGeometry {
+    double bodyBottom, arrowCenterX, arrowGapHalf, arrowShoulder, arrowHeight;
+};
+
+using PathFn = std::function<void(cairo_t *, double)>;
+
+void paintPlusDarkerOuterRing(cairo_t *cr, double width, double bodyRadius, const GlassPaint &glass,
+                              const PathFn &appendPath) {
+    if (width <= 0.0 || glass.outerOpacity <= 0.0) return;
+    const double sideStop =
+        std::clamp((bodyRadius * glass.outerCornerReach + glass.outerWidth) / width, 0.05, 0.25);
+    const double centerOpacity = glass.outerOpacity * glass.outerCenterStrength;
+    cairo_pattern_t *darken = cairo_pattern_create_linear(0.0, 0.0, width, 0.0);
+    cairo_pattern_add_color_stop_rgba(darken, 0.0, 0.0, 0.0, 0.0, glass.outerOpacity);
+    cairo_pattern_add_color_stop_rgba(darken, sideStop, 0.0, 0.0, 0.0, centerOpacity);
+    cairo_pattern_add_color_stop_rgba(darken, 1.0 - sideStop, 0.0, 0.0, 0.0, centerOpacity);
+    cairo_pattern_add_color_stop_rgba(darken, 1.0, 0.0, 0.0, 0.0, glass.outerOpacity);
+
+    cairo_save(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+    appendPath(cr, glass.outerWidth);
+    cairo_set_source(cr, darken);
+    cairo_set_line_width(cr, glass.outerWidth);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+    cairo_pattern_destroy(darken);
+}
+
+void paintLegacyOuterRing(cairo_t *cr, const GlassPaint &glass, const PathFn &appendPath) {
+    cairo_save(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+    appendPath(cr, glass.outerWidth);
+    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, glass.outerOpacity);
+    cairo_set_line_width(cr, glass.outerWidth);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+}
+
+void strokeBands(cairo_t *lcr, const PathFn &path, double innerEdge, double step, std::size_t steps,
+                 double amount) {
+    for (std::size_t i = 0; i < steps; ++i) {
+        const double inset = innerEdge + static_cast<double>(i) * step;
+        const double alpha = amount * (1.0 - static_cast<double>(i) / static_cast<double>(steps));
+        path(lcr, inset);
+        cairo_set_source_rgba(lcr, 1.0, 1.0, 1.0, alpha);
+        cairo_set_line_width(lcr, step + 0.5);
+        cairo_stroke(lcr);
+    }
+}
+
+void maskAndAdd(cairo_t *lcr, cairo_pattern_t *mask) {
+    cairo_set_operator(lcr, CAIRO_OPERATOR_DEST_IN);
+    cairo_set_source(lcr, mask);
+    cairo_paint(lcr);
+    cairo_pop_group_to_source(lcr);
+    cairo_set_operator(lcr, CAIRO_OPERATOR_ADD);
+    cairo_paint(lcr);
+    cairo_pattern_destroy(mask);
+}
+
+void paintPlusLighterPairs(cairo_t *cr, double width, double height, double bodyRadius,
+                           const GlassGeometry &geometry, double innerEdge,
+                           const std::pair<double, double> (&pairs)[2], const PathFn &appendPath,
+                           const PathFn &appendBodyPath) {
+    const int w = static_cast<int>(std::ceil(width));
+    const int h = static_cast<int>(std::ceil(height));
+    if (w <= 0 || h <= 0) return;
+    cairo_surface_t *light = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    if (cairo_surface_status(light) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(light);
+        return;
+    }
+    {
+        cairo_t *lcr = cairo_create(light);
+        for (const auto &[depth, amount] : pairs) {
+            if (depth <= 0.0 || amount <= 0.0) continue;
+            const auto steps = static_cast<std::size_t>(std::max(std::ceil(depth), 1.0));
+            const double step = depth / static_cast<double>(steps);
+
+            // Treat the body as its own closed squircle so its lower contour
+            // receives exactly the same light as the upper contour. The
+            // pointer opening is then cut out explicitly.
+            cairo_save(lcr);
+            cairo_push_group(lcr);
+            strokeBands(lcr, appendBodyPath, innerEdge, step, steps, amount);
+
+            const double bodyHeight = std::max(geometry.bodyBottom, 1.0);
+            const double fade = std::clamp((innerEdge + bodyRadius * 0.5 + depth) / bodyHeight, 0.0, 0.5);
+            cairo_pattern_t *mask = cairo_pattern_create_linear(0.0, 0.0, 0.0, geometry.bodyBottom);
+            cairo_pattern_add_color_stop_rgba(mask, 0.0, 1.0, 1.0, 1.0, 1.0);
+            cairo_pattern_add_color_stop_rgba(mask, fade, 1.0, 1.0, 1.0, 0.0);
+            cairo_pattern_add_color_stop_rgba(mask, 1.0 - fade, 1.0, 1.0, 1.0, 0.0);
+            cairo_pattern_add_color_stop_rgba(mask, 1.0, 1.0, 1.0, 1.0, 1.0);
+            cairo_set_operator(lcr, CAIRO_OPERATOR_DEST_IN);
+            cairo_set_source(lcr, mask);
+            cairo_paint(lcr);
+            cairo_pattern_destroy(mask);
+
+            if (geometry.arrowHeight > std::numeric_limits<double>::epsilon() && geometry.arrowGapHalf > 0.0) {
+                const double bandTop = geometry.bodyBottom - innerEdge - depth - 1.0;
+                const double bandBottom = geometry.bodyBottom + 1.0;
+                const double gap = geometry.arrowGapHalf + 0.5;
+                cairo_set_operator(lcr, CAIRO_OPERATOR_CLEAR);
+                cairo_rectangle(lcr, geometry.arrowCenterX - gap, bandTop, gap * 2.0,
+                                bandBottom - bandTop + geometry.arrowHeight);
+                cairo_fill(lcr);
+            }
+            cairo_pop_group_to_source(lcr);
+            cairo_set_operator(lcr, CAIRO_OPERATOR_ADD);
+            cairo_paint(lcr);
+            cairo_restore(lcr);
+
+            if (geometry.arrowHeight <= std::numeric_limits<double>::epsilon()) continue;
+
+            // Continue the lower body highlight around the real shoulder path
+            // and a short way down each flank, inside the opening only.
+            cairo_save(lcr);
+            const double shoulderClipHalf = geometry.arrowGapHalf + 0.75;
+            cairo_rectangle(lcr, geometry.arrowCenterX - shoulderClipHalf,
+                            geometry.bodyBottom - innerEdge - depth - 1.0, shoulderClipHalf * 2.0,
+                            innerEdge + depth + geometry.arrowHeight + 2.0);
+            cairo_clip(lcr);
+            cairo_push_group(lcr);
+            strokeBands(lcr, appendPath, innerEdge, step, steps, amount * 0.9);
+            const double shoulderStart = geometry.bodyBottom - innerEdge - depth - 1.0;
+            const double maxReach = std::max(geometry.arrowHeight * 0.58, 1.0);
+            const double shoulderReach =
+                std::max(std::min(geometry.arrowShoulder * 0.55 + 1.5, maxReach), 1.0);
+            const double shoulderEnd = geometry.bodyBottom + shoulderReach;
+            const double baselineStop =
+                std::clamp((geometry.bodyBottom - shoulderStart) / (shoulderEnd - shoulderStart), 0.0, 1.0);
+            cairo_pattern_t *shoulderMask = cairo_pattern_create_linear(0.0, shoulderStart, 0.0, shoulderEnd);
+            cairo_pattern_add_color_stop_rgba(shoulderMask, 0.0, 1.0, 1.0, 1.0, 0.0);
+            cairo_pattern_add_color_stop_rgba(shoulderMask, baselineStop, 1.0, 1.0, 1.0, 1.0);
+            cairo_pattern_add_color_stop_rgba(shoulderMask, 1.0, 1.0, 1.0, 1.0, 0.0);
+            maskAndAdd(lcr, shoulderMask);
+            cairo_restore(lcr);
+
+            // A separate, restrained pass lights only the tip and the last
+            // short section of its flanks.
+            cairo_save(lcr);
+            cairo_push_group(lcr);
+            strokeBands(lcr, appendPath, innerEdge, step, steps, std::min(amount * 1.6, 1.0));
+            const double tipY = geometry.bodyBottom + geometry.arrowHeight;
+            const double tipReach = std::max(std::min(innerEdge + depth * 0.6 + 1.5, geometry.arrowHeight), 1.0);
+            cairo_pattern_t *tipMask = cairo_pattern_create_linear(0.0, tipY - tipReach, 0.0, tipY);
+            cairo_pattern_add_color_stop_rgba(tipMask, 0.0, 1.0, 1.0, 1.0, 0.0);
+            cairo_pattern_add_color_stop_rgba(tipMask, 0.18, 1.0, 1.0, 1.0, 0.18);
+            cairo_pattern_add_color_stop_rgba(tipMask, 0.55, 1.0, 1.0, 1.0, 0.62);
+            cairo_pattern_add_color_stop_rgba(tipMask, 1.0, 1.0, 1.0, 1.0, 1.0);
+            maskAndAdd(lcr, tipMask);
+            cairo_restore(lcr);
+        }
+        cairo_destroy(lcr);
+    }
+
+    // Preserve fill alpha while adding light to its premultiplied RGB: zero
+    // the light map's alpha bytes, then ADD. See docs on plus-lighter.
+    cairo_surface_flush(light);
+    if (unsigned char *data = cairo_image_surface_get_data(light)) {
+        const int stride = cairo_image_surface_get_stride(light);
+        for (int y = 0; y < h; ++y) {
+            auto *row = reinterpret_cast<std::uint32_t *>(data + static_cast<std::ptrdiff_t>(y) * stride);
+            for (int x = 0; x < w; ++x) row[x] &= 0x00FF'FFFFu;
+        }
+        cairo_surface_mark_dirty(light);
+    }
+
+    cairo_save(cr);
+    appendPath(cr, innerEdge);
+    cairo_clip(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_ADD);
+    cairo_set_source_surface(cr, light, 0.0, 0.0);
+    cairo_paint(cr);
+    cairo_restore(cr);
+    cairo_surface_destroy(light);
+}
+
+void drawGlassOutline(cairo_t *cr, double width, double height, double bodyRadius,
+                      const GlassGeometry &geometry, const GlassPaint &glass, const PathFn &appendPath,
+                      const PathFn &appendBodyPath) {
+    const double innerEdge = glassInnerEffectEdge(glass.outerWidth);
+    const std::pair<double, double> pairs[2] = {{glass.deepDepth, glass.deepLight},
+                                                {glass.rimDepth, glass.rimLight}};
+    paintPlusLighterPairs(cr, width, height, bodyRadius, geometry, innerEdge, pairs, appendPath,
+                          appendBodyPath);
+    if (glass.outerPlusDarker) paintPlusDarkerOuterRing(cr, width, bodyRadius, glass, appendPath);
+    else paintLegacyOuterRing(cr, glass, appendPath);
+}
+
+} // namespace
+
+Shape Shape::normalized() const {
+    Shape s = *this;
+    s.radius = std::clamp(finiteOr(radius, 5.0), 0.5, 32.0);
+    s.k = std::clamp(finiteOr(k, 0.8), kDualCubicK, 0.95);
+    s.arrowHeight = std::clamp(finiteOr(arrowHeight, 8.0), 0.0, 32.0);
+    s.arrowHalf = std::clamp(finiteOr(arrowHalf, 6.3), 0.5, 32.0);
+    s.shoulder = std::clamp(finiteOr(shoulder, 4.0), 0.0, 32.0);
+    s.tipRadius = std::clamp(finiteOr(tipRadius, 1.6), 0.0, 32.0);
+    s.inset = std::clamp(finiteOr(inset, 1.0), 0.0, 8.0);
+    return s;
+}
+
+GlassPaint GlassPaint::normalized() const {
+    GlassPaint g = *this;
+    g.deepDepth = finiteClamped(deepDepth, 12.0, 0.0, 64.0);
+    g.deepLight = finiteClamped(deepLight, 0.055, 0.0, 1.0);
+    g.rimDepth = finiteClamped(rimDepth, 1.8, 0.0, 12.0);
+    g.rimLight = finiteClamped(rimLight, 0.28, 0.0, 1.0);
+    g.outerWidth = finiteClamped(outerWidth, 1.0, 0.25, 3.0);
+    g.outerOpacity = finiteClamped(outerOpacity, 0.5, 0.0, 1.0);
+    g.outerCenterStrength = finiteClamped(outerCenterStrength, 0.45, 0.0, 1.0);
+    g.outerCornerReach = finiteClamped(outerCornerReach, 0.30, 0.0, 1.0);
+    return g;
+}
+
+Paint Paint::normalized() const {
+    Paint p = *this;
+    for (int i = 0; i < 3; ++i) {
+        p.fillRgb[i] = channel(fillRgb[i]);
+        p.outerRgb[i] = channel(outerRgb[i]);
+        p.innerRgb[i] = channel(innerRgb[i]);
+    }
+    p.fillOpacity = std::clamp(finiteOr(fillOpacity, 0.5), 0.0, 1.0);
+    p.glass = glass.normalized();
+    return p;
+}
+
+double Paint::cubicK(const Shape &shape) const {
+    return outline == OutlineStyle::Dual ? kDualCubicK : shape.k;
+}
+
+void appendPath(cairo_t *cr, double width, double height, double inset, const Shape &shape,
+                double cubicK, double arrowOffset) {
+    const double left = inset, top = inset;
+    const double right = std::max(width - inset, left);
+    const double tipY = std::max(height - inset, top);
+    const double bodyBottom = std::max(height - shape.arrowHeight - inset, top);
+    const double radius = std::max(std::min({shape.radius, (right - left) / 2.0, (bodyBottom - top) / 2.0}), 0.0);
+    const double handle = radius * cubicK;
+    const auto arrow = ArrowCurve::make(shape, right - left, radius);
+    const double cx = arrow ? arrow->centerX(width, inset, radius, arrowOffset) : width / 2.0;
+
+    cairo_new_sub_path(cr);
+    cairo_move_to(cr, left + radius, top);
+    cairo_line_to(cr, right - radius, top);
+    cairo_curve_to(cr, right - radius + handle, top, right, top + radius - handle, right, top + radius);
+    cairo_line_to(cr, right, bodyBottom - radius);
+    cairo_curve_to(cr, right, bodyBottom - radius + handle, right - radius + handle, bodyBottom,
+                   right - radius, bodyBottom);
+
+    if (arrow) {
+        const ArrowCurve &a = *arrow;
+        const double shoulderStartX = cx + a.extent();
+        const double shoulderEndX = cx + a.half + a.ux * a.shoulder;
+        const double shoulderEndY = bodyBottom + a.uy * a.shoulder;
+        const double tipStartX = cx - a.ux * a.tip;
+        const double tipStartY = tipY - a.uy * a.tip;
+        const double apexY = bodyBottom + a.apexHeight;
+
+        cairo_line_to(cr, shoulderStartX, bodyBottom);
+        cairo_curve_to(cr, cx + a.half + a.shoulder / 3.0, bodyBottom,
+                       cx + a.half + a.ux * a.shoulder / 3.0, bodyBottom + a.uy * a.shoulder / 3.0,
+                       shoulderEndX, shoulderEndY);
+        cairo_line_to(cr, tipStartX, tipStartY);
+        cairo_curve_to(cr, tipStartX + a.ux * a.tipControl, tipStartY + a.uy * a.tipControl,
+                       cx + a.tipControl, apexY, cx, apexY);
+        cairo_curve_to(cr, cx - a.tipControl, apexY,
+                       2.0 * cx - (tipStartX + a.ux * a.tipControl), tipStartY + a.uy * a.tipControl,
+                       2.0 * cx - tipStartX, tipStartY);
+        cairo_line_to(cr, 2.0 * cx - shoulderEndX, shoulderEndY);
+        cairo_curve_to(cr, cx - a.half - a.ux * a.shoulder / 3.0, bodyBottom + a.uy * a.shoulder / 3.0,
+                       cx - a.half - a.shoulder / 3.0, bodyBottom, 2.0 * cx - shoulderStartX, bodyBottom);
+    }
+
+    cairo_line_to(cr, left + radius, bodyBottom);
+    cairo_curve_to(cr, left + radius - handle, bodyBottom, left, bodyBottom - radius + handle, left,
+                   bodyBottom - radius);
+    cairo_line_to(cr, left, top + radius);
+    cairo_curve_to(cr, left, top + radius - handle, left + radius - handle, top, left + radius, top);
+    cairo_close_path(cr);
+}
+
+void appendBodyPath(cairo_t *cr, double width, double height, double inset, const Shape &shape,
+                    double cubicK) {
+    const double left = inset, top = inset;
+    const double right = std::max(width - inset, left);
+    const double bottom = std::max(height - shape.arrowHeight - inset, top);
+    const double radius = std::max(std::min({shape.radius, (right - left) / 2.0, (bottom - top) / 2.0}), 0.0);
+    const double handle = radius * cubicK;
+
+    cairo_new_sub_path(cr);
+    cairo_move_to(cr, left + radius, top);
+    cairo_line_to(cr, right - radius, top);
+    cairo_curve_to(cr, right - radius + handle, top, right, top + radius - handle, right, top + radius);
+    cairo_line_to(cr, right, bottom - radius);
+    cairo_curve_to(cr, right, bottom - radius + handle, right - radius + handle, bottom, right - radius, bottom);
+    cairo_line_to(cr, left + radius, bottom);
+    cairo_curve_to(cr, left + radius - handle, bottom, left, bottom - radius + handle, left, bottom - radius);
+    cairo_line_to(cr, left, top + radius);
+    cairo_curve_to(cr, left, top + radius - handle, left + radius - handle, top, left + radius, top);
+    cairo_close_path(cr);
+}
+
+void paint(cairo_t *cr, double width, double height, const Shape &rawShape, const Paint &rawPaint,
+           double arrowOffset) {
+    const Shape shape = rawShape.normalized();
+    const Paint style = rawPaint.normalized();
+    const double cubicK = style.cubicK(shape);
+    cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
+
+    appendPath(cr, width, height, shape.inset, shape, cubicK, arrowOffset);
+    cairo_set_source_rgba(cr, style.fillRgb[0], style.fillRgb[1], style.fillRgb[2], style.fillOpacity);
+    if (style.outline == OutlineStyle::Dual) {
+        cairo_fill_preserve(cr);
+        cairo_set_source_rgb(cr, style.outerRgb[0], style.outerRgb[1], style.outerRgb[2]);
+        cairo_set_line_width(cr, 1.0);
+        cairo_stroke(cr);
+        appendPath(cr, width, height, shape.inset + 1.0, shape, cubicK, arrowOffset);
+        cairo_set_source_rgba(cr, style.innerRgb[0], style.innerRgb[1], style.innerRgb[2], 0.2);
+        cairo_set_line_width(cr, 1.0);
+        cairo_stroke(cr);
+        return;
+    }
+
+    cairo_fill(cr);
+    const double bodyBottom = std::max(height - shape.arrowHeight - shape.inset, shape.inset);
+    const double bodyRadius =
+        std::max(std::min({shape.radius, (width - shape.inset * 2.0) / 2.0, (bodyBottom - shape.inset) / 2.0}), 0.0);
+    const auto arrow = ArrowCurve::make(shape, std::max(width - shape.inset * 2.0, 0.0), bodyRadius);
+    const GlassGeometry geometry{
+        bodyBottom,
+        arrow ? arrow->centerX(width, shape.inset, bodyRadius, arrowOffset) : width / 2.0,
+        arrow ? arrow->extent() : 0.0,
+        arrow ? arrow->shoulder : 0.0,
+        arrow ? arrow->apexHeight : 0.0,
+    };
+    // The helper passes the requested radius (not the clamped body radius) to
+    // its glass painter; keep that so small pills fade identically.
+    drawGlassOutline(
+        cr, width, height, shape.radius, geometry, style.glass,
+        [&](cairo_t *c, double inset) {
+            appendPath(c, width, height, std::max(inset, shape.inset), shape, cubicK, arrowOffset);
+        },
+        [&](cairo_t *c, double inset) {
+            appendBodyPath(c, width, height, std::max(inset, shape.inset), shape, cubicK);
+        });
+}
+
+void render(QImage &image, double width, double height, double scale, const Shape &shape,
+            const Paint &style, double arrowOffset) {
+    const int w = std::max(1, static_cast<int>(std::ceil(width * scale)));
+    const int h = std::max(1, static_cast<int>(std::ceil(height * scale)));
+    if (image.width() != w || image.height() != h || image.format() != QImage::Format_ARGB32_Premultiplied)
+        image = QImage(w, h, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    cairo_surface_t *surface = cairo_image_surface_create_for_data(
+        image.bits(), CAIRO_FORMAT_ARGB32, w, h, static_cast<int>(image.bytesPerLine()));
+    cairo_t *cr = cairo_create(surface);
+    cairo_scale(cr, scale, scale);
+    paint(cr, width, height, shape, style, arrowOffset);
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+    cairo_surface_destroy(surface);
+}
+
+} // namespace tooltip

@@ -132,17 +132,14 @@ or general plugin infrastructure before the utility is accepted.
 
 ## Progress
 
-- Pause checkpoint (2026-09-21): native interactions are committed as `25cfc73`.
-  The subsequent light-glass Fan appearance is preserved at `cda6957` on branch
-  `parked/fan-light-glass-2026-09-21`, including its layout, motion, tests and
-  `docs/stacks-appearance.md`. It is an alternative for possible future
-  refinement, not the current implementation. Master retains the verified
-  native-interaction code. The user requests **exact dock icon tooltip styling**
-  for Fan labels, with arrow height zero producing pills, implemented through
-  shared reusable components for maintainability. Read the actual tooltip
-  renderer and [its geometry/fade notes](tooltip-fade-blur.md) when resuming;
-  do not substitute a new palette based on the reference screenshot. No further
-  styling implementation before resuming; pause requested due to usage limits.
+- Pause checkpoint (2026-09-21) resolved 2026-09-22: native interactions are
+  committed as `25cfc73`. The light-glass Fan appearance stays parked at
+  `cda6957` on `parked/fan-light-glass-2026-09-21` (that branch's
+  `docs/stacks-appearance.md` describes it; the file is not on master). Its
+  accepted layout (curve, tilt, gaps, motion, window sizing)
+  is restored on master; its palette is not. Fan labels now use the dock
+  tooltip's own painter through shared components; see
+  [Fan pill styling](#fan-pill-styling--2026-09-22).
 - Plan and first standalone slice implemented. Fan/Grid, shared GlassSurface /
   FileLabel / rounded-arrow geometry, bounded selection, streaming previews, Grid
   filtering and file activation are present. Native menus, drag-out and explicit
@@ -322,6 +319,67 @@ currently intercepts those inputs while open. It also allocates a static output-
 sized Qt Quick buffer per screen. Helper reuse/supervision, output transfer and
 reversal belong to the host integration slice. Do not remove the user-approved
 first-click consumption policy as an incidental integration fix.
+
+### Fan pill styling — 2026-09-22
+
+User direction: Fan labels are the dock icon tooltip with arrow height zero,
+shared through reusable components. Implemented from the helper's real renderer,
+not from a screenshot.
+
+- `stacks/native/tooltippaint.{h,cpp}` is a line-for-line C++/cairo port of
+  `src/bin/surfboard-tooltip.rs` (`TooltipShape`, `ArrowCurve`, path/body
+  construction, Dual outline) and `src/bin/surfboard_tooltip/paint.rs` (glass
+  plus-lighter light bands with zeroed light-map alpha, plus-darker outer
+  ring). Same library, same operators, same clamps and defaults, so the pixels
+  match the helper. Any tuning change to the helper must be mirrored here.
+- `TooltipSurface` (`stacks/native/tooltipsurface.{h,cpp}`) exposes that painter
+  to QML with the helper's property vocabulary and renders at the window's
+  device pixel ratio into a premultiplied texture (no unpremultiply, so light
+  added to RGB with untouched alpha survives to the compositor blend).
+  `arrowHeight` defaults to zero: the pill.
+- `stacks/ui/surfaces/TooltipStyle.qml` (singleton) holds the user's live
+  `surfaces.tooltip` settings, passed as JSON in `SURFBOARD_STACK_TOOLTIP` by
+  `stacks/launch.py` from `~/.config/surfboard/config.json` (read-only; the host
+  passes the same JSON later). Fallbacks mirror `config.rs` defaults; Glass uses
+  `glass_radius` like `effective_radius()`. Label typography is the helper's
+  `.tooltip-label` CSS: `system-ui` 14px, weight 550, `opsz` 19, white at 0.85.
+  Both Pango and Qt resolve `system-ui` to Adwaita Sans (wght 550) here.
+- `TooltipBubble.qml` binds a surface to the style (plus an optional hover
+  lift of +0.16 HSL lightness, a stack-only addition since the tooltip has no
+  hover state; user-chosen over an alpha lift);
+  `TooltipLabel.qml` adds the text with the helper's padding and end elision.
+  `FileLabel.qml` is removed; Fan labels, the overflow circle and the shell's
+  status messages use these. Grid still draws its plate with `GlassSurface`;
+  migrating it to `TooltipSurface` with the style's arrow height retires
+  `Geometry.js` in the Grid polish slice.
+- Fan labels elide in the middle to keep extensions visible (the tooltip
+  elides at the end). Labels render through a smooth layer: native-hinted
+  glyphs alias under the row tilt, a resampled pill does not (compared on
+  `build/fan-pill-rotated-native.png` vs `build/fan-pill-rotated-layer.png`).
+- Layout restored from the parked pass: `stacks/ui/FanLayout.js` (curve, tilt,
+  stagger, capacity, window height from actual rows), `stacks/fan-layout.test.cjs`,
+  300ms open / 220ms close, `OpenFolderGlyph` on the overflow circle, icon hover
+  highlight moved to the label. The overflow circle keeps a circular corner
+  handle; the tooltip's squircle handle at radius = half width bulges.
+
+Evidence: native build; CTest 3/3 (`tooltipsurface` pins inset/ring coverage,
+fill alpha under the light bands using cairo's 16-bit colour rounding, the
+arrow variant and 1.5× rendering); `node --test stacks/fan-layout.test.cjs`
+4/4; `InteractionTest.qml` offscreen PASS; live Fan runs with the three-file
+fixture and Downloads (read-only) exited through the terminal frame with
+content captures `build/fan-pill-fixture.png` and
+`build/fan-pill-downloads-layer.png` at 1.5 scale (transparent background, no
+compositor blur). Pills show the glass capsule, top/bottom rim light, darker
+side ring and Adwaita Sans 550. Not yet done: the user's side-by-side visual
+acceptance against a real dock tooltip on the same backdrop, and hover-lift
+tuning. Observed, not investigated: a directory entry in Downloads rendered a
+blank icon square in `StackItem` (pre-existing icon path, unchanged here).
+
+```sh
+ctest --test-dir build/stacks-native --output-on-failure
+node --test stacks/fan-layout.test.cjs
+bash scripts/stacks-run.sh --folder ~/Downloads --view fan --timeout 4000 --capture "$PWD/build/fan.png"
+```
 
 ## Run and review the first slice
 

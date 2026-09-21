@@ -1,10 +1,23 @@
 #!/usr/bin/env python3
 """Development launcher for the bounded Quickshell stacks UI."""
 import argparse
+import json
 import os
 import math
 from pathlib import Path
 import shutil
+
+
+def tooltip_settings():
+    """The dock's live `surfaces.tooltip` settings as JSON, so stack pills track
+    the active preset. Read-only; empty when unavailable (QML falls back to the
+    helper defaults)."""
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    try:
+        with open(base / "surfboard" / "config.json", encoding="utf-8") as handle:
+            return json.dumps(json.load(handle)["surfaces"]["tooltip"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
 
 
 def main():
@@ -34,6 +47,8 @@ def main():
     if not (native / "Surfboard/Stacks/Native/qmldir").is_file():
         parser.error("Build the native module with bash scripts/stacks-run.sh (see docs/stacks-plan.md)")
     env["QML_IMPORT_PATH"] = str(native) + (os.pathsep + env["QML_IMPORT_PATH"] if env.get("QML_IMPORT_PATH") else "")
+    if not env.get("SURFBOARD_STACK_TOOLTIP"):
+        env["SURFBOARD_STACK_TOOLTIP"] = tooltip_settings()
     env.update(SURFBOARD_STACK_FOLDER=str(args.folder.expanduser().absolute()),
                SURFBOARD_STACK_VIEW=args.view, SURFBOARD_STACK_X=str(args.pin_x),
                SURFBOARD_STACK_BOTTOM=str(args.bottom), SURFBOARD_STACK_TIMEOUT=str(args.timeout),

@@ -9,6 +9,8 @@ Item {
     property string icon: "application-x-generic"
     property bool selected: false
     property bool interactive: true
+    property bool hoverHighlight: true
+    readonly property bool hovered: pointer.containsMouse
     signal activated(string uri)
     signal menuRequested(var anchor, string uri, point position)
     signal dragRequested(string uri, string icon, string preview)
@@ -16,7 +18,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         anchors.margins: -4
-        color: root.selected || pointer.containsMouse ? "#25ffffff" : "transparent"
+        color: root.selected || (root.hoverHighlight && pointer.containsMouse) ? "#25ffffff" : "transparent"
         border.color: root.selected ? "#88ffffff" : "transparent"
         radius: 8
         antialiasing: true

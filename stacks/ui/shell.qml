@@ -7,6 +7,7 @@ import Quickshell.Wayland
 import Surfboard.Stacks.Native
 import "surfaces"
 import "." as StackViews
+import "FanLayout.js" as FanLayout
 
 Scope {
     id: app
@@ -37,7 +38,7 @@ Scope {
     NumberAnimation {
         id: motion
         target: app; property: "progress"
-        to: 1; duration: 240; easing.type: Easing.OutCubic
+        to: 1; duration: app.grid ? 240 : (app.closing ? 220 : 300); easing.type: Easing.OutCubic
         onFinished: {
             if (app.closing) {
                 // Keep mapped until the terminal QML/blur state reaches Qt's
@@ -49,8 +50,8 @@ Scope {
     FolderSource {
         id: source
         folder: Quickshell.env("SURFBOARD_STACK_FOLDER")
-        limit: app.grid ? Math.min(50, app.requestedLimit) : Math.min(app.requestedLimit,
-            Math.max(1, Math.floor((panel.screen.height-app.bottomMargin-80)/78)-1))
+        limit: app.grid ? Math.min(50, app.requestedLimit)
+            : FanLayout.itemLimit(panel.screen.height-app.bottomMargin-24, app.requestedLimit)
         onSelectionReady: {
             if (!panel.visible) { panel.visible = true; motion.restart(); }
         }
@@ -97,9 +98,11 @@ Scope {
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
         implicitWidth: app.grid ? Math.min(524, screen.width-16) : Math.min(420, screen.width-16)
         implicitHeight: app.grid ? Math.min(650, screen.height-app.bottomMargin-24)
-            : Math.min((source.limit+1)*78+24, screen.height-app.bottomMargin-24)
+            : Math.min(FanLayout.heightForSlots(source.selected
+                ? Math.max(1, source.model.count + (source.matches > source.model.count ? 1 : 0))
+                : source.limit+1), screen.height-app.bottomMargin-24)
         readonly property real pinX: app.requestedX < 0 ? screen.width*0.75 : app.requestedX
-        readonly property real originX: app.grid ? width/2 : width-110
+        readonly property real originX: app.grid ? width/2 : FanLayout.originX(width)
         margins.bottom: app.bottomMargin
         margins.left: Math.round(Math.max(8, Math.min(screen.width-width-8, pinX-originX)))
         // Fan gaps are dismissal targets; the separate guard covers other windows.
@@ -187,14 +190,14 @@ Scope {
                     filterDelay.restart();
                 }
             }
-            FileLabel {
+            TooltipLabel {
                 anchors.centerIn: parent
                 visible: !!source.error || (source.selected && source.model.count === 0)
                 text: source.error || (source.query ? "No matching files" : "This folder is empty")
                 maximumWidth: parent.width-20
                 opacity: surfaceFade.available ? 1 : app.progress
             }
-            FileLabel {
+            TooltipLabel {
                 anchors.top: parent.top
                 anchors.horizontalCenter: parent.horizontalCenter
                 visible: !!app.actionError

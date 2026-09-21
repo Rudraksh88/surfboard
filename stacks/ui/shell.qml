@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
+import Surfboard.Stacks.Native
 import "surfaces"
 import "." as StackViews
 
@@ -17,7 +18,10 @@ Scope {
     function close() {
         if (closing) return;
         closing = true;
+        filterDelay.stop();
+        captureDelay.stop();
         source.cancel();
+        if (!panel.visible) { Qt.quit(); return; }
         motion.to = 0;
         motion.restart();
     }
@@ -32,8 +36,9 @@ Scope {
         to: 1; duration: 240; easing.type: Easing.OutCubic
         onFinished: {
             if (app.closing) {
-                panel.visible = false;
-                Qt.quit();
+                // Keep mapped until the terminal QML/blur state reaches Qt's
+                // buffer commit; hiding here retains the preceding blur frame.
+                finalFrame.arm();
             } else captureDelay.start();
         }
     }
@@ -74,7 +79,11 @@ Scope {
         color: "transparent"
         anchors { bottom: true; left: true }
         exclusionMode: ExclusionMode.Ignore
-        WlrLayershell.namespace: "surfboard-stacks-quick"
+        // KWin maps layer-shell namespaces to window types. An arbitrary app
+        // name becomes Normal, allowing effects to decorate the transparent
+        // window rectangle independently of our surface alpha. Utility keeps
+        // keyboard interaction without normal-window outlines/close effects.
+        WlrLayershell.namespace: "utility"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
         implicitWidth: app.grid ? Math.min(524, screen.width-16) : Math.min(420, screen.width-16)
         implicitHeight: app.grid ? Math.min(650, screen.height-app.bottomMargin-24)
@@ -92,12 +101,27 @@ Scope {
             anchors.fill: parent
             focus: true
             Keys.onEscapePressed: app.close()
+            SurfaceFade {
+                id: surfaceFade
+                multiplier: app.progress
+                Component.onCompleted: console.log("Stack native surface fade:", available)
+            }
+            FrameCompletion {
+                id: finalFrame
+                onSubmitted: {
+                    if (!app.closing) return;
+                    console.log("Stack terminal frame submitted; dismissing");
+                    panel.visible = false;
+                    Qt.quit();
+                }
+            }
             FanView {
                 id: fan
                 anchors.fill: parent
                 visible: !app.grid
                 source: source
                 progress: app.progress
+                nativeFade: surfaceFade.available
                 onActivated: uri => app.activate(uri)
             }
             StackViews.GridView {
@@ -109,6 +133,7 @@ Scope {
                 columns: Math.max(1,Math.floor((width-24)/100))
                 arrowX: panel.pinX-panel.margins.left
                 progress: app.progress
+                contentOpacity: surfaceFade.available ? 1 : app.progress
                 onActivated: uri => app.activate(uri)
                 onDismissed: app.close()
                 onFilterChanged: query => { source.query = query; filterDelay.restart(); }
@@ -118,7 +143,7 @@ Scope {
                 visible: !!source.error || (source.selected && source.model.count === 0)
                 text: source.error || (source.query ? "No matching files" : "This folder is empty")
                 maximumWidth: parent.width-20
-                opacity: app.progress
+                opacity: surfaceFade.available ? 1 : app.progress
             }
         }
     }

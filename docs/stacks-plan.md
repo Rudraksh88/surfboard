@@ -157,6 +157,15 @@ or general plugin infrastructure before the utility is accepted.
   effect's default eligible-window alpha path; explicit D-Bus shape publication,
   capability negotiation, restart recovery and dismissal-remnant validation are
   still integration work. No global effect settings or installed library changed.
+- Follow-up: [surface fade and final-frame teardown](stacks-blur-teardown.md)
+  now uses `wp_alpha_modifier` to fade content and blur together and latch zero
+  for KWin's closing remnant. The panel stays mapped through the terminal commit.
+  The earlier frame-ordering-only fix did not pass user testing. Combined native
+  fade/commit traces pass for Fan/Grid; the user confirms blur artifacts are gone.
+  Remaining whole-window rectangle led to a window-type correction: use KWin's
+  `utility` layer-shell namespace so normal-window effects do not outline the
+  transparent popup bounds. Both views pass launch/teardown traces. The user
+  visually verified the correction: no remaining blur or outline artifacts.
 - There are no in-surface soft shadows, to avoid the known blurred-shadow issue.
   Glass/specular controls are initial shared parameters; the native helpers have
   not yet been migrated and final appearance is not accepted.
@@ -175,6 +184,10 @@ desktop Better Blur effect; no effect installation or restart accompanied this
 checkpoint. Native menus, drag-out and dock integration remain open as listed above.
 
 Requires Python 3 + Pillow and Quickshell 0.3.1 built against the installed Qt.
+The launcher now builds the small `stacks/native` frame-completion module on
+first use or source changes (CMake, C++17 compiler, Qt6 Core/Quick/Qml/Test,
+WaylandClient, GuiPrivate headers and wayland-protocols).
+Unchanged subsequent launches skip the build; no system-wide installation occurs.
 The distro binary on this machine has a private Qt ABI mismatch. A compatible
 source build was made under `build/quickshell-local` with Wayland/layer-shell
 enabled; crash reporting and unused desktop service modules disabled. This is a

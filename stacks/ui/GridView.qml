@@ -5,6 +5,7 @@ Item {
     id: root
     required property var source
     property real progress: 0
+    property real contentOpacity: progress
     property real arrowX: width/2
     property int currentIndex: 0
     property int columns: 5
@@ -34,13 +35,13 @@ Item {
         arrowHeight: 8
         arrowX: root.arrowX
         radius: 18
-        opacity: root.progress
+        opacity: root.contentOpacity
     }
     Column {
         x: 18; y: 15
         width: parent.width - 36
         spacing: 8
-        opacity: root.progress
+        opacity: root.contentOpacity
         Text {
             width: parent.width
             text: root.source.folder.split("/").filter(x => x.length).pop() || "/"
@@ -82,7 +83,7 @@ Item {
                 readonly property real targetY: Math.floor(index / root.columns) * height
                 x: targetX * root.progress + (root.arrowX-scroll.x-width/2) * (1-root.progress)
                 y: targetY * root.progress + (scroll.height-height/2) * (1-root.progress)
-                opacity: root.progress
+                opacity: root.contentOpacity
                 scale: 0.5 + 0.5 * root.progress
                 StackItem {
                     x: (parent.width-width)/2; y: 6; width: 62; height: 62
@@ -103,7 +104,7 @@ Item {
         anchors.bottom: parent.bottom; anchors.bottomMargin: 20
         anchors.horizontalCenter: parent.horizontalCenter
         text: "Open in Dolphin  ↗"; color: "#ddffffff"; font.pixelSize: 13
-        opacity: root.progress
+        opacity: root.contentOpacity
         MouseArea { anchors.fill: parent; onClicked: root.activated(root.source.folderUri) }
     }
 }

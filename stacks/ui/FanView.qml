@@ -6,6 +6,7 @@ Item {
     id: root
     required property var source
     property real progress: 0
+    property bool nativeFade: false
     property int iconSize: 64
     property real step: 78
     property real originX: width - 110
@@ -28,7 +29,8 @@ Item {
             y: root.height - height - index * root.step * pose
             width: root.iconSize; height: root.iconSize
             rotation: index * 1.35 * pose
-            opacity: pose
+            // Preserve the stagger without applying the whole-window fade twice.
+            opacity: root.nativeFade ? (root.progress > 0 ? pose/root.progress : 0) : pose
             scale: 0.65 + 0.35 * pose
             property var hitRegion: null
             Component.onCompleted: {

@@ -132,6 +132,17 @@ or general plugin infrastructure before the utility is accepted.
 
 ## Progress
 
+- Pause checkpoint (2026-09-21): native interactions are committed as `25cfc73`.
+  The subsequent light-glass Fan appearance is preserved at `cda6957` on branch
+  `parked/fan-light-glass-2026-09-21`, including its layout, motion, tests and
+  `docs/stacks-appearance.md`. It is an alternative for possible future
+  refinement, not the current implementation. Master retains the verified
+  native-interaction code. The user requests **exact dock icon tooltip styling**
+  for Fan labels, with arrow height zero producing pills, implemented through
+  shared reusable components for maintainability. Read the actual tooltip
+  renderer and [its geometry/fade notes](tooltip-fade-blur.md) when resuming;
+  do not substitute a new palette based on the reference screenshot. No further
+  styling implementation before resuming; pause requested due to usage limits.
 - Plan and first standalone slice implemented. Fan/Grid, shared GlassSurface /
   FileLabel / rounded-arrow geometry, bounded selection, streaming previews, Grid
   filtering and file activation are present. Native menus, drag-out and explicit

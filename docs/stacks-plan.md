@@ -381,6 +381,44 @@ node --test stacks/fan-layout.test.cjs
 bash scripts/stacks-run.sh --folder ~/Downloads --view fan --timeout 4000 --capture "$PWD/build/fan.png"
 ```
 
+### Fan polish nits — 2026-09-22
+
+Baseline for the pill styling is `c73dad2` (user accepted). This pass, kept
+uncommitted for the user's check:
+
+- **Tilted pills and text**: labels render through a supersampled (2× device
+  pixels), mipmapped layer, and `TooltipSurface.supersample: 2` paints the
+  bubble at the same scale so the layer captures it 1:1. Native-hinted glyphs
+  stay for the unrotated row; rotated rows resample from the 2× texture.
+  Crop: `build/fan-nits-rotated.png`.
+- **Thumbnail edges and frame**: previews are masked to a rounded rect
+  (`MultiEffect` mask, 1px inside a white 30% hairline, radius 5) and the
+  icon/preview/frame group goes through the same supersampled layer in Fan
+  (`StackItem.supersample`). Theme icons keep the direct path with
+  `Image.antialiasing`. The hairline shows the compositor blur because the
+  whole stack surface is blurred. No shadow: a soft shadow would enter the
+  alpha-blurred buffer; the "old macOS photo frame" and "plain rounded
+  rectangle with shadow" options both need a separately proven shadow path.
+  Crop: `build/fan-nits2-thumb.png`.
+- **Hover glow**: `TooltipBubble` fades its fill over 160ms (`hoverFadeMs`);
+  the lift is +0.16 HSL lightness at the tooltip's alpha. Not yet checked live
+  with a pointer.
+- **Mime icons**: `MimeIcons` (native singleton, `QMimeDatabase` extension
+  match, `QIcon::hasThemeIcon`) picks the type icon, then its generic icon,
+  then a document fallback; the adapter's coarse name remains the last resort.
+  Breeze has no `application-x-generic`, which is why archives showed a text
+  icon. Verified with a disposable fixture (`build/stack-icon-fixture`: folder,
+  zip, pdf, mp4, flac, txt, xlsx) in `build/fan-icons.png`; the pdf icon is
+  whatever the active theme maps `application-pdf` to.
+- **Outside-click guard**: unchanged; see the discussion recorded in the roadmap
+  note below. Wayland offers clients no passive observation of pointer input,
+  so a click can only be seen by the surface that consumes it.
+
+Evidence: native build, CTest 4/4 (new `mimeicons` test), interaction test
+PASS, live Fan runs on the icon fixture and Downloads (read-only) exiting
+through the terminal frame. Visual acceptance of the frame and fade is the
+user's.
+
 ## Run and review the first slice
 
 ### User checkpoint — 2026-09-21

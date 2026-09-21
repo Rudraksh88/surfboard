@@ -23,6 +23,8 @@ TooltipSurface {
         ? Qt.hsla(baseFillColor.hslHue, baseFillColor.hslSaturation,
             Math.min(1, baseFillColor.hslLightness + hoverLift), baseFillColor.a)
         : baseFillColor
+    property int hoverFadeMs: 160
+    Behavior on fillColor { ColorAnimation { duration: bubble.hoverFadeMs; easing.type: Easing.OutQuad } }
     outlineStyle: TooltipStyle.outlineStyle
     outerOutlineColor: TooltipStyle.outerOutlineColor
     innerOutlineColor: TooltipStyle.innerOutlineColor

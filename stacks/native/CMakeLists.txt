@@ -16,7 +16,8 @@ qt_add_qml_module(stacks-native
     OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/Surfboard/Stacks/Native"
     SOURCES framecompletion.h framecompletion.cpp surfacefade.h surfacefade.cpp
         fileactions.h fileactions.cpp actionlifetime.h actionlifetime.cpp
-        tooltippaint.h tooltippaint.cpp tooltipsurface.h tooltipsurface.cpp)
+        tooltippaint.h tooltippaint.cpp tooltipsurface.h tooltipsurface.cpp
+        mimeicons.h mimeicons.cpp)
 qt6_generate_wayland_protocol_client_sources(stacks-native FILES
     "${WaylandProtocols}/staging/alpha-modifier/alpha-modifier-v1.xml")
 target_link_libraries(stacks-native PUBLIC Qt6::Quick)
@@ -43,4 +44,8 @@ if(BUILD_TESTING)
     add_test(NAME tooltipsurface COMMAND tooltipsurface-test)
     set_tests_properties(tooltipsurface PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    qt_add_executable(mimeicons-test mimeicons_test.cpp)
+    target_link_libraries(mimeicons-test PRIVATE stacks-native Qt6::Test)
+    add_test(NAME mimeicons COMMAND mimeicons-test)
+    set_tests_properties(mimeicons PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

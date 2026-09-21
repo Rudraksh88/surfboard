@@ -4,6 +4,7 @@
 #include <QImage>
 #include <QQuickItem>
 #include <QtQml/qqmlregistration.h>
+#include <algorithm>
 
 // The dock tooltip's surface as a Qt Quick item: same cairo painter, same
 // tuning vocabulary, rendered at the window's device pixel ratio. Arrow height
@@ -34,6 +35,9 @@ class TooltipSurface : public QQuickItem {
     Q_PROPERTY(bool glassOuterPlusDarker READ glassOuterPlusDarker WRITE setGlassOuterPlusDarker NOTIFY styleChanged)
     Q_PROPERTY(qreal glassOuterCenterStrength READ glassOuterCenterStrength WRITE setGlassOuterCenterStrength NOTIFY styleChanged)
     Q_PROPERTY(qreal glassOuterCornerReach READ glassOuterCornerReach WRITE setGlassOuterCornerReach NOTIFY styleChanged)
+    // Render at this multiple of the device pixel ratio with mipmaps, for
+    // surfaces that are rotated or captured into a higher-resolution layer.
+    Q_PROPERTY(qreal supersample READ supersample WRITE setSupersample NOTIFY styleChanged)
 public:
     explicit TooltipSurface(QQuickItem *parent = nullptr);
 
@@ -58,6 +62,7 @@ public:
     bool glassOuterPlusDarker() const { return m_paint.glass.outerPlusDarker; }
     qreal glassOuterCenterStrength() const { return m_paint.glass.outerCenterStrength; }
     qreal glassOuterCornerReach() const { return m_paint.glass.outerCornerReach; }
+    qreal supersample() const { return m_supersample; }
 
     void setRadius(qreal v) { assign(m_shape.radius, v); }
     void setCornerRatio(qreal v) { assign(m_shape.k, v); }
@@ -80,6 +85,7 @@ public:
     void setGlassOuterPlusDarker(bool v) { assign(m_paint.glass.outerPlusDarker, v); }
     void setGlassOuterCenterStrength(qreal v) { assign(m_paint.glass.outerCenterStrength, v); }
     void setGlassOuterCornerReach(qreal v) { assign(m_paint.glass.outerCornerReach, v); }
+    void setSupersample(qreal v) { assign(m_supersample, std::clamp<qreal>(v, 1.0, 4.0)); }
 
     // Exposed for tests: the exact image the scene graph receives.
     QImage renderImage(qreal scale) const;
@@ -102,6 +108,7 @@ private:
     tooltip::Shape m_shape;
     tooltip::Paint m_paint;
     qreal m_arrowX = qQNaN();
+    qreal m_supersample = 1;
     qreal m_renderedScale = 0;
     bool m_dirty = true;
 };

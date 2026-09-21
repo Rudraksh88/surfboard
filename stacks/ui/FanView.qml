@@ -43,9 +43,14 @@ Item {
                 elide: pair.more ? Text.ElideRight : Text.ElideMiddle
                 hovered: pair.hovered
                 // Native-hinted glyphs alias under the row tilt; resample the
-                // finished pill as one texture instead of rotating raw glyphs.
+                // finished pill as one supersampled, mipmapped texture instead
+                // of rotating raw glyphs. The surface renders at the same scale.
+                supersample: 2
                 layer.enabled: true
                 layer.smooth: true
+                layer.mipmap: true
+                layer.textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio * 2),
+                    Math.ceil(height * Screen.devicePixelRatio * 2))
                 FilePointer {
                     id: labelPointer
                     anchors.fill: parent
@@ -85,6 +90,8 @@ Item {
                 anchors.fill: parent
                 visible: !pair.more
                 hoverHighlight: false
+                supersample: 2
+                directory: pair.record ? !!pair.record.directory : false
                 name: pair.record ? pair.record.name : ""
                 uri: pair.record ? pair.record.uri : ""
                 preview: pair.record ? pair.record.preview : ""

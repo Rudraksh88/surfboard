@@ -121,6 +121,7 @@ Item {
                 required property string uri
                 required property string preview
                 required property string icon
+                required property bool directory
                 width: root.cellWidth; height: root.cellHeight
                 readonly property real targetX: (index % root.columns) * width
                 readonly property real targetY: Math.floor(index / root.columns) * height
@@ -131,6 +132,7 @@ Item {
                 StackItem {
                     x: (parent.width-width)/2; y: 6; width: 62; height: 62
                     name: cell.name; uri: cell.uri; preview: cell.preview; icon: cell.icon
+                    directory: cell.directory
                     selected: cell.index === root.currentIndex
                     interactive: false
                 }

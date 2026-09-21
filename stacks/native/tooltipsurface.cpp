@@ -1,6 +1,7 @@
 #include "tooltipsurface.h"
 #include <QQuickWindow>
 #include <QSGSimpleTextureNode>
+#include <QSGTextureMaterial>
 #include <QSGTexture>
 #include <cmath>
 
@@ -93,11 +94,17 @@ QSGNode *TooltipSurface::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
         node->setFiltering(QSGTexture::Linear);
         m_dirty = true;
     }
-    const qreal scale = window()->effectiveDevicePixelRatio();
+    const qreal scale = window()->effectiveDevicePixelRatio() * m_supersample;
     if (m_dirty || scale != m_renderedScale) {
         // Premultiplied upload without unpremultiply: light added to RGB with
         // untouched alpha survives to the compositor blend, as in the helper.
-        node->setTexture(window()->createTextureFromImage(renderImage(scale), QQuickWindow::TextureHasAlphaChannel));
+        auto *texture = window()->createTextureFromImage(renderImage(scale), QQuickWindow::TextureHasAlphaChannel);
+        const auto mipmaps = m_supersample > 1 ? QSGTexture::Linear : QSGTexture::None;
+        texture->setMipmapFiltering(mipmaps);
+        node->setTexture(texture);
+        // The material's setting overrides the texture's at bind time.
+        for (auto *material : {node->material(), node->opaqueMaterial()})
+            static_cast<QSGOpaqueTextureMaterial *>(material)->setMipmapFiltering(mipmaps);
         m_renderedScale = scale;
         m_dirty = false;
     }

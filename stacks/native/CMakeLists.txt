@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 project(surfboard_stacks_native LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
-find_package(Qt6 REQUIRED COMPONENTS Core Quick Qml GuiPrivate WaylandClient Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Core Quick Qml GuiPrivate WaylandClient Widgets ShaderTools)
 find_package(KF6KIO REQUIRED)
 find_package(KF6WindowSystem REQUIRED)
 find_package(PkgConfig REQUIRED)
@@ -18,6 +18,9 @@ qt_add_qml_module(stacks-native
         fileactions.h fileactions.cpp actionlifetime.h actionlifetime.cpp
         tooltippaint.h tooltippaint.cpp tooltipsurface.h tooltipsurface.cpp
         mimeicons.h mimeicons.cpp)
+qt_add_shaders(stacks-native thumbnail-shaders
+    PREFIX "/surfboard/stacks"
+    FILES thumbnail.frag)
 qt6_generate_wayland_protocol_client_sources(stacks-native FILES
     "${WaylandProtocols}/staging/alpha-modifier/alpha-modifier-v1.xml")
 target_link_libraries(stacks-native PUBLIC Qt6::Quick)

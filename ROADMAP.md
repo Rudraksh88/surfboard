@@ -69,8 +69,11 @@ commit when you do.
   is parked at `cda6957` on `parked/fan-light-glass-2026-09-21`; its layout is
   restored on master. Fan labels (2026-09-22) are the dock tooltip's own cairo
   painter ported to a shared `TooltipSurface`/`TooltipLabel` component pair with
-  arrow height zero, fed the live tooltip settings; awaiting the user's visual
-  acceptance. Next: Grid polish on the same surface, broader previews, integration.
+  arrow height zero, fed the live tooltip settings; pills are accepted. Thumbnail
+  coverage and the user's square-frame/drop-shadow styling are accepted
+  (2026-09-23); [review and validation](docs/stacks-thumbnail-coverage.md) records
+  the shadow-layer and alpha-blur tradeoffs. Next: Grid polish on the same
+  surface, broader previews, integration.
 
 ## Far Future / On Demand
 

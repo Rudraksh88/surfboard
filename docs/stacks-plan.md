@@ -102,6 +102,11 @@ an alpha-blurred surface. Shadow implementation must prove separate coverage
 geometry and blur parameters must share resolved values. Do not change desktop
 effect settings, install an effect, or restart KWin to make a test pass.
 
+Thumbnail exception (2026-09-23): the user added and explicitly accepted the
+same-surface drop shadow and requested committing it. Preserve that treatment;
+it does not exclude shadow pixels from alpha blur. See the
+[thumbnail review](stacks-thumbnail-coverage.md#accepted-styling-and-review).
+
 Native menus and drag are an early integration gate. Reuse KDE file actions and
 Qt native URI drags through a focused QML/native bridge where needed; do not
 reimplement a file manager in JavaScript or promise full menus from `xdg-open`.
@@ -482,6 +487,38 @@ Deferred by the user until the visual rounds finish:
 - Outside-click policy: host-owned dock regions (option 2) is the agreed
   direction; the user may revisit focus-only dismissal (option 3).
 
+### Resume note — 2026-09-22 (tilted thin-line beading)
+
+State: `master` = `4866b5e` (accepted look: 2× bilinear label layer, nested
+3.2× text layer, supersampled thumbnail layer, alpha-threshold shape NOT
+published). Reverted from `e639367`, kept on `parked/blur-threshold-2026-09-22`
+(BlurShape D-Bus publisher; its companion effect branch
+`alpha-threshold-per-surface` is installed in the user's Better Blur DX fork
+and stays harmless while nothing publishes). An analytic-pill attempt
+(`TooltipSurface.paintRotation`, unrotated Fan row, direct thumbnails) is in
+the user's `stash@{0}` on top of that parked commit; the user judged
+`4866b5e` better overall.
+
+Diagnosis (agreed): the blur boundary is fine and tracks geometry exactly.
+What steps is the thin content itself: the pill's 1px dark ring and the 2px
+thumbnail hairline, resampled by bilinear sampling when the 2× layer is
+rotated and minified 2:1 (`build/user-pill.png`, `build/user-thumb.png` from
+the user's screenshot; content alpha ramps in `build/fan-text4x.png` are 1px).
+Mipmaps remove the beading but blur the pill (rejected).
+
+Options recorded, none implemented: (1) widen/soften the thin lines at source;
+(2) analytic pill only, thumbnails as in `4866b5e` (the stash minus StackItem);
+(3) replace the scene graph's bilinear layer sampling with a custom
+ShaderEffect kernel (4×4 tent/Lanczos or anisotropic taps) so rotated thin
+lines resample without beading, keeping everything as textures. The user
+leans to (3) but wants a fresh look for a better idea. Continue in a new
+session; do not commit without asking.
+
+Follow-up: the user clarified that pills are accepted and must stay untouched.
+The thumbnail coverage change and the user's subsequent square-frame/drop-shadow
+styling were visually accepted and authorized for commit on 2026-09-23; see
+[implementation, review tradeoffs and validation](stacks-thumbnail-coverage.md).
+
 ## Run and review the first slice
 
 ### User checkpoint — 2026-09-21
@@ -498,7 +535,7 @@ checkpoint. Native menus, drag-out and dock integration remain open as listed ab
 Requires Python 3 + Pillow and Quickshell 0.3.1 built against the installed Qt.
 The launcher now builds the `stacks/native` fade/frame/file-action module on
 first use or source changes (CMake, C++17 compiler, Qt6 Core/Quick/Qml/Test,
-WaylandClient, Widgets, GuiPrivate headers, KF6 KIOWidgets/KIOFileWidgets,
+WaylandClient, Widgets, ShaderTools, GuiPrivate headers, KF6 KIOWidgets/KIOFileWidgets,
 KWindowSystem and
 wayland-protocols).
 Unchanged subsequent launches skip the build; no system-wide installation occurs.

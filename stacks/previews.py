@@ -24,11 +24,12 @@ def signature(path):
 
 
 class PreviewCache:
-    def __init__(self, root, entries=64, byte_limit=32 * 1024 * 1024, edge=256):
+    def __init__(self, root, entries=64, byte_limit=32 * 1024 * 1024, edge=256, markers=256):
         self.root = Path(root).expanduser().absolute()
         self.entries = entries
         self.byte_limit = byte_limit
         self.edge = edge
+        self.markers = markers
         self._video_tools_available = None
 
     def preview(self, source, expected_mtime=None, expected_size=None, *, kind="image", timeout=VIDEO_TIMEOUT):
@@ -105,13 +106,17 @@ class PreviewCache:
         # Only our own hashed files. Concurrent openings may evict/recreate files;
         # source signatures and atomic rename prevent publishing partial images.
         files = []
+        marker_files = []
         for path in self.root.glob("*"):
             if path.suffix not in (".png", ".skip") or len(path.stem) != 64 or any(
                     c not in "0123456789abcdef" for c in path.stem):
                 continue
             try:
                 info = path.stat()
-                files.append((info.st_mtime_ns, path, info.st_size))
+                if path.suffix == ".skip":
+                    marker_files.append((info.st_mtime_ns, path))
+                else:
+                    files.append((info.st_mtime_ns, path, info.st_size))
             except FileNotFoundError:
                 pass
         files.sort(reverse=True)
@@ -119,4 +124,9 @@ class PreviewCache:
         for index, (_, path, size) in enumerate(files):
             used += size
             if index >= self.entries or used > self.byte_limit:
+                path.unlink(missing_ok=True)
+        # Failed media must never displace usable previews from other folders.
+        marker_files.sort(reverse=True)
+        for index, (_, path) in enumerate(marker_files):
+            if index >= self.markers:
                 path.unlink(missing_ok=True)

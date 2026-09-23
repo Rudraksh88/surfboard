@@ -36,8 +36,10 @@ the feature on 2026-09-23; dedicated Grid polish comes later.
   and videos share the existing 64-entry / 32 MiB cache across folders; video
   cache keys have their own version. Cache hits spawn no decoder.
 - Failed video extraction writes a `.skip` marker with the same signature/key
-  as the preview. Markers share the 64-entry limit with images and videos,
-  expire after 24 hours, and do not refresh their expiry on hits. Changed files
+  as the preview. Markers have a separate 256-entry bound (`markers` constructor
+  argument), pruned oldest-first by mtime. They consume neither the preview
+  entry limit nor its byte budget, so failed videos cannot evict real previews.
+  Markers expire after 24 hours and do not refresh their expiry on hits. Changed files
   are retried immediately. A failure with a shortened end-of-batch timeout is
   not remembered, so the next opening can try a full deadline. Cancellation
   also writes no marker. Installing tools works on the next opening: availability
@@ -169,3 +171,8 @@ is deferred to shipping/settings; off will bypass extraction and cached video
 preview display. The subsequent Fan native-action run-through is user-accepted;
 see the [execution checks](stacks-plan.md#native-action-execution-checks--2026-09-23).
 Dock integration precedes Grid polish.
+
+Cache-bound correction (2026-09-23): failure markers now have an independent
+limit so unthumbnailable videos cannot evict previews from other folders.
+All 19 Python tests pass, including preview preservation, oldest-marker eviction,
+independent byte accounting and the existing expiry/retry/short-budget cases.

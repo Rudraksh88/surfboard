@@ -60,7 +60,9 @@ directory entry and no more than 50 preview candidates per request.
   filmstrip presentation are implemented and user-verified (2026-09-23).
   FFmpeg + ffprobe are optional runtime tools (`ffmpeg` package); absent tools
   retain icons for uncached videos. Failed files have bounded, signature-keyed
-  skip markers, retried after modification or 24 hours. See the review below.
+  skip markers, retried after modification or 24 hours. Markers have their own
+  256-entry cap, pruned oldest-first by mtime; they count toward neither the
+  64-preview limit nor its 32 MiB byte budget. See the review below.
   [Backend comparison, limits and evidence](stacks-video-thumbnails.md).
 - Still pending: validated freedesktop-cache reuse and KDE thumbnail generation
   for PDFs/other supported formats, bounded concurrency and cancellation. An

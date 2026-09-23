@@ -62,21 +62,61 @@ class VideoCacheTests(unittest.TestCase):
                 self.assertIsNotNone(cache.preview(source, kind='video')[0])
                 extract.assert_called_once()
 
-    def test_failure_markers_share_cache_bound_with_images(self):
+    def test_failure_markers_do_not_evict_image_previews(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            cache = PreviewCache(root / 'cache', entries=2)
+            photos, project = root / 'photos', root / 'project'
+            photos.mkdir(); project.mkdir()
+            cache = PreviewCache(root / 'cache', entries=3)
+            previews = []
+            for i in range(2):
+                source = photos / f'{i}.png'
+                Image.new('RGB', (32, 32), 'red').save(source)
+                preview, _ = cache.preview(source)
+                self.assertIsNotNone(preview)
+                os.utime(preview, (100 + i, 100 + i))
+                previews.append((source, preview))
             with patch('previews.extract_frame', return_value=False):
-                for i in range(4):
-                    source = root / f'{i}.ts'
+                for i in range(6):  # More failures than the preview entry limit.
+                    source = project / f'{i}.ts'
                     source.touch()
                     cache.preview(source, kind='video')
-            self.assertEqual(len(list(cache.root.iterdir())), 2)
-            photo = root / 'photo.png'
+            self.assertTrue(all(path.exists() for _, path in previews))
+            photo = photos / 'fresh.png'
             Image.new('RGB', (32, 32), 'red').save(photo)
-            self.assertIsNotNone(cache.preview(photo)[0])
-            self.assertEqual(len(list(cache.root.glob('*.skip'))), 1)
-            self.assertEqual(len(list(cache.root.iterdir())), 2)
+            fresh, _ = cache.preview(photo)
+            self.assertIsNotNone(fresh)
+            previews.append((photo, fresh))
+            self.assertEqual(len(list(cache.root.glob('*.skip'))), 6)
+            self.assertEqual(set(cache.root.glob('*.png')), {path for _, path in previews})
+            for source, path in previews:
+                self.assertEqual(cache.preview(source), (path, True))
+
+    def test_marker_cap_prunes_oldest_without_counting_preview_entries_or_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = PreviewCache(root / 'cache', entries=2, markers=2)
+            previews = []
+            for i in range(2):
+                source = root / f'{i}.png'
+                Image.new('RGB', (32, 32), 'blue').save(source)
+                preview, _ = cache.preview(source)
+                self.assertIsNotNone(preview)
+                os.utime(preview, (10 + i, 10 + i))
+                previews.append(preview)
+            before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in previews}
+            cache.byte_limit = sum(path.stat().st_size for path in previews)
+            markers = []
+            for i, modified in enumerate((300, 100, 400, 200)):
+                marker = cache.root / (f'{i:064x}' + '.skip')
+                # Even a nonempty marker must not consume the preview byte budget.
+                marker.write_bytes(b'marker payload')
+                os.utime(marker, (modified, modified))
+                markers.append(marker)
+            cache.prune()
+            self.assertEqual(set(cache.root.glob('*.skip')), {markers[0], markers[2]})
+            self.assertEqual(set(cache.root.glob('*.png')), set(previews))
+            self.assertEqual({path: (path.read_bytes(), path.stat().st_mtime_ns) for path in previews}, before)
 
     def test_adapter_missing_tools_checked_once_and_next_opening_recovers(self):
         with tempfile.TemporaryDirectory() as directory:

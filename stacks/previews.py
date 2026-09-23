@@ -1,4 +1,4 @@
-"""Small image-only preview cache. Unsupported media keeps its themed icon."""
+"""Shared bounded image/video preview cache. Unsupported media keeps its icon."""
 import hashlib
 import json
 import os
@@ -7,6 +7,7 @@ import tempfile
 import warnings
 
 from PIL import Image, ImageOps, UnidentifiedImageError
+from video_previews import MAX_VIDEO_BYTES, VIDEO_TIMEOUT, extract_frame
 
 # Inspect the header before enforcing the *decoded* working-set limit. JPEG's
 # native reduced-resolution decode handles large photos without a full raster.
@@ -26,11 +27,15 @@ class PreviewCache:
         self.byte_limit = byte_limit
         self.edge = edge
 
-    def preview(self, source, expected_mtime=None, expected_size=None):
+    def preview(self, source, expected_mtime=None, expected_size=None, *, kind="image", timeout=VIDEO_TIMEOUT):
         before = signature(source)
         if expected_mtime is not None and (str(before[2]) != expected_mtime or before[3] != expected_size):
             return None, False
-        key = hashlib.sha256(json.dumps([str(source), before, self.edge, 1]).encode()).hexdigest()
+        # Reject before even looking for an old cached video preview.
+        if kind not in ("image", "video") or (kind == "video" and before[3] > MAX_VIDEO_BYTES):
+            return None, False
+        version = "video-1" if kind == "video" else 1
+        key = hashlib.sha256(json.dumps([str(source), before, self.edge, version]).encode()).hexdigest()
         self.root.mkdir(parents=True, exist_ok=True)
         destination = self.root / (key + ".png")
         if destination.is_file():
@@ -45,18 +50,20 @@ class PreviewCache:
                 destination.unlink(missing_ok=True)
         temporary = None
         try:
+            with tempfile.NamedTemporaryFile(dir=self.root, prefix=".preview-", suffix=".tmp", delete=False) as output:
+                temporary = Path(output.name)
             with warnings.catch_warnings():
                 warnings.simplefilter("error", Image.DecompressionBombWarning)
-                with Image.open(source) as original:
+                if kind == "video" and not extract_frame(source, temporary, self.edge, timeout):
+                    return None, False
+                with Image.open(temporary if kind == "video" else source) as original:
                     original.draft("RGB", (self.edge, self.edge))
                     if original.width * original.height > MAX_DECODE_PIXELS:
                         return None, False
                     original.seek(0)
                     original.thumbnail((self.edge, self.edge))
                     thumb = ImageOps.exif_transpose(original).convert("RGBA")
-                    with tempfile.NamedTemporaryFile(dir=self.root, prefix=".preview-", suffix=".tmp", delete=False) as output:
-                        temporary = Path(output.name)
-                        thumb.save(output, format="PNG")
+                    thumb.save(temporary, format="PNG")
             if signature(source) != before:
                 return None, False
             temporary.replace(destination)

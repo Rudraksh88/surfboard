@@ -9,6 +9,8 @@ ShaderEffect {
     property real cornerRadius: 7
     property real frameWidth: 2
     property color frameColor: Qt.rgba(1, 1, 1, 0.3)
+    property bool filmstrip: false
+    property real railWidth: 6
     width: bodySize.width + padding * 2
     height: bodySize.height + padding * 2
     fragmentShader: "qrc:/surfboard/stacks/thumbnail.frag.qsb"

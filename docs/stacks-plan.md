@@ -56,9 +56,17 @@ directory entry and no more than 50 preview candidates per request.
   reopenings reuse valid cached results. Use atomic writes and prune oldest usage.
 - First runnable slice: static PNG/JPEG/WebP and other Pillow-supported still
   images, correct EXIF orientation, preserved alpha, bounded image dimensions.
-- Next slice: validated freedesktop-cache reuse and KDE thumbnail generation for
-  PDFs/video/other supported formats, bounded concurrency and cancellation. An
+- Video slice (2026-09-23): bounded FFmpeg keyframe extraction and shared
+  filmstrip presentation are implemented and user-verified (2026-09-23).
+  [Backend comparison, limits and evidence](stacks-video-thumbnails.md).
+- Still pending: validated freedesktop-cache reuse and KDE thumbnail generation
+  for PDFs/other supported formats, bounded concurrency and cancellation. An
   unsupported/corrupt file keeps an appropriate theme icon and cannot kill the UI.
+- Video size limit (user direction, 2026-09-23): source files larger than 500 MB
+  (500,000,000 bytes) keep their video MIME icon. Check size before cache lookup
+  or extraction; do not generate or display video previews above the limit,
+  including previously cached previews. Exactly 500 MB remains eligible. Cover
+  below/at/above the boundary in tests; this limit is specific to video previews.
 - Never write into the source folder. Test file changes/actions in disposable
   directories; use Downloads read-only for acceptance and performance evidence.
 
@@ -74,6 +82,7 @@ Suggested focused files (keep responsibilities, not arbitrary abstraction):
 ```
 stacks/folder.py                 bounded selection and streaming protocol
 stacks/previews.py               cache validation, image preview generation
+stacks/video_previews.py         bounded local video keyframe extraction
 stacks/ui/shell.qml              Quickshell window/session composition
 stacks/ui/FolderSource.qml       async process, generations, timeout
 stacks/ui/FocusDismissal.qml     dismiss after established window focus is lost
@@ -150,7 +159,9 @@ or general plugin infrastructure before the utility is accepted.
   filtering and file activation are present. Native menus, drag-out and explicit
   outside-click dismissal are implemented (validation below). Folder pins,
   output selection, shadow treatment,
-  animation reversal via host requests and PDF/video generation remain unfinished.
+  animation reversal via host requests and PDF generation remain unfinished.
+  Video generation and filmstrip presentation landed in the working tree on
+  2026-09-23; [validation and remaining limits](stacks-video-thumbnails.md).
 - Grid uses at most 50 visual records; the inactive presentation creates no item
   delegates. Fan uses the configured/space-limited subset plus its overflow action.
 - Desktop Wayland startup and content capture pass for both views. All 46 image
@@ -480,8 +491,9 @@ user's fork; no compositor setting was changed.
 
 Deferred by the user until the visual rounds finish:
 
-- Video thumbnails via a thumbfast-style extractor (as mpv uses) with a
-  filmstrip mask instead of the hairline frame.
+- Video thumbnails were subsequently authorized and implemented on 2026-09-23:
+  [FFmpeg versus thumbfast-style mpv comparison and filmstrip validation](stacks-video-thumbnails.md).
+  Files over 500 MB retain icons; the user verified the feature on 2026-09-23.
 - Periodic preview-cache clearing as a dock background task, with access
   heuristics (hit counts or click tracking) deciding what to keep.
 - Outside-click policy: host-owned dock regions (option 2) is the agreed
@@ -519,6 +531,19 @@ The thumbnail coverage change and the user's subsequent square-frame/drop-shadow
 styling were visually accepted and authorized for commit on 2026-09-23; see
 [implementation, review tradeoffs and validation](stacks-thumbnail-coverage.md).
 
+### Direction after thumbnail acceptance — 2026-09-23
+
+- Keep the accepted Fan shadows. Finish Fan before starting the dedicated Grid
+  polish pass; Grid's background may make thumbnail shadows unnecessary, so its
+  final shadow treatment remains undecided.
+- At the settings stage, expose thumbnail frame width, color/opacity and radius,
+  plus a shadow on/off toggle. Turning shadows off must bypass the shadow effect
+  and its offscreen layer, rather than merely setting shadow opacity to zero.
+  These controls are deferred; preserve the current appearance meanwhile.
+- The quick warm benchmark found small application GPU costs for shadows on the
+  user's machine, with no observed animation-cadence penalty. See the
+  [measurements and limits](stacks-thumbnail-coverage.md#performance-check--2026-09-23).
+
 ## Run and review the first slice
 
 ### User checkpoint — 2026-09-21
@@ -533,6 +558,8 @@ desktop Better Blur effect; no effect installation or restart accompanied this
 checkpoint. Native menus, drag-out and dock integration remain open as listed above.
 
 Requires Python 3 + Pillow and Quickshell 0.3.1 built against the installed Qt.
+Video extraction additionally uses FFmpeg + ffprobe (verified with 8.1.2);
+without those tools videos retain their MIME icons.
 The launcher now builds the `stacks/native` fade/frame/file-action module on
 first use or source changes (CMake, C++17 compiler, Qt6 Core/Quick/Qml/Test,
 WaylandClient, Widgets, ShaderTools, GuiPrivate headers, KF6 KIOWidgets/KIOFileWidgets,

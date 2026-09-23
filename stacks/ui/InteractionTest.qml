@@ -61,7 +61,7 @@ Scope {
     }
     function row(n) {
         return {id: "file:///fixture/" + n, uri: "file:///fixture/" + n,
-            name: String(n), icon: "folder", preview: "", directory: false};
+            name: String(n), icon: "folder", mime: "inode/directory", preview: "", directory: false};
     }
     Component.onCompleted: {
         for (let i = 0; i < 50; i++) rows.append(row(i));

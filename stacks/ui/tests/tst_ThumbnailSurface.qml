@@ -45,6 +45,8 @@ Item {
         when: windowShown
 
         function init() {
+            canvas.color = "black";
+            thumbnail.filmstrip = false;
             photo.color = "transparent";
             frame.rotation = 0;
             frame.scale = 1;
@@ -119,6 +121,26 @@ Item {
             compare(capture.red(0, 0), 0);
             compare(capture.green(0, 0), 0);
             compare(capture.blue(0, 0), 0);
+        }
+
+        function test_filmstripPictureRailsAndHoles() {
+            canvas.color = "white";
+            photo.color = "#4080c0";
+            thumbnail.filmstrip = true;
+            verify(waitForRendering(canvas));
+            const capture = grabImage(canvas);
+            const dpr = capture.width / canvas.width;
+            const centerX = frame.x + frame.width / 2;
+            const centerY = frame.y + frame.height / 2;
+            const at = v => Math.floor(v * dpr);
+            // Center retains the video; rail center is dark between sprockets.
+            compare(capture.blue(at(centerX), at(centerY)), 192);
+            const railX = centerX - 31 + 3;
+            const top = centerY - 20;
+            verify(capture.red(at(railX), at(top + 1 + 7.6)) < 25);
+            // First sprocket is a transparent cutout revealing the white back.
+            verify(capture.red(at(railX), at(top + 1 + 3.8)) > 240);
+            verify(capture.green(at(railX), at(top + 1 + 3.8)) > 240);
         }
     }
 }

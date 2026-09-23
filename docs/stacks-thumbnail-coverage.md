@@ -78,8 +78,8 @@ capture/terminal frame. Final captures use `build/thumbnail-accepted-fan.png`
 and `build/thumbnail-accepted-grid.png`.
 
 Captures exclude compositor blur. The user has accepted the live appearance;
-independent shadow/blur exclusion and numerical frame-time measurements remain
-unverified. Integrated brightness tests do not measure local edge continuity.
+independent shadow/blur exclusion remains unverified. Integrated brightness
+tests do not measure local edge continuity. Subsequent timing evidence is below.
 
 Reproduce the GPU checks after building the native module:
 
@@ -91,3 +91,29 @@ bash scripts/stacks-run.sh --folder ~/Downloads --view fan
 
 Use a GPU-backed Qt Quick renderer for the coverage tests; the software backend
 does not execute ShaderEffect.
+
+## Performance check — 2026-09-23
+
+Twelve short warm Wayland runs on Radeon 880M / Mesa 26.1.3, reported DPR 2 and
+120 Hz compared the accepted shadow, zero-alpha shadow with its layer still
+enabled, and a layer bypass. Frozen Downloads selection: Fan 8 previews;
+Grid 50 items with 48 previews. Two runs per variant/view, reversed variant
+order on the second pass; repeated Fan motion and Grid scrolling.
+
+Median application GPU times (shadow / zero-alpha / bypass): Fan
+0.0636 / 0.0618 / 0.0529 ms; Grid 0.2524 / 0.2465 / 0.1992 ms. All variants
+maintained roughly 120 animation updates/sec; none of the 5,208 measured update
+intervals exceeded 12.5ms. Each 1.6s idle interval had two settling render frames,
+with no continuous redraw. Instrumented Grid CPU usage averaged approximately
+18% of one core with shadows versus 13% with the layer bypassed; CPU results
+were noisier and include verbose logging overhead.
+
+GPU timestamps exclude KWin/compositor blur; animation intervals are not Wayland
+presentation feedback. This is a short warm comparison, not a cold-start or
+sustained-load result. Raw logs, harness and full report are local artifacts in
+`build/thumbnail-perf-2026-09-23/`; production code was unchanged by the benchmark.
+
+User decision: retain Fan shadows. Settings will eventually expose frame width,
+color/opacity, radius and a shadow toggle that bypasses the effect/layer when
+off. Grid's shadow treatment will be decided during Grid polish, after Fan is
+finished; its existing background may make thumbnail shadows unnecessary.

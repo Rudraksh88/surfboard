@@ -85,12 +85,20 @@ def main():
     hits = generated = 0
     if not args.no_previews:
         from previews import PreviewCache
+        from video_previews import MAX_VIDEO_BYTES, VIDEO_BATCH_SECONDS, VIDEO_TIMEOUT
         cache = PreviewCache(args.cache)
-        for item in result["items"]:
-            if item["directory"] or not item["mime"].startswith("image/"):
+        deadline = time.monotonic() + VIDEO_BATCH_SECONDS
+        # Deliver photos first; a slow video must not hold up image previews.
+        for item in sorted(result["items"], key=lambda row: row["mime"].startswith("video/")):
+            kind = item["mime"].split("/")[0]
+            if item["directory"] or kind not in ("image", "video"):
+                continue
+            remaining = deadline - time.monotonic()
+            if kind == "video" and (item["size"] > MAX_VIDEO_BYTES or remaining <= 0):
                 continue
             try:
-                preview, hit = cache.preview(Path(item["path"]), item["mtime_ns"], item["size"])
+                preview, hit = cache.preview(Path(item["path"]), item["mtime_ns"], item["size"],
+                                             kind=kind, timeout=min(VIDEO_TIMEOUT, max(0, remaining)))
             except (OSError, ValueError):
                 continue  # source changed/disappeared or cache cannot be written
             if preview:

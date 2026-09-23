@@ -72,8 +72,16 @@ commit when you do.
   arrow height zero, fed the live tooltip settings; pills are accepted. Thumbnail
   coverage and the user's square-frame/drop-shadow styling are accepted
   (2026-09-23); [review and validation](docs/stacks-thumbnail-coverage.md) records
-  the shadow-layer and alpha-blur tradeoffs. Next: Grid polish on the same
-  surface, broader previews, integration.
+  the shadow-layer and alpha-blur tradeoffs. Finish Fan before the dedicated
+  Grid polish pass; retain Fan shadows and decide Grid shadows during that pass.
+  Later settings expose thumbnail frame width, color/opacity, radius and a
+  shadow toggle that bypasses its effect/layer when off. Bounded video extraction
+  and shared filmstrip thumbnails are implemented and user-verified (2026-09-23);
+  files over 500 MB retain icons. A thumbfast-style mpv comparison favored tuned
+  FFmpeg for CPU/memory at similar latency. Fourteen backend tests, shader checks
+  and live Fan/Grid smoke runs pass; eight Downloads videos took 1.26s to generate,
+  33ms cached. [Details and limits](docs/stacks-video-thumbnails.md).
+  PDF previews and dock integration remain pending.
 
 ## Far Future / On Demand
 

@@ -99,6 +99,7 @@ Item {
                 name: pair.record ? pair.record.name : ""
                 uri: pair.record ? pair.record.uri : ""
                 preview: pair.record ? pair.record.preview : ""
+                mime: pair.record ? pair.record.mime : ""
                 icon: pair.record ? pair.record.icon : "folder"
                 onActivated: uri => root.activated(uri)
                 onMenuRequested: (anchor, uri, position) => root.menuRequested(anchor, uri, position)

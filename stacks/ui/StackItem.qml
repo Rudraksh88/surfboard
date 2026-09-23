@@ -10,6 +10,9 @@ Item {
     property string uri: ""
     property string preview: ""
     property string icon: "application-x-generic"
+    property string mime: ""
+    readonly property bool video: mime.startsWith("video/")
+    readonly property real filmstripRailWidth: 6
     property bool directory: false
     property bool selected: false
     property bool interactive: true
@@ -68,7 +71,9 @@ Item {
     }
     Image {
         id: previewImage
-        anchors.fill: parent
+        anchors.centerIn: parent
+        width: root.video ? Math.max(1, root.width - root.filmstripRailWidth * 2) : root.width
+        height: root.video ? Math.max(1, root.height - 2) : root.height
         source: root.preview
         sourceSize: Qt.size(root.previewDecodeSize, root.previewDecodeSize)
         asynchronous: true
@@ -87,7 +92,10 @@ Item {
         ThumbnailSurface {
             anchors.centerIn: parent
             source: previewImage
-            bodySize: Qt.size(previewImage.paintedWidth, previewImage.paintedHeight)
+            bodySize: Qt.size(previewImage.paintedWidth + (root.video ? root.filmstripRailWidth * 2 : 0),
+                previewImage.paintedHeight + (root.video ? 2 : 0))
+            filmstrip: root.video
+            railWidth: root.filmstripRailWidth
             cornerRadius: root.frameRadius
             frameColor: root.frameColor
             frameWidth: root.frameWidth

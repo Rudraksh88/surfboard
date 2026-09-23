@@ -1,8 +1,11 @@
 # Bounded video thumbnails — 2026-09-23
 
 Video previews now use a short-lived FFmpeg worker and the existing shared
-preview cache. Fan and Grid share a filmstrip surface: dark side rails with
-transparent sprocket holes, an aspect-fitted picture and the accepted shadow.
+preview cache. Fan and Grid share a filmstrip surface: opaque black side rails
+with 30%-white translucent sprockets, an aspect-fitted picture and the accepted
+shadow. The user accepted this final rail/sprocket styling after the original
+dark-rail/transparent-hole implementation; see the
+[appearance checkpoint](stacks-plan.md#video-review-follow-up--2026-09-23).
 Photo frame styling and Fan pills are unchanged. The user verified and accepted
 the feature on 2026-09-23; dedicated Grid polish comes later.
 

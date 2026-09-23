@@ -558,6 +558,21 @@ styling were visually accepted and authorized for commit on 2026-09-23; see
 
 ### Video review follow-up — 2026-09-23
 
+User-accepted appearance: static opaque black rails, with no gradient or rim.
+Sprockets retain the accepted 30%-opacity white fill, supplying alpha to the
+existing compositor blur path. Disjoint coverage keeps the black
+rail fill out of the sprockets. Geometry, video pixels, shadow settings, photo
+frames and pills are unchanged. Native build and all 10 GPU checks pass,
+including opaque black rails and sprocket alpha blending.
+The user authorized committing this final treatment; validation completed on
+2026-09-24.
+The earlier filled-sprocket live Fan run passed capture and terminal dismissal
+with four real-video cache hits. Captures before the final black-rail tuning:
+`build/video-preview-review/filmstrip-filled-sprockets.png`
+(content) and `filmstrip-filled-sprockets-compositor.png` in the same directory.
+The user verified the final black-rail treatment; the GPU check measures client
+alpha blending, not compositor blur strength.
+
 The user verified and accepted video thumbnails; committed as `d1364a6`.
 The independent review in `build/handoff-codex-video-review-2026-09-23.md`
 then prompted bounded negative caching, one tool-availability check per adapter,

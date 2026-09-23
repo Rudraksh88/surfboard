@@ -43,7 +43,7 @@ void main() {
     vec2 halfSize = bodySize * 0.5;
     vec2 p = (qt_TexCoord0 - 0.5) * (bodySize + 2.0 * padding);
     if (filmstrip) {
-        // Dark rails with actual cutout sprocket holes. The image fits between
+        // Opaque black rails with translucent sprockets. The image fits between
         // them; unlike the photo hairline, rails do not crop the video.
         float rail = clamp(railWidth, 0.0, max(0.0, halfSize.x - 0.5));
         vec2 pictureHalf = max(vec2(0.5), halfSize - vec2(rail, 1.0));
@@ -57,9 +57,13 @@ void main() {
                              p.y - (-span * 0.5 + (row + 0.5) * step));
         vec2 holeHalf = vec2(rail * 0.23, min(1.6, step * 0.25));
         float hole = coverage(roundedDistance(holePoint, holeHalf, min(0.45, holeHalf.x)));
-        float strip = max(0.0, outer - picture) * (1.0 - hole);
+        float railArea = max(0.0, outer - picture);
+        float strip = railArea * (1.0 - hole);
+        float sprocket = railArea * hole;
         vec2 uv = clamp(p / (pictureHalf * 2.0) + 0.5, vec2(0.0), vec2(1.0));
-        fragColor = (texture(source, uv) * picture + vec4(vec3(0.06), 1.0) * strip) * qt_Opacity;
+        // Premultiplied 30% white gives the sprockets alpha for compositor blur.
+        fragColor = (texture(source, uv) * picture + vec4(0.0, 0.0, 0.0, 1.0) * strip
+            + vec4(0.3) * sprocket) * qt_Opacity;
         return;
     }
     float radius = clamp(cornerRadius, 0.0, min(halfSize.x, halfSize.y));

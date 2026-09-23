@@ -124,7 +124,7 @@ Item {
         }
 
         function test_filmstripPictureRailsAndHoles() {
-            canvas.color = "white";
+            canvas.color = "#204060";
             photo.color = "#4080c0";
             thumbnail.filmstrip = true;
             verify(waitForRendering(canvas));
@@ -133,14 +133,20 @@ Item {
             const centerX = frame.x + frame.width / 2;
             const centerY = frame.y + frame.height / 2;
             const at = v => Math.floor(v * dpr);
-            // Center retains the video; rail center is dark between sprockets.
+            // Center retains the video; rails stay opaque black throughout.
             compare(capture.blue(at(centerX), at(centerY)), 192);
             const railX = centerX - 31 + 3;
             const top = centerY - 20;
-            verify(capture.red(at(railX), at(top + 1 + 7.6)) < 25);
-            // First sprocket is a transparent cutout revealing the white back.
-            verify(capture.red(at(railX), at(top + 1 + 3.8)) > 240);
-            verify(capture.green(at(railX), at(top + 1 + 3.8)) > 240);
+            for (const railY of [top + 1 + 7.6, top + 1 + 30.4]) {
+                compare(capture.red(at(railX), at(railY)), 0);
+                compare(capture.green(at(railX), at(railY)), 0);
+                compare(capture.blue(at(railX), at(railY)), 0);
+            }
+            // Sprockets blend 30% white over the backdrop, with no dark rail fill beneath.
+            const holeY = top + 1 + 3.8;
+            verify(Math.abs(capture.red(at(railX), at(holeY)) - (255 * 0.3 + 32 * 0.7)) <= 1);
+            verify(Math.abs(capture.green(at(railX), at(holeY)) - (255 * 0.3 + 64 * 0.7)) <= 1);
+            verify(Math.abs(capture.blue(at(railX), at(holeY)) - (255 * 0.3 + 96 * 0.7)) <= 1);
         }
     }
 }

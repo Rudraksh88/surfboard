@@ -58,6 +58,9 @@ directory entry and no more than 50 preview candidates per request.
   images, correct EXIF orientation, preserved alpha, bounded image dimensions.
 - Video slice (2026-09-23): bounded FFmpeg keyframe extraction and shared
   filmstrip presentation are implemented and user-verified (2026-09-23).
+  FFmpeg + ffprobe are optional runtime tools (`ffmpeg` package); absent tools
+  retain icons for uncached videos. Failed files have bounded, signature-keyed
+  skip markers, retried after modification or 24 hours. See the review below.
   [Backend comparison, limits and evidence](stacks-video-thumbnails.md).
 - Still pending: validated freedesktop-cache reuse and KDE thumbnail generation
   for PDFs/other supported formats, bounded concurrency and cancellation. An
@@ -540,9 +543,39 @@ styling were visually accepted and authorized for commit on 2026-09-23; see
   plus a shadow on/off toggle. Turning shadows off must bypass the shadow effect
   and its offscreen layer, rather than merely setting shadow opacity to zero.
   These controls are deferred; preserve the current appearance meanwhile.
+  Frame width/color/radius apply to photos: video filmstrips currently have their
+  own fixed rail/hole geometry and ignore those properties. The shadow toggle
+  applies to both; video-specific style controls need their own settings decision.
 - The quick warm benchmark found small application GPU costs for shadows on the
   user's machine, with no observed animation-cadence penalty. See the
   [measurements and limits](stacks-thumbnail-coverage.md#performance-check--2026-09-23).
+
+### Video review follow-up — 2026-09-23
+
+The user verified and accepted video thumbnails; committed as `d1364a6`.
+The independent review in `build/handoff-codex-video-review-2026-09-23.md`
+then prompted bounded negative caching, one tool-availability check per adapter,
+an optional `ffmpeg` package dependency, closing the source image before saving,
+and correcting the interaction fixture's file MIME. No appearance was changed.
+[Each finding, validation and limits](stacks-video-thumbnails.md#review-follow-up--2026-09-23).
+
+Read-only Downloads measurement: newest 50 `.mp4` matches from 9,091 entries
+(429 matches), 46 H.264 + four HEVC. First opening generated **50/50 in
+7,440.22 ms**; second reused **50/50 in 9.22 ms**. Per-file cache/generation
+time: min **99.82**, median **127.27**, max **295.26 ms**; slowest was 4K H.264.
+HEVC samples topped out at 2160×2880, so this does not establish 4K HEVC phone
+performance. No twenty-second budget exhaustion occurred; deterministic tests
+cover that limit. Keep the four-second per-file timeout unchanged.
+
+Eighteen Python tests and the QML interaction check pass. Packaging syntax and
+`makepkg --printsrcinfo` pass. A live compositor capture with four real-video
+links is at `build/video-preview-review/fan-compositor.png`; the accepted
+shadows, opaque rails and hole proportions are unchanged. This records their
+appearance rather than claiming that hole pixels exclude shadow/blur.
+
+Next sequence from the review: investigate the blank directory icon in Fan,
+then run every native file action live on disposable fixtures. Dock integration
+precedes dedicated Grid polish.
 
 ## Run and review the first slice
 

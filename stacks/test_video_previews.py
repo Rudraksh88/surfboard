@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from PIL import Image
-from previews import PreviewCache
+from previews import PreviewCache, VIDEO_FAILURE_TTL
 from video_previews import MAX_VIDEO_BYTES, _run, extract_frame
 import folder
 
@@ -24,6 +24,82 @@ def fake_frame(source, destination, edge, timeout):
 
 
 class VideoCacheTests(unittest.TestCase):
+    def setUp(self):
+        # Unit cases mock extraction; they must also work without installed tools.
+        available = patch('previews.shutil.which', side_effect=lambda name: '/usr/bin/' + name)
+        available.start()
+        self.addCleanup(available.stop)
+
+    def test_failed_video_is_remembered_across_openings_but_change_and_expiry_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'source.ts'
+            source.write_text('export const value = 1;')
+            with patch('previews.extract_frame', return_value=False) as extract:
+                for _ in range(2):
+                    self.assertEqual(PreviewCache(root / 'cache').preview(source, kind='video'), (None, False))
+                self.assertEqual(extract.call_count, 1)
+                marker, = (root / 'cache').glob('*.skip')
+                old = time.time() - VIDEO_FAILURE_TTL - 1
+                os.utime(marker, (old, old))
+                PreviewCache(root / 'cache').preview(source, kind='video')
+                self.assertEqual(extract.call_count, 2)
+                source.write_text('export const value = "changed";')
+                PreviewCache(root / 'cache').preview(source, kind='video')
+                self.assertEqual(extract.call_count, 3)
+            self.assertEqual(list((root / 'cache').glob('.preview-*')), [])
+
+    def test_short_budget_failure_does_not_suppress_next_full_attempt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'clip.mp4'
+            source.touch()
+            cache = PreviewCache(root / 'cache')
+            with patch('previews.extract_frame', return_value=False):
+                self.assertEqual(cache.preview(source, kind='video', timeout=0.01), (None, False))
+            self.assertEqual(list(cache.root.iterdir()), [])
+            with patch('previews.extract_frame', side_effect=fake_frame) as extract:
+                self.assertIsNotNone(cache.preview(source, kind='video')[0])
+                extract.assert_called_once()
+
+    def test_failure_markers_share_cache_bound_with_images(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = PreviewCache(root / 'cache', entries=2)
+            with patch('previews.extract_frame', return_value=False):
+                for i in range(4):
+                    source = root / f'{i}.ts'
+                    source.touch()
+                    cache.preview(source, kind='video')
+            self.assertEqual(len(list(cache.root.iterdir())), 2)
+            photo = root / 'photo.png'
+            Image.new('RGB', (32, 32), 'red').save(photo)
+            self.assertIsNotNone(cache.preview(photo)[0])
+            self.assertEqual(len(list(cache.root.glob('*.skip'))), 1)
+            self.assertEqual(len(list(cache.root.iterdir())), 2)
+
+    def test_adapter_missing_tools_checked_once_and_next_opening_recovers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            media = root / 'media'
+            media.mkdir()
+            for name in ('clip.mp4', 'code.ts', 'other.webm'):
+                (media / name).touch()
+            Image.new('RGB', (32, 32), 'red').save(media / 'photo.png')
+            for missing in ('ffmpeg', 'ffprobe'):
+                cache = root / missing
+                with patch.object(sys, 'argv', ['folder.py', str(media), '--cache', str(cache)]), \
+                     patch('folder.signal.signal'), \
+                     patch('previews.shutil.which', side_effect=lambda name: None if name == missing else name) as which, \
+                     patch('previews.extract_frame', side_effect=AssertionError('missing tools spawned extraction')), \
+                     contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(folder.main(), 0)
+                self.assertEqual([call.args[0] for call in which.call_args_list], ['ffmpeg', 'ffprobe'])
+                self.assertEqual(json.loads(output.getvalue().splitlines()[-1])['generated'], 1)
+                self.assertEqual(list(cache.glob('*.skip')), [])
+                with patch('previews.extract_frame', side_effect=fake_frame):
+                    self.assertIsNotNone(PreviewCache(cache).preview(media / 'clip.mp4', kind='video')[0])
+
     def test_large_decoded_frames_and_audio_only_skip_decoder(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -110,13 +186,14 @@ class VideoCacheTests(unittest.TestCase):
                 fake_frame(*args)
                 source.write_bytes(b'replacement')
                 return True
-            for extractor in (replace, lambda *args: False):
-                with patch('previews.extract_frame', side_effect=extractor):
-                    self.assertEqual(cache.preview(source, kind='video'), (None, False))
-                self.assertEqual(list(cache.root.iterdir()), [])
-            with patch('video_previews.subprocess.Popen', side_effect=FileNotFoundError):
+            with patch('previews.extract_frame', side_effect=replace):
                 self.assertEqual(cache.preview(source, kind='video'), (None, False))
             self.assertEqual(list(cache.root.iterdir()), [])
+            with patch('video_previews.subprocess.Popen', side_effect=FileNotFoundError):
+                self.assertEqual(cache.preview(source, kind='video'), (None, False))
+            self.assertEqual(len(list(cache.root.glob('*.skip'))), 1)
+            self.assertEqual(list(cache.root.glob('*.png')), [])
+            self.assertEqual(list(cache.root.glob('.preview-*')), [])
 
     def test_timeout_kills_and_reaps_child(self):
         children = []

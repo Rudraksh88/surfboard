@@ -3,7 +3,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
+import time
 import warnings
 
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -13,6 +15,7 @@ from video_previews import MAX_VIDEO_BYTES, VIDEO_TIMEOUT, extract_frame
 # native reduced-resolution decode handles large photos without a full raster.
 Image.MAX_IMAGE_PIXELS = None
 MAX_DECODE_PIXELS = 40_000_000
+VIDEO_FAILURE_TTL = 24 * 60 * 60
 
 
 def signature(path):
@@ -26,6 +29,7 @@ class PreviewCache:
         self.entries = entries
         self.byte_limit = byte_limit
         self.edge = edge
+        self._video_tools_available = None
 
     def preview(self, source, expected_mtime=None, expected_size=None, *, kind="image", timeout=VIDEO_TIMEOUT):
         before = signature(source)
@@ -48,6 +52,21 @@ class PreviewCache:
                 return destination, True
             except (OSError, SyntaxError, ValueError):
                 destination.unlink(missing_ok=True)
+        failure = self.root / (key + ".skip")
+        if kind == "video":
+            try:
+                if time.time() - failure.stat().st_mtime < VIDEO_FAILURE_TTL:
+                    return None, False
+                failure.unlink(missing_ok=True)
+            except FileNotFoundError:
+                pass
+            # Resolve once per cache/adapter, not once per selected video. Do
+            # not remember missing tools as a media failure: installing them
+            # must work on the next opening, without waiting for marker expiry.
+            if self._video_tools_available is None:
+                self._video_tools_available = all([shutil.which("ffmpeg"), shutil.which("ffprobe")])
+            if not self._video_tools_available or timeout <= 0:
+                return None, False
         temporary = None
         try:
             with tempfile.NamedTemporaryFile(dir=self.root, prefix=".preview-", suffix=".tmp", delete=False) as output:
@@ -55,6 +74,12 @@ class PreviewCache:
             with warnings.catch_warnings():
                 warnings.simplefilter("error", Image.DecompressionBombWarning)
                 if kind == "video" and not extract_frame(source, temporary, self.edge, timeout):
+                    # A shortened end-of-batch attempt is retried next opening.
+                    # Full-budget failures expire too, so transient IO/decoder
+                    # problems cannot permanently suppress an unchanged file.
+                    if timeout >= VIDEO_TIMEOUT and signature(source) == before:
+                        failure.touch()
+                        self.prune()
                     return None, False
                 with Image.open(temporary if kind == "video" else source) as original:
                     original.draft("RGB", (self.edge, self.edge))
@@ -63,7 +88,7 @@ class PreviewCache:
                     original.seek(0)
                     original.thumbnail((self.edge, self.edge))
                     thumb = ImageOps.exif_transpose(original).convert("RGBA")
-                    thumb.save(temporary, format="PNG")
+                thumb.save(temporary, format="PNG")
             if signature(source) != before:
                 return None, False
             temporary.replace(destination)
@@ -80,8 +105,9 @@ class PreviewCache:
         # Only our own hashed files. Concurrent openings may evict/recreate files;
         # source signatures and atomic rename prevent publishing partial images.
         files = []
-        for path in self.root.glob("*.png"):
-            if len(path.stem) != 64 or any(c not in "0123456789abcdef" for c in path.stem):
+        for path in self.root.glob("*"):
+            if path.suffix not in (".png", ".skip") or len(path.stem) != 64 or any(
+                    c not in "0123456789abcdef" for c in path.stem):
                 continue
             try:
                 info = path.stat()

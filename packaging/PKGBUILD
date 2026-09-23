@@ -14,6 +14,7 @@ license=(custom) # TODO: add a LICENSE file and set this properly
 depends=(gtk4 gtk4-layer-shell webkitgtk-6.0 qt6-base qt6-declarative
          kio kservice layer-shell-qt kpipewire)
 makedepends=(rust cmake bun imagemagick)
+optdepends=('ffmpeg: video thumbnails in folder stacks (includes ffprobe)')
 options=(!lto) # cargo profile owns codegen
 
 build() {

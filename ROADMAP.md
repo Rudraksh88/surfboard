@@ -81,6 +81,10 @@ commit when you do.
   FFmpeg for CPU/memory at similar latency. Fourteen backend tests, shader checks
   and live Fan/Grid smoke runs pass; eight Downloads videos took 1.26s to generate,
   33ms cached. [Details and limits](docs/stacks-video-thumbnails.md).
+  Follow-up review adds bounded failure caching and optional FFmpeg packaging;
+  18 backend tests pass. A 50-video Downloads batch generated all previews in
+  7.44s, then reused all 50 in 9.22ms. Next: the blank directory icon in Fan,
+  live native-action acceptance, dock integration, then dedicated Grid polish.
   PDF previews and dock integration remain pending.
 
 ## Far Future / On Demand

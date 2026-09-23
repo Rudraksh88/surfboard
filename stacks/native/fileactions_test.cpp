@@ -2,11 +2,15 @@
 #include "actionlifetime.h"
 #include <KIO/CopyJob>
 #include <KIO/Paste>
+#include <KIO/RenameFileDialog>
 #include <KPropertiesDialog>
+#include <QAbstractButton>
 #include <QApplication>
 #include <QClipboard>
 #include <QDrag>
+#include <QDialog>
 #include <QFile>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
 #include <QQuickWindow>
@@ -26,6 +30,11 @@ class FileActionsTest : public QObject {
         QFile file(path);
         QVERIFY(file.open(QIODevice::WriteOnly));
         QCOMPARE(file.write("disposable stack action fixture\n"), 32);
+    }
+    static QAbstractButton *findButton(QWidget *widget, const QString &label) {
+        for (auto *button : widget->findChildren<QAbstractButton *>())
+            if (button->text().remove('&') == label) return button;
+        return nullptr;
     }
 private slots:
     void initTestCase() {
@@ -132,6 +141,138 @@ private slots:
         QTRY_COMPARE(result.count(), 1);
         QVERIFY(QFile::exists(destination));
         QTRY_COMPARE(finished.count(), 1);
+    }
+    void renameOutlivesPopupAndChangesOnlyFixture() {
+        QTemporaryDir folder;
+        const auto source = folder.filePath(QStringLiteral("before.txt"));
+        const auto destination = folder.filePath(QStringLiteral("after.txt"));
+        writeFile(source);
+        QQuickWindow window;
+        window.resize(320, 240); window.show();
+        FileActions actions(window.contentItem());
+        QSignalSpy finished(&actions, &FileActions::finished);
+        actions.showMenu(window.contentItem(), QUrl::fromLocalFile(source), QPointF(50, 50));
+        QTRY_VERIFY(QApplication::activePopupWidget());
+        QPointer<QMenu> menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        QVERIFY(menu);
+        auto *rename = findAction(menu, QStringLiteral("Rename…"));
+        QVERIFY(rename);
+        rename->trigger();
+        menu->close();
+        actions.finishPopup();
+        QPointer<KIO::RenameFileDialog> dialog;
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (auto *candidate = qobject_cast<KIO::RenameFileDialog *>(widget)) dialog = candidate;
+        QVERIFY(dialog && dialog->isVisible());
+        QCoreApplication::processEvents();
+        QCOMPARE(finished.count(), 0);
+        auto *name = dialog->findChild<QLineEdit *>();
+        QVERIFY(name);
+        name->setText(QStringLiteral("after.txt"));
+        auto *button = findButton(dialog, QStringLiteral("Rename"));
+        QVERIFY(button);
+        QTest::mouseClick(button, Qt::LeftButton);
+        QTRY_VERIFY(QFile::exists(destination));
+        QVERIFY(!QFile::exists(source));
+        QTRY_COMPARE(finished.count(), 1);
+        QFile renamed(destination);
+        QVERIFY(renamed.open(QIODevice::ReadOnly));
+        QCOMPARE(renamed.readAll(), QByteArray("disposable stack action fixture\n"));
+    }
+    void pasteIntoFolder_data() {
+        QTest::addColumn<bool>("cut");
+        QTest::newRow("copy") << false;
+        QTest::newRow("cut") << true;
+    }
+    void pasteIntoFolder() {
+        QFETCH(bool, cut);
+        QTemporaryDir sourceFolder, destinationFolder;
+        const auto source = sourceFolder.filePath(QStringLiteral("paste.txt"));
+        const auto destination = destinationFolder.filePath(QStringLiteral("paste.txt"));
+        writeFile(source);
+        QQuickWindow window;
+        window.resize(320, 240); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        FileActions copy(window.contentItem()), paste(window.contentItem());
+        copy.showMenu(window.contentItem(), QUrl::fromLocalFile(source), QPointF(50, 50));
+        QTRY_VERIFY(QApplication::activePopupWidget());
+        QPointer<QMenu> menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        QVERIFY(menu);
+        auto *offer = findAction(menu, cut ? QStringLiteral("Cut") : QStringLiteral("Copy"));
+        QVERIFY(offer);
+        offer->trigger();
+        QCOMPARE(KIO::isClipboardDataCut(QApplication::clipboard()->mimeData()), cut);
+        menu->close();
+        QTRY_VERIFY(!copy.interacting());
+        copy.finishPopup();
+        paste.showMenu(window.contentItem(), QUrl::fromLocalFile(destinationFolder.path()), QPointF(50, 50));
+        QTRY_VERIFY(QApplication::activePopupWidget());
+        menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        QVERIFY(menu);
+        QAction *insert = nullptr;
+        for (auto *action : menu->actions())
+            if (action->text().remove('&').startsWith(QStringLiteral("Paste"))) {
+                insert = action;
+                break; // The built-in action precedes service actions such as "Paste as...".
+            }
+        QVERIFY(insert && insert->isEnabled());
+        insert->trigger();
+        menu->close();
+        paste.finishPopup();
+        QTRY_VERIFY(QFile::exists(destination));
+        QCOMPARE(QFile::exists(source), !cut);
+        QFile copied(destination);
+        QVERIFY(copied.open(QIODevice::ReadOnly));
+        QCOMPARE(copied.readAll(), QByteArray("disposable stack action fixture\n"));
+        // Clipboard ownership intentionally outlives the source popup.
+        QApplication::clipboard()->clear();
+        QTRY_VERIFY(!ActionLifetime::instance()->busy());
+    }
+    void permanentDeleteRequiresConfirmation_data() {
+        QTest::addColumn<bool>("allow");
+        QTest::newRow("cancel") << false;
+        QTest::newRow("confirm") << true;
+    }
+    void permanentDeleteRequiresConfirmation() {
+        QFETCH(bool, allow);
+        QTemporaryDir folder;
+        const auto path = folder.filePath(QStringLiteral("delete-only-this-fixture.txt"));
+        writeFile(path);
+        QQuickWindow window;
+        window.resize(320, 240); window.show();
+        FileActions actions(window.contentItem());
+        QSignalSpy finished(&actions, &FileActions::finished);
+        actions.showMenu(window.contentItem(), QUrl::fromLocalFile(path), QPointF(50, 50));
+        QTRY_VERIFY(QApplication::activePopupWidget());
+        QPointer<QMenu> menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        QVERIFY(menu);
+        auto *remove = findAction(menu, QStringLiteral("Delete Permanently…"));
+        QVERIFY(remove);
+        bool sawConfirmation = false;
+        QTimer respond;
+        respond.setInterval(50);
+        connect(&respond, &QTimer::timeout, this, [&] {
+            for (auto *widget : QApplication::topLevelWidgets()) {
+                auto *dialog = qobject_cast<QDialog *>(widget);
+                if (!dialog || !dialog->isVisible()) continue;
+                auto *button = findButton(dialog, allow ? QStringLiteral("Delete Permanently") : QStringLiteral("Cancel"));
+                if (!button) continue;
+                respond.stop();
+                sawConfirmation = true;
+                QVERIFY(QFile::exists(path));
+                actions.finishPopup();
+                QCoreApplication::processEvents();
+                QCOMPARE(finished.count(), 0);
+                QTest::mouseClick(button, Qt::LeftButton);
+                return;
+            }
+        });
+        respond.start();
+        remove->trigger();
+        if (menu) menu->close();
+        QTRY_VERIFY(sawConfirmation);
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(QFile::exists(path), !allow);
     }
     void dragCancellationRetainsSourceUntilReturn() {
         QTemporaryDir folder;

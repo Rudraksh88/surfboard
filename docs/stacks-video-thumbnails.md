@@ -163,5 +163,9 @@ handled after committing the user-verified feature as `d1364a6`:
 
 Follow-up validation: **18 Python tests pass**, QML interaction check PASS.
 The shader and production QML appearance did not change, so the already-passing
-GPU/native suite was not repeated. Next: directory-icon investigation, live
-native-action acceptance, dock integration, then Grid polish.
+GPU/native suite was not repeated. The user subsequently verified directory
+icons are correct; no icon fix is needed. A Fan video-thumbnail on/off toggle
+is deferred to shipping/settings; off will bypass extraction and cached video
+preview display. The subsequent Fan native-action run-through is user-accepted;
+see the [execution checks](stacks-plan.md#native-action-execution-checks--2026-09-23).
+Dock integration precedes Grid polish.

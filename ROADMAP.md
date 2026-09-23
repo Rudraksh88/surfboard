@@ -83,8 +83,15 @@ commit when you do.
   33ms cached. [Details and limits](docs/stacks-video-thumbnails.md).
   Follow-up review adds bounded failure caching and optional FFmpeg packaging;
   18 backend tests pass. A 50-video Downloads batch generated all previews in
-  7.44s, then reused all 50 in 9.22ms. Next: the blank directory icon in Fan,
-  live native-action acceptance, dock integration, then dedicated Grid polish.
+  7.44s, then reused all 50 in 9.22ms. A Fan toggle to fully disable video
+  thumbnails is deferred to shipping/settings. The user verified directory
+  icons are correct; no fix is needed. Fan native file actions are now
+  user-verified (2026-09-23). Dock integration precedes dedicated Grid polish.
+  Native regressions now execute rename, Copy/Cut-to-Paste and permanent-delete
+  cancel/confirm on disposable files; 12 QtTest results pass offscreen. The
+  production Fan menu lifecycle also passes on Wayland. The user verified Open,
+  Open With, Copy/Cut/Paste, Copy To/Move To, Rename, Trash, permanent deletion
+  and Properties: all green.
   PDF previews and dock integration remain pending.
 
 ## Far Future / On Demand

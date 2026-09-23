@@ -546,6 +546,10 @@ styling were visually accepted and authorized for commit on 2026-09-23; see
   Frame width/color/radius apply to photos: video filmstrips currently have their
   own fixed rail/hole geometry and ignore those properties. The shadow toggle
   applies to both; video-specific style controls need their own settings decision.
+- At the shipping/settings stage, add a Fan video-thumbnail toggle alongside
+  the other toggles. Off means video MIME icons only: bypass extraction and
+  cached-preview delivery/display, while leaving photo thumbnails enabled.
+  This is a deferred control, not a change to today's accepted defaults.
 - The quick warm benchmark found small application GPU costs for shadows on the
   user's machine, with no observed animation-cadence penalty. See the
   [measurements and limits](stacks-thumbnail-coverage.md#performance-check--2026-09-23).
@@ -573,9 +577,50 @@ links is at `build/video-preview-review/fan-compositor.png`; the accepted
 shadows, opaque rails and hole proportions are unchanged. This records their
 appearance rather than claiming that hole pixels exclude shadow/blur.
 
-Next sequence from the review: investigate the blank directory icon in Fan,
-then run every native file action live on disposable fixtures. Dock integration
-precedes dedicated Grid polish.
+User checkpoint (2026-09-23): directory icons are verified correct; the earlier
+blank-icon observation needs no fix. The subsequent native-action run-through
+is accepted below. Dock integration precedes dedicated Grid polish.
+
+### Native-action execution checks — 2026-09-23
+
+Extended the existing `fileactions-test` rather than adding a separate probe.
+Its **12 QtTest results pass** (including setup/cleanup): previous menu,
+Properties, copy-job and drag-lifetime coverage plus actual rename, Copy/Paste,
+Cut/Paste, and permanent-delete cancel/confirm. New cases verify file contents
+and source existence in `QTemporaryDir` fixtures, and that pending rename/delete
+dialogs retain the action owner after popup closure. The Paste check selects
+the built-in action before installed service actions such as "Paste as...".
+No production action or rendering code changed.
+
+Native build passes. These action cases ran with Qt's **offscreen** platform
+and real KIO workers; they establish operation/lifetime behavior, not compositor
+input acceptance. A direct Wayland run of the plain test window could not open
+its grabbing menu without a real input serial, so it does not establish live
+Paste acceptance. Sandbox execution also cannot create KIO's runtime socket;
+the passing run used desktop runtime access.
+
+`NativeMenuTest.qml` passes on Wayland over the production Fan with the new
+fixture: menu opens, Escape dismisses it, outside-click guard returns, guard
+click closes the stack through the terminal frame. This validates the native
+menu lifecycle, not execution of every menu action.
+
+**User acceptance (2026-09-23):** the user completed the live Fan run-through
+and confirmed all requested actions are green: Open, Open With, Copy/Paste,
+Cut/Paste, Copy To/Move To, Rename, Move to Trash, Delete Permanently and
+Properties. This supplies the manual acceptance that offscreen tests could not.
+It does not certify every installed third-party service action, multi-output
+behavior, or the separately listed drag-cancel/drop-back cases.
+
+Disposable review folder: `build/native-action-review-2026-09-23`, with separate
+named files for each operation and a `Destination` subfolder. The run-through
+may rename, move or delete those files; recreate disposable inputs for a repeat.
+Reopen the Fan after each accepted action. Prior user-confirmed drag delivery
+and directory icons need no speculative fixes.
+
+```sh
+bash scripts/stacks-run.sh --folder "$PWD/build/native-action-review-2026-09-23" --view fan
+build/stacks-native/fileactions-test -platform offscreen
+```
 
 ## Run and review the first slice
 

@@ -7,6 +7,7 @@ mod monitor_shim;
 mod mpris;
 mod pinning;
 mod stacks;
+mod stack_settings;
 mod pins;
 mod places;
 mod portal;
@@ -1421,6 +1422,14 @@ fn build_dock(app: &Application) {
                     }
                 }
                 bridge::Command::CloseStack => stacks.close(),
+                bridge::Command::StackSettings { id, change } => {
+                    let result = stack_settings::update(&mut pins.borrow_mut(), id, change);
+                    if result.is_ok() {
+                        stacks.close();
+                        send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
+                    }
+                    send_presentation_result(&webview, id, result.err().as_deref());
+                }
                 bridge::Command::OpenFolder { id } => {
                     if let Some(path) = pins.borrow().iter().find(|p| p.id == *id).and_then(Pin::folder_path) {
                         let uri = gio::File::for_path(path).uri();
@@ -3815,6 +3824,7 @@ fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[Pin]) {
                 identity.launch_exec_alias(app_id).map(str::to_string)
             });
             PinDto {
+                stack: p.folder_path().map(|_| p.stack.unwrap_or_default()),
                 folder_path: p.folder_path().map(str::to_string),
                 id: p.id.clone(),
                 kind: p.kind.clone(),

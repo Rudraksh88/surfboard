@@ -4,7 +4,7 @@ import test from 'node:test';
 test('folder pins offer folder actions and unpin without app/window commands', () => {
   const items = appMenuItems({ kind: 'folder', id: 'downloads', name: 'Downloads', pinned: true, windows: [] });
   assert.deepEqual(items.filter(item => item.id).map(item => item.id),
-    ['folder:stack', 'folder:open', 'togglepin']);
+    ['folder:stack', 'folder:open', 'folder:view:fan', 'folder:view:grid', 'togglepin']);
 });
 
 import {

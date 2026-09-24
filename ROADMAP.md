@@ -98,8 +98,13 @@ commit when you do.
   Wayland helper + isolated dock checks pass. The user installed the build and
   verified the first slice (2026-09-24): all checked behavior works flawlessly.
   Multiple-output validation remains unconfirmed. See the current stacks plan for the
-  checkout-only launch boundary. Per-pin view/limit settings, stacks packaging,
-  PDF previews and dedicated Grid polish remain pending.
+  checkout-only launch boundary. Per-pin View as (Fan/Grid) and Maximum items
+  controls are now implemented (2026-09-24), with persistence, view-aware defaults
+  and bounded selection. Automated persistence/menu checks and live helper mode
+  switching pass; the user verified these controls and Fan's viewport item cap.
+  A reported Fan Escape focus regression after Grid is fixed and passes a live
+  Wayland regression; the user also confirmed that Escape now dismisses Fan.
+  Stacks packaging, PDF previews and dedicated Grid polish remain pending.
 
 ## Far Future / On Demand
 

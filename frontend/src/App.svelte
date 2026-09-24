@@ -1,4 +1,5 @@
 <script>
+  import { folderPreferenceCommand, sameFolderState } from './lib/folder-menu.js';
   import { flushSync, tick, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
   import {
@@ -2833,6 +2834,7 @@
 
   function sameDisplayTile(a, b) {
     if (keyOf(a) !== keyOf(b)) return false;
+    if (!sameFolderState(a, b)) return false;
     if (a.name !== b.name || a.icon !== b.icon || a.pinned !== b.pinned) return false;
     if (JSON.stringify(a.desktop_actions) !== JSON.stringify(b.desktop_actions)) return false;
     if (Boolean(a.is_file_manager) !== Boolean(b.is_file_manager)) return false;
@@ -3676,6 +3678,8 @@
         return;
     }
     if (!g) return; // dock menu dismissed / unknown id
+    const preference = folderPreferenceCommand(id, currentPinG);
+    if (preference) { toRust(preference); return; }
     if (id === 'folder:open') {
       if (currentPinG) toRust({ type: 'openfolder', id: currentPinG.id });
     } else if (id === 'folder:stack') {

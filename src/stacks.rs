@@ -132,9 +132,11 @@ impl Stacks {
             self.publish(Some(&error));
             return;
         }
+        let settings = pin.stack.unwrap_or_default();
         let token = self.0.requests.borrow_mut().open(&pin.id);
         if !self.write(&json!({"op":"open", "token":token, "folder":folder,
-            "screen":screen, "x":x, "bottom":bottom}))
+            "screen":screen, "x":x, "bottom":bottom,
+            "view":settings.view, "limit":settings.effective_limit()}))
         {
             self.shutdown();
             return;

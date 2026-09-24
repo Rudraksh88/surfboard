@@ -88,6 +88,7 @@ export function buildTaskGroups(tasks, pins, appMeta) {
     id: pin.id,
     kind: pin.kind,
     folder_path: pin.folder_path,
+    stack: pin.stack,
     app_id: pin.app_id,
     name: pin.name,
     icon: pin.icon,

@@ -24,6 +24,11 @@ Item {
     signal filterChanged(string query)
     focus: true
 
+    function resetSession() {
+        search.clear();
+        currentId = "";
+        scroll.contentY = 0;
+    }
     function select(index, reveal) {
         const count = source.model.count;
         if (!count) { currentId = ""; return; }

@@ -3,8 +3,10 @@
 **Status:** implementation in progress. Typed identity/migration, separators, and
 presentation overrides are implemented. Folder pins now persist `kind: "folder"`
 and `source.path` with the same stable ids (2026-09-24). They open the bounded Fan,
-never match running windows, and derive a folder icon/name; per-pin stack settings
-remain pending. Other pin kinds and fields below remain design. The
+never match running windows, and derive a folder icon/name. Optional per-pin
+`stack: {"view":"fan"|"grid", "limit":null|1..50}` preferences now persist
+through the folder menu. A null limit follows the view default (Fan 8, Grid 50);
+an explicit count survives a view change. Other pin kinds and fields below remain design. The
 [bounded stacks plan](stacks-plan.md) supersedes the provider sketch for folders.
 This supersedes the old `app_id`-string pin model and is the foundation several
 backlog items build on

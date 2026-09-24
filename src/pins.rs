@@ -16,6 +16,8 @@ const MAX_PORTABLE_ICON_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct Pin {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack: Option<crate::stack_settings::Settings>,
     pub id: String,
     #[serde(default = "default_pin_kind")]
     pub kind: String,
@@ -195,6 +197,7 @@ pub enum MatchMode {
 
 #[derive(serde::Serialize)]
 pub struct PinDto {
+    pub stack: Option<crate::stack_settings::Settings>,
     pub folder_path: Option<String>,
     pub id: String,
     pub kind: String,
@@ -737,6 +740,7 @@ pub fn prepare_portable_pins(
         // launcher. It degrades to the desktop entry's own icon instead.
         let icon = portable_icon(portable.icon.as_ref(), None);
         let candidate = Pin {
+            stack: None,
             id: gen_pin_id(),
             kind: "app".into(),
             source: PinSource {
@@ -844,6 +848,7 @@ fn is_default_match_spec(spec: &MatchSpec, default_app_id: Option<&str>) -> bool
 
 pub fn app_pin(app_id: &str) -> Pin {
     Pin {
+        stack: None,
         id: gen_pin_id(),
         kind: "app".to_string(),
         source: PinSource {
@@ -865,6 +870,7 @@ pub fn folder_pin(path: &str) -> Pin {
 
 pub fn separator_pin() -> Pin {
     Pin {
+        stack: None,
         id: gen_pin_id(),
         kind: "separator".to_string(),
         source: PinSource::default(),
@@ -1007,6 +1013,7 @@ mod tests {
 
     fn pin(id: &str, app_id: &str, match_spec: Option<MatchSpec>) -> Pin {
         Pin {
+            stack: None,
             id: id.to_string(),
             kind: "app".to_string(),
             source: PinSource {

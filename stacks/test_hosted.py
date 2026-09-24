@@ -16,6 +16,35 @@ import unittest
 
 @unittest.skipUnless(os.environ.get("STACKS_TEST_OUTPUT"), "requires explicit Wayland output")
 class HostedTests(unittest.TestCase):
+    def test_shell_keyboard_lifecycle(self):
+        repo = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory(prefix="surfboard-keyboard-") as directory:
+            root = Path(directory)
+            (root / "one.txt").write_text("fixture")
+            env = dict(os.environ, QML_IMPORT_PATH=str(repo / "build/stacks-native"),
+                       SURFBOARD_STACK_HOST="1", SURFBOARD_STACK_VIEW="fan",
+                       SURFBOARD_STACK_FOLDER=str(root), SURFBOARD_STACK_TOOLTIP="{}",
+                       SURFBOARD_STACK_CACHE=str(root / "cache"),
+                       SURFBOARD_STACK_BACKEND=str(repo / "stacks/folder.py"))
+            with tempfile.TemporaryFile(mode="w+") as output:
+                process = subprocess.Popen([
+                    str(repo / "build/quickshell-local/src/quickshell"), "--path",
+                    str(repo / "stacks/ui/ShellKeyboardTest.qml")],
+                    stdin=subprocess.PIPE, stdout=output, stderr=output, env=env)
+                try:
+                    code = process.wait(timeout=20)
+                    output.seek(0)
+                    diagnostics = output.read()
+                    self.assertEqual(code, 0, diagnostics)
+                    self.assertIn("PASS: production Fan/Grid keyboard focus and Escape lifecycle", diagnostics)
+                    for problem in ("ReferenceError", "TypeError", "Cannot assign", "is not a type"):
+                        self.assertNotIn(problem, diagnostics)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait(timeout=5)
+                    process.stdin.close()
+
     def test_reuse_reversal_transfer_cancellation_and_host_exit(self):
         with tempfile.TemporaryDirectory(prefix="surfboard-hosted-") as directory:
             root = Path(directory)
@@ -23,6 +52,8 @@ class HostedTests(unittest.TestCase):
             first.mkdir()
             second.mkdir()
             (first / "one.txt").write_text("one")
+            for i in range(60):
+                (first / f"file-{i}.txt").write_text("fixture")
             (second / "two.txt").write_text("two")
             launcher = Path(__file__).resolve().parent / "launch.py"
             env = dict(os.environ, SURFBOARD_STACK_TOOLTIP="{}")
@@ -58,14 +89,14 @@ class HostedTests(unittest.TestCase):
                             break
                         self.assertNotEqual(message.get("event"), "EOF", "helper exited: " + "".join(lines))
                         if message.get("event") == event and (token is None or message.get("token") == token):
-                            return
+                            return message
                     errors.flush()
                     errors.seek(0)
                     self.fail(f"No {event}/{token}: {''.join(lines)}\n{errors.read()}")
 
-                def opening(token, folder=first, screen=None):
+                def opening(token, folder=first, screen=None, view="fan", limit=None):
                     send(op="open", token=token, folder=str(folder),
-                         screen=screen or os.environ["STACKS_TEST_OUTPUT"], x=1400, bottom=90)
+                         screen=screen or os.environ["STACKS_TEST_OUTPUT"], x=1400, bottom=90, view=view, limit=limit)
 
                 try:
                     wait("ready")
@@ -88,8 +119,17 @@ class HostedTests(unittest.TestCase):
                     self.assertIsNone(process.poll(), "closed helper must remain reusable")
                     opening("6", screen="nonexistent-output")
                     wait("unavailable", "6")
-                    opening("7", root / "missing")
-                    wait("shown", "7")  # unavailable folder is a visible error, not a crash
+                    opening("7", view="grid", limit=5)
+                    shown = wait("shown", "7")
+                    self.assertEqual((shown["view"], shown["items"]), ("grid", 5))
+                    opening("8", view="grid", limit=99)
+                    shown = wait("shown", "8")
+                    self.assertEqual((shown["limit"], shown["items"]), (50, 50))
+                    opening("9", view="fan", limit=3)
+                    shown = wait("shown", "9")
+                    self.assertEqual((shown["view"], shown["items"]), ("fan", 3))
+                    opening("10", root / "missing")
+                    wait("shown", "10")  # unavailable folder is a visible error, not a crash
                     process.stdin.close()
                     self.assertEqual(process.wait(timeout=8), 0)
                     reader.join(timeout=2)

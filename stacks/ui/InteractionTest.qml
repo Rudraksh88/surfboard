@@ -159,6 +159,13 @@ Scope {
             test.verify(test.query === "" && test.gridDismissals === 0, "first Escape clears filter");
             events.keyClick(Qt.Key_Escape, Qt.NoModifier, 0);
             test.verify(test.gridDismissals === 1, "second Escape dismisses");
+            grid.forceActiveFocus();
+            events.keyClickChar("B", Qt.NoModifier, 0);
+            test.verify(test.query === "B", "new filter is active before session reset");
+            viewport.contentY = 100;
+            grid.resetSession();
+            test.verify(test.query === "" && grid.currentId === "" && viewport.contentY === 0,
+                "new opening clears Grid filter, selection and scroll");
             grid.visible = false;
             pointer.visible = true;
             events.mousePress(pointer, 20, 20, Qt.LeftButton, Qt.NoModifier, 0);

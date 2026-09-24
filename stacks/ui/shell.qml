@@ -11,7 +11,7 @@ import "FanLayout.js" as FanLayout
 
 Scope {
     id: app
-    readonly property bool grid: Quickshell.env("SURFBOARD_STACK_VIEW") === "grid"
+    property bool grid: Quickshell.env("SURFBOARD_STACK_VIEW") === "grid"
     property real progress: 0
     property bool closing: false
     property string actionError: ""
@@ -34,7 +34,10 @@ Scope {
             if (!panel.visible && !fileActions.dragging) fileActions.finishPopup();
         }
     }
-    function report(event) { host.send({event: event, token: token}); }
+    function report(event) {
+        host.send({event: event, token: token, view: grid ? "grid" : "fan",
+            limit: source.limit, items: source.model.count});
+    }
     function receive(message) {
         if (hostGone) return;
         if (message.op === "close") {
@@ -54,8 +57,10 @@ Scope {
             host.send({event: "unavailable", token: message.token});
             return;
         }
-        // Transfer output/folder only after the old surface's zero-alpha commit.
-        if (panel.visible && (outputName !== message.screen || source.folder !== message.folder)) {
+        const nextGrid = message.view === "grid";
+        const nextLimit = Math.max(1, Math.min(50, Math.floor(Number(message.limit) || (nextGrid ? 50 : 8))));
+        // Transfer output/folder/view only after the old surface's zero-alpha commit.
+        if (panel.visible && (outputName !== message.screen || source.folder !== message.folder || grid !== nextGrid)) {
             pendingOpen = message;
             close();
             return;
@@ -69,12 +74,24 @@ Scope {
         finalFrame.cancel();
         closing = false;
         actionError = "";
+        // Reset search before refreshing; clearing its text emits filterChanged.
+        source.cancel();
+        gridView.resetSession();
+        filterDelay.stop();
+        grid = nextGrid;
+        requestedLimit = nextLimit;
         source.folder = message.folder;
         source.query = "";
         source.refresh();
         motion.to = 1;
-        if (panel.visible) motion.restart();
+        if (panel.visible) { motion.restart(); focusView(); }
         report("opened");
+    }
+    function focusView() {
+        // A hidden Grid/search field can retain focus across resident openings.
+        // Fan's Escape handler lives on content, so explicitly return focus there.
+        if (grid) gridView.forceActiveFocus();
+        else content.forceActiveFocus();
     }
     function hidden() {
         report("closed");
@@ -101,7 +118,7 @@ Scope {
     }
     property int bottomMargin: Number(Quickshell.env("SURFBOARD_STACK_BOTTOM") || "90")
     property real requestedX: Number(Quickshell.env("SURFBOARD_STACK_X") || "-1")
-    readonly property int requestedLimit: Number(Quickshell.env("SURFBOARD_STACK_LIMIT") || (grid ? "50" : "8"))
+    property int requestedLimit: Number(Quickshell.env("SURFBOARD_STACK_LIMIT") || (grid ? "50" : "8"))
 
     function close() {
         if (closing) return;
@@ -138,10 +155,14 @@ Scope {
         limit: app.grid ? Math.min(50, app.requestedLimit)
             : FanLayout.itemLimit(panel.screen.height-app.bottomMargin-24, app.requestedLimit)
         onSelectionReady: {
-            if (!panel.visible) { panel.visible = true; motion.restart(); }
+            if (!panel.visible) {
+                panel.visible = true;
+                motion.restart();
+                app.focusView();
+            }
         }
         onErrorChanged: {
-            if (error && !panel.visible) { panel.visible = true; motion.restart(); }
+            if (error && !panel.visible) { panel.visible = true; motion.restart(); app.focusView(); }
         }
         Component.onCompleted: { if (!app.hosted) refresh(); }
     }

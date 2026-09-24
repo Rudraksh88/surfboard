@@ -1,0 +1,84 @@
+//@ pragma UseQApplication
+//@ pragma RespectSystemStyle
+import QtQuick
+import QtTest
+import Quickshell
+
+// Run against the production shell on Wayland with SURFBOARD_STACK_HOST=1
+// and stdin held open. All folder/cache paths must point at disposable fixtures.
+Scope {
+    id: test
+    property var stack
+    property var panel
+    property var content
+    property int step: 0
+    TestResult { id: result }
+    TestEvent { id: events }
+    function verify(condition, message) {
+        if (!condition) { console.error("FAIL:", message); Qt.exit(1); }
+        return condition;
+    }
+    function open(view, missing) {
+        stack.receive({op: "open", token: String(step), view: view, limit: 3,
+            folder: Quickshell.env("SURFBOARD_STACK_FOLDER") + (missing ? "/missing" : ""),
+            screen: Quickshell.env("STACKS_TEST_OUTPUT") || Quickshell.screens[0].name,
+            x: 800, bottom: 90});
+    }
+    function pressEscape() { events.keyClick(Qt.Key_Escape, Qt.NoModifier, 0); }
+    Component.onCompleted: {
+        const component = Qt.createComponent("shell.qml");
+        if (!verify(component.status === Component.Ready, component.errorString())) return;
+        stack = component.createObject(test);
+        panel = result.findChild(stack, "stackWindow");
+        content = result.findChild(stack, "stackContent");
+        open("fan", false);
+    }
+    Timer {
+        interval: 700; running: true; repeat: true
+        onTriggered: {
+            switch (test.step++) {
+            case 0:
+            case 2:
+            case 6:
+            case 9:
+                if (!test.verify(test.panel.visible && test.content.activeFocus,
+                    "Fan takes keyboard focus on first open, reopen, Grid transfer and error")) return;
+                test.pressEscape();
+                test.verify(test.stack.closing, "Escape starts Fan dismissal");
+                break;
+            case 1:
+                if (!test.verify(!test.panel.visible, "Fan Escape unmaps the surface")) return;
+                test.open("fan", false);
+                break;
+            case 3:
+                if (!test.verify(!test.panel.visible, "reopened Fan dismisses")) return;
+                test.open("grid", false);
+                break;
+            case 4:
+                events.keyClick(Qt.Key_A, Qt.NoModifier, 0);
+                test.pressEscape();
+                if (!test.verify(!test.stack.closing, "first Grid Escape clears its filter")) return;
+                test.pressEscape();
+                test.verify(test.stack.closing, "second Grid Escape dismisses");
+                break;
+            case 5:
+                if (!test.verify(!test.panel.visible, "Grid Escape unmaps the surface")) return;
+                test.open("fan", false);
+                break;
+            case 7:
+                if (!test.verify(!test.panel.visible, "Fan after Grid dismisses")) return;
+                test.open("grid", false);
+                break;
+            case 8:
+                if (!test.verify(test.panel.visible && !test.stack.closing, "Grid opens before error transfer")) return;
+                test.open("fan", true);
+                break;
+            case 10:
+                if (!test.verify(!test.panel.visible, "error-state Fan dismisses")) return;
+                console.log("PASS: production Fan/Grid keyboard focus and Escape lifecycle");
+                Qt.quit();
+            }
+        }
+    }
+    Timer { interval: 15000; running: true; onTriggered: { console.error("FAIL: timed out"); Qt.exit(2); } }
+}

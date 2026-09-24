@@ -412,13 +412,67 @@ retaining its system-Quickshell fallback. Build that native module before dock
 testing; Cargo does not package/build it yet. Agent-run validation used disposable
 config/pins and left the installed dock and desktop-effect settings untouched;
 the user subsequently installed and verified the build. Packaging/resource discovery,
-live tooltip-setting updates in the resident helper, per-pin view/limit controls,
+live tooltip-setting updates in the resident helper,
 PDF previews and dedicated Grid polish remain pending. The helper keeps the
 tooltip settings supplied at startup; no pill rendering or style values changed.
 Normal-session behavior is now user-accepted. Multiple physical outputs/hot-unplug
 remain unconfirmed; there was only one connected output for the agent-run checks.
 The accepted fullscreen outside guard retains
 its existing per-output buffer allocation.
+
+### Per-folder view and item limit — 2026-09-24
+
+User-verified, including Fan's viewport item cap; this follows the accepted first
+dock slice above. The user also confirmed the Fan Escape follow-up below.
+
+- The native folder-pin menu uses the requested **View as** section heading,
+  with exclusive Fan/Grid choices. **Maximum items** offers Default and
+  1, 5, 8, 10, 15, 20, 30 or 50. A valid custom count already stored in the pin
+  also appears checked in that submenu. The open action reads Open Fan/Open Grid.
+- Preferences persist on the stable folder pin as optional `stack.view` and
+  `stack.limit`. Old pins remain Fan/default. Default means 8 in Fan and 50 in
+  Grid; explicit counts survive view changes. Fan retains its screen-height
+  bound and overflow action; Grid never selects more than 50. Source enumeration,
+  decoding, shared cache bounds and deferred appearance toggles are unchanged.
+- Typed commands validate the folder id and limit, save atomically, then publish
+  the new pin state. A failed save leaves live preferences untouched and uses the
+  existing error notice. Stored malformed preference values fall back safely or
+  clamp to the supported range. Other folder pins and app pins are unaffected.
+- The host supplies view/limit on each open. The resident helper waits for the
+  previous zero-alpha frame when changing view, then refreshes the bounded source.
+  A new Grid opening clears its prior filter, selection and scroll; filtering
+  within an opening retains keyboard focus. Pill and thumbnail styling are untouched.
+- The dock's retained-tile comparison includes folder preferences. The isolated
+  end-to-end check caught this omission initially: storage updated but the menu's
+  checkmark stayed stale. The comparison fix and its regression are included.
+
+Validation: 161 Rust tests (141 host, 10 plate, 10 tooltip), debug/release builds,
+16 frontend test files and production build, 19 Python backend tests and the Fan
+layout test pass. The opt-in hosted Wayland test passes on eDP-1: Grid selects 5,
+a request above 50 selects 50, and the same helper switches back to Fan with a
+three-item limit, alongside the existing reversal/cancellation checks.
+`InteractionTest.qml` passes offscreen, including session reset. Its Wayland
+attempt failed at synthetic End-key navigation before the new reset check;
+that run is not evidence of live keyboard acceptance.
+
+An isolated dock with disposable configuration verifies generated menu specs,
+injected menu-result dispatch, updated checkmarks, view changes that retain an
+explicit count, Default restoration and the actual saved pin contents. Evidence:
+`build/stacks-pin-settings-review/events.json` and `host.log`. Menu selections
+were injected synchronously because the ungrabbed test menu could dismiss before
+delayed selection; this does not replace real pointer/keyboard menu acceptance.
+Disk reload/default migration and save-failure behavior have Rust regressions.
+The user verified the installed controls and viewport item cap, reporting only
+that Fan Escape did not dismiss while Grid worked. The live production-shell
+regression reproduced retained focus in the hidden Grid after switching to Fan.
+Each opening now explicitly focuses Grid or Fan's parent Escape handler, including
+error surfaces and reversed closes. `ShellKeyboardTest.qml`, run by the opt-in
+hosted suite, passes on Wayland: first/reopened Fan, Fan after Grid, and an error
+Fan transferred from Grid all dismiss through their terminal frame; Grid still
+clears its filter on the first Escape and dismisses on the second. These keys are
+QtTest-injected into the live shell; the user subsequently confirmed the Escape
+fix in their session. No real pins or installed binaries were changed by these checks.
+Packaging/resource discovery is the next stage.
 
 ### Fan pill styling — 2026-09-22
 

@@ -146,6 +146,7 @@ pub enum Command {
     /// Toggle the authoritative folder pin at the dock's logical anchor.
     Stack { id: String, offset_x: f64, bottom: f64 },
     CloseStack,
+    StackSettings { id: String, change: crate::stack_settings::Change },
     OpenFolder { id: String },
     /// Open the WebKit web inspector on the icon webview (Dev menu, ZPR-11).
     Inspector,

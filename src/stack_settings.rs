@@ -17,6 +17,10 @@ pub struct Settings {
     pub limit: Option<u8>,
 }
 
+/// Hand-written and lenient because these settings live inside the pins file:
+/// a derived impl would reject the whole store over one unknown field value,
+/// e.g. a view added by a newer build. Unknown views fall back to Fan, and a
+/// limit outside 1..=50 (zero, negative, non-integer) to the view's default.
 impl<'de> Deserialize<'de> for Settings {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = serde_json::Value::deserialize(deserializer)?;
@@ -26,7 +30,10 @@ impl<'de> Deserialize<'de> for Settings {
             } else {
                 View::Fan
             },
-            limit: value["limit"].as_i64().map(|n| n.clamp(1, 50) as u8),
+            limit: value["limit"]
+                .as_u64()
+                .filter(|n| (1..=50).contains(n))
+                .map(|n| n as u8),
         })
     }
 }
@@ -92,7 +99,11 @@ mod tests {
         assert_eq!(pin.stack.unwrap_or_default().effective_limit(), 8);
         for (json, view, limit) in [
             (r#"{"view":"grid"}"#, View::Grid, 50),
-            (r#"{"view":"future","limit":0}"#, View::Fan, 1),
+            (r#"{"view":"grid","limit":20}"#, View::Grid, 20),
+            (r#"{"view":"future","limit":0}"#, View::Fan, 8),
+            (r#"{"limit":51}"#, View::Fan, 8),
+            (r#"{"limit":-3}"#, View::Fan, 8),
+            (r#"{"limit":12.5}"#, View::Fan, 8),
             (r#"{"view":"grid","limit":900}"#, View::Grid, 50),
             (r#"{"view":"grid","limit":"bad"}"#, View::Grid, 50),
         ] {

@@ -35,82 +35,14 @@ commit when you do.
 
 ## Active — bounded folder stacks (2026-09-21)
 
-- Fan and Grid as quick recent-file utilities, capped at 50 items (Fan fewer).
-  Quickshell presentation, small asynchronous folder adapter, bounded thumbnail
-  cache, shared tooltip/plate surfaces, native actions and drag-out.
-  Restart from `df1855e`; the earlier stack implementation was discarded.
-  [Current scope, delivery and acceptance plan](docs/stacks-plan.md).
-  First standalone slice now runs on Wayland with real-folder Fan/Grid and cached
-  image previews. Downloads: 50 selected from 8,970 entries, 46 image previews;
-  warm adapter completes in ~54ms. Six backend tests and the request-generation
-  check pass. Native menus and drag-out are implemented; final visuals,
-  broader thumbnails and dock integration remain open.
-  User checkpoint (2026-09-21): performance and filtering accepted with no observed
-  hiccups. User also verified Fan/Grid drops into Dolphin and another app:
-  drops succeed and the stack closes. Full native-action acceptance remains open.
-  [Surface fade/teardown fix](docs/stacks-blur-teardown.md): use `wp_alpha_modifier`
-  for shared content/blur opacity and commit zero before destroying the surface.
-  The first ordering-only fix failed user verification. Combined protocol traces
-  pass for Fan/Grid; user confirms the blur artifacts are gone. Follow-up uses
-  KWin's `utility` layer-shell type to avoid compositor-added rectangular outlines;
-  user visually verified the classification fix: no remaining teardown artifacts.
-  Focus-loss dismissal and Grid keyboard/filter handling now have behavioral and
-  live focus-transfer checks and user acceptance. Selection
-  follows file identity, navigation reveals rows, and query edits reject old
-  results immediately. Outside presses now dismiss and consume the click, including
-  Fan gaps and panel/dock clicks without focus transfer. A separate input catcher
-  suspends during native menus/drags. User reported full-screen force-blur on that
-  catcher; zero surface alpha now suppresses its blur. Initial mapping and menu
-  restoration pass Wayland protocol checks; user verified the fix and dismissal
-  behavior. Follow-up initializes KDE's effect connection before menus open, so
-  their blur request reaches an opening commit instead of waiting for hover.
-  Fan/Grid traces pass; user verified that menu blur now appears without hover.
-  Native interactions committed as `25cfc73`. Alternative light-glass Fan styling
-  is parked at `cda6957` on `parked/fan-light-glass-2026-09-21`; its layout is
-  restored on master. Fan labels (2026-09-22) are the dock tooltip's own cairo
-  painter ported to a shared `TooltipSurface`/`TooltipLabel` component pair with
-  arrow height zero, fed the live tooltip settings; pills are accepted. Thumbnail
-  coverage and the user's square-frame/drop-shadow styling are accepted
-  (2026-09-23); [review and validation](docs/stacks-thumbnail-coverage.md) records
-  the shadow-layer and alpha-blur tradeoffs. Finish Fan before the dedicated
-  Grid polish pass; retain Fan shadows and decide Grid shadows during that pass.
-  Later settings expose thumbnail frame width, color/opacity, radius and a
-  shadow toggle that bypasses its effect/layer when off. Bounded video extraction
-  and shared filmstrip thumbnails are implemented and user-verified (2026-09-23);
-  files over 500 MB retain icons. A thumbfast-style mpv comparison favored tuned
-  FFmpeg for CPU/memory at similar latency. Fourteen backend tests, shader checks
-  and live Fan/Grid smoke runs pass; eight Downloads videos took 1.26s to generate,
-  33ms cached. [Details and limits](docs/stacks-video-thumbnails.md).
-  Follow-up review adds bounded failure caching and optional FFmpeg packaging;
-  18 backend tests pass. A 50-video Downloads batch generated all previews in
-  7.44s, then reused all 50 in 9.22ms. A Fan toggle to fully disable video
-  thumbnails is deferred to shipping/settings. The user verified directory
-  icons are correct; no fix is needed. Fan native file actions are now
-  user-verified (2026-09-23). Dock integration precedes dedicated Grid polish.
-  Native regressions now execute rename, Copy/Cut-to-Paste and permanent-delete
-  cancel/confirm on disposable files; 12 QtTest results pass offscreen. The
-  production Fan menu lifecycle also passes on Wayland. The user verified Open,
-  Open With, Copy/Cut/Paste, Copy To/Move To, Rename, Trash, permanent deletion
-  and Properties: all green.
-  First dock integration slice implemented (2026-09-24): folder pins from local
-  folder drops/`--pin`, anchored Fan opening, click toggle, resident helper reuse,
-  cancellation/reversal and crash recovery. Rust/frontend/native checks and live
-  Wayland helper + isolated dock checks pass. The user installed the build and
-  verified the first slice (2026-09-24): all checked behavior works flawlessly.
-  Multiple-output validation remains unconfirmed. See the current stacks plan for the
-  checkout-only launch boundary. Per-pin View as (Fan/Grid) and Maximum items
-  controls are now implemented (2026-09-24), with persistence, view-aware defaults
-  and bounded selection. Automated persistence/menu checks and live helper mode
-  switching pass; the user verified these controls and Fan's viewport item cap.
-  A reported Fan Escape focus regression after Grid is fixed and passes a live
-  Wayland regression; the user also confirmed that Escape now dismisses Fan.
-  Pre-packaging hardening (2026-09-24/25): startup-failure notices, request
-  deadlines and isolated folder launches are committed. The fullscreen outside
-  guard is removed: the open folder's tile becomes a close arrow, other outside
-  dismissal is focus loss, and outside clicks reach their target (user-verified
-  2026-09-25). Zoom and tooltips stay live over an open stack, hiding only
-  tooltips under it. Stacks packaging, PDF previews and dedicated Grid polish
-  remain pending.
+- Fan and Grid folder pins: bounded recent-file stacks (Grid at most 50, Fan
+  default 8) with image/video previews, native file actions and drag-out. Dock
+  integration and pre-packaging hardening are done, user-verified on one output.
+  Pending: packaging (the dock still launches the helper from the checkout), PDF
+  previews, dedicated Grid polish, multi-output validation.
+  [Current state, scope and chronology](docs/stacks-plan.md); detail in
+  [teardown](docs/stacks-blur-teardown.md), [thumbnails](docs/stacks-thumbnail-coverage.md)
+  and [video previews](docs/stacks-video-thumbnails.md).
 
 ## Far Future / On Demand
 

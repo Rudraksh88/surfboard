@@ -5,6 +5,36 @@ This supersedes the discarded September 17–20 stack/provider implementation an
 its full-folder model. A working build or isolated rendering test is not feature
 completion. The first acceptance folder is the user's Downloads (8,500+ entries).
 
+## Current state — 2026-09-25
+
+**Works** from a checkout build, user-verified on a single output: folder pins
+from drops or `surfboard --pin`; per-pin Fan (default 8) or Grid (at most 50,
+type-to-filter) with View as / Maximum items menus; cached image and video
+previews; native file actions and drag-out; the open folder's tile becomes a
+close arrow, focus loss dismisses, and zoom/tooltips stay live over the stack;
+helper startup failures and open/close deadlines surface as dock notices; Open
+in File Manager launches isolated through the KIO companion.
+
+**Pending:**
+
+- Packaging. The dock launches the checkout's `stacks/launch.py`, which uses
+  `build/stacks-native` and a locally built Quickshell; the pacman package ships
+  no helper. The helper's stderr (including Quickshell's `org.quickshell` portal
+  warning) still lands in the dock journal.
+- PDF previews.
+- Dedicated Grid polish, including its shadow decision.
+- Multiple outputs and hot-unplug: unverified, only one output has been available.
+- Smaller: the resident helper keeps the tooltip settings it started with, and the
+  frame/shadow/video-thumbnail settings are deferred to the settings stage.
+
+**Evidence:** each dated section under [Progress](#progress) records its
+validation and limits. Live-run logs and captures are in ignored `build/`
+directories (`stacks-prepack-review/`, `stacks-guard-review/`,
+`stacks-dock-review/`, `stacks-pin-settings-review/`). Regressions: `cargo test`,
+frontend tests, `stacks/test_*.py` (`test_hosted.py` is opt-in and needs Wayland),
+CTest in `build/stacks-native`, QML tests in `stacks/ui/`. Topic detail: [teardown](stacks-blur-teardown.md),
+[thumbnails](stacks-thumbnail-coverage.md), [video](stacks-video-thumbnails.md).
+
 ## Product contract
 
 Fan and Grid are quick utilities for recent files, previews, opening, contextual
@@ -695,6 +725,28 @@ Validation: 165 Rust tests, 159 frontend tests and production build, 21 backend
 tests (two opt-in skips), both hosted Wayland regressions and
 `InteractionTest.qml` offscreen pass. `NativeMenuTest.qml` was not rerun: it needs
 the pointer parked and the session was in use; no menu path changed.
+
+### Pre-packaging hardening: code cleanup — 2026-09-25
+
+Item 4 and its follow-up are committed as `1a1109e` and `354d97c`. Item 5 is a
+cleanup; behavior is unchanged except for invalid stored limits.
+
+- `src/stacks.rs` retires the helper through one `reap(child)`, shared by drop
+  and shutdown: close stdin, wait on a thread, never kill, so accepted file jobs,
+  clipboard and drags finish.
+- `src/pins.rs` builds `folder_pin()` directly rather than mutating a separator.
+- `src/stack_settings.rs` explains its lenient `Deserialize`: the settings live in
+  the pins file, so one unknown value must not reject the store. An invalid
+  stored limit (0, above 50, negative, non-integer) now falls back to the view's
+  default instead of clamping to 1 or 50, superseding the clamp described under
+  the per-folder section. Menu changes are still rejected outside 1–50.
+- `stacks/native/hostchannel.cpp` notes that one `HostChannel` exists per
+  process, since its constructor ignores SIGPIPE process-wide.
+
+Validation: 165 Rust tests (145 host, 10 plate, 10 tooltip), including new
+fallback cases, the debug build, the native rebuild and four CTest suites pass.
+No live run: helper spawning and teardown paths are otherwise unchanged. The
+helper's stderr stays in the dock journal for now, by the user's decision.
 
 ### Fan pill styling — 2026-09-22
 

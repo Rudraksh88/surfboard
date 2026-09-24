@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <csignal>
 
+// Exactly one per process (shell.qml): the constructor sets a process-wide SIGPIPE ignore.
 HostChannel::HostChannel(QObject *parent) : QObject(parent) {
     if (!qEnvironmentVariableIsSet("SURFBOARD_STACK_HOST")) return;
     // Losing the host's read end must not kill accepted KIO jobs or clipboard.

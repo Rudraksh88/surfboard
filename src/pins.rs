@@ -862,10 +862,18 @@ pub fn app_pin(app_id: &str) -> Pin {
 }
 
 pub fn folder_pin(path: &str) -> Pin {
-    let mut pin = separator_pin();
-    pin.kind = "folder".into();
-    pin.source.path = Some(path.into());
-    pin
+    Pin {
+        stack: None,
+        id: gen_pin_id(),
+        kind: "folder".to_string(),
+        source: PinSource {
+            path: Some(path.to_string()),
+            ..PinSource::default()
+        },
+        name: None,
+        icon: None,
+        match_spec: None,
+    }
 }
 
 pub fn separator_pin() -> Pin {

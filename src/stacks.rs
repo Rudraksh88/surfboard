@@ -114,14 +114,19 @@ struct Inner {
 
 impl Drop for Inner {
     fn drop(&mut self) {
-        if let Some(mut child) = self.child.get_mut().take() {
-            // EOF dismisses the surface, but lets accepted jobs/clipboard live.
-            child.stdin.take();
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
+        if let Some(child) = self.child.get_mut().take() {
+            reap(child);
         }
     }
+}
+
+/// Closing stdin dismisses the surface but lets accepted file jobs, clipboard
+/// and drags finish, so the helper is never killed, only waited on off-thread.
+fn reap(mut child: Child) {
+    child.stdin.take();
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
 }
 
 impl Stacks {
@@ -261,11 +266,9 @@ impl Stacks {
         self.0
             .process_generation
             .set(self.0.process_generation.get() + 1);
-        if let Some(mut child) = self.0.child.borrow_mut().take() {
-            child.stdin.take();
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
+        let child = self.0.child.borrow_mut().take();
+        if let Some(child) = child {
+            reap(child);
         }
         self.disconnected(error);
     }

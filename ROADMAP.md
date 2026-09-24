@@ -104,7 +104,11 @@ commit when you do.
   switching pass; the user verified these controls and Fan's viewport item cap.
   A reported Fan Escape focus regression after Grid is fixed and passes a live
   Wayland regression; the user also confirmed that Escape now dismisses Fan.
-  Stacks packaging, PDF previews and dedicated Grid polish remain pending.
+  Pre-packaging hardening (2026-09-24/25): startup-failure notices, request
+  deadlines and isolated folder launches are committed. The fullscreen outside
+  guard is removed: the open folder's tile becomes a close arrow, other outside
+  dismissal is focus loss, and outside clicks reach their target (user-verified
+  2026-09-25). Stacks packaging, PDF previews and dedicated Grid polish remain pending.
 
 ## Far Future / On Demand
 

@@ -60,7 +60,13 @@ Scope {
         const nextGrid = message.view === "grid";
         const nextLimit = Math.max(1, Math.min(50, Math.floor(Number(message.limit) || (nextGrid ? 50 : 8))));
         // Transfer output/folder/view only after the old surface's zero-alpha commit.
-        if (panel.visible && (outputName !== message.screen || source.folder !== message.folder || grid !== nextGrid)) {
+        // Reopening during a focus-loss dismissal waits for that unmap too: KWin
+        // returns keyboard focus to a layer surface only when it maps, and a
+        // reversed but unfocused stack could no longer be dismissed from outside.
+        // Arrow and Escape closes keep focus, so those still reverse in place.
+        const unfocusedReversal = closing && !content.Window.active;
+        if (panel.visible && (unfocusedReversal || outputName !== message.screen
+                || source.folder !== message.folder || grid !== nextGrid)) {
             pendingOpen = message;
             close();
             return;
@@ -184,11 +190,6 @@ Scope {
         running: interval > 0
         onTriggered: app.close()
     }
-    OutsideClickGuard {
-        target: panel
-        enabled: panel.visible && !app.closing && !fileActions.interacting
-        onDismissed: app.close()
-    }
     PanelWindow {
         id: panel
         objectName: "stackWindow"
@@ -211,7 +212,8 @@ Scope {
         readonly property real originX: app.grid ? width/2 : FanLayout.originX(width)
         margins.bottom: app.bottomMargin
         margins.left: Math.round(Math.max(8, Math.min(screen.width-width-8, pinX-originX)))
-        // Fan gaps are dismissal targets; the separate guard covers other windows.
+        // Fan gaps remain local dismissal targets. Outside input reaches its
+        // destination; focus loss and the open folder's dock control dismiss us.
         mask: wholeRegion
         Region { id: wholeRegion; item: content }
         BackgroundEffect.blurRegion: app.progress > 0 ? wholeRegion : null

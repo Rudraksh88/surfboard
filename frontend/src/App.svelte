@@ -1,4 +1,6 @@
 <script>
+  import stackCloseIconUrl from './assets/stack-close.svg';
+  import { createStackControl } from './lib/stack-control.js';
   import { folderPreferenceCommand, sameFolderState } from './lib/folder-menu.js';
   import { flushSync, tick, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
@@ -90,6 +92,8 @@
   // live state, fed by the Rust host
   let tasks = $state([]); // one entry per window, including host-assigned matched_pin_id
   let stackOpen = $state(false);
+  const stackControl = createStackControl();
+  let stackPin = $state(null);
   let pins = $state([]); // [{ id, kind, app_id, name, icon }] (see docs/pin-model.md)
   // app_id -> { name, icon }. The fat base64 icons live here, shipped once per
   // app_id (setAppMeta), so the per-window task stream stays light and a launch
@@ -471,6 +475,7 @@
   window.__dock = {
     stackState: (state) => {
       stackOpen = Boolean(state.open);
+      stackPin = stackControl.update(state);
       if (stackOpen) { dismissThumbs(); resetZoom(); }
       if (state.error) showPresentationNotice(state.error);
     },
@@ -1441,6 +1446,12 @@
     }, RASTER_SETTLE_MS);
   });
 
+  // A folder pinned after startup still swaps in the arrow without waiting on an
+  // SVG decode. Memoized, so re-runs on later tile updates are a Map lookup.
+  $effect(() => {
+    if (displayTiles.some((g) => g.kind === 'folder')) iconMip(stackCloseIconUrl, rasterLadder[0]);
+  });
+
   // Keep barely enlarged edge icons on the resting CSS path. The per-button
   // action preserves hysteresis across updates without changing the zoom math.
   function iconRasterMode(node, geometry) {
@@ -1496,7 +1507,7 @@
   );
   const queueRasterWork = createRasterWorkQueue(idle, rasterMotionBusy);
   let warmGeneration = 0;
-  function warmZoomRungs(srcs = [...new Set(displayTiles.map((g) => g.icon).filter(Boolean))]) {
+  function warmZoomRungs(srcs = tileIconSources()) {
     const work = [];
     for (const px of rasterLadder.slice(1)) for (const src of srcs) work.push([src, px]);
     if (work.length === 0) return;
@@ -1515,8 +1526,15 @@
   function decodeStartupIcons() {
     return (startupDecodePromise ??= runStartupDecode());
   }
+  // Every raster a tile can paint: its own icon, plus the close arrow a folder
+  // pin swaps in while its stack is open.
+  function tileIconSources() {
+    const srcs = displayTiles.map((g) => g.icon).filter(Boolean);
+    if (displayTiles.some((g) => g.kind === 'folder')) srcs.push(stackCloseIconUrl);
+    return [...new Set(srcs)];
+  }
   function runStartupDecode() {
-    const srcs = [...new Set(displayTiles.map((g) => g.icon).filter(Boolean))];
+    const srcs = tileIconSources();
     if (srcs.length === 0 || typeof Image === 'undefined') return Promise.resolve();
 
     // Warms the SAME caches the tiles paint from, so startup pays the decode once
@@ -3127,6 +3145,11 @@
   // instead (bulk restore/minimize-all retired — the popup is the precise
   // per-window surface, docs/thumbnail-popup.md redesign #1).
   function primary(g) {
+    if (stackControl.takeClose(g.kind === 'folder' ? g.id : null)) {
+      stackPin = null; // the arrow reverts now; a further click reopens (reversal)
+      toRust({ type: 'closestack' });
+      return;
+    }
     if (g.kind === 'folder') {
       const index = displayTiles.findIndex(tile => tile.id === g.id);
       if (index < 0) return;
@@ -3546,6 +3569,9 @@
     // ZPR-10 strip presses never land on the icon button, so dim the routed
     // column's icon here (icon presses handle their own dim and return null)
     const strip = edgeStripTarget(e);
+    if (!e.target.closest('.icon')) {
+      stackControl.press(e.button === 0 && strip?.g.kind === 'folder' ? strip.g.id : null);
+    }
     if (e.button === 0 && strip && !isSeparator(strip.g) && isRunning(strip.g)) {
       pressedKey = keyOf(strip.g);
     }
@@ -3922,6 +3948,10 @@
 
   function onIconPointerDown(g, e) {
     justDragged = false;
+    if (stackControl.press(e.button === 0 && g.kind === 'folder' ? g.id : null)) {
+      e.preventDefault();
+      return;
+    }
     if (dragCommitting) endCommit();
     if (dragFalling) endFall(); // interrupt an in-flight fall so the press is clean
     // press dim for running apps only — a launch press gets the bounce instead
@@ -4256,6 +4286,7 @@
   }
 
   function onWinPointerLeave() {
+    stackControl.cancelPress();
     pressedKey = null;
     if (menu?.pending) dismissNativeMenu();
     if (dragKey != null && !dragCommitting) abandonDrag(); // cursor left the whole surface
@@ -4646,12 +4677,13 @@
           class:running={isRunning(g)}
           class:minimized={allMinimized(g)}
           class:idle={!isRunning(g)}
+          class:stack-close={g.kind === 'folder' && stackPin === g.id}
           class:launching={isLaunching(g)}
           class:entering={isEntering(g)}
           class:exiting={isExiting(g)}
           class:dragging={dragKey === keyOf(g)}
           class:pressed={pressedKey === keyOf(g)}
-          aria-label={g.name}
+          aria-label={g.kind === 'folder' && stackPin === g.id ? `Close ${g.stack?.view === 'grid' ? 'Grid' : 'Fan'} — ${g.name}` : g.name}
           style={iconStyle(i, g)}
           onclick={() => onIconClick(g)}
           oncontextmenu={(e) => openMenu(g, e)}
@@ -4672,7 +4704,7 @@
                     class:flashing={flashKeys[keyOf(g)]}
                     onanimationiteration={() => onBounceIteration(g)}
                   >
-                    {#if g.icon}
+                    {#if g.icon || (g.kind === 'folder' && stackPin === g.id)}
                       <!-- canvas, not <img>: the pixels come from an ImageBitmap this
                            page owns, so WebKit never re-decodes the icon on a repaint
                            (see iconBitmap — that decode was the reveal stall). -->
@@ -4680,7 +4712,7 @@
                         class="ico"
                         role="img"
                         aria-label={g.name}
-                        use:iconCanvas={{ src: g.icon, i }}
+                        use:iconCanvas={{ src: g.kind === 'folder' && stackPin === g.id ? stackCloseIconUrl : g.icon, i }}
                       ></canvas>
                     {:else}
                       <span class="fallback">{initial(g)}</span>

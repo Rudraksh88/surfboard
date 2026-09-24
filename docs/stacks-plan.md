@@ -322,7 +322,8 @@ Evidence and remaining acceptance:
   current warm-process-launch observations, not click-to-visible latency, a
   controlled before/after comparison, FPS, or host-driven reversal acceptance.
 
-Run the live menu check with a disposable folder containing `one.txt`:
+Run the live menu check with a disposable folder containing `one.txt`, with the
+pointer parked where the stack maps (its popup needs an input serial):
 
 ```sh
 QML_IMPORT_PATH="$PWD/build/stacks-native" \
@@ -581,6 +582,81 @@ The no-handler fallback was reviewed but not forced in this live check.
 All 164 Rust tests and the debug build pass; frontend and native code are unchanged.
 The user subsequently verified the change in their session. Item 4 requires agreement on outside-click behavior
 before removing the fullscreen guard; packaging remains deferred.
+
+### Pre-packaging hardening: outside-click guard removal — 2026-09-25
+
+Item 3 is committed as `77e6cf8`. Item 4 follows the behavior the user agreed,
+after the macOS dock: while a folder's Fan/Grid is open, that folder's dock tile
+becomes a close arrow and clicking it closes the stack. Other dismissal is focus
+loss. Outside clicks now reach their target; the earlier user-approved policy of
+consuming the first outside press is intentionally replaced. Clicks that do not
+move keyboard focus leave the stack open: empty dock areas, the dock's other
+keyboard-less surfaces, and panels. The user verified the change live and accepted it
+for commit (2026-09-25), including the close tile's match to the reference.
+
+- `OutsideClickGuard.qml` is deleted, so the helper no longer maps a fullscreen
+  overlay per output. Fan gaps still dismiss locally.
+- `frontend/src/lib/stack-control.js` shows the arrow on the pin the host
+  publishes. It reverts as soon as closing starts, and at once on an arrow
+  click, so a click during the close animation reopens and the helper reverses.
+  A press on the arrow is captured: a dismissal between press and release cannot
+  turn the release into a reopen. Pressing the arrow does not start a drag.
+- The tile is `frontend/src/assets/stack-close.svg`, drawn through the dock's
+  icon canvas pipeline like every other icon. Its squircle is a superellipse
+  (n 4.5) at 93% of the canvas, fitted to the pinned icons at 0.99 overlap. It
+  has a translucent white fill (40% to 14% top to bottom), a top-left specular
+  rim, and the reference's chevron proportions. One deviation: the reference's
+  dark chevron is illegible on this dark plate, so the chevron is white;
+  changing its `stroke` restores the dark one. The startup decode and idle rung
+  warmer include the arrow, and a folder pinned later warms its resting raster.
+- No separate blur behind the tile: it sits on the dock plate, which is already
+  blurred. Blurring the icon surface itself would need blur-region work there.
+- A reopen during a focus-loss dismissal now waits for the unmap, through the
+  existing transfer path. KWin refocuses a layer surface only when it maps; the
+  real-input check below found that an in-place reversal came back unfocused
+  and then ignored outside clicks and Escape. Arrow and Escape closes keep
+  focus, so those still reverse in place.
+
+Real input (`build/stacks-guard-review/drive.py`, ydotool on eDP-1 at 150%, two
+test layer surfaces, disposable folder): all 14 checks pass. A keyboard-less
+surface, like the dock, receives the press and the stack stays open. A focusable
+surface receives the press and focus loss dismisses through the terminal frame.
+Each remap regains keyboard focus, and a real Escape dismisses. A reopen after a
+focus-loss close arrives focused and dismissible; a host close plus reopen still
+reverses without unmapping. Logs: `drive-log.json`, `drive-results.json`.
+
+Isolated dock (`build/stacks-guard-review/dock.py`, two disposable folder pins,
+clicks injected into the real frontend): the arrow swaps in with the label
+"Close Fan — <name>". An arrow click closes and the tile reverts before any host
+report. Nine rapid clicks end open and eight end closed, with no errors or
+deadline notices. Opening the other folder moves the arrow. WebKit's rendered
+tile raster: `tile-arrow-shown.png`; events: `dock-events.json`.
+
+`NativeMenuTest.qml` passes for Fan and Grid on Wayland. It now needs the pointer
+parked where the stack maps: a Wayland popup needs an input serial, which the
+guard supplied incidentally; a real right-click supplies its own. Its outside
+step maps a normal window and expects focus-loss dismissal through the terminal
+frame. The earlier synthetic outside-press assertion proved nothing and is gone.
+
+Resident helper memory, client-deduplicated DRM figures (MiB), guard at `77e6cf8`
+versus this change. Single runs of `build/stacks-prepack-review/memory.py`:
+
+| stage | PSS before / after | VRAM before / after |
+|---|---|---|
+| Fan open | 203 / 183 | 155 / 83 |
+| Fan closed | 182 / 167 | 100 / 68 |
+| Grid 50 open | 256 / 228 | 190 / 121 |
+| Grid 50 closed | 225 / 202 | 140 / 112 |
+| Grid repeat closed | 237 / 229 | 143 / 118 |
+
+The 2026-09-24 review's guard estimates double-counted DRM file descriptors;
+these figures replace them.
+
+Validation: 158 frontend tests and production build, 21 backend tests (two
+opt-in skips), both hosted Wayland regressions, `InteractionTest.qml` offscreen,
+and four native CTest suites pass. Rust is unchanged. Limits: normal-session
+pointer acceptance is the user's; multi-output remains unverified; whether a
+click dismisses depends on whether its target takes keyboard focus.
 
 ### Fan pill styling — 2026-09-22
 

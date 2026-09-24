@@ -215,7 +215,7 @@ Scope {
         // keyboard interaction without normal-window outlines/close effects.
         WlrLayershell.namespace: "utility"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
-        implicitWidth: app.grid ? Math.min(524, screen.width-16) : Math.min(420, screen.width-16)
+        implicitWidth: app.grid ? Math.min(524, screen.width-16) : Math.min(FanLayout.windowWidth, screen.width-16)
         implicitHeight: app.grid ? Math.min(650, screen.height-app.bottomMargin-24)
             : Math.min(FanLayout.heightForSlots(source.selected
                 ? Math.max(1, source.model.count + (source.matches > source.model.count ? 1 : 0))

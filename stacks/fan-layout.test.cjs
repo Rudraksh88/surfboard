@@ -16,7 +16,7 @@ test('capacity reserves overflow and fits the available height', () => {
 });
 
 test('full filename and icon corners stay within the Fan throughout motion', () => {
-    for (const width of [304, 360, 420]) {
+    for (const width of [304, 360, 420, layout.windowWidth]) {
         for (const count of [1, 2, 9, 13, 24]) {
             const height = layout.heightForSlots(count);
             for (let frame = 0; frame <= 30; frame++) {
@@ -53,6 +53,16 @@ test('stagger is bounded and reversible, including larger limits', () => {
             assert.ok(Number.isFinite(current) && current >= previous && current <= 1);
             previous = current;
         }
+    }
+});
+
+test('each resting row stands normal to the curve through the icon centres', () => {
+    const h = 1e-4;
+    for (const count of [1, 2, 9, 12, 24, 51]) for (let index = 0; index < count; index++) {
+        const dx = layout.offset(index + h, count) - layout.offset(index - h, count);
+        const tangent = Math.atan2(dx, 2 * h * layout.step) * 180 / Math.PI;
+        assert.ok(Math.abs(layout.angle(index, count) - tangent) < 1e-6,
+            `count=${count}, item=${index}: ${layout.angle(index, count)} vs ${tangent}`);
     }
 });
 

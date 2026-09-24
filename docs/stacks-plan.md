@@ -25,7 +25,8 @@ in File Manager launches isolated through the KIO companion.
 - Dedicated Grid polish, including its shadow decision.
 - Multiple outputs and hot-unplug: unverified, only one output has been available.
 - Smaller: the resident helper keeps the tooltip settings it started with, and the
-  frame/shadow/video-thumbnail settings are deferred to the settings stage.
+  frame/shadow/video-thumbnail settings and a Fan bend slider are deferred to the
+  settings stage.
 
 **Evidence:** each dated section under [Progress](#progress) records its
 validation and limits. Live-run logs and captures are in ignored `build/`
@@ -747,6 +748,32 @@ Validation: 165 Rust tests (145 host, 10 plate, 10 tooltip), including new
 fallback cases, the debug build, the native rebuild and four CTest suites pass.
 No live run: helper spawning and teardown paths are otherwise unchanged. The
 helper's stderr stays in the dock journal for now, by the user's decision.
+
+### Fan rows follow the curve — 2026-09-25
+
+User nit: the top rows turned in place instead of following the curve. Row
+rotation was a fixed linear tilt (14° at the top) unrelated to the curve, whose
+top tangent is 11.6° for nine rows and flattens as rows are added (8.5° for 12,
+4.1° for 24). `FanLayout.angle` now returns the tangent of the `offset` curve,
+so each row's horizontal axis is normal to it. That fix alone left positions,
+the curve, motion and window sizing unchanged; mid-motion rows still scale their
+resting angle by their pose. A stronger fan now means a larger `bend`, which
+turns the rows with it. The user then set `bend` to 75 (top tangent 13.5° for
+nine rows, 9.9° for 12). At the old fixed 110 px right inset, a nine-row Fan
+topped by a thumbnail pushed its tilted corner past the window edge, which the
+clipping test caught. The inset is now `bend + 46`, and the Fan window grows
+with the curve (`windowWidth = 420 + bend - 64`, 431 px), keeping the label
+room and edge clearance of the accepted layout. The thumbnail shadow's faint
+tail reaches the edge at alpha 5/255, the same as before the change.
+
+Validation: the Fan layout test (5 cases, including a new numeric-tangent check
+that fails on the old tilt) and `InteractionTest.qml` offscreen pass. Content
+captures of a disposable 14-image folder at limit 11 on eDP-1, before and after:
+`build/stacks-fan-curve-review/compare.png`; bend 75 with 12 and nine rows
+in `bend75-final.png`. The clipping test now includes the real window width.
+The hosted Wayland regression passes. The user accepted the rotation fix and
+bend 75 (2026-09-25). A bend slider joins the deferred Fan settings; any
+remaining edge cases of other bends get covered with it.
 
 ### Fan pill styling — 2026-09-22
 

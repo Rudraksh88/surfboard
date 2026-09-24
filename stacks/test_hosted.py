@@ -101,7 +101,15 @@ class HostedTests(unittest.TestCase):
                 try:
                     wait("ready")
                     opening("1")
-                    wait("shown", "1")
+                    opened = wait("opened", "1")
+                    shown = wait("shown", "1")
+                    # The dock hides tooltips under this zone (relative to the
+                    # anchor x). Fan: the whole panel until items arrive, then
+                    # just the bottom row: its pill left of the icon, the icon's
+                    # right edge (half of 64) right of the anchor.
+                    self.assertGreater(opened["zone"][1] - opened["zone"][0], shown["zone"][1] - shown["zone"][0])
+                    self.assertAlmostEqual(shown["zone"][1], 32, delta=1)
+                    self.assertLess(shown["zone"][0], -32 - 14)
                     send(op="close", token="1")
                     wait("closing", "1")
                     opening("2")  # reverse the closing motion before its final commit
@@ -122,6 +130,10 @@ class HostedTests(unittest.TestCase):
                     opening("7", view="grid", limit=5)
                     shown = wait("shown", "7")
                     self.assertEqual((shown["view"], shown["items"]), ("grid", 5))
+                    left, right = shown["zone"]  # Grid: its whole panel, centred on the anchor
+                    self.assertLess(left, 0)
+                    self.assertGreater(right, 0)
+                    self.assertGreater(right - left, 400)
                     opening("8", view="grid", limit=99)
                     shown = wait("shown", "8")
                     self.assertEqual((shown["limit"], shown["items"]), (50, 50))

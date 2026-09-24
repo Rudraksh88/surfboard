@@ -108,7 +108,9 @@ commit when you do.
   deadlines and isolated folder launches are committed. The fullscreen outside
   guard is removed: the open folder's tile becomes a close arrow, other outside
   dismissal is focus loss, and outside clicks reach their target (user-verified
-  2026-09-25). Stacks packaging, PDF previews and dedicated Grid polish remain pending.
+  2026-09-25). Zoom and tooltips stay live over an open stack, hiding only
+  tooltips under it. Stacks packaging, PDF previews and dedicated Grid polish
+  remain pending.
 
 ## Far Future / On Demand
 

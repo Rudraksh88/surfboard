@@ -1,6 +1,6 @@
 <script>
   import stackCloseIconUrl from './assets/stack-close.svg';
-  import { createStackControl } from './lib/stack-control.js';
+  import { createStackControl, tooltipOverlapsStack } from './lib/stack-control.js';
   import { folderPreferenceCommand, sameFolderState } from './lib/folder-menu.js';
   import { flushSync, tick, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
@@ -94,6 +94,9 @@
   let stackOpen = $state(false);
   const stackControl = createStackControl();
   let stackPin = $state(null);
+  // Span the open stack occupies above the dock (screen-centre coordinates);
+  // tooltips overlapping it stay hidden, all others keep working.
+  let stackZone = $state(null);
   let pins = $state([]); // [{ id, kind, app_id, name, icon }] (see docs/pin-model.md)
   // app_id -> { name, icon }. The fat base64 icons live here, shipped once per
   // app_id (setAppMeta), so the per-window task stream stays light and a launch
@@ -476,7 +479,10 @@
     stackState: (state) => {
       stackOpen = Boolean(state.open);
       stackPin = stackControl.update(state);
-      if (stackOpen) { dismissThumbs(); resetZoom(); }
+      stackZone = stackOpen && Array.isArray(state.zone) ? state.zone : null;
+      // Only an opening displaces the popup: a click on a grouped app closes the
+      // stack and opens its popup, and the closing report must not undo that.
+      if (stackPin) dismissThumbs();
       if (state.error) showPresentationNotice(state.error);
     },
     setTasks: (t) => {
@@ -2216,7 +2222,6 @@
     magnify(point);
   }
   function magnify(e) {
-    if (stackOpen) return;
     if (profiling) return; // __magProfile owns the cursor for the length of a sweep
     if (!startupDone) {
       suppressStartupHover(e);
@@ -2464,7 +2469,7 @@
     // !hoverInside covers the ease-out: the pointer is already gone but the hover math
     // still runs a few frames to shrink the row, and it must not re-show the tooltip
     // resetZoom just hid (that flickered the native surface hide/show/hide).
-    if (stackOpen || thumbs || !startupDone || !hoverInside || index < 0 || !nextTiles[index]) {
+    if (thumbs || !startupDone || !hoverInside || index < 0 || !nextTiles[index]) {
       tooltipVisible = false;
       return;
     }
@@ -2748,6 +2753,10 @@
     const w = Math.min(TOOLTIP_MAX_W, Math.max(1, Math.ceil(tooltipEl.offsetWidth + TOOLTIP_WIDTH_FUDGE)));
     const h = Math.max(1, Math.ceil(tooltipEl.offsetHeight));
     const bottom = TOOLTIP_ANCHOR_BOTTOM;
+    if (tooltipOverlapsStack(cx, w, stackZone)) {
+      sendTooltipPlateHidden();
+      return;
+    }
     const key = `1:${cx}:${w}:${h}:${bottom}:${tooltipName}`;
     if (key === lastTooltipPlateKey) return;
 
@@ -2778,6 +2787,7 @@
     tooltipVisible;
     tooltipName;
     tooltipX;
+    stackZone;
     surfaceSettings.tooltip.padding_x;
     surfaceSettings.tooltip.padding_y;
     scheduleTooltipPlate();
@@ -3343,11 +3353,18 @@
   }
 
   function openThumbs(key, viaHover = true) {
-    if (stackOpen || !startupDone || menu || dragKey != null || dropActive || dropSettling) return;
+    // One popup at a time: a dwell or click that opens this popup closes an open
+    // stack first, as a menu and this popup already dismiss each other. The host
+    // drops popup requests while a stack still shows.
+    if (!startupDone || menu || dragKey != null || dropActive || dropSettling) return;
     if (thumbHoverKey !== key) return; // cursor moved on during the dwell
     const idx = displayTiles.findIndex((t) => keyOf(t) === key);
     const g = idx >= 0 ? displayTiles[idx] : null;
     if (!thumbEligible(g)) return;
+    if (stackPin && stackControl.takeClose(stackPin)) {
+      stackPin = null;
+      toRust({ type: 'closestack' });
+    }
     // viaHover/openedAt let the click toggle tell "close the popup I have been looking
     // at" from "my click was already in flight when the dwell opened it" — see primary().
     thumbs = { g, key, token: nextMenuToken(), viaHover, openedAt: performance.now() };
@@ -4704,18 +4721,28 @@
                     class:flashing={flashKeys[keyOf(g)]}
                     onanimationiteration={() => onBounceIteration(g)}
                   >
-                    {#if g.icon || (g.kind === 'folder' && stackPin === g.id)}
+                    {#if g.icon}
                       <!-- canvas, not <img>: the pixels come from an ImageBitmap this
                            page owns, so WebKit never re-decodes the icon on a repaint
                            (see iconBitmap — that decode was the reveal stall). -->
                       <canvas
                         class="ico"
+                        class:stack-base={g.kind === 'folder'}
                         role="img"
                         aria-label={g.name}
-                        use:iconCanvas={{ src: g.kind === 'folder' && stackPin === g.id ? stackCloseIconUrl : g.icon, i }}
+                        use:iconCanvas={{ src: g.icon, i }}
                       ></canvas>
                     {:else}
-                      <span class="fallback">{initial(g)}</span>
+                      <span class="fallback" class:stack-base={g.kind === 'folder'}>{initial(g)}</span>
+                    {/if}
+                    {#if g.kind === 'folder'}
+                      <!-- The close arrow, always rastered so opening its stack
+                           cross-fades instead of waiting on a paint. -->
+                      <canvas
+                        class="ico stack-arrow"
+                        aria-hidden="true"
+                        use:iconCanvas={{ src: stackCloseIconUrl, i }}
+                      ></canvas>
                     {/if}
                     {#if g.windows.length > 1}
                       {@const badgeLabel = counterBadgeLabel(g.windows.length, surfaceSettings.counter_badge)}
@@ -5219,6 +5246,26 @@
   }
   .icon .ico {
     filter: var(--ico-shadow-filter, none);
+  }
+  /* Folder tile <-> close arrow cross-fade while its stack is open. Opacity only,
+     and specific enough to beat the magnifying/rest rules that turn .ico's
+     transform transition off; a click almost always lands mid-magnification.
+     A transition comes from the state being entered: visibility flips at once
+     when fading in, and only after the fade when fading out, so the hidden
+     raster leaves painting without cutting its fade short. */
+  .dock .icon .ico.stack-base,
+  .dock .icon .fallback.stack-base,
+  .dock .icon.stack-close .ico.stack-arrow {
+    opacity: 1;
+    visibility: visible;
+    transition: opacity var(--stack-fade, 180ms) ease-out, visibility 0s;
+  }
+  .dock .icon .ico.stack-arrow,
+  .dock .icon.stack-close .ico.stack-base,
+  .dock .icon.stack-close .fallback.stack-base {
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity var(--stack-fade, 180ms) ease-out, visibility 0s linear var(--stack-fade, 180ms);
   }
   /* macOS-style press feedback: darken the icon art while the press is down.
      On its own wrapper, NOT chained onto the shadow var — `none brightness()`

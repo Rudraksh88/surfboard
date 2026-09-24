@@ -1103,7 +1103,6 @@ fn build_dock(app: &Application) {
         let thumb_session = thumb_session.clone();
         let thumb_gen = thumb_gen.clone();
         let stacks = stacks.clone();
-        let stack_open = stack_open.clone();
         let anchor = anchor.clone();
         let min_geoms = min_geoms.clone();
         let icon_size = icon_size.clone();
@@ -1357,9 +1356,10 @@ fn build_dock(app: &Application) {
                         &tooltip,
                         &format!(
                             "tooltip {} {} {} {} {} {}",
+                            // An open stack does not hide tooltips wholesale:
+                            // the frontend drops only those overlapping its zone.
                             if *visible
                                 && !visibility_manager.hidden()
-                                && !stack_open.get()
                                 && config.borrow().behavior.tooltip_enabled
                             {
                                 1
@@ -1400,7 +1400,9 @@ fn build_dock(app: &Application) {
                     dismiss_native_menu(&menu_helper);
                 }
                 bridge::Command::Thumbs { spec } => {
-                    if stack_open.get() { return; }
+                    // The frontend closes a showing stack before asking, so
+                    // a request that still finds one showing is stale.
+                    if stacks.showing() { return; }
                     let spec = thumbs_spec_with_tooltip_geometry(spec, &config.borrow());
                     show_thumbs(&webview, &win, &spec, &thumb_session, &thumb_gen)
                 }

@@ -15,10 +15,22 @@ Item {
     readonly property bool overflow: source.matches > source.model.count
     readonly property int count: source.model.count + (overflow ? 1 : 0)
 
+    // Horizontal span of the bottom row (pill and icon) at its final pose, in
+    // this item's coordinates, or null before the selection arrives. Only this
+    // row sits in the dock's tooltip band; higher rows clear it.
+    function bottomRowExtent() {
+        const pair = rows.count > 0 ? rows.itemAt(0) : null;
+        if (!pair) return null;
+        return [root.originX - root.iconSize / 2 - Layout.labelGap - pair.labelWidth,
+            root.originX + root.iconSize / 2];
+    }
+
     Repeater {
+        id: rows
         model: root.visible ? root.count : 0
         delegate: Item {
             id: pair
+            readonly property real labelWidth: label.width
             required property int index
             readonly property bool more: index === root.source.model.count
             readonly property var record: more ? null : root.source.model.get(index)

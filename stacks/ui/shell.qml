@@ -35,8 +35,20 @@ Scope {
         }
     }
     function report(event) {
-        host.send({event: event, token: token, view: grid ? "grid" : "fan",
-            limit: source.limit, items: source.model.count});
+        const message = {event: event, token: token, view: grid ? "grid" : "fan",
+            limit: source.limit, items: source.model.count};
+        if (event === "opened" || event === "shown") message.zone = zone();
+        host.send(message);
+    }
+    // Horizontal span this stack occupies in the dock's tooltip band, relative
+    // to the anchor x the host sent, so the dock hides only colliding tooltips.
+    // Grid fills its panel; Fan uses its bottom row, or its whole panel until
+    // the selection arrives.
+    function zone() {
+        const row = grid ? null : fan.bottomRowExtent();
+        const left = panel.margins.left + (row ? row[0] : 0);
+        const right = panel.margins.left + (row ? row[1] : panel.width);
+        return [left - panel.pinX, right - panel.pinX];
     }
     function receive(message) {
         if (hostGone) return;

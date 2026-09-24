@@ -29,3 +29,11 @@ export function createStackControl() {
     cancelPress() { pressed = null; },
   };
 }
+
+// True when a tooltip centred at `cx` with width `w` would overlap the open
+// stack's zone, both in screen-centre coordinates, within `gap` px. The host
+// sends the zone only while a stack owns the space above the dock.
+export function tooltipOverlapsStack(cx, w, zone, gap = 8) {
+  if (!Array.isArray(zone) || zone.length !== 2) return false;
+  return cx + w / 2 + gap > zone[0] && cx - w / 2 - gap < zone[1];
+}

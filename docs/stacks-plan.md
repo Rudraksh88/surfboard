@@ -658,6 +658,44 @@ and four native CTest suites pass. Rust is unchanged. Limits: normal-session
 pointer acceptance is the user's; multi-output remains unverified; whether a
 click dismisses depends on whether its target takes keyboard focus.
 
+### Dock stays live over an open stack — 2026-09-25
+
+Follow-up nits after `1a1109e`, requested by the user, who verified them live and
+accepted them for commit (2026-09-25).
+
+- The folder tile and its close arrow cross-fade over 180 ms. Folder tiles keep
+  both rasters mounted. The opacity-only transition is specific enough to survive
+  the magnifying and rest rules that set `transition: none` on `.ico`, since a
+  click almost always lands mid-magnification. The faded-out raster leaves
+  painting once its fade ends.
+- Zoom and tooltips stay active while a stack is open. The helper reports the
+  horizontal span it occupies in the tooltip band with `opened` and `shown`,
+  relative to its anchor. Grid reports its panel. Fan reports its bottom row
+  (pill and icon), or its whole panel until items arrive; higher rows clear the
+  band. The host converts the span to screen-centre coordinates and publishes it
+  as `zone`. The dock hides only tooltips overlapping it, with 8 px clearance.
+- Regression from `1a1109e`, fixed: clicking an app group with two or more
+  windows while a stack showed did nothing, because popups stayed blocked. A
+  click or hover dwell that opens the popup now closes the stack first: one
+  popup at a time, as a menu and this popup already dismiss each other. The
+  host gates popups on the stack still showing.
+
+Evidence in `build/stacks-guard-review/`. `tooltips.py` runs an isolated dock with
+six folder pins, the last one Grid. Opacity samples ramp 0 to 1 in about 180 ms
+in both directions while the row is magnified. With a Fan on the first pin, its
+own tooltip and its neighbour's are hidden and the rest show. The Grid hides the
+three tiles under its panel and shows the far one. Tooltips return on close.
+`popup.py hover|click` injects two windows. A hover dwell or a click on the
+group sends the close, then the popup request, and the host starts the popup
+helper (it reports unavailable in the isolated session, which has no window
+capture). Dwelling on the open folder itself keeps the stack. The hosted Wayland regression
+now asserts both zone shapes.
+
+Validation: 165 Rust tests, 159 frontend tests and production build, 21 backend
+tests (two opt-in skips), both hosted Wayland regressions and
+`InteractionTest.qml` offscreen pass. `NativeMenuTest.qml` was not rerun: it needs
+the pointer parked and the session was in use; no menu path changed.
+
 ### Fan pill styling — 2026-09-22
 
 User direction: Fan labels are the dock icon tooltip with arrow height zero,

@@ -513,8 +513,26 @@ events. Return-to-rest peak alpha of the arrow tile's interior, with rest at 152
 full zoom and rest are pixel-identical to the original build (zero differing
 pixels over three cycles each). A single-canvas rebuild measured under 1 ms
 (WebKit's timer resolution). `page2.html` isolates the mechanism. The harness
-measures WebKit's output, not KWin's final composite; no frame-time
-measurements of the live dock were taken.
+measures WebKit's output, not KWin's final composite.
+
+Performance check (2026-09-25, `capture_perf.py`, frame capture off): a 24-icon
+dock at DPR 2, six cycles of a 1.5 s scrub across about five icons and a release,
+with and without the fix. Only the rebuild column differs:
+
+| | without fix | with fix |
+|---|---|---|
+| rAF interval median / p99 / max | 16 / 18 / 19 ms | 16 / 18 / 18 ms |
+| WebProcess CPU for the run | 3.44 s | 3.44 s |
+| Layer rebuilds per scrub / per zoom end | 0 / 24 | about 10 / 26 |
+
+One rebuild (display toggle plus forced layout) costs 0.03 ms on that dock,
+averaged over 200 repetitions to beat WebKit's 1 ms timer. The fix adds about
+12 per zoom cycle, about 0.4 ms spread over many frames. Limits: the virtual
+output runs at 60 Hz, not the user's 120 Hz; intervals are page rAF timing,
+not KWin presentation timing; the small texture re-upload per rebuild happens
+in the compositor and is only visible through frame pacing. If a future
+WebKitGTK moves the 128x128 line, the risk is the flash returning, not a
+slowdown; `page2.html` rechecks the line.
 
 Live verification (2026-09-25): the user confirmed the flash is gone and icon
 fidelity matches what they always had.

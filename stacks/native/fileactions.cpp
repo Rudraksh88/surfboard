@@ -221,10 +221,14 @@ void FileActions::startDrag(const QUrl &url, const QString &iconName, const QUrl
     checkFinished();
 }
 
-void FileActions::finishPopup() {
-    m_closing = true;
+void FileActions::dismissPopup() {
     cancelLookup();
     if (m_menu) m_menu->close();
+}
+
+void FileActions::finishPopup() {
+    m_closing = true;
+    dismissPopup();
     QMetaObject::invokeMethod(this, &FileActions::checkFinished, Qt::QueuedConnection);
 }
 

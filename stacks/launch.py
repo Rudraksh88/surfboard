@@ -30,6 +30,7 @@ def main():
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--capture", type=Path, help="Save a content-only PNG after opening")
     parser.add_argument("--timeout", type=int, default=0, help="Close after milliseconds (0: interactive)")
+    parser.add_argument("--host", action="store_true", help="Read dock requests from stdin; reuse the helper")
     args = parser.parse_args()
     if args.limit is not None and not 1 <= args.limit <= 50:
         parser.error("--limit must be between 1 and 50")
@@ -43,6 +44,8 @@ def main():
     if not binary:
         parser.error("Quickshell 0.3.1 is required; see docs/stacks-plan.md")
     env = os.environ.copy()
+    if args.host:
+        env["SURFBOARD_STACK_HOST"] = "1"
     native = repo / "build/stacks-native"
     if not (native / "Surfboard/Stacks/Native/qmldir").is_file():
         parser.error("Build the native module with bash scripts/stacks-run.sh (see docs/stacks-plan.md)")

@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+test('folder pins keep stable identity and cannot claim running windows', () => {
+  const folder = { id: 'folder-pin', kind: 'folder', name: 'Downloads', app_id: 'org.kde.dolphin' };
+  const task = { uuid: 'dolphin-window', app_id: 'org.kde.dolphin', matched_pin_id: folder.id };
+  const groups = buildTaskGroups([task], [folder], {});
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].id, folder.id);
+  assert.equal(groups[0].kind, 'folder');
+  assert.deepEqual(groups[0].windows, []);
+  assert.deepEqual(groups[1].windows, [task]);
+});
+
 import {
   buildTaskGroups,
   launchSatisfiedByRunningSibling,

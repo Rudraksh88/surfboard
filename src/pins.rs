@@ -69,7 +69,15 @@ pub struct PinImportResult {
 
 impl Pin {
     pub fn app_id(&self) -> Option<&str> {
-        self.source.app_id.as_deref()
+        (self.kind == "app")
+            .then_some(self.source.app_id.as_deref())
+            .flatten()
+    }
+
+    pub fn folder_path(&self) -> Option<&str> {
+        (self.kind == "folder")
+            .then_some(self.source.path.as_deref())
+            .flatten()
     }
 
     pub fn launch_timeout_ms(&self) -> u64 {
@@ -122,6 +130,8 @@ impl IconSource {
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
 pub struct PinSource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_id: Option<String>,
 }
@@ -185,6 +195,7 @@ pub enum MatchMode {
 
 #[derive(serde::Serialize)]
 pub struct PinDto {
+    pub folder_path: Option<String>,
     pub id: String,
     pub kind: String,
     pub app_id: Option<String>,
@@ -418,7 +429,7 @@ impl CompiledPin {
         pin: &Pin,
         identity: &impl Fn(&str) -> crate::apps::EntryIdentity,
     ) -> Option<Self> {
-        if pin.kind == "separator" {
+        if pin.kind != "app" {
             return None;
         }
         let mut implicit = None;
@@ -730,6 +741,7 @@ pub fn prepare_portable_pins(
             kind: "app".into(),
             source: PinSource {
                 app_id: Some(app_id.to_string()),
+                ..PinSource::default()
             },
             name,
             icon,
@@ -836,11 +848,19 @@ pub fn app_pin(app_id: &str) -> Pin {
         kind: "app".to_string(),
         source: PinSource {
             app_id: Some(app_id.to_string()),
+            ..PinSource::default()
         },
         name: None,
         icon: None,
         match_spec: None,
     }
+}
+
+pub fn folder_pin(path: &str) -> Pin {
+    let mut pin = separator_pin();
+    pin.kind = "folder".into();
+    pin.source.path = Some(path.into());
+    pin
 }
 
 pub fn separator_pin() -> Pin {
@@ -991,6 +1011,7 @@ mod tests {
             kind: "app".to_string(),
             source: PinSource {
                 app_id: Some(app_id.to_string()),
+                ..PinSource::default()
             },
             name: None,
             icon: None,

@@ -92,7 +92,14 @@ commit when you do.
   production Fan menu lifecycle also passes on Wayland. The user verified Open,
   Open With, Copy/Cut/Paste, Copy To/Move To, Rename, Trash, permanent deletion
   and Properties: all green.
-  PDF previews and dock integration remain pending.
+  First dock integration slice implemented (2026-09-24): folder pins from local
+  folder drops/`--pin`, anchored Fan opening, click toggle, resident helper reuse,
+  cancellation/reversal and crash recovery. Rust/frontend/native checks and live
+  Wayland helper + isolated dock checks pass. The user installed the build and
+  verified the first slice (2026-09-24): all checked behavior works flawlessly.
+  Multiple-output validation remains unconfirmed. See the current stacks plan for the
+  checkout-only launch boundary. Per-pin view/limit settings, stacks packaging,
+  PDF previews and dedicated Grid polish remain pending.
 
 ## Far Future / On Demand
 

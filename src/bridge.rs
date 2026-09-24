@@ -143,6 +143,10 @@ pub enum Command {
     /// Dismiss the thumbnail popup (frontend-owned grace timer expired, or a
     /// hard dismissal: click, scroll, menu, drag, drop, edit).
     CloseThumbs,
+    /// Toggle the authoritative folder pin at the dock's logical anchor.
+    Stack { id: String, offset_x: f64, bottom: f64 },
+    CloseStack,
+    OpenFolder { id: String },
     /// Open the WebKit web inspector on the icon webview (Dev menu, ZPR-11).
     Inspector,
     /// Re-read externally editable dock content, refresh presentation caches,

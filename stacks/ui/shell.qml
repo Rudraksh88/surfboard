@@ -15,19 +15,104 @@ Scope {
     property real progress: 0
     property bool closing: false
     property string actionError: ""
-    Component.onCompleted: QuickshellSettings.watchFiles = false
-    readonly property int bottomMargin: Number(Quickshell.env("SURFBOARD_STACK_BOTTOM") || "90")
-    readonly property real requestedX: Number(Quickshell.env("SURFBOARD_STACK_X") || "-1")
+    readonly property bool hosted: Quickshell.env("SURFBOARD_STACK_HOST") === "1"
+    property bool hostGone: false
+    property string token: ""
+    property string outputName: ""
+    property var pendingOpen: null
+    Component.onCompleted: {
+        QuickshellSettings.watchFiles = false;
+        if (hosted) host.send({event: "ready"});
+    }
+    HostChannel {
+        id: host
+        onReceived: message => app.receive(message)
+        onDisconnected: {
+            app.hostGone = true;
+            app.pendingOpen = null;
+            app.close();
+            if (!panel.visible && !fileActions.dragging) fileActions.finishPopup();
+        }
+    }
+    function report(event) { host.send({event: event, token: token}); }
+    function receive(message) {
+        if (hostGone) return;
+        if (message.op === "close") {
+            pendingOpen = null;
+            token = message.token || token;
+            if (closing && !panel.visible) hidden();
+            else close();
+            return;
+        }
+        if (message.op !== "open" || !message.token || !message.folder) return;
+        if (fileActions.interacting) { pendingOpen = message; return; }
+        const screen = Quickshell.screens.find(s => s.name === message.screen);
+        if (!screen) {
+            pendingOpen = null;
+            token = message.token;
+            close();
+            host.send({event: "unavailable", token: message.token});
+            return;
+        }
+        // Transfer output/folder only after the old surface's zero-alpha commit.
+        if (panel.visible && (outputName !== message.screen || source.folder !== message.folder)) {
+            pendingOpen = message;
+            close();
+            return;
+        }
+        pendingOpen = null;
+        token = message.token;
+        outputName = message.screen;
+        panel.screen = screen;
+        requestedX = Math.max(0, Math.min(screen.width, Number(message.x)));
+        bottomMargin = Math.max(0, Math.min(screen.height - 80, Number(message.bottom)));
+        finalFrame.cancel();
+        closing = false;
+        actionError = "";
+        source.folder = message.folder;
+        source.query = "";
+        source.refresh();
+        motion.to = 1;
+        if (panel.visible) motion.restart();
+        report("opened");
+    }
+    function hidden() {
+        report("closed");
+        if (!hosted || hostGone) fileActions.finishPopup();
+        else if (pendingOpen) { const next = pendingOpen; pendingOpen = null; receive(next); }
+    }
+    Connections {
+        target: Quickshell
+        function onScreensChanged() {
+            if (!app.hosted || !app.outputName || Quickshell.screens.some(s => s.name === app.outputName)) return;
+            // The removed output cannot submit a final frame. Retire its lease
+            // explicitly, keeping the native action/drag owner alive in memory.
+            app.closing = true;
+            filterDelay.stop();
+            captureDelay.stop();
+            source.cancel();
+            fileActions.dismissPopup();
+            motion.stop();
+            finalFrame.cancel();
+            app.progress = 0;
+            panel.visible = false;
+            app.hidden();
+        }
+    }
+    property int bottomMargin: Number(Quickshell.env("SURFBOARD_STACK_BOTTOM") || "90")
+    property real requestedX: Number(Quickshell.env("SURFBOARD_STACK_X") || "-1")
     readonly property int requestedLimit: Number(Quickshell.env("SURFBOARD_STACK_LIMIT") || (grid ? "50" : "8"))
 
     function close() {
         if (closing) return;
         if (fileActions.dragging) return; // dragFinished closes after the native source is released
         closing = true;
+        fileActions.dismissPopup();
+        report("closing");
         filterDelay.stop();
         captureDelay.stop();
         source.cancel();
-        if (!panel.visible) { fileActions.finishPopup(); return; }
+        if (!panel.visible) { hidden(); return; }
         motion.to = 0;
         motion.restart();
     }
@@ -44,7 +129,7 @@ Scope {
                 // Keep mapped until the terminal QML/blur state reaches Qt's
                 // buffer commit; hiding here retains the preceding blur frame.
                 finalFrame.arm();
-            } else captureDelay.start();
+            } else { app.report("shown"); captureDelay.start(); }
         }
     }
     FolderSource {
@@ -58,7 +143,7 @@ Scope {
         onErrorChanged: {
             if (error && !panel.visible) { panel.visible = true; motion.restart(); }
         }
-        Component.onCompleted: refresh()
+        Component.onCompleted: { if (!app.hosted) refresh(); }
     }
     Timer {
         id: filterDelay; interval: 140
@@ -131,6 +216,10 @@ Scope {
                 onFailed: message => { app.actionError = message; actionErrorTimer.restart(); }
                 onInteractingChanged: {
                     if (dragging) { filterDelay.stop(); source.cancel(); }
+                    if (!interacting && app.pendingOpen) Qt.callLater(() => {
+                        if (app.pendingOpen) app.receive(app.pendingOpen);
+                    });
+                    if (!interacting && app.hostGone) app.close();
                 }
             }
             FocusDismissal {
@@ -153,7 +242,7 @@ Scope {
                     if (!app.closing) return;
                     console.log("Stack terminal frame submitted; dismissing");
                     panel.visible = false;
-                    fileActions.finishPopup();
+                    app.hidden();
                 }
             }
             FanView {

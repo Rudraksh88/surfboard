@@ -290,6 +290,13 @@ function bulkSection(g) {
 // `ctx` carries provider-fed data from App.svelte:
 // { desktops, players, places, recents, menuSettings }.
 export function appMenuItems(g, ctx = {}) {
+  if (g.kind === 'folder') return [
+    { type: 'header', label: g.name, icon: g.icon },
+    { id: 'folder:stack', label: 'Open Fan' },
+    { id: 'folder:open', label: 'Open in File Manager' },
+    { type: 'sep' },
+    { id: 'togglepin', label: 'Unpin' },
+  ];
   const sections = [
     windowsSection(g),
     mediaSection(g, ctx),

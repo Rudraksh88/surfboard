@@ -21,6 +21,7 @@ public:
     Q_INVOKABLE void showMenu(QQuickItem *anchor, const QUrl &url, const QPointF &point);
     Q_INVOKABLE void open(const QUrl &url);
     Q_INVOKABLE void startDrag(const QUrl &url, const QString &iconName, const QUrl &preview = {});
+    Q_INVOKABLE void dismissPopup();
     Q_INVOKABLE void finishPopup();
 signals:
     void interactingChanged();

@@ -35,10 +35,10 @@ const isPlasmaShellTask = (task) =>
 export function buildTaskGroups(tasks, pins, appMeta) {
   const windowsByPin = new Map();
   const unmatched = new Map();
-  const pinIds = new Set(pins.map((pin) => pin.id));
+  const pinIds = new Set(pins.filter((pin) => pin.kind === 'app').map((pin) => pin.id));
   const defaultPinByAppId = new Map();
   for (const pin of pins) {
-    if (pin.app_id && !pin.match_spec && !defaultPinByAppId.has(pin.app_id)) {
+    if (pin.kind === 'app' && pin.app_id && !pin.match_spec && !defaultPinByAppId.has(pin.app_id)) {
       defaultPinByAppId.set(pin.app_id, pin.id);
     }
   }
@@ -87,6 +87,7 @@ export function buildTaskGroups(tasks, pins, appMeta) {
   const groups = pins.map((pin) => ({
     id: pin.id,
     kind: pin.kind,
+    folder_path: pin.folder_path,
     app_id: pin.app_id,
     name: pin.name,
     icon: pin.icon,

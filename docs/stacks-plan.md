@@ -334,12 +334,91 @@ build/quickshell-local/src/quickshell --path stacks/ui/NativeMenuTest.qml
 ctest --test-dir build/stacks-native --output-on-failure
 ```
 
-Deferred to dock integration: coordinate input exclusion/host dismissal with
+Original standalone boundary (addressed by the first dock slice below):
+coordinate input exclusion/host dismissal with
 the dock's hover, zoom and edge trigger; the standalone full-screen catcher
 currently intercepts those inputs while open. It also allocates a static output-
 sized Qt Quick buffer per screen. Helper reuse/supervision, output transfer and
-reversal belong to the host integration slice. Do not remove the user-approved
+reversal belonged to the host integration slice. Do not remove the user-approved
 first-click consumption policy as an incidental integration fix.
+
+### First dock integration slice — 2026-09-24
+
+Implemented and user-accepted (2026-09-24). The user installed the build,
+verified the first slice and reported: "Works flawlessly." This closes the
+normal-session acceptance checkpoint; multiple-output/hot-unplug coverage was
+not separately identified in that report.
+
+- Existing external folder drops and `surfboard --pin /absolute/folder` create
+  stable folder pins (`kind: "folder"`, `source.path`). Local `file://` URIs and
+  symlink aliases are canonicalized/deduplicated; invalid mixed batches persist
+  nothing. Folder pins cannot claim Dolphin or other application windows.
+  They use the folder theme icon/basename, retain existing presentation overrides,
+  support reorder/unpin, and offer Open Fan / Open in File Manager. Middle-click
+  opens the directory in the default file manager. Portable preset exports still
+  omit machine-local folder pins.
+- A click sends the pin id and resting dock anchor. `src/stacks.rs` resolves the
+  dock's actual GDK output connector and output-local logical x; y uses the same
+  screen-edge conversion as tooltips/task previews. The accepted Fan layout
+  clamps near edges. This slice uses Fan's existing eight-item default; per-pin
+  view/limit controls follow separately.
+- One lazily started helper reads bounded NDJSON requests through `HostChannel`.
+  It remains resident while hidden. Every opening refreshes the bounded source;
+  superseding work cancels the adapter and rejects old generations. Same-folder
+  close/reopen reverses the current animation; folder/output replacement waits
+  for the previous zero-alpha frame before remapping. Standalone launching still
+  works and retains its prior exit behavior.
+- Request tokens prevent an old close from releasing the new popup's visibility
+  lease. The dock stays visible through final-frame submission; existing zoom
+  easing returns to rest and hover/tooltips/task previews are suppressed while
+  the stack owns interaction. The outside guard continues consuming the first
+  outside press, including on the dock: pressing the open pin dismisses it;
+  another press can reopen it. The dock is deliberately not punched through the
+  guard, so another app cannot launch from that dismissal press.
+- Popup dismissal cancels pending native menu lookup and closes menus while
+  preserving accepted jobs, dialogs, clipboard ownership and active drag sources.
+  Host EOF dismisses and then waits for accepted work before helper exit. Process
+  EOF/crash releases dock state and the next open spawns a new helper; startup has
+  a five-second readiness deadline. Frontend reload dismisses its previous Fan.
+- Accepted thumbnails, filmstrips, shadows and pill styling are unchanged.
+
+Validation: `cargo test` (139 host + 10 plate + 10 tooltip tests), debug/release builds,
+all 15 frontend test files and production build, all four native CTest suites
+(including reusable menu cancellation), 19 Python backend tests, Fan layout test,
+and the opt-in `stacks/test_hosted.py` Wayland regression pass. The native KIO
+tests require access to session worker sockets; the sandbox-only run cannot
+create those sockets and is not a feature failure.
+
+On eDP-1 at 150% scale, the hosted regression verifies reuse, close reversal,
+folder replacement, cancellation of a queued replacement, unavailable output,
+missing-folder error display, and host EOF. The existing production Fan native
+menu test also passes: menu open, Escape, guard restoration, consumed outside
+press and terminal-frame dismissal. An isolated dock with disposable config/pins
+and the actual built frontend/host passes folder-button open, toggle-close,
+reopen, helper crash and recovery on the next click. Evidence:
+`build/stacks-dock-review/events.json` and `host.log`. That isolated D-Bus session
+lacks the normal KWin window-management grant/effect service; it establishes the
+host/frontend/helper round trip, not normal-session blur, input or visual acceptance.
+
+Re-run the hosted regression with a real output connector:
+
+```sh
+STACKS_TEST_OUTPUT=eDP-1 python3 -m unittest discover -s stacks -p test_hosted.py
+```
+
+Scope boundary: the host currently launches the checkout's `stacks/launch.py`
+and its existing `build/stacks-native` module/local Quickshell, with the launcher
+retaining its system-Quickshell fallback. Build that native module before dock
+testing; Cargo does not package/build it yet. Agent-run validation used disposable
+config/pins and left the installed dock and desktop-effect settings untouched;
+the user subsequently installed and verified the build. Packaging/resource discovery,
+live tooltip-setting updates in the resident helper, per-pin view/limit controls,
+PDF previews and dedicated Grid polish remain pending. The helper keeps the
+tooltip settings supplied at startup; no pill rendering or style values changed.
+Normal-session behavior is now user-accepted. Multiple physical outputs/hot-unplug
+remain unconfirmed; there was only one connected output for the agent-run checks.
+The accepted fullscreen outside guard retains
+its existing per-output buffer allocation.
 
 ### Fan pill styling — 2026-09-22
 

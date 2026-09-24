@@ -88,6 +88,7 @@
 
   // live state, fed by the Rust host
   let tasks = $state([]); // one entry per window, including host-assigned matched_pin_id
+  let stackOpen = $state(false);
   let pins = $state([]); // [{ id, kind, app_id, name, icon }] (see docs/pin-model.md)
   // app_id -> { name, icon }. The fat base64 icons live here, shipped once per
   // app_id (setAppMeta), so the per-window task stream stays light and a launch
@@ -467,6 +468,11 @@
     if (!applyRaf) applyRaf = requestAnimationFrame(flushIncoming);
   }
   window.__dock = {
+    stackState: (state) => {
+      stackOpen = Boolean(state.open);
+      if (stackOpen) { dismissThumbs(); resetZoom(); }
+      if (state.error) console.error('Stacks:', state.error);
+    },
     setTasks: (t) => {
       pendingTasks = t;
       scheduleFlush();
@@ -2191,6 +2197,7 @@
     magnify(point);
   }
   function magnify(e) {
+    if (stackOpen) return;
     if (profiling) return; // __magProfile owns the cursor for the length of a sweep
     if (!startupDone) {
       suppressStartupHover(e);
@@ -2438,7 +2445,7 @@
     // !hoverInside covers the ease-out: the pointer is already gone but the hover math
     // still runs a few frames to shrink the row, and it must not re-show the tooltip
     // resetZoom just hid (that flickered the native surface hide/show/hide).
-    if (thumbs || !startupDone || !hoverInside || index < 0 || !nextTiles[index]) {
+    if (stackOpen || thumbs || !startupDone || !hoverInside || index < 0 || !nextTiles[index]) {
       tooltipVisible = false;
       return;
     }
@@ -3118,6 +3125,15 @@
   // instead (bulk restore/minimize-all retired — the popup is the precise
   // per-window surface, docs/thumbnail-popup.md redesign #1).
   function primary(g) {
+    if (g.kind === 'folder') {
+      const index = displayTiles.findIndex(tile => tile.id === g.id);
+      if (index < 0) return;
+      dismissThumbs();
+      toRust({ type: 'stack', id: g.id,
+        offset_x: restRow(displayTiles).centers[index] ?? 0,
+        bottom: TOOLTIP_ANCHOR_BOTTOM });
+      return;
+    }
     if (!isRunning(g)) {
       if (g.app_id) {
         markLaunching(g);
@@ -3163,6 +3179,7 @@
   function auxclick(g, e) {
     if (e.button !== 1) return;
     e.preventDefault();
+    if (g.kind === 'folder') { toRust({ type: 'openfolder', id: g.id }); return; }
     if (g.app_id && g.app_id !== SETTINGS_APP_ID && !g.window_scoped) {
       toRust({ type: 'launch', app_id: g.app_id });
     }
@@ -3301,7 +3318,7 @@
   }
 
   function openThumbs(key, viaHover = true) {
-    if (!startupDone || menu || dragKey != null || dropActive || dropSettling) return;
+    if (stackOpen || !startupDone || menu || dragKey != null || dropActive || dropSettling) return;
     if (thumbHoverKey !== key) return; // cursor moved on during the dwell
     const idx = displayTiles.findIndex((t) => keyOf(t) === key);
     const g = idx >= 0 ? displayTiles[idx] : null;
@@ -3659,7 +3676,11 @@
         return;
     }
     if (!g) return; // dock menu dismissed / unknown id
-    if (id.startsWith('activate:')) {
+    if (id === 'folder:open') {
+      if (currentPinG) toRust({ type: 'openfolder', id: currentPinG.id });
+    } else if (id === 'folder:stack') {
+      if (currentPinG) primary(currentPinG);
+    } else if (id.startsWith('activate:')) {
       toRust({ type: 'activate', uuid: id.slice('activate:'.length) });
     } else if (id === 'newwindow') {
       if (g.app_id) {
@@ -4251,6 +4272,7 @@
 
   function onKeydown(e) {
     if (e.key !== 'Escape') return;
+    if (stackOpen) { toRust({ type: 'closestack' }); return; }
     if (menu?.pending) {
       e.preventDefault();
       dismissNativeMenu();
@@ -4276,7 +4298,7 @@
   // Quick zoom-flash on an already-pinned icon so a redundant drop is acknowledged.
   function flashPinned(appId) {
     if (!appId) return;
-    const candidates = displayTiles.filter((g) => g.pinned && g.app_id === appId);
+    const candidates = displayTiles.filter((g) => g.pinned && (g.app_id === appId || g.folder_path === appId));
     const targets = candidates.filter((g) => !g.match_spec);
     const keys = (targets.length ? targets : candidates)
       .map(keyOf)

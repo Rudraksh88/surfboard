@@ -19,9 +19,9 @@ const MAX_TARGET_CHARS: usize = 16 * 1024;
 pub struct PinBatch {
     /// Stable ids of pins created by this operation (used by the drop animation).
     pub added_pin_ids: Vec<String>,
-    /// Canonical app ids created by this operation (used by CLI feedback).
+    /// App ids or canonical folder paths created (legacy D-Bus field name).
     pub added_app_ids: Vec<String>,
-    /// Canonical app ids which already had a default app pin.
+    /// App ids or canonical folder paths already pinned.
     pub already_app_ids: Vec<String>,
 }
 
@@ -32,7 +32,7 @@ impl PinBatch {
 }
 
 /// Validate all external targets, remove aliases/repeats within the request,
-/// insert any missing app pins, and persist once. Validation is atomic: an
+/// insert any missing app/folder pins, and persist once. Validation is atomic: an
 /// invalid target leaves the pin list untouched.
 pub fn pin_targets(
     targets: &[String],
@@ -40,56 +40,70 @@ pub fn pin_targets(
     at: Option<usize>,
 ) -> Result<PinBatch, String> {
     if targets.is_empty() {
-        return Err("No desktop files were provided".to_string());
+        return Err("No folders or desktop files were provided".to_string());
     }
 
     let mut seen = HashSet::new();
-    let mut app_ids = Vec::new();
+    let mut candidates = Vec::new();
     for target in targets {
-        let app_id = app_id_from_target(target)
+        let pin = pin_from_target(target)
             .map_err(|error| format!("{}: {error}", quoted_target(target)))?;
-        if seen.insert(app_id.clone()) {
-            app_ids.push(app_id);
+        let key = (
+            pin.kind.clone(),
+            pin.folder_path().or(pin.app_id()).unwrap().to_string(),
+        );
+        if seen.insert(key) {
+            candidates.push(pin);
         }
     }
-
-    let result = insert_app_ids(app_ids, current, at);
+    let mut next = current.clone();
+    let result = insert_pins(candidates, &mut next, at);
     if result.changed() {
-        pins::save(current);
+        pins::save_checked(&next)?;
+        *current = next;
     }
     Ok(result)
 }
 
-fn insert_app_ids(app_ids: Vec<String>, current: &mut Vec<Pin>, at: Option<usize>) -> PinBatch {
+fn insert_pins(candidates: Vec<Pin>, current: &mut Vec<Pin>, at: Option<usize>) -> PinBatch {
     let mut result = PinBatch::default();
     let mut position = at.map(|index| index.min(current.len()));
-
-    for app_id in app_ids {
-        if current
-            .iter()
-            .any(|pin| pins::is_default_app_pin_for(pin, &app_id))
-        {
-            result.already_app_ids.push(app_id);
+    for pin in candidates {
+        let target = pin.folder_path().or(pin.app_id()).unwrap().to_string();
+        let duplicate = current.iter().any(|existing| {
+            if pin.kind == "folder" {
+                existing.folder_path() == Some(target.as_str())
+            } else {
+                pins::is_default_app_pin_for(existing, &target)
+            }
+        });
+        if duplicate {
+            result.already_app_ids.push(target);
             continue;
         }
-
-        let pin = pins::app_pin(&app_id);
         result.added_pin_ids.push(pin.id.clone());
-        result.added_app_ids.push(app_id);
+        result.added_app_ids.push(target);
         match position {
             Some(index) => {
-                let index = index.min(current.len());
                 current.insert(index, pin);
                 position = Some(index + 1);
             }
             None => current.push(pin),
         }
     }
-
     result
 }
 
-fn app_id_from_target(target: &str) -> Result<String, String> {
+#[cfg(test)]
+fn insert_app_ids(app_ids: Vec<String>, current: &mut Vec<Pin>, at: Option<usize>) -> PinBatch {
+    insert_pins(
+        app_ids.iter().map(|id| pins::app_pin(id)).collect(),
+        current,
+        at,
+    )
+}
+
+fn pin_from_target(target: &str) -> Result<Pin, String> {
     if target.trim().is_empty() {
         return Err("target is empty".to_string());
     }
@@ -106,7 +120,12 @@ fn app_id_from_target(target: &str) -> Result<String, String> {
     let path = file
         .path()
         .ok_or_else(|| "only local paths and file:// URIs are supported".to_string())?;
-    desktop_app_id(&path)
+    if path.is_dir() {
+        let path = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+        let path = path.to_str().ok_or("Folder path is not valid UTF-8")?;
+        return Ok(pins::folder_pin(path));
+    }
+    desktop_app_id(&path).map(|id| pins::app_pin(&id))
 }
 
 fn desktop_app_id(path: &Path) -> Result<String, String> {
@@ -288,5 +307,44 @@ mod tests {
             desktop_app_id(Path::new("/tmp")).unwrap_err(),
             "target is not a file"
         );
+    }
+
+    #[test]
+    fn folder_paths_uris_and_symlinks_deduplicate_without_becoming_apps() {
+        let root =
+            std::env::temp_dir().join(format!("surfboard-folder-pins-{}", std::process::id()));
+        let folder = root.join("spaces ' and # ü");
+        std::fs::create_dir_all(&folder).unwrap();
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(&folder, &alias).unwrap();
+        let uri = gio::File::for_path(&folder).uri().to_string();
+        let candidates = vec![
+            pin_from_target(folder.to_str().unwrap()).unwrap(),
+            pin_from_target(&uri).unwrap(),
+            pin_from_target(alias.to_str().unwrap()).unwrap(),
+        ];
+        let mut current = vec![pins::app_pin("org.kde.dolphin")];
+        let result = insert_pins(candidates, &mut current, Some(0));
+        assert_eq!(current.len(), 2);
+        assert_eq!(result.added_pin_ids.len(), 1);
+        assert_eq!(result.already_app_ids.len(), 2);
+        assert_eq!(current[0].folder_path(), folder.to_str());
+        assert!(current[0].app_id().is_none());
+        let round_trip: Pin =
+            serde_json::from_str(&serde_json::to_string(&current[0]).unwrap()).unwrap();
+        assert_eq!(round_trip.id, current[0].id);
+        assert_eq!(round_trip.folder_path(), folder.to_str());
+        assert!(pin_from_target("https://example.com/folder").is_err());
+        assert!(pin_from_target(root.join("missing").to_str().unwrap()).is_err());
+        // Validation is all-or-nothing and never persists a partially valid batch.
+        let before = serde_json::to_string(&current).unwrap();
+        assert!(pin_targets(
+            &[uri, root.join("missing").to_string_lossy().into_owned()],
+            &mut current,
+            None
+        )
+        .is_err());
+        assert_eq!(serde_json::to_string(&current).unwrap(), before);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

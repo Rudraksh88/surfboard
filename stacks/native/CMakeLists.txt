@@ -17,7 +17,7 @@ qt_add_qml_module(stacks-native
     SOURCES framecompletion.h framecompletion.cpp surfacefade.h surfacefade.cpp
         fileactions.h fileactions.cpp actionlifetime.h actionlifetime.cpp
         tooltippaint.h tooltippaint.cpp tooltipsurface.h tooltipsurface.cpp
-        mimeicons.h mimeicons.cpp)
+        mimeicons.h mimeicons.cpp hostchannel.h hostchannel.cpp)
 qt_add_shaders(stacks-native thumbnail-shaders
     PREFIX "/surfboard/stacks"
     FILES thumbnail.frag)

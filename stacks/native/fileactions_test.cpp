@@ -87,6 +87,24 @@ private slots:
         QVERIFY(!actions.interacting());
         QVERIFY(!QApplication::activePopupWidget());
     }
+    void residentDismissCancelsLookupAndAllowsAnotherMenu() {
+        QTemporaryDir folder;
+        const auto path = folder.filePath(QStringLiteral("item.txt"));
+        writeFile(path);
+        QQuickWindow window;
+        FileActions actions(window.contentItem());
+        QSignalSpy finished(&actions, &FileActions::finished);
+        actions.showMenu(window.contentItem(), QUrl::fromLocalFile(path), QPointF(10, 10));
+        actions.dismissPopup();
+        QTest::qWait(100);
+        QVERIFY(!actions.interacting());
+        QCOMPARE(finished.count(), 0);
+        actions.showMenu(window.contentItem(), QUrl::fromLocalFile(path), QPointF(10, 10));
+        QTRY_VERIFY(actions.interacting());
+        actions.dismissPopup();
+        QTRY_VERIFY(!actions.interacting());
+        QCOMPARE(finished.count(), 0);
+    }
     void submenusAndPropertiesKeepTheirLifetime() {
         QTemporaryDir folder;
         const auto path = folder.filePath(QStringLiteral("properties.txt"));

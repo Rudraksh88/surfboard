@@ -6,6 +6,7 @@ mod launcher;
 mod monitor_shim;
 mod mpris;
 mod pinning;
+mod stacks;
 mod pins;
 mod places;
 mod portal;
@@ -880,6 +881,12 @@ fn build_dock(app: &Application) {
     // child's stdin open (replacement specs) and streams NDJSON events back.
     let thumb_session: ThumbSession = Rc::new(RefCell::new(None));
     let thumb_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    let stack_open = Rc::new(Cell::new(false));
+    let stacks = stacks::Stacks::new(&webview, stack_open.clone());
+    {
+        let stacks = stacks.clone();
+        app.connect_shutdown(move |_| stacks.shutdown());
+    }
     // Minimize-geometry: the invisible anchor surface (published by the wl thread)
     // used as the panel reference and the frontend's resting icon rects keyed by
     // window uuid, so custom-matched windows target their owning pin's icon.
@@ -929,6 +936,7 @@ fn build_dock(app: &Application) {
         last_input.clone(),
         menu_open.clone(),
         thumb_session.clone(),
+        stack_open.clone(),
         dialog_open.clone(),
         settings_session.clone(),
     );
@@ -1093,6 +1101,8 @@ fn build_dock(app: &Application) {
         let preset_store = preset_store.clone();
         let thumb_session = thumb_session.clone();
         let thumb_gen = thumb_gen.clone();
+        let stacks = stacks.clone();
+        let stack_open = stack_open.clone();
         let anchor = anchor.clone();
         let min_geoms = min_geoms.clone();
         let icon_size = icon_size.clone();
@@ -1147,6 +1157,7 @@ fn build_dock(app: &Application) {
                     // It has also forgotten any open thumbnail popup: reap it so a
                     // reload can't leave an orphaned surface up.
                     dismiss_thumbs(&thumb_session, &thumb_gen);
+                    stacks.close();
                     sent_meta.borrow_mut().clear();
                     send_app_meta(
                         &webview,
@@ -1347,6 +1358,7 @@ fn build_dock(app: &Application) {
                             "tooltip {} {} {} {} {} {}",
                             if *visible
                                 && !visibility_manager.hidden()
+                                && !stack_open.get()
                                 && config.borrow().behavior.tooltip_enabled
                             {
                                 1
@@ -1387,6 +1399,7 @@ fn build_dock(app: &Application) {
                     dismiss_native_menu(&menu_helper);
                 }
                 bridge::Command::Thumbs { spec } => {
+                    if stack_open.get() { return; }
                     let spec = thumbs_spec_with_tooltip_geometry(spec, &config.borrow());
                     show_thumbs(&webview, &win, &spec, &thumb_session, &thumb_gen)
                 }
@@ -1399,6 +1412,23 @@ fn build_dock(app: &Application) {
                 }
                 bridge::Command::CloseThumbs => {
                     dismiss_thumbs(&thumb_session, &thumb_gen);
+                }
+                bridge::Command::Stack { id, offset_x, bottom } => {
+                    if let Some(pin) = pins.borrow().iter().find(|p| p.id == *id && p.folder_path().is_some()) {
+                        dismiss_thumbs(&thumb_session, &thumb_gen);
+                        surface_send(&tooltip, "tooltip 0 0 1 1 0 _");
+                        stacks.toggle_at(pin, &win, *offset_x, *bottom, &config.borrow());
+                    }
+                }
+                bridge::Command::CloseStack => stacks.close(),
+                bridge::Command::OpenFolder { id } => {
+                    if let Some(path) = pins.borrow().iter().find(|p| p.id == *id).and_then(Pin::folder_path) {
+                        let uri = gio::File::for_path(path).uri();
+                        gio::AppInfo::launch_default_for_uri_async(&uri, None::<&gio::AppLaunchContext>,
+                            None::<&gio::Cancellable>, |result| {
+                                if let Err(error) = result { eprintln!("[stacks] open folder: {error}"); }
+                            });
+                    }
                 }
                 bridge::Command::Inspector => {
                     if let Some(inspector) = webview.inspector() {
@@ -3738,10 +3768,14 @@ fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[Pin]) {
     let list: Vec<PinDto> = pins
         .iter()
         .map(|p| {
-            let app_id = p.source.app_id.clone();
+            let app_id = p.app_id().map(str::to_string);
             let (derived_name, derived_icon) = match &app_id {
                 Some(a) => resolver.meta(a),
-                None => (String::new(), None),
+                None => p.folder_path().map(|path| {
+                    let name = std::path::Path::new(path).file_name().and_then(|s| s.to_str()).unwrap_or(path).to_string();
+                    let icon = resolver.resolve_icon_override("theme", "folder").ok();
+                    (name, icon)
+                }).unwrap_or_default(),
             };
             let desktop_actions = app_id
                 .as_deref()
@@ -3781,6 +3815,7 @@ fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[Pin]) {
                 identity.launch_exec_alias(app_id).map(str::to_string)
             });
             PinDto {
+                folder_path: p.folder_path().map(str::to_string),
                 id: p.id.clone(),
                 kind: p.kind.clone(),
                 app_id,
@@ -5654,6 +5689,7 @@ struct DockVisibilityInner {
     last_input: Rc<Cell<(i32, i32)>>,
     menu_open: Rc<RefCell<Option<String>>>,
     thumb_session: ThumbSession,
+    stack_open: Rc<Cell<bool>>,
     // Frontend-owned internal pointer reorder. Unlike external DnD there are no
     // wl_data_device enter/leave events, so the bridge explicitly owns this
     // visibility lease until the follower's landing/fall spring completes.
@@ -5793,6 +5829,7 @@ impl DockVisibilityManager {
         last_input: Rc<Cell<(i32, i32)>>,
         menu_open: Rc<RefCell<Option<String>>>,
         thumb_session: ThumbSession,
+        stack_open: Rc<Cell<bool>>,
         dialog_open: Rc<RefCell<Option<DialogFlow>>>,
         settings_session: SettingsSlot,
     ) -> Self {
@@ -5820,6 +5857,7 @@ impl DockVisibilityManager {
             last_input,
             menu_open,
             thumb_session,
+            stack_open,
             reorder_drag_active: Cell::new(false),
             dialog_open,
             settings_session,
@@ -6591,6 +6629,7 @@ impl DockVisibilityManager {
         held_for_settings
             || self.0.menu_open.borrow().is_some()
             || self.0.thumb_session.borrow().is_some()
+            || self.0.stack_open.get()
             || self.0.dialog_open.borrow().is_some()
     }
 

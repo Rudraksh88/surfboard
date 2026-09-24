@@ -1,7 +1,11 @@
 # Pin model — architecture & design
 
 **Status:** implementation in progress. Typed identity/migration, separators, and
-presentation overrides are implemented; later pin kinds and fields remain design.
+presentation overrides are implemented. Folder pins now persist `kind: "folder"`
+and `source.path` with the same stable ids (2026-09-24). They open the bounded Fan,
+never match running windows, and derive a folder icon/name; per-pin stack settings
+remain pending. Other pin kinds and fields below remain design. The
+[bounded stacks plan](stacks-plan.md) supersedes the provider sketch for folders.
 This supersedes the old `app_id`-string pin model and is the foundation several
 backlog items build on
 (ZPR-15 pin anything, ZPR-16 custom icons/names, ZPR-26 separators, ZPR-12

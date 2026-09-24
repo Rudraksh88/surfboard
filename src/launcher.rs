@@ -43,6 +43,31 @@ pub fn open_uri(app_id: &str, uri: &str) {
     send(request("open", app_id, Some(uri), None));
 }
 
+/// Folder pins use the configured file manager through the same isolated
+/// launcher as app pins, so restarting the dock cannot stop the file manager.
+pub fn open_folder(path: &str) {
+    let uri = gio::File::for_path(path).uri();
+    let app_id = gio::AppInfo::default_for_type("inode/directory", false)
+        .and_then(|app| app.id())
+        .map(|id| id.strip_suffix(".desktop").unwrap_or(&id).to_owned())
+        .filter(|id| !id.is_empty());
+    if let Some(app_id) = app_id {
+        open_uri(&app_id, &uri);
+    } else {
+        eprintln!("[launch] No desktop handler for inode/directory; falling back to GIO for {uri}");
+        gio::AppInfo::launch_default_for_uri_async(
+            &uri,
+            None::<&gio::AppLaunchContext>,
+            None::<&gio::Cancellable>,
+            |result| {
+                if let Err(error) = result {
+                    eprintln!("[launch] open folder: {error}");
+                }
+            },
+        );
+    }
+}
+
 pub fn launch_action(app_id: &str, action: &str) {
     send(request("action", app_id, None, Some(action)));
 }

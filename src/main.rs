@@ -1432,11 +1432,7 @@ fn build_dock(app: &Application) {
                 }
                 bridge::Command::OpenFolder { id } => {
                     if let Some(path) = pins.borrow().iter().find(|p| p.id == *id).and_then(Pin::folder_path) {
-                        let uri = gio::File::for_path(path).uri();
-                        gio::AppInfo::launch_default_for_uri_async(&uri, None::<&gio::AppLaunchContext>,
-                            None::<&gio::Cancellable>, |result| {
-                                if let Err(error) = result { eprintln!("[stacks] open folder: {error}"); }
-                            });
+                        launcher::open_folder(path);
                     }
                 }
                 bridge::Command::Inspector => {

@@ -548,6 +548,40 @@ and helper-initiated close through its terminal frame. Source changes are limite
 to the host lifecycle module; frontend/QML/native rendering remain unchanged.
 Launch isolation (item 3) follows separately.
 
+### Pre-packaging hardening: folder launch isolation — 2026-09-25
+
+Item 2 is committed as `ac80e0c`. The user verified item 3 and accepted it for commit:
+
+- The folder-pin Open in File Manager action and middle-click resolve the
+  default `inode/directory` handler, strip the `.desktop` suffix and use
+  `launcher::open_uri`. The existing KIO companion handles activation and
+  launch isolation. `main.rs` remains a thin adapter to `launcher::open_folder`.
+- Only a missing desktop handler uses the prior asynchronous GIO fallback,
+  with an explicit journal message. A companion failure does not trigger an
+  unisolated fallback. Source folder paths still pass through GIO URI encoding.
+
+Live evidence: `python3 build/stacks-prepack-review/launch.py` injects a
+middle-click into the real folder-pin button on Wayland. Disposable configuration
+sets a temporary default desktop entry that starts a fresh Dolphin, so the test
+also verifies handler selection rather than a hard-coded Dolphin id. Its folder
+path includes spaces, `#`, an apostrophe and Unicode; KIO's local-path expansion
+arrives intact. `systemctl --user status` places Dolphin PID **1468423** in its
+own `app-surfboard\\x2ddirectory\\x2dreview@….service` under `app.slice`, outside
+the temporary dock service's control group. Restarting that entire dock service
+changes the dock PID **1468104 → 1468436**, while the same Dolphin PID/start time
+and app unit survive. Evidence: `build/stacks-prepack-review/launch-events.json`,
+`launch-unit-before.log`, `launch-unit-after.log` and `launch-host.log`.
+
+The test dock and Dolphin use a private D-Bus session to avoid the installed
+singletons; a test-only companion wrapper restores the normal session bus for
+the real KIO launcher's access to the user manager. Only disposable test services
+are restarted/stopped. This verifies the launch path and process ownership, not
+manual middle-click/activation acceptance in the normal desktop session.
+The no-handler fallback was reviewed but not forced in this live check.
+All 164 Rust tests and the debug build pass; frontend and native code are unchanged.
+The user subsequently verified the change in their session. Item 4 requires agreement on outside-click behavior
+before removing the fullscreen guard; packaging remains deferred.
+
 ### Fan pill styling — 2026-09-22
 
 User direction: Fan labels are the dock icon tooltip with arrow height zero,

@@ -127,9 +127,7 @@ impl Stacks {
             return;
         }
         if let Err(error) = self.ensure(tooltip) {
-            eprintln!("[stacks] {error}");
-            self.disconnected();
-            self.publish(Some(&error));
+            self.shutdown_with_error(Some(&error));
             return;
         }
         let settings = pin.stack.unwrap_or_default();
@@ -138,7 +136,9 @@ impl Stacks {
             "screen":screen, "x":x, "bottom":bottom,
             "view":settings.view, "limit":settings.effective_limit()}))
         {
-            self.shutdown();
+            self.shutdown_with_error(Some(
+                "Stacks helper disconnected before the folder could open. Try again.",
+            ));
             return;
         }
         self.publish(None);
@@ -153,6 +153,13 @@ impl Stacks {
     }
 
     pub fn shutdown(&self) {
+        self.shutdown_with_error(None);
+    }
+
+    fn shutdown_with_error(&self, error: Option<&str>) {
+        if let Some(error) = error {
+            eprintln!("[stacks] {error}");
+        }
         self.0
             .process_generation
             .set(self.0.process_generation.get() + 1);
@@ -162,7 +169,7 @@ impl Stacks {
                 let _ = child.wait();
             });
         }
-        self.disconnected();
+        self.disconnected(error);
     }
 
     fn write(&self, message: &Value) -> bool {
@@ -191,13 +198,14 @@ impl Stacks {
         );
     }
 
-    fn disconnected(&self) {
+    fn disconnected(&self, error: Option<&str>) {
+        self.0.ready.set(false);
         let generation = self.0.requests.borrow().generation;
         *self.0.requests.borrow_mut() = Requests {
             generation,
             ..Requests::default()
         };
-        self.publish(None);
+        self.publish(error);
     }
 
     fn ensure(&self, tooltip: &impl serde::Serialize) -> Result<(), String> {
@@ -212,7 +220,12 @@ impl Stacks {
         }
         // This slice runs from a checkout; packaged resource discovery follows
         // with stacks packaging. Never fall back to an unrelated installed UI.
-        let launcher = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("stacks/launch.py");
+        // Explicit test-only override for startup-failure/recovery checks.
+        let launcher = std::env::var_os("SURFBOARD_STACK_TEST_LAUNCHER")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("stacks/launch.py")
+            });
         if !launcher.is_file() {
             return Err("Stacks launcher is unavailable".into());
         }
@@ -226,7 +239,7 @@ impl Stacks {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("Could not start stacks helper: {e}"))?;
         let stdout = child
             .stdout
             .take()
@@ -267,13 +280,12 @@ impl Stacks {
             }
             if let Some(inner) = weak.upgrade() {
                 if inner.process_generation.get() == process_generation {
-                    Stacks(inner.clone()).disconnected();
-                    if let Some(mut child) = inner.child.borrow_mut().take() {
-                        child.stdin.take();
-                        std::thread::spawn(move || {
-                            let _ = child.wait();
-                        });
-                    }
+                    let error = (!inner.ready.get()).then_some(
+                        "Stacks helper exited before it was ready. Check the helper dependencies and try again.",
+                    );
+                    // Retire this generation so its readiness timer cannot
+                    // publish a second error or affect a replacement helper.
+                    Stacks(inner).shutdown_with_error(error);
                 }
             }
         });
@@ -281,8 +293,9 @@ impl Stacks {
         glib::timeout_add_local_once(std::time::Duration::from_secs(5), move || {
             if let Some(inner) = weak.upgrade() {
                 if inner.process_generation.get() == process_generation && !inner.ready.get() {
-                    eprintln!("[stacks] helper did not become ready within five seconds");
-                    Stacks(inner).shutdown();
+                    Stacks(inner).shutdown_with_error(Some(
+                        "Stacks helper did not become ready within five seconds. Try again.",
+                    ));
                 }
             }
         });

@@ -474,6 +474,40 @@ QtTest-injected into the live shell; the user subsequently confirmed the Escape
 fix in their session. No real pins or installed binaries were changed by these checks.
 Packaging/resource discovery is the next stage.
 
+### Pre-packaging hardening: startup failures — 2026-09-24
+
+The review handoff pauses packaging for ordered hardening items. Item 1 is
+accepted for commit; the remaining items follow separately.
+
+- A helper exit before `ready`, the five-second readiness timeout, and launcher
+  lookup/spawn/open-write failures release the dock's visibility hold and publish
+  an error through `stackState`. The frontend displays it using the existing
+  presentation notice. Startup diagnostics remain in the dock journal.
+- Retirement invalidates the process generation, so an exited helper's pending
+  readiness timer cannot emit a duplicate notice or affect a replacement. The
+  next click starts a fresh helper; successful helpers remain resident.
+- `SURFBOARD_STACK_TEST_LAUNCHER=/absolute/path/to/fixture.py` is an explicit
+  **test-only** override, invoked with `python3 ... --host`. Without it, the
+  checkout launcher remains the only path. An invalid override fails visibly;
+  it never falls back to an unrelated installed UI. This is not resource discovery.
+
+Live evidence: `build/stacks-prepack-review/run.py` starts an isolated dock with
+disposable pins/config/cache on Wayland. A launcher exiting 1, one withholding
+`ready`, and a missing launcher each produce exactly one error with `open:false`;
+`events.json` records the rendered notice text and nonzero DOM bounds. Restoring
+the launcher and clicking again opens the real Fan, confirmed by its content
+capture in each case. Each replacement remains open past the retired timer's
+deadline without another notice. `host.log` records the host errors. Clicks are
+injected through the real folder button; this establishes the host/frontend
+round trip and rendered notice, not user visual acceptance or pointer testing.
+The harness retires only its own hidden helper between independent failure cases.
+
+Validation: 161 Rust tests and debug build, all 16 frontend test files and
+production build, 19 backend tests, both hosted Wayland regressions, four native
+CTest suites, and ten thumbnail QML test results pass. The frontend build retains
+its three existing accessibility warnings. No installed binaries, real pins,
+styling or outside-click behavior were changed.
+
 ### Fan pill styling — 2026-09-22
 
 User direction: Fan labels are the dock icon tooltip with arrow height zero,

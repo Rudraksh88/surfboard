@@ -472,7 +472,7 @@
     stackState: (state) => {
       stackOpen = Boolean(state.open);
       if (stackOpen) { dismissThumbs(); resetZoom(); }
-      if (state.error) console.error('Stacks:', state.error);
+      if (state.error) showPresentationNotice(state.error);
     },
     setTasks: (t) => {
       pendingTasks = t;

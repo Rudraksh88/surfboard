@@ -475,6 +475,50 @@ measured a small alignment difference, but stationary holds were pixel-stable
 and per-neighbour layer resets made no difference in WebKit snapshots. Production
 cleanup behavior remains unchanged; see that report for reproduction and limits.
 
+### Translucent icons doubled at the end of a zoom (2026-09-25)
+
+The user's screen recording (a 120 Hz Spectacle capture on a flat green
+wallpaper) showed every translucent canvas icon turn nearly opaque for about four
+frames as a zoom returned to rest, then snap back. The folder icons and the stack
+close arrow were affected. The CSS-only fallback tile and all opaque icons were not.
+
+Cause: WebKitGTK composites a 2D canvas on the GPU only when its area exceeds
+128x128 device px (measured: 128 stays software, 129 goes to the GPU). At DPR 2
+the zoom rungs from 134 px up are GPU canvases; the 126 px rung and the 100 px
+resting raster are software. When a zoom-out shrinks a GPU canvas across that
+line, WebKit paints the new software canvas but keeps the old GPU layer
+composited under it until the layer is rebuilt. Before this fix, the only rebuild
+was the relayer one frame after `magnifying` ends. Opaque icons hide the double
+draw; translucent ones read at roughly twice their alpha. Growing never triggers
+it, and at 1x output every rung is below the line, so it never occurred there.
+
+Fix: `paintIconCanvas` rebuilds that one canvas's layer in the same task as a
+shrink across the line (the same display toggle the relayer uses, then a
+repaint), so no doubled frame is ever painted. It runs once per icon per
+zoom-out. GPU canvases are otherwise unchanged.
+
+Rejected alternative: `willReadFrequently: true` keeps every tile canvas on the
+software backend and also removes the doubling. But mid-zoom, WebKit then paints
+the canvas into the layer at the full-zoom box size before the GPU scales it,
+adding a resample. The user saw that as slightly softer icons and steadier
+scrubbing. At a pinned partial-zoom pose it changed about 3,400 px and cut the
+mean Laplacian edge energy from 29.0 to 24.0; rest and full zoom were unchanged.
+
+Evidence, in the ignored `build/icon-flash-review/`: `capture_dock.py` runs the
+real bundle in a headless KWin with a 1.5x virtual output (DPR 2), emulating the
+host through `window.__dock`. It records WebKit's composited frames through a
+GTK `WidgetPaintable`, alongside raster, resting-mode, magnifying and relayer
+events. Return-to-rest peak alpha of the arrow tile's interior, with rest at 152:
+193.3 originally, 153.0 with the targeted rebuild. Frames at pinned partial zoom,
+full zoom and rest are pixel-identical to the original build (zero differing
+pixels over three cycles each). A single-canvas rebuild measured under 1 ms
+(WebKit's timer resolution). `page2.html` isolates the mechanism. The harness
+measures WebKit's output, not KWin's final composite; no frame-time
+measurements of the live dock were taken.
+
+Live verification (2026-09-25): the user confirmed the flash is gone and icon
+fidelity matches what they always had.
+
 ## Portability / caveats
 
 - The mm-shim reads the connected connector's EDID at runtime; the card number and

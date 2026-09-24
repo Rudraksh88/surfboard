@@ -1263,18 +1263,34 @@
   const rasterPxFor = (scale) =>
     rasterRungFor(rasterLadder, { base: BASE, scale, dpr: deviceScale });
 
+  // WebKitGTK composites a 2D canvas on the GPU only when its area exceeds
+  // 128x128 device px. Shrinking a GPU canvas to or below that switches it to a
+  // software backend but leaves the old GPU layer composited under the new
+  // paint until the layer is rebuilt, so translucent icons render doubled for
+  // the rest of a zoom-out. Rebuilding that one canvas's layer in the same task
+  // as the shrink means no doubled frame is ever painted. GPU canvases stay:
+  // forcing software everywhere adds a resample mid-zoom and softens the icons.
+  // See docs/high-refresh-rendering.md (2026-09-25).
+  const GPU_CANVAS_MIN_AREA = 128 * 128;
+  function drawIconBitmap(ctx, bmp, px) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.clearRect(0, 0, px, px);
+    ctx.drawImage(bmp, 0, 0, px, px);
+  }
   function paintIconCanvas(rec, bmp, px) {
     const node = rec.node;
     if (!node || !bmp) return;
+    const leavesGpu = node.width * node.height > GPU_CANVAS_MIN_AREA && px * px <= GPU_CANVAS_MIN_AREA;
     if (node.width !== px) node.width = px;
     if (node.height !== px) node.height = px;
     const ctx = node.getContext('2d');
     if (!ctx) return;
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
     try {
-      ctx.clearRect(0, 0, px, px);
-      ctx.drawImage(bmp, 0, 0, px, px);
+      drawIconBitmap(ctx, bmp, px);
+      if (leavesGpu) {
+        rebuildCanvasLayers([rec], () => void node.offsetWidth, () => drawIconBitmap(ctx, bmp, px));
+      }
     } catch {
       return; // the mip was swept between the await and here; the next sync repaints
     }

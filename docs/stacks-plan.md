@@ -508,6 +508,46 @@ CTest suites, and ten thumbnail QML test results pass. The frontend build retain
 its three existing accessibility warnings. No installed binaries, real pins,
 styling or outside-click behavior were changed.
 
+### Pre-packaging hardening: request deadlines — 2026-09-24
+
+Item 1 is committed as `d141c53`. Item 2 is accepted for commit:
+
+- `Requests` tracks `shown` and closing state for the current token. An open
+  must report `shown` within eight seconds; a close must report `closed` within
+  three. Closing initiated by QML (Escape/focus/outside press) also arms the
+  terminal-frame deadline. Previews can continue streaming after `shown`.
+- Timer callbacks check both the request generation and the helper generation.
+  Reopening invalidates old timers, late `shown` cannot cancel a close deadline,
+  and duplicate close commands/reports cannot restart its clock. Idle closes
+  and completed/unavailable requests have no active deadline.
+- Expiry logs and shows the error, retires that helper through the existing
+  shutdown path and publishes `open:false`, releasing the dock's visibility hold.
+  Shutdown closes stdin and waits asynchronously; it does not kill accepted
+  file jobs or drags. A helper stopped with SIGSTOP remains stopped until resumed,
+  then consumes EOF and exits. The next click spawns a fresh helper. Successful
+  helpers remain resident; no idle exit, cache trim or hide-time teardown added.
+
+Live evidence: `python3 build/stacks-prepack-review/run.py --deadlines` runs an
+isolated dock with disposable configuration/folder/cache and the real helper.
+After a normal open/close establishes readiness, SIGSTOP freezes the hidden
+helper. The injected folder click holds the dock, then releases it after
+**8.013 s** with the opening-timeout notice. After SIGCONT, the old process exits;
+the next click opens a replacement, confirmed by its content capture. Stopping
+that shown helper and sending Escape through the frontend releases the dock after
+**3.041 s** with the closing-timeout notice. Resume/EOF/next-click recovery passes
+again. Four 70 ms close/reopen reversals with duplicate close commands pass; the
+final shown opening stays open another 8.5 s without a spurious timeout.
+Evidence: `build/stacks-prepack-review/deadline-events.json` and
+`deadline-host.log`. Inputs are injected into the real frontend; this verifies
+the host/helper lifecycle and notice, not manual pointer/keyboard acceptance.
+
+Validation: 164 Rust tests (144 host, 10 plate, 10 tooltip), debug build,
+19 backend tests and both hosted Wayland regressions pass. Three new unit tests
+cover current/stale shown acknowledgements, close/late-reply/reopen ordering,
+and helper-initiated close through its terminal frame. Source changes are limited
+to the host lifecycle module; frontend/QML/native rendering remain unchanged.
+Launch isolation (item 3) follows separately.
+
 ### Fan pill styling — 2026-09-22
 
 User direction: Fan labels are the dock icon tooltip with arrow height zero,

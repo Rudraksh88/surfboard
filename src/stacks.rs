@@ -15,6 +15,14 @@ struct Requests {
     generation: u64,
     pin: Option<String>,
     held: bool,
+    shown: bool,
+    closing: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Deadline {
+    Open,
+    Close,
 }
 
 impl Requests {
@@ -22,7 +30,27 @@ impl Requests {
         self.generation += 1;
         self.pin = Some(pin.into());
         self.held = true;
+        self.shown = false;
+        self.closing = false;
         self.generation.to_string()
+    }
+
+    fn close(&mut self) -> bool {
+        self.pin = None;
+        if !self.held || self.closing {
+            return false;
+        }
+        self.closing = true;
+        true
+    }
+
+    fn waiting_for(&self, generation: u64, deadline: Deadline) -> bool {
+        self.generation == generation
+            && self.held
+            && match deadline {
+                Deadline::Open => !self.shown && !self.closing,
+                Deadline::Close => self.closing,
+            }
     }
 
     fn report(&mut self, message: &Value) -> bool {
@@ -30,12 +58,17 @@ impl Requests {
             return false;
         }
         match message["event"].as_str() {
+            Some("shown") if self.held && !self.closing => {
+                self.shown = true;
+            }
             Some("closing") => {
-                self.pin = None;
+                self.close();
             }
             Some("closed" | "unavailable") => {
                 self.pin = None;
                 self.held = false;
+                self.shown = false;
+                self.closing = false;
             }
             _ => return false,
         }
@@ -142,14 +175,44 @@ impl Stacks {
             return;
         }
         self.publish(None);
+        self.arm_deadline(Deadline::Open);
     }
 
     pub fn close(&self) {
-        self.0.requests.borrow_mut().pin = None;
+        let started = self.0.requests.borrow_mut().close();
         let token = self.0.requests.borrow().generation.to_string();
         if !self.write(&json!({"op":"close", "token":token})) {
             self.shutdown();
+        } else if started {
+            self.arm_deadline(Deadline::Close);
         }
+    }
+
+    fn arm_deadline(&self, deadline: Deadline) {
+        let generation = self.0.requests.borrow().generation;
+        let process_generation = self.0.process_generation.get();
+        let (seconds, error) = match deadline {
+            Deadline::Open => (
+                8,
+                "Stacks helper did not finish opening within eight seconds. Try again.",
+            ),
+            Deadline::Close => (
+                3,
+                "Stacks helper did not finish closing within three seconds. Try again.",
+            ),
+        };
+        let weak = Rc::downgrade(&self.0);
+        glib::timeout_add_local_once(std::time::Duration::from_secs(seconds), move || {
+            if let Some(inner) = weak.upgrade() {
+                if inner.process_generation.get() == process_generation
+                    && inner.requests.borrow().waiting_for(generation, deadline)
+                {
+                    // Drop stdin and release the dock; don't kill accepted file
+                    // jobs or a drag. A resumed helper handles EOF and retires.
+                    Stacks(inner).shutdown_with_error(Some(error));
+                }
+            }
+        });
     }
 
     pub fn shutdown(&self) {
@@ -273,9 +336,16 @@ impl Stacks {
                 if message["event"] == "ready" {
                     inner.ready.set(true);
                 }
+                let was_closing = inner.requests.borrow().closing;
                 let changed = inner.requests.borrow_mut().report(&message);
                 if changed {
-                    Stacks(inner).publish(None);
+                    let stacks = Stacks(inner);
+                    // Escape, focus loss and outside presses close inside QML,
+                    // without a host close command. Bound that terminal frame too.
+                    if !was_closing && stacks.0.requests.borrow().closing {
+                        stacks.arm_deadline(Deadline::Close);
+                    }
+                    stacks.publish(None);
                 }
             }
             if let Some(inner) = weak.upgrade() {
@@ -306,6 +376,64 @@ impl Stacks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shown_completes_only_the_current_open_deadline() {
+        let mut requests = Requests::default();
+        let old = requests.open("folder-a");
+        let old_generation = requests.generation;
+        let current = requests.open("folder-b");
+        let generation = requests.generation;
+        assert!(!requests.waiting_for(old_generation, Deadline::Open));
+        assert!(requests.waiting_for(generation, Deadline::Open));
+        assert!(!requests.report(&json!({"event":"shown", "token":old})));
+        assert!(!requests.shown);
+        assert!(requests.waiting_for(generation, Deadline::Open));
+        assert!(requests.report(&json!({"event":"shown", "token":current})));
+        assert!(requests.shown);
+        assert!(requests.held, "shown keeps the visibility lease until closed");
+        assert!(!requests.waiting_for(generation, Deadline::Open));
+        assert!(!requests.waiting_for(generation, Deadline::Close));
+    }
+
+    #[test]
+    fn close_deadline_survives_duplicate_close_and_late_shown_but_not_reopen() {
+        let mut requests = Requests::default();
+        assert!(!requests.close(), "idle close cannot arm a deadline");
+        let token = requests.open("folder-a");
+        let generation = requests.generation;
+        assert!(requests.close());
+        assert!(!requests.close(), "repeated closes must not restart the clock");
+        assert!(!requests.waiting_for(generation, Deadline::Open));
+        assert!(requests.waiting_for(generation, Deadline::Close));
+        assert!(!requests.report(&json!({"event":"shown", "token":token})));
+        assert!(requests.waiting_for(generation, Deadline::Close));
+        let replacement = requests.open("folder-a");
+        let next_generation = requests.generation;
+        assert!(!requests.shown);
+        assert!(!requests.waiting_for(generation, Deadline::Close));
+        assert!(!requests.report(&json!({"event":"closed", "token":token})));
+        assert!(requests.waiting_for(next_generation, Deadline::Open));
+        assert!(requests.report(&json!({"event":"unavailable", "token":replacement})));
+        assert!(!requests.held);
+        assert!(!requests.waiting_for(next_generation, Deadline::Open));
+        assert!(!requests.report(&json!({"event":"shown", "token":replacement})));
+    }
+
+    #[test]
+    fn helper_initiated_close_waits_for_terminal_frame_only() {
+        let mut requests = Requests::default();
+        let token = requests.open("folder-a");
+        let generation = requests.generation;
+        assert!(requests.report(&json!({"event":"shown", "token":token})));
+        assert!(requests.report(&json!({"event":"closing", "token":token})));
+        assert!(requests.waiting_for(generation, Deadline::Close));
+        assert!(requests.held);
+        assert!(requests.pin.is_none());
+        assert!(requests.report(&json!({"event":"closed", "token":token})));
+        assert!(!requests.waiting_for(generation, Deadline::Close));
+        assert!(!requests.held);
+    }
 
     #[test]
     fn stale_close_cannot_release_replacement_or_its_visibility_lease() {

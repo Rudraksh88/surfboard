@@ -866,6 +866,39 @@ user installed `0.1.0-3` and verified it in their session (2026-09-25). The
 installed dock runs the packaged stacks, so checkout edits under `stacks/` show
 only after a package rebuild or in a development dock.
 
+### Thumbnail shadows: blur-shape publisher restored — 2026-09-26
+
+User report: after packaging, the thumbnail shadow ring showed blur that no
+pre-packaging session had. Packaging was not the cause. Better Blur DX keeps
+D-Bus-published shapes in KWin's memory until KWin restarts, and in silhouette
+mode any texel above alpha 0.02 gets full blur, so an in-surface soft shadow
+blurs its backdrop out to a hard contour. During the boot of 22–25 Sep an
+`alpha-threshold` shape for `quickshell` was live; that boot's 23 Sep compositor
+capture (`build/video-preview-review/fan-compositor.png`) shows the backdrop
+sharp up to the thumbnails. The reboot at 16:34 on 25 Sep dropped it, just
+before the first packaged install. Every runtime (bundled 0.3.1, system 0.3.0,
+the pre-packaging launcher) shows the halo without the shape and loses it with
+the shape.
+
+The parked `BlurShape` publisher from `e639367` is restored unchanged
+(`stacks/native/blurshape.*`, hooked in `shell.qml`): it publishes kind
+`alpha-threshold` at the pill fill alpha once the effect advertises that
+capability with alpha masking on, retries with backoff while the effect is
+unreachable, and republishes on `surfaceShapesReset` and on a new KWin owner.
+Blur under a shadow now fades with the shadow's alpha instead of stopping at a
+hard edge, as it did before the reboot, and it survives restarts. Its test adds
+a handshake against a fake effect on a private D-Bus name.
+
+Validation: native CTest 5/5 (blurshape 6/6 cases) and both hosted Wayland
+tests pass. In a headless KWin running the backed-up effect the user reinstalls
+(1.5 scale, copied `kwinrc`, fixed checker backdrop), master's runtime publishes
+nothing and shows the hard halo, while this runtime publishes
+`alpha-threshold 0.319997` and shows the faded look. Evidence:
+`build/stacks-blur-shadow-review/publisher-run/`. The user reinstalled the
+backed-up effect with `0.1.0-5` and verified it (2026-09-26). A fully blur-free shadow
+through a new effect flag is parked on `parked/no-blur-shadow-2026-09-26` in
+both repositories.
+
 ### Fan pill styling — 2026-09-22
 
 User direction: Fan labels are the dock icon tooltip with arrow height zero,

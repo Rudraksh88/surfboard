@@ -49,6 +49,12 @@ No compositor settings or pill paths were changed. Future changes should retain
 this distinction rather than describing the accepted result as a shadow-free,
 final-resolution rendering path.
 
+Update 2026-09-26: the accepted look depends on the stack publishing its
+`alpha-threshold` blur shape (`BlurShape`), so blur under the shadow fades with
+the shadow's alpha. Without it, silhouette mode blurs the shadow's backdrop out
+to a hard contour. See
+[the publisher entry](stacks-plan.md#thumbnail-shadows-blur-shape-publisher-restored--2026-09-26).
+
 ## Validation
 
 - Native Release configure/build passed, including shader compilation.

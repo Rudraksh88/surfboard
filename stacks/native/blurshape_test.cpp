@@ -1,0 +1,90 @@
+#include "blurshape.h"
+#include <QDBusConnection>
+#include <QSignalSpy>
+#include <QTest>
+#include <memory>
+
+// A stand-in for the effect's D-Bus object on a unique test service, so the
+// handshake runs for real without touching the desktop's shapes.
+class FakeEffect : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.surfboard.test.BlurEffect")
+public:
+    QStringList caps;
+    QStringList shapes;
+public slots:
+    QStringList capabilities() { return caps; }
+    bool setSurfaceShape(const QString &appId, const QString &kind, double radius, double, double, double) {
+        shapes << QStringLiteral("%1 %2 %3").arg(appId, kind).arg(radius);
+        return true;
+    }
+};
+
+// Contract behaviour: bounded, non-blocking retries, a non-empty class name,
+// and the capability handshake. Publishing against the real effect is a live
+// check (see docs/stacks-plan.md); this must never touch the desktop's shapes.
+class BlurShapeTest : public QObject {
+    Q_OBJECT
+    QString m_service = QStringLiteral("org.surfboard.test.BlurEffect%1").arg(QCoreApplication::applicationPid());
+    QString m_path = QStringLiteral("/org/surfboard/test/BlurEffect");
+    QString m_interface = QStringLiteral("org.surfboard.test.BlurEffect");
+
+    std::unique_ptr<FakeEffect> handshake(const QStringList &caps, BlurShape &shape) {
+        auto fake = std::make_unique<FakeEffect>();
+        fake->caps = caps;
+        QDBusConnection::sessionBus().registerObject(m_path, fake.get(), QDBusConnection::ExportAllSlots);
+        shape.setService(m_service, m_path, m_interface);
+        shape.setAppId(QStringLiteral("stacks-test"));
+        shape.setThreshold(0.32);
+        shape.setEnabled(true);
+        return fake;
+    }
+
+private slots:
+    void initTestCase() {
+        if (!QDBusConnection::sessionBus().isConnected()) QSKIP("no session bus");
+        QVERIFY(QDBusConnection::sessionBus().registerService(m_service));
+    }
+    void cleanup() { QDBusConnection::sessionBus().unregisterObject(m_path); }
+    void cleanupTestCase() { QDBusConnection::sessionBus().unregisterService(m_service); }
+
+    void defaultsToExecutableName() {
+        BlurShape shape;
+        QVERIFY(!shape.appId().isEmpty());
+        QCOMPARE(shape.appId(), BlurShape::defaultAppId());
+        QVERIFY(!shape.supported());
+        QVERIFY(!shape.published());
+    }
+    void missingServiceRetriesWithBackoffThenStops() {
+        BlurShape shape;
+        shape.setService(QStringLiteral("org.surfboard.test.NoSuchEffect"), QStringLiteral("/org/surfboard/Test"),
+                         QStringLiteral("org.surfboard.Test"));
+        shape.setThreshold(0.32);
+        QSignalSpy state(&shape, &BlurShape::stateChanged);
+        shape.setEnabled(true);
+        QTRY_VERIFY_WITH_TIMEOUT(shape.attempts() >= 2, 3000);
+        QVERIFY(!shape.published());
+        QVERIFY(shape.status().contains(QStringLiteral("retrying")));
+        shape.setEnabled(false);
+        const int settled = shape.attempts();
+        QTest::qWait(600);
+        QCOMPARE(shape.attempts(), settled); // disabling cancels the retry timer
+    }
+    void advertisedEffectGetsTheThresholdShape() {
+        BlurShape shape;
+        auto fake = handshake({QStringLiteral("alpha-threshold"), QStringLiteral("alpha-mask-enabled")}, shape);
+        QTRY_VERIFY_WITH_TIMEOUT(shape.published(), 3000);
+        QVERIFY(shape.supported());
+        QCOMPARE(fake->shapes, QStringList{QStringLiteral("stacks-test alpha-threshold 0.32")});
+    }
+    void alphaMaskOffPublishesNothing() {
+        BlurShape shape;
+        auto fake = handshake({QStringLiteral("alpha-threshold")}, shape);
+        QTRY_VERIFY_WITH_TIMEOUT(shape.status().contains(QStringLiteral("lacks alpha-mask-enabled")), 3000);
+        QVERIFY(!shape.published());
+        QVERIFY(fake->shapes.isEmpty());
+    }
+};
+
+QTEST_GUILESS_MAIN(BlurShapeTest)
+#include "blurshape_test.moc"

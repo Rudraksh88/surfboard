@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 project(surfboard_stacks_native LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
-find_package(Qt6 REQUIRED COMPONENTS Core Quick Qml GuiPrivate WaylandClient Widgets ShaderTools)
+find_package(Qt6 REQUIRED COMPONENTS Core Quick Qml GuiPrivate WaylandClient Widgets ShaderTools DBus)
 find_package(KF6KIO REQUIRED)
 find_package(KF6WindowSystem REQUIRED)
 find_package(PkgConfig REQUIRED)
@@ -17,7 +17,7 @@ qt_add_qml_module(stacks-native
     SOURCES framecompletion.h framecompletion.cpp surfacefade.h surfacefade.cpp
         fileactions.h fileactions.cpp actionlifetime.h actionlifetime.cpp
         tooltippaint.h tooltippaint.cpp tooltipsurface.h tooltipsurface.cpp
-        mimeicons.h mimeicons.cpp hostchannel.h hostchannel.cpp)
+        mimeicons.h mimeicons.cpp hostchannel.h hostchannel.cpp blurshape.h blurshape.cpp)
 qt_add_shaders(stacks-native thumbnail-shaders
     PREFIX "/surfboard/stacks"
     FILES thumbnail.frag)
@@ -25,7 +25,7 @@ qt6_generate_wayland_protocol_client_sources(stacks-native FILES
     "${WaylandProtocols}/staging/alpha-modifier/alpha-modifier-v1.xml")
 target_link_libraries(stacks-native PUBLIC Qt6::Quick)
 target_link_libraries(stacks-native PRIVATE Qt6::GuiPrivate Qt6::WaylandClient PkgConfig::Wayland PkgConfig::Cairo)
-target_link_libraries(stacks-native PRIVATE Qt6::Widgets KF6::KIOWidgets KF6::KIOFileWidgets KF6::WindowSystem)
+target_link_libraries(stacks-native PRIVATE Qt6::Widgets KF6::KIOWidgets KF6::KIOFileWidgets KF6::WindowSystem Qt6::DBus)
 target_include_directories(stacks-native PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 
 include(GNUInstallDirs)
@@ -66,4 +66,8 @@ if(BUILD_TESTING)
     target_link_libraries(mimeicons-test PRIVATE stacks-native Qt6::Test)
     add_test(NAME mimeicons COMMAND mimeicons-test)
     set_tests_properties(mimeicons PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    qt_add_executable(blurshape-test blurshape_test.cpp)
+    target_link_libraries(blurshape-test PRIVATE stacks-native Qt6::Test Qt6::DBus)
+    add_test(NAME blurshape COMMAND blurshape-test)
+    set_tests_properties(blurshape PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
 endif()

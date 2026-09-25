@@ -242,6 +242,16 @@ Scope {
                 acceptedButtons: Qt.AllButtons
                 onPressed: app.close()
             }
+            // Blur coverage follows this window's alpha ramp (kind
+            // alpha-threshold at the pill fill alpha), so the thumbnails' soft
+            // shadows fade their blur with the shadow instead of blurring the
+            // backdrop out to a hard contour. Needs the effect's alpha-threshold
+            // capability; otherwise the compositor's default alpha path stays.
+            BlurShape {
+                threshold: TooltipStyle.fillColor.a
+                enabled: panel.visible
+                onStateChanged: console.log("Stack blur shape:", status)
+            }
             FileActions {
                 id: fileActions
                 objectName: "stackFileActions"

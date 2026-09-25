@@ -7,20 +7,19 @@ completion. The first acceptance folder is the user's Downloads (8,500+ entries)
 
 ## Current state — 2026-09-25
 
-**Works** from a checkout build, user-verified on a single output: folder pins
+**Works** from the installed package (`surfboard 0.1.0-3` on the system
+`quickshell`) and from a checkout, user-verified on a single output: folder pins
 from drops or `surfboard --pin`; per-pin Fan (default 8) or Grid (at most 50,
 type-to-filter) with View as / Maximum items menus; cached image and video
 previews; native file actions and drag-out; the open folder's tile becomes a
 close arrow, focus loss dismisses, and zoom/tooltips stay live over the stack;
 helper startup failures and open/close deadlines surface as dock notices; Open
-in File Manager launches isolated through the KIO companion.
+in File Manager launches isolated through the KIO companion. Packaging:
+[layout, dependencies and validation](stacks-packaging.md) and
+[the system-Quickshell entry](#quickshell-from-pacman--2026-09-25).
 
 **Pending:**
 
-- Packaging dependencies. The installed, user-verified package bundles a private
-  Quickshell build; Quickshell should instead come from pacman. See
-  [layout, dependencies and validation](stacks-packaging.md) and
-  [its entry below](#packaging-the-stacks-runtime--2026-09-25).
 - PDF previews.
 - Dedicated Grid polish, including its shadow decision.
 - Multiple outputs and hot-unplug: unverified, only one output has been available.
@@ -254,7 +253,7 @@ The verified fade/teardown checkpoint is committed as `96c0eb9`.
   stable identity across reorder/shrink, empty results, activation during pending
   filtering, startup/transient/lost focus, and actual Qt keyboard events for
   navigation, uppercase filtering, Enter and two-stage Escape. Run with
-  `QT_QPA_PLATFORM=offscreen build/quickshell-local/src/quickshell --path stacks/ui/InteractionTest.qml`.
+  `QT_QPA_PLATFORM=offscreen quickshell --path stacks/ui/InteractionTest.qml`.
   `SourceTest.qml` also passes, including stale responses during the debounce gap.
 - Live Wayland runs for both views received keyboard focus and dismissed on focus
   transfer to a small test window. Traces `build/stack-focus-fan.log` and
@@ -361,7 +360,7 @@ QML_IMPORT_PATH="$PWD/build/stacks-native" \
 SURFBOARD_STACK_FOLDER="$PWD/build/stack-native-fixture" \
 SURFBOARD_STACK_BACKEND="$PWD/stacks/folder.py" \
 SURFBOARD_STACK_VIEW=fan SURFBOARD_STACK_TEST_BOTTOM=1 \
-build/quickshell-local/src/quickshell --path stacks/ui/NativeMenuTest.qml
+quickshell --path stacks/ui/NativeMenuTest.qml
 # Repeat with SURFBOARD_STACK_VIEW=grid.
 ctest --test-dir build/stacks-native --output-on-failure
 ```
@@ -819,9 +818,53 @@ be observed staged, because the session portal reads the real
 warning was not separately checked. No clean-chroot build. These builds used `-d` with CLI11
 from an extracted package; the user's `--nodeps` build (their `bun` is not a
 pacman package) then failed until the `cli11` makedepend is installed, which
-the packaging doc now states. Multiple outputs remain unverified. Once installed,
-the dock runs the packaged stacks, so checkout edits under `stacks/` show only
-after a package rebuild or in a development dock.
+the packaging doc now states. Multiple outputs remain unverified.
+
+### Quickshell from pacman — 2026-09-25
+
+The private Quickshell build got stacks started; with a usable v1, the user
+asked for dependencies managed by pacman. Committed first as the checkpoint
+`f6c1fcf` (bundled runtime, installed and user-verified).
+
+The recorded reason for the private build, "the distro binary has a private Qt
+ABI mismatch", turned out to be a partial upgrade. Arch's `quickshell 0.3.1-1`
+(built 2026-08-21) fails to load here with `undefined symbol:
+QUntypedPropertyBinding(QPropertyBindingPrivate*), version Qt_6`, because it was
+built for Qt 6.11.2 while this machine still has 6.11.1. The last full
+`pacman -Syu` was 2026-06-20, with 1005 packages pending. On a current system
+Arch rebuilds Quickshell whenever Qt changes.
+
+- `pkgrel=3` depends on `quickshell>=0.3.0` and drops the bundled source,
+  its build script, its licenses and the dependencies only it needed (`cli11`,
+  `jemalloc`, `libdrm`). The native module and `qt-versions.json` guard stay:
+  the module still uses private Qt APIs.
+- `stacks/runtime.py` runs the `quickshell` found on `PATH` for both checkout and
+  installed layouts, or the `SURFBOARD_QUICKSHELL` command or path. A missing
+  Quickshell fails with "install the quickshell package". The hosted keyboard
+  test resolves Quickshell the same way.
+
+The user is not upgrading the system yet (custom Plasma 6.7 forks). No Arch
+build of 0.3.1 exists for Qt 6.11.1, but the archived `quickshell 0.3.0-2`
+(built 2026-06-05, between Qt 6.11.1 on 13 May and 6.11.2 on 18 Aug) is. Run
+from a scratch extraction before installing, it opened Fan and Grid with image
+and video previews, and the hosted Wayland tests and `InteractionTest.qml`
+passed. The user installed it with `pacman -U --asdeps` from the Arch archive,
+adding only `cpptrace` and `libdwarf` and upgrading nothing. The dependency is
+therefore `quickshell>=0.3.0`; the next full `pacman -Syu` upgrades Qt and
+Quickshell together, and the rebuild notice then covers the native module.
+
+Validation: `makepkg -f -c --nodeps` (the user's command) builds `0.1.0-3`, and
+its `check()` passes (167 Rust, 159 frontend, 29 Python with two opt-in skips,
+five Fan layout tests, four CTest suites). The staged `check.py`, now hiding the
+whole checkout, resolves `/usr/bin/quickshell` with every other path under
+`/usr/lib/surfboard/stacks`. The hosted lifecycle passes, the Fan and Grid
+captures show an image preview and a video filmstrip, and the staged dock opens
+and closes Fan, Grid and Fan again. From the checkout, `stacks-run.sh --check`
+resolves the system Quickshell and both hosted Wayland tests pass. `qt-guard.py`
+was not rerun: the guard and notice code are unchanged since their check. The
+user installed `0.1.0-3` and verified it in their session (2026-09-25). The
+installed dock runs the packaged stacks, so checkout edits under `stacks/` show
+only after a package rebuild or in a development dock.
 
 ### Fan pill styling — 2026-09-22
 
@@ -1134,7 +1177,7 @@ The runtime used is the local Quickshell build described below, with the existin
 desktop Better Blur effect; no effect installation or restart accompanied this
 checkpoint. Native menus, drag-out and dock integration remain open as listed above.
 
-Requires Python 3 + Pillow and Quickshell 0.3.1 built against the installed Qt.
+Requires Python 3 + Pillow and the system `quickshell` package (0.3.0 or later).
 Video extraction additionally uses FFmpeg + ffprobe (verified with 8.1.2);
 without those tools videos retain their MIME icons.
 The development `scripts/stacks-run.sh` builds the `stacks/native` fade/frame/file-action module on
@@ -1143,16 +1186,11 @@ WaylandClient, Widgets, ShaderTools, GuiPrivate headers, KF6 KIOWidgets/KIOFileW
 KWindowSystem and
 wayland-protocols).
 Unchanged subsequent launches skip the build; no system-wide installation occurs.
-The distro binary on this machine has a private Qt ABI mismatch. A compatible
-source build was made under `build/quickshell-local` with Wayland/layer-shell
-enabled; crash reporting and unused desktop service modules disabled. This is a
-development runtime. The package now builds the same pinned upstream `v0.3.1`
-source into a private installed runtime, with an explicit version string and
-matching Qt dependencies; see [packaging](stacks-packaging.md). Older local builds
-auto-detected the enclosing Surfboard revision, which was not the upstream commit.
-Checkout launches require the local binary; installed launches require the bundled
-binary. An explicit `SURFBOARD_QUICKSHELL` path overrides either; there is no
-automatic system-binary fallback.
+Checkout and installed launches both use the system Quickshell; an explicit
+`SURFBOARD_QUICKSHELL` command or path overrides it. See [packaging](stacks-packaging.md).
+Until 2026-09-25 a private source build under `build/quickshell-local` stood in,
+because the distro binary would not load here. The cause was a partial upgrade:
+Arch's `quickshell` was built for a newer Qt than this machine had installed.
 
 ```sh
 bash scripts/stacks-run.sh --folder ~/Downloads --view fan

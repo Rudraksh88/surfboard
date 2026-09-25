@@ -54,14 +54,10 @@ already-pinned application IDs, respectively.
 
 ## Run (dev)
 
-Folder stacks also need their Qt/Quickshell runtime; see
-[stacks packaging and development setup](docs/stacks-packaging.md). The Arch
-package builds and installs that runtime automatically:
-
-```sh
-cd packaging
-makepkg -sf
-```
+Folder stacks also need the system `quickshell` package
+(0.3.0 or later, built for the installed Qt) and the native module
+that `scripts/stacks-run.sh` builds; see
+[stacks packaging and development setup](docs/stacks-packaging.md).
 
 Terminal A — Svelte dev server:
 

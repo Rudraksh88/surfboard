@@ -38,8 +38,8 @@ commit when you do.
 - Fan and Grid folder pins: bounded recent-file stacks (Grid at most 50, Fan
   default 8) with image/video previews, native file actions and drag-out. Dock
   integration and pre-packaging hardening are done, user-verified on one output.
-  Packaged and user-verified with a bundled Quickshell. Pending: Quickshell from
-  pacman, PDF previews, dedicated Grid polish, multi-output validation.
+  Packaged on the system Quickshell and user-verified (`0.1.0-3`). Pending: PDF
+  previews, dedicated Grid polish, multi-output validation.
   [Current state, scope and chronology](docs/stacks-plan.md); detail in
   [teardown](docs/stacks-blur-teardown.md), [thumbnails](docs/stacks-thumbnail-coverage.md)
   and [video previews](docs/stacks-video-thumbnails.md).

@@ -1,10 +1,10 @@
 # Stacks packaging
 
-The local-tree Arch package builds and installs the stacks runtime alongside the
-dock. No checkout, compiler, system Quickshell, or build on first opening is
-needed after installation. Build from `packaging/` with `makepkg -sf`; install
-the resulting `surfboard-*.pkg.tar.zst` with pacman when ready to switch builds.
-This remains a local-tree package, not an AUR release.
+The local-tree Arch package installs the stacks runtime alongside the dock and
+depends on the distribution's `quickshell` package. No checkout, compiler or
+build on first opening is needed after installation. Build from `packaging/`
+with `makepkg -sf`; install the resulting `surfboard-*.pkg.tar.zst` with pacman
+when ready to switch builds. This remains a local-tree package, not an AUR release.
 
 ## Installed layout
 
@@ -12,85 +12,85 @@ This remains a local-tree package, not an AUR release.
 
 - `launch.py`, `runtime.py`, the bounded folder adapter and preview modules;
 - production `ui/` QML/JavaScript and its singleton `qmldir`;
-- `quickshell`, a private build of upstream v0.3.1;
 - `qml/Surfboard/Stacks/Native/`: module metadata, native library and plugin;
-- `qt-versions.json`, the Qt versions both were compiled against.
+- `qt-versions.json`, the Qt versions the native module was compiled against.
 
-The thumbnail shader is embedded in the native library's Qt resources. Tests,
-source shaders, headers, development probes and build trees are not installed.
-The native libraries use `$ORIGIN` RPATH to find each other in their installed
-directory. Quickshell's own QML modules are linked into its executable.
+Quickshell is `/usr/bin/quickshell` from pacman, found on `PATH`. The thumbnail
+shader is embedded in the native library's Qt resources. Tests, source shaders,
+headers, development probes and build trees are not installed. The native
+libraries use `$ORIGIN` RPATH to find each other in their installed directory.
 
 Rust resolves `stacks/launch.py` relative to the executable's installation prefix,
 not the checkout used to compile it. A binary under a checkout's `target/` uses
-that checkout's stacks files. The launcher then selects one complete runtime:
-the installed sibling files or the development build directories. Missing local
-files produce an actionable startup failure; they never silently select a
-different installed runtime.
+that checkout's stacks files. The launcher then selects one complete set of
+stacks files, the installed siblings or the checkout's, and runs them with the
+system Quickshell. Missing files or a missing Quickshell produce an actionable
+startup failure; they never silently select a different installed runtime.
 
 `/usr/lib/surfboard/stacks/launch.py --check` validates required files and prints
 their paths without opening a window. It does not prove Qt ABI compatibility or
 native interaction behavior. The hidden `surfboard-stacks.desktop` registers the
-launcher identity used by `QS_APP_ID`; it does not grant restricted protocols.
+app ID the launcher passes to Quickshell (`QS_APP_ID`); it does not grant
+restricted protocols.
 
 ## Dependencies and rebuilds
 
-Python and Pillow are hard dependencies. FFmpeg (including ffprobe) stays
-optional: uncached videos retain their MIME icons when it is absent. Existing
-video size, work-budget, signature and cache bounds remain unchanged.
+`quickshell>=0.3.0`, Python and Pillow are hard dependencies. FFmpeg (including
+ffprobe) stays optional: uncached videos retain their MIME icons when it is
+absent. Existing video size, work-budget, signature and cache bounds remain
+unchanged.
 
-Both Quickshell and the Surfboard native module use private Qt APIs, which hold
-only for the Qt they were built with. The Qt dependencies stay unversioned, so a
-Qt update never blocks `pacman -Syu` (an exact pin did, on every Qt release).
-Instead the package records the upstream versions of Qt6Core, Qt6Quick and
-Qt6WaylandClient in `qt-versions.json`. Before starting Quickshell, the launcher
-compares them with the installed libraries (the version suffix of each
-`lib<name>.so.6` under `LD_LIBRARY_PATH`, then `/usr/lib`). On a mismatch it does
-not start, and the dock shows "Folder stacks need a rebuild: surfboard was built
-with Qt X, and Qt Y is now installed." The dock itself keeps working; rebuild and
-reinstall the package to restore stacks. Qt package-release rebuilds keep the
-same upstream version and pass. A library it cannot find or read a version from
-is not reported. A private binary avoids depending on an independently built
-system Quickshell with an incompatible private ABI and does not install or
-replace the public `qs` or `quickshell` commands.
+Quickshell uses private Qt APIs, and Arch rebuilds it whenever Qt changes. That
+only holds on a fully upgraded system: after a partial upgrade (a newer
+`quickshell` over an older Qt) it fails to load with an undefined Qt symbol.
+Keep the system current with `pacman -Syu`. A system held back on an older Qt
+can install the archived Arch build made for that Qt instead. For Qt 6.11.1
+that is 0.3.0-2, which passes the stacks checks:
 
-The PKGBUILD pins and checksums the upstream v0.3.1 source archive. The shared
-`scripts/build-stacks-runtime.sh` records the accepted minimal feature set:
-Wayland/layer-shell and sockets enabled; unused desktop services and crash
-reporting disabled. It records `v0.3.1` as the build revision explicitly, avoiding
-accidental detection of the enclosing Surfboard git revision. Upstream LGPL/GPL
-license texts ship under `/usr/share/licenses/surfboard/`.
+```sh
+sudo pacman -U --asdeps https://archive.archlinux.org/packages/q/quickshell/quickshell-0.3.0-2-x86_64.pkg.tar.zst
+```
+
+The next full `pacman -Syu` then upgrades Qt and Quickshell together.
+
+The Surfboard native module also uses private Qt APIs, which hold only for the Qt
+it was built with. The Qt dependencies stay unversioned, so a Qt update never
+blocks `pacman -Syu`. Instead the package records the upstream versions of
+Qt6Core, Qt6Quick and Qt6WaylandClient in `qt-versions.json`. Before starting
+Quickshell, the launcher compares them with the installed libraries (the version
+suffix of each `lib<name>.so.6` under `LD_LIBRARY_PATH`, then `/usr/lib`). On a
+mismatch it does not start, and the dock shows "Folder stacks need a rebuild:
+surfboard was built with Qt X, and Qt Y is now installed." The dock itself keeps
+working; rebuild and reinstall the package to restore stacks. Qt package-release
+rebuilds keep the same upstream version and pass. A library it cannot find or
+read a version from is not reported.
 
 ## Development
 
-After installing the PKGBUILD's build dependencies, download/extract its pinned
-source with `cd packaging && makepkg --nobuild`. From the checkout root:
+Install `quickshell` from pacman; the checkout uses it too. From the checkout root:
 
 ```sh
-rm -rf build/quickshell-local  # CMake refuses a build dir made from another source tree
-scripts/build-stacks-runtime.sh packaging/src/quickshell-0.3.1 build/quickshell-local
 scripts/stacks-run.sh --check
 scripts/stacks-run.sh --folder ~/Downloads --view fan
 ```
 
+`stacks-run.sh` builds the native module when needed. Cargo alone still builds
+only the dock and its existing companions; packaging explicitly builds stacks.
+`SURFBOARD_QUICKSHELL` overrides the Quickshell command or path; its Qt
+compatibility is the caller's responsibility. `SURFBOARD_STACK_TEST_LAUNCHER`
+remains a host test hook.
+
 When `bun` comes from `~/.bun` rather than pacman, build with `--nodeps`, which
-also skips installing the other makedepends. Install the header-only `cli11`
-once (`sudo pacman -S --needed --asdeps cli11`); the private Quickshell's CMake
-configuration fails without it. From `packaging/`:
+also skips installing the other makedepends and dependencies: install new ones,
+including `quickshell`, by hand. From `packaging/`:
 
 ```sh
 makepkg -f -c --nodeps &&
-  sudo pacman -U --noconfirm --overwrite='*' surfboard-0.1.0-2-x86_64.pkg.tar.zst &&
+  sudo pacman -U --noconfirm --overwrite='*' surfboard-0.1.0-3-x86_64.pkg.tar.zst &&
   systemctl --user restart surfboard.service
 ```
 
 Update the file name when `pkgver` or `pkgrel` changes.
-
-`stacks-run.sh` builds the native module when needed. Cargo alone still builds
-only the dock and its existing companions; packaging explicitly builds stacks.
-`SURFBOARD_QUICKSHELL` remains an explicit development override, whose Qt
-compatibility is the caller's responsibility. There is no automatic system
-Quickshell fallback. `SURFBOARD_STACK_TEST_LAUNCHER` remains a host test hook.
 
 ## Validation
 

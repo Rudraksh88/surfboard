@@ -1,4 +1,5 @@
-"""Resolve one complete stacks runtime; never mix checkout and installed files."""
+"""Resolve one complete stacks runtime; never mix checkout and installed files.
+Quickshell itself is the system package in both cases."""
 import json
 import os
 from pathlib import Path
@@ -9,9 +10,11 @@ def resolve(root, environ):
     root = Path(root).resolve()
     development = root.name == "stacks" and (root.parent / "Cargo.toml").is_file()
     native = root.parent / "build/stacks-native" if development else root / "qml"
-    binary = root.parent / "build/quickshell-local/src/quickshell" if development else root / "quickshell"
-    if override := environ.get("SURFBOARD_QUICKSHELL"):
-        binary = Path(shutil.which(override) or override).absolute()
+    command = environ.get("SURFBOARD_QUICKSHELL") or "quickshell"
+    found = shutil.which(command, path=environ.get("PATH", os.defpath))
+    if not found and os.sep not in command:
+        raise ValueError("Quickshell is not installed; install the quickshell package")
+    binary = Path(found or command).absolute()
     paths = {"binary": binary, "imports": native, "backend": root / "folder.py", "ui": root / "ui/shell.qml"}
     required = [binary, paths["backend"], paths["ui"], root / "previews.py", root / "video_previews.py",
                 native / "Surfboard/Stacks/Native/qmldir", native / "Surfboard/Stacks/Native/libstacks-nativeplugin.so",

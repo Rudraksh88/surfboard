@@ -127,10 +127,10 @@ Run commands:
 bash scripts/stacks-run.sh --folder ~/Downloads --view fan      # builds native module if stale
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ctest --test-dir build/stacks-native --output-on-failure
 QT_QPA_PLATFORM=offscreen QML_IMPORT_PATH=build/stacks-native \
-  build/quickshell-local/src/quickshell --path stacks/ui/InteractionTest.qml
+  quickshell --path stacks/ui/InteractionTest.qml
 # Live menu probe (needs a Wayland session):
 SURFBOARD_STACK_FOLDER=$PWD/build/stack-native-fixture SURFBOARD_STACK_VIEW=fan \
-  QML_IMPORT_PATH=build/stacks-native build/quickshell-local/src/quickshell --path stacks/ui/NativeMenuTest.qml
+  QML_IMPORT_PATH=build/stacks-native quickshell --path stacks/ui/NativeMenuTest.qml
 ```
 
 ## Findings to fix, in priority order

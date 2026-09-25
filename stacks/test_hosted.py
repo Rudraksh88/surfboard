@@ -14,6 +14,8 @@ import threading
 import time
 import unittest
 
+from runtime import resolve
+
 
 @unittest.skipUnless(os.environ.get("STACKS_TEST_OUTPUT"), "requires explicit Wayland output")
 class HostedTests(unittest.TestCase):
@@ -29,7 +31,7 @@ class HostedTests(unittest.TestCase):
                        SURFBOARD_STACK_BACKEND=str(repo / "stacks/folder.py"))
             with tempfile.TemporaryFile(mode="w+") as output:
                 process = subprocess.Popen([
-                    str(repo / "build/quickshell-local/src/quickshell"), "--path",
+                    str(resolve(repo / "stacks", os.environ)["binary"]), "--path",
                     str(repo / "stacks/ui/ShellKeyboardTest.qml")],
                     stdin=subprocess.PIPE, stdout=output, stderr=output, env=env)
                 try:

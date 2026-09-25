@@ -320,17 +320,7 @@ impl Stacks {
         {
             return Ok(());
         }
-        // This slice runs from a checkout; packaged resource discovery follows
-        // with stacks packaging. Never fall back to an unrelated installed UI.
-        // Explicit test-only override for startup-failure/recovery checks.
-        let launcher = std::env::var_os("SURFBOARD_STACK_TEST_LAUNCHER")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| {
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("stacks/launch.py")
-            });
-        if !launcher.is_file() {
-            return Err("Stacks launcher is unavailable".into());
-        }
+        let launcher = crate::paths::stack_launcher()?;
         let mut child = Command::new("python3")
             .arg(launcher)
             .arg("--host")
@@ -370,6 +360,16 @@ impl Stacks {
                     return;
                 };
                 if inner.process_generation.get() != process_generation {
+                    return;
+                }
+                // The launcher's preflight explains why it cannot start, e.g. a
+                // Qt update since the package was built.
+                if message["event"] == "failed" && !inner.ready.get() {
+                    let error = message["error"]
+                        .as_str()
+                        .unwrap_or("Stacks helper could not start.")
+                        .to_owned();
+                    Stacks(inner).shutdown_with_error(Some(&error));
                     return;
                 }
                 if message["event"] == "ready" {

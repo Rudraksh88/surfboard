@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Surfboard Stacks
+Exec=/usr/lib/surfboard/stacks/launch.py
+Icon=surfboard
+NoDisplay=true
+Terminal=false

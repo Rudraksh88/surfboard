@@ -6,27 +6,38 @@
 # git source array when publishing to the AUR.
 pkgname=surfboard
 pkgver=0.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Dock for KDE Plasma (Wayland): Rust + GTK4 layer-shell host, Svelte UI, KIO launching"
 arch=(x86_64)
 url="https://example.invalid/surfboard" # TODO: repository URL when published
 license=(custom) # TODO: add a LICENSE file and set this properly
 depends=(gtk4 gtk4-layer-shell webkitgtk-6.0 qt6-base qt6-declarative
-         kio kservice layer-shell-qt kpipewire)
-makedepends=(rust cmake bun imagemagick)
+         qt6-wayland qt6-svg kio kservice kwindowsystem layer-shell-qt kpipewire
+         python python-pillow cairo wayland libdrm jemalloc)
+makedepends=(rust cmake bun nodejs imagemagick cli11 qt6-shadertools wayland-protocols pkgconf)
 optdepends=('ffmpeg: video thumbnails in folder stacks (includes ffprobe)')
 options=(!lto) # cargo profile owns codegen
+_qsver=0.3.1
+source=("quickshell-$_qsver.tar.gz::https://github.com/outfoxxed/quickshell/archive/refs/tags/v$_qsver.tar.gz")
+sha256sums=('218f6327293928bcb1f9b25728b336c4ab125f67fe1babd7d47313f890a16c99')
 
 build() {
   cd "$startdir/.."
   (cd frontend && bun install --frozen-lockfile && bun run build)
   cargo build --release
+  bash scripts/build-stacks-runtime.sh "$srcdir/quickshell-$_qsver" "$srcdir/quickshell-build"
+  cmake -S stacks/native -B "$srcdir/stacks-native-build" \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_TESTING=ON
+  cmake --build "$srcdir/stacks-native-build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-2}"
 }
 
 check() {
   cd "$startdir/.."
   cargo test --release
-  (cd frontend && bun test)
+  (cd frontend && bun run test)
+  python3 -m unittest discover -s stacks -p 'test_*.py'
+  node --test stacks/fan-layout.test.cjs
+  ctest --test-dir "$srcdir/stacks-native-build" --output-on-failure
 }
 
 package() {
@@ -39,6 +50,23 @@ package() {
     install -Dm755 "target/release/surfboard-$helper" \
       "$pkgdir/usr/lib/surfboard/surfboard-$helper"
   done
+
+  # Private runtime; do not install Quickshell's public commands or desktop ID.
+  DESTDIR="$pkgdir" cmake --install "$srcdir/stacks-native-build"
+  install -Dm755 "$srcdir/quickshell-build/src/quickshell" \
+    "$pkgdir/usr/lib/surfboard/stacks/quickshell"
+  # Both use private Qt APIs. Qt deps stay unversioned so upgrades never block;
+  # launch.py compares this record with the installed Qt and asks for a rebuild.
+  printf '{"Qt6Core": "%s", "Qt6Quick": "%s", "Qt6WaylandClient": "%s"}\n' \
+    "$(pkg-config --modversion Qt6Core)" "$(pkg-config --modversion Qt6Quick)" \
+    "$(pkg-config --modversion Qt6WaylandClient)" \
+    > "$pkgdir/usr/lib/surfboard/stacks/qt-versions.json"
+  install -Dm644 "$srcdir/quickshell-$_qsver/LICENSE" \
+    "$pkgdir/usr/share/licenses/surfboard/quickshell-LGPL-3.0.txt"
+  install -Dm644 "$srcdir/quickshell-$_qsver/LICENSE-GPL" \
+    "$pkgdir/usr/share/licenses/surfboard/quickshell-GPL-3.0.txt"
+  install -Dm644 packaging/surfboard-stacks.desktop \
+    "$pkgdir/usr/share/applications/surfboard-stacks.desktop"
 
   # Built frontend, served in-process over dock:// (src/webhost.rs).
   install -d "$pkgdir/usr/share/surfboard/frontend"

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Development launcher for the bounded Quickshell stacks UI."""
+"""Launch the bounded stacks UI from a checkout or an installed runtime bundle."""
 import argparse
 import json
 import os
 import math
 from pathlib import Path
-import shutil
+from runtime import resolve
 
 
 def tooltip_settings():
@@ -31,6 +31,7 @@ def main():
     parser.add_argument("--capture", type=Path, help="Save a content-only PNG after opening")
     parser.add_argument("--timeout", type=int, default=0, help="Close after milliseconds (0: interactive)")
     parser.add_argument("--host", action="store_true", help="Read dock requests from stdin; reuse the helper")
+    parser.add_argument("--check", action="store_true", help="Validate runtime files and print their resolved paths")
     args = parser.parse_args()
     if args.limit is not None and not 1 <= args.limit <= 50:
         parser.error("--limit must be between 1 and 50")
@@ -38,29 +39,32 @@ def main():
         parser.error("--bottom and --timeout must be nonnegative")
     if not math.isfinite(args.pin_x):
         parser.error("--pin-x must be finite")
-    repo = Path(__file__).resolve().parents[1]
-    local = repo / "build/quickshell-local/src/quickshell"
-    binary = os.environ.get("SURFBOARD_QUICKSHELL") or (str(local) if local.exists() else shutil.which("quickshell"))
-    if not binary:
-        parser.error("Quickshell 0.3.1 is required; see docs/stacks-plan.md")
+    try:
+        paths = resolve(Path(__file__).resolve().parent, os.environ)
+    except ValueError as error:
+        if args.host:
+            # The dock shows this reason instead of a generic startup failure.
+            print(json.dumps({"event": "failed", "error": str(error)}), flush=True)
+        parser.error(str(error))
+    if args.check:
+        print(json.dumps({key: str(value) for key, value in paths.items()}))
+        return
     env = os.environ.copy()
     if args.host:
         env["SURFBOARD_STACK_HOST"] = "1"
-    native = repo / "build/stacks-native"
-    if not (native / "Surfboard/Stacks/Native/qmldir").is_file():
-        parser.error("Build the native module with bash scripts/stacks-run.sh (see docs/stacks-plan.md)")
-    env["QML_IMPORT_PATH"] = str(native) + (os.pathsep + env["QML_IMPORT_PATH"] if env.get("QML_IMPORT_PATH") else "")
+    env["QML_IMPORT_PATH"] = str(paths["imports"]) + (os.pathsep + env["QML_IMPORT_PATH"] if env.get("QML_IMPORT_PATH") else "")
+    env["QS_APP_ID"] = "surfboard-stacks"
     if not env.get("SURFBOARD_STACK_TOOLTIP"):
         env["SURFBOARD_STACK_TOOLTIP"] = tooltip_settings()
     env.update(SURFBOARD_STACK_FOLDER=str(args.folder.expanduser().absolute()),
                SURFBOARD_STACK_VIEW=args.view, SURFBOARD_STACK_X=str(args.pin_x),
                SURFBOARD_STACK_BOTTOM=str(args.bottom), SURFBOARD_STACK_TIMEOUT=str(args.timeout),
                SURFBOARD_STACK_LIMIT=str(args.limit or (50 if args.view == "grid" else 8)),
-               SURFBOARD_STACK_BACKEND=str(repo / "stacks/folder.py"),
+               SURFBOARD_STACK_BACKEND=str(paths["backend"]),
                SURFBOARD_STACK_CACHE=str(args.cache.absolute()) if args.cache else "",
                SURFBOARD_STACK_CAPTURE=str(args.capture.absolute()) if args.capture else "")
     # An older, hidden opening may still own an accepted file job or clipboard.
-    os.execve(binary, [binary, "--path", str(repo / "stacks/ui/shell.qml")], env)
+    os.execve(paths["binary"], [str(paths["binary"]), "--path", str(paths["ui"])], env)
 
 
 if __name__ == "__main__":

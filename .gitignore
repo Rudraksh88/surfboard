@@ -13,6 +13,7 @@ backups
 /packaging/pkg/
 /packaging/src/
 /packaging/*.pkg.tar.zst
+/packaging/quickshell-*.tar.gz*
 # subagent scratch
 .frugal-fable/
 # scripts/dialog-preview.sh cmake tree (helper built on its own, no cargo)

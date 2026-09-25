@@ -2,6 +2,7 @@
 
 STACKS_TEST_OUTPUT=eDP-1 python3 -m unittest discover -s stacks -p test_hosted.py
 All folder/cache state is disposable. The helper briefly maps real Fan windows.
+STACKS_TEST_LAUNCHER selects a staged/installed launcher for the lifecycle test.
 """
 import json
 import os
@@ -55,7 +56,7 @@ class HostedTests(unittest.TestCase):
             for i in range(60):
                 (first / f"file-{i}.txt").write_text("fixture")
             (second / "two.txt").write_text("two")
-            launcher = Path(__file__).resolve().parent / "launch.py"
+            launcher = Path(os.environ.get("STACKS_TEST_LAUNCHER") or Path(__file__).resolve().parent / "launch.py")
             env = dict(os.environ, SURFBOARD_STACK_TOOLTIP="{}")
             with (root / "stderr").open("w+") as errors:
                 process = subprocess.Popen(["python3", str(launcher), "--host", "--cache", str(root / "cache")],

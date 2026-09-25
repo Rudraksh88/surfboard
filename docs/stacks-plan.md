@@ -17,10 +17,10 @@ in File Manager launches isolated through the KIO companion.
 
 **Pending:**
 
-- Packaging. The dock launches the checkout's `stacks/launch.py`, which uses
-  `build/stacks-native` and a locally built Quickshell; the pacman package ships
-  no helper. The helper's stderr (including Quickshell's `org.quickshell` portal
-  warning) still lands in the dock journal.
+- Packaging dependencies. The installed, user-verified package bundles a private
+  Quickshell build; Quickshell should instead come from pacman. See
+  [layout, dependencies and validation](stacks-packaging.md) and
+  [its entry below](#packaging-the-stacks-runtime--2026-09-25).
 - PDF previews.
 - Dedicated Grid polish, including its shadow decision.
 - Multiple outputs and hot-unplug: unverified, only one output has been available.
@@ -775,6 +775,54 @@ The hosted Wayland regression passes. The user accepted the rotation fix and
 bend 75 (2026-09-25). A bend slider joins the deferred Fan settings; any
 remaining edge cases of other bends get covered with it.
 
+### Packaging the stacks runtime — 2026-09-25
+
+Codex implemented most of this and stopped at its usage limit; the work was then
+reviewed and finished. [Layout, dependencies and development setup](stacks-packaging.md).
+
+- The pacman package builds and installs a private runtime under
+  `/usr/lib/surfboard/stacks`: Quickshell v0.3.1 from a pinned, checksummed
+  source archive with the accepted minimal features, the native module, the
+  launcher, the folder adapter and production QML (test files excluded). The dock
+  resolves the launcher from its own executable's prefix (`src/paths.rs`), not
+  the checkout it was compiled in. `stacks/runtime.py` selects one complete
+  runtime, the checkout's build directories or the installed files, with no
+  system-Quickshell fallback.
+- Qt updates, by the user's decision: codex pinned exact `qt6-*` versions, which
+  would block `pacman -Syu` on every Qt release. The dependencies are unversioned
+  instead. `qt-versions.json` records the build Qt, and the launcher refuses a
+  different installed Qt. `launch.py --host` sends that reason as a `failed`
+  event, and `src/stacks.rs` shows it as the dock notice instead of the generic
+  startup failure. The dock itself keeps working.
+- A hidden `surfboard-stacks.desktop` registers the app ID the launcher passes
+  to Quickshell (`QS_APP_ID`), for portal registration.
+
+Validation: `makepkg -fcd` from a clean `$srcdir` and its `check()`: 167 Rust,
+159 frontend, 29 Python (two opt-in skips), five Fan layout tests and four
+CTest suites pass. `build/stacks-package-review/check.py` extracts the package
+into a bwrap namespace with the checkout hidden. There `launch.py --check`
+resolves only `/usr/lib/surfboard/stacks` paths, the hosted lifecycle test passes
+against the staged launcher, and the Fan and Grid content captures (`fan.png`,
+`grid.png`) show an image preview and a video filmstrip. The staged dock opens
+and closes Fan, Grid and Fan again through its folder buttons. The first run
+failed once: the live session took keyboard focus from the test Fan, which
+dismissed before `shown`; the rerun passed. `qt-guard.py` runs the debug dock
+against the package runtime with a mismatched record. Its notice reads "Folder
+stacks need a rebuild: surfboard was built with Qt 6.0.0, and Qt 6.11.1 is now
+installed." (rendered 420×32 px); with a matching record, the next click opens
+the stack with no second error.
+
+The user installed `surfboard 0.1.0-2` and verified it in their session
+(2026-09-25): "Works flawlessly." Limits: the portal app-ID registration could not
+be observed staged, because the session portal reads the real
+`/usr/share/applications`; whether the installed desktop ID silences the portal
+warning was not separately checked. No clean-chroot build. These builds used `-d` with CLI11
+from an extracted package; the user's `--nodeps` build (their `bun` is not a
+pacman package) then failed until the `cli11` makedepend is installed, which
+the packaging doc now states. Multiple outputs remain unverified. Once installed,
+the dock runs the packaged stacks, so checkout edits under `stacks/` show only
+after a package rebuild or in a development dock.
+
 ### Fan pill styling — 2026-09-22
 
 User direction: Fan labels are the dock icon tooltip with arrow height zero,
@@ -1089,7 +1137,7 @@ checkpoint. Native menus, drag-out and dock integration remain open as listed ab
 Requires Python 3 + Pillow and Quickshell 0.3.1 built against the installed Qt.
 Video extraction additionally uses FFmpeg + ffprobe (verified with 8.1.2);
 without those tools videos retain their MIME icons.
-The launcher now builds the `stacks/native` fade/frame/file-action module on
+The development `scripts/stacks-run.sh` builds the `stacks/native` fade/frame/file-action module on
 first use or source changes (CMake, C++17 compiler, Qt6 Core/Quick/Qml/Test,
 WaylandClient, Widgets, ShaderTools, GuiPrivate headers, KF6 KIOWidgets/KIOFileWidgets,
 KWindowSystem and
@@ -1098,11 +1146,13 @@ Unchanged subsequent launches skip the build; no system-wide installation occurs
 The distro binary on this machine has a private Qt ABI mismatch. A compatible
 source build was made under `build/quickshell-local` with Wayland/layer-shell
 enabled; crash reporting and unused desktop service modules disabled. This is a
-development runtime, not a bundled or installed release dependency. Sources are
-the upstream `v0.3.1` archive; its auto-detected revision accidentally reflects
-the enclosing Surfboard checkout, so do not use that string as its source commit.
-Launcher prefers this local binary, then a system `quickshell`; an explicit
-`SURFBOARD_QUICKSHELL` executable path overrides either.
+development runtime. The package now builds the same pinned upstream `v0.3.1`
+source into a private installed runtime, with an explicit version string and
+matching Qt dependencies; see [packaging](stacks-packaging.md). Older local builds
+auto-detected the enclosing Surfboard revision, which was not the upstream commit.
+Checkout launches require the local binary; installed launches require the bundled
+binary. An explicit `SURFBOARD_QUICKSHELL` path overrides either; there is no
+automatic system-binary fallback.
 
 ```sh
 bash scripts/stacks-run.sh --folder ~/Downloads --view fan
@@ -1117,7 +1167,8 @@ and clicking a file launch its URI with KDE's native URL job. `--timeout 6000` c
 six seconds; `--capture /absolute/path.png` saves content only, excluding compositor
 blur. Use `--cache build/stack-preview-cache` for scratch preview storage. A desktop
 capture at `build/stacks-grid-desktop.png` includes compositor output. A portal
-warning about the uninstalled `org.quickshell` desktop ID remains for packaging.
+warning about `org.quickshell` was observed in development; the packaged launcher
+now uses the registered `surfboard-stacks` desktop ID.
 
 References: [pin model](pin-model.md), [tooltip geometry/fade](tooltip-fade-blur.md),
 [Quickshell blur](https://quickshell.org/docs/v0.3.1/types/Quickshell.Wayland/BackgroundEffect/),

@@ -8,13 +8,19 @@ cd "$(dirname "$0")/.."
 echo "== host tests"
 cargo test
 echo "== frontend tests + production build"
-(cd frontend && bun test && bun run build)
+(cd frontend && bun run test && bun run build)
+echo "== stacks logic"
+python3 -m unittest discover -s stacks -p 'test_*.py'
+node --test stacks/fan-layout.test.cjs
+echo "== stacks native build + tests"
+scripts/stacks-run.sh --check
+ctest --test-dir build/stacks-native --output-on-failure
 echo "== release build"
 cargo build --release
 
 echo "== artifacts"
 for bin in surfboard surfboard-plate surfboard-tooltip surfboard-menu \
-           surfboard-thumbnailer surfboard-klauncher; do
+           surfboard-thumbnailer surfboard-klauncher surfboard-dialog; do
   if [[ -x "target/release/$bin" ]]; then
     echo "  ok $bin"
   else
@@ -48,4 +54,10 @@ cat <<'EOF'
      the menu closes.
   8. Dock modes (dodge/auto-hide) behave; edge reveal works.
   9. Settings window opens; per-setting restore dots intact (config migrated).
+ 10. Build packaging/PKGBUILD; test with the checkout inaccessible and no
+     SURFBOARD_QUICKSHELL / QML_IMPORT_PATH development overrides.
+     /usr/lib/surfboard/stacks/launch.py --check resolves only packaged paths.
+ 11. Folder pins: Fan/Grid open, image/video previews, Escape/close tile,
+     native menus and drag-out. Reopen reuses the helper; missing FFmpeg keeps
+     video icons. Repeat on a second output and after hot-unplug when available.
 EOF

@@ -28,6 +28,21 @@ target_link_libraries(stacks-native PRIVATE Qt6::GuiPrivate Qt6::WaylandClient P
 target_link_libraries(stacks-native PRIVATE Qt6::Widgets KF6::KIOWidgets KF6::KIOFileWidgets KF6::WindowSystem)
 target_include_directories(stacks-native PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 
+include(GNUInstallDirs)
+set(STACKS_INSTALL_DIR "${CMAKE_INSTALL_LIBDIR}/surfboard/stacks" CACHE STRING "Private stacks runtime directory")
+set(stack_module_dir "${STACKS_INSTALL_DIR}/qml/Surfboard/Stacks/Native")
+set_target_properties(stacks-native stacks-nativeplugin PROPERTIES INSTALL_RPATH "$ORIGIN")
+install(TARGETS stacks-native stacks-nativeplugin LIBRARY DESTINATION "${stack_module_dir}")
+install(FILES
+    "${CMAKE_BINARY_DIR}/Surfboard/Stacks/Native/qmldir"
+    "${CMAKE_BINARY_DIR}/Surfboard/Stacks/Native/stacks-native.qmltypes"
+    DESTINATION "${stack_module_dir}")
+install(PROGRAMS ../launch.py DESTINATION "${STACKS_INSTALL_DIR}")
+install(FILES ../runtime.py ../folder.py ../previews.py ../video_previews.py DESTINATION "${STACKS_INSTALL_DIR}")
+install(DIRECTORY ../ui/ DESTINATION "${STACKS_INSTALL_DIR}/ui"
+    FILES_MATCHING PATTERN "*.qml" PATTERN "*.js" PATTERN "qmldir"
+    PATTERN "*Test.qml" EXCLUDE PATTERN "tests" EXCLUDE)
+
 include(CTest)
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)

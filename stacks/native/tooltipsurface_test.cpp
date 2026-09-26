@@ -83,6 +83,55 @@ private slots:
         QCOMPARE(alpha(half, 2, 2), 0);
         QVERIFY(alpha(half, 0, 23) > 0);             // the ring still reaches the edge
     }
+    // The Grid panel: plate glass (the user's preset) with the tooltip arrow.
+    static tooltip::Shape panelShape() {
+        auto s = userShape();
+        s.radius = 32; s.k = 0.757; s.arrowHeight = 8;
+        return s;
+    }
+    static tooltip::Paint plateGlass(bool continuous) {
+        tooltip::Paint p;
+        p.outline = tooltip::OutlineStyle::Glass;
+        p.fillRgb[0] = p.fillRgb[1] = p.fillRgb[2] = 0.0;
+        p.fillOpacity = 0.3;
+        p.glass.deepDepth = 26; p.glass.deepLight = 0.07; p.glass.rimDepth = 1.6; p.glass.rimLight = 0.322;
+        p.glass.outerWidth = 0.64; p.glass.outerOpacity = 0.7;
+        p.continuousArrowLight = continuous;
+        return p;
+    }
+    void continuousArrowLightLeavesPillsUnchanged() {
+        auto continuous = userGlass();
+        continuous.continuousArrowLight = true;
+        QCOMPARE(render(200, 31, 1.5, userShape(), continuous), render(200, 31, 1.5, userShape(), userGlass()));
+    }
+    void continuousArrowLightChangesOnlyThePointer() {
+        // 400x160 logical at 1.5: pointer centred at x 300 device px, mouth
+        // (body bottom) at y 227, tip at 239. Black fill: red is the light.
+        const auto helper = render(400, 160, 1.5, panelShape(), plateGlass(false));
+        const auto panel = render(400, 160, 1.5, panelShape(), plateGlass(true));
+        const int cx = 300, side = cx - 90, mouth = 227;
+        // Away from the pointer both modes paint the same pixels.
+        for (int y = 0; y < panel.height(); y += 3)
+            for (int x : {0, 40, side, 2 * cx - side, 560, 599})
+                QCOMPARE(panel.pixel(x, y), helper.pixel(x, y));
+        // Above the mouth the glow matches the rest of the lower contour
+        // (the helper's cut-out leaves a darker column there). Rows from
+        // mouth - 4 down hold the rim, which follows the pointer instead.
+        int helperDeficit = 0;
+        for (int y = mouth - 36; y <= mouth - 5; ++y) {
+            QVERIFY2(qAbs(red(panel, cx, y) - red(panel, side, y)) <= 1, qPrintable(QStringLiteral("row %1").arg(y)));
+            QVERIFY(qAbs(red(panel, cx - 15, y) - red(panel, side, y)) <= 1);
+            helperDeficit = qMax(helperDeficit, red(helper, side, y) - red(helper, cx - 15, y));
+        }
+        QVERIFY(helperDeficit >= 3);
+        // Down the pointer's centre the light never dips before the tip rim.
+        for (int y = mouth - 20; y < mouth + 7; ++y)
+            QVERIFY2(red(panel, cx, y + 1) >= red(panel, cx, y) - 1, qPrintable(QStringLiteral("row %1").arg(y)));
+        // The rim follows the pointer round its tip.
+        int tipRim = 0;
+        for (int y = mouth + 6; y <= mouth + 10; ++y) tipRim = qMax(tipRim, red(panel, cx, y));
+        QVERIFY(tipRim > red(panel, cx, mouth) + 20);
+    }
     void itemDefaultsToPillAndTracksProperties() {
         TooltipSurface surface;
         QCOMPARE(surface.arrowHeight(), 0.0);

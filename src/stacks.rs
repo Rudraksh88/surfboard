@@ -168,6 +168,7 @@ impl Stacks {
             offset_x,
             bottom,
             &config.surfaces.tooltip,
+            &config.surfaces.plate,
         );
     }
 
@@ -181,6 +182,7 @@ impl Stacks {
         anchor: f64,
         bottom: i32,
         tooltip: &impl serde::Serialize,
+        plate: &impl serde::Serialize,
     ) {
         let x = center + anchor;
         let Some(folder) = pin.folder_path() else {
@@ -193,7 +195,7 @@ impl Stacks {
             self.close();
             return;
         }
-        if let Err(error) = self.ensure(tooltip) {
+        if let Err(error) = self.ensure(tooltip, plate) {
             self.shutdown_with_error(Some(&error));
             return;
         }
@@ -310,7 +312,11 @@ impl Stacks {
         self.publish(error);
     }
 
-    fn ensure(&self, tooltip: &impl serde::Serialize) -> Result<(), String> {
+    fn ensure(
+        &self,
+        tooltip: &impl serde::Serialize,
+        plate: &impl serde::Serialize,
+    ) -> Result<(), String> {
         if self
             .0
             .child
@@ -327,6 +333,11 @@ impl Stacks {
             .env(
                 "SURFBOARD_STACK_TOOLTIP",
                 serde_json::to_string(tooltip).unwrap_or_default(),
+            )
+            // The Grid panel wears the dock plate's glass.
+            .env(
+                "SURFBOARD_STACK_PLATE",
+                serde_json::to_string(plate).unwrap_or_default(),
             )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

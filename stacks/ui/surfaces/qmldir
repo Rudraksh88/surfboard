@@ -1,6 +1,7 @@
 module surfaces
 singleton TooltipStyle 1.0 TooltipStyle.qml
+singleton PlateStyle 1.0 PlateStyle.qml
 TooltipBubble 1.0 TooltipBubble.qml
 TooltipLabel 1.0 TooltipLabel.qml
 OpenFolderGlyph 1.0 OpenFolderGlyph.qml
-GlassSurface 1.0 GlassSurface.qml
+PlatePanel 1.0 PlatePanel.qml

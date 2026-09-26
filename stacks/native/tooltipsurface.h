@@ -35,6 +35,9 @@ class TooltipSurface : public QQuickItem {
     Q_PROPERTY(bool glassOuterPlusDarker READ glassOuterPlusDarker WRITE setGlassOuterPlusDarker NOTIFY styleChanged)
     Q_PROPERTY(qreal glassOuterCenterStrength READ glassOuterCenterStrength WRITE setGlassOuterCenterStrength NOTIFY styleChanged)
     Q_PROPERTY(qreal glassOuterCornerReach READ glassOuterCornerReach WRITE setGlassOuterCornerReach NOTIFY styleChanged)
+    // Grid panel only: glow and rim continue into the pointer instead of the
+    // helper's cut-out (tooltip::Paint::continuousArrowLight).
+    Q_PROPERTY(bool continuousArrowLight READ continuousArrowLight WRITE setContinuousArrowLight NOTIFY styleChanged)
     // Render at this multiple of the device pixel ratio with mipmaps, for
     // surfaces that are rotated or captured into a higher-resolution layer.
     Q_PROPERTY(qreal supersample READ supersample WRITE setSupersample NOTIFY styleChanged)
@@ -63,6 +66,7 @@ public:
     qreal glassOuterCenterStrength() const { return m_paint.glass.outerCenterStrength; }
     qreal glassOuterCornerReach() const { return m_paint.glass.outerCornerReach; }
     qreal supersample() const { return m_supersample; }
+    bool continuousArrowLight() const { return m_paint.continuousArrowLight; }
 
     void setRadius(qreal v) { assign(m_shape.radius, v); }
     void setCornerRatio(qreal v) { assign(m_shape.k, v); }
@@ -85,6 +89,7 @@ public:
     void setGlassOuterPlusDarker(bool v) { assign(m_paint.glass.outerPlusDarker, v); }
     void setGlassOuterCenterStrength(qreal v) { assign(m_paint.glass.outerCenterStrength, v); }
     void setGlassOuterCornerReach(qreal v) { assign(m_paint.glass.outerCornerReach, v); }
+    void setContinuousArrowLight(bool v) { assign(m_paint.continuousArrowLight, v); }
     void setSupersample(qreal v) { assign(m_supersample, std::clamp<qreal>(v, 1.0, 4.0)); }
 
     // Exposed for tests: the exact image the scene graph receives.

@@ -14,9 +14,26 @@ Item {
             if (source.model.get(i).id === currentId) return i;
         return -1;
     }
-    property int columns: 5
-    property int cellWidth: 100
-    property int cellHeight: 100
+    // Geometry measured from the user's mockup at 1.5 scale (logical px); see
+    // docs/stacks-grid-revamp.md. The shell sizes the window from implicitWidth
+    // and implicitHeight, and fixes `rows` per opening so filtering never
+    // resizes the surface.
+    readonly property int maxColumns: 6
+    readonly property int cellWidth: 161
+    readonly property int cellHeight: 218
+    readonly property int sidePadding: 20
+    readonly property int headerHeight: 90
+    readonly property int bottomPadding: 12
+    readonly property int maxBodyHeight: 703
+    readonly property real arrowHeight: TooltipStyle.arrowHeight
+    readonly property int columns: columnsFor(width)
+    function columnsFor(panelWidth) {
+        return Math.max(1, Math.min(maxColumns, Math.floor((panelWidth - sidePadding * 2) / cellWidth)));
+    }
+    property int rows: 1
+    implicitWidth: sidePadding * 2 + maxColumns * cellWidth
+    implicitHeight: Math.min(maxBodyHeight, headerHeight + Math.max(1, rows) * cellHeight + bottomPadding)
+        + arrowHeight
     signal activated(string uri)
     signal menuRequested(var anchor, string uri, point position)
     signal dragRequested(string uri, string icon, string preview)
@@ -52,7 +69,13 @@ Item {
     }
     Connections {
         target: root.source
-        function onSelectionReady() { root.select(root.currentIndex < 0 ? 0 : root.currentIndex, true); }
+        // A fresh opening's first result sits at the top already; revealing it
+        // here would measure the viewport before the window grows to Grid size.
+        function onSelectionReady() {
+            if (root.currentIndex >= 0) { root.select(root.currentIndex, true); return; }
+            root.select(0, false);
+            scroll.contentY = 0;
+        }
     }
     Keys.onPressed: event => {
         if (event.key === Qt.Key_Escape) {
@@ -72,27 +95,30 @@ Item {
         } else return;
         event.accepted = true;
     }
-    GlassSurface {
+    PlatePanel {
         anchors.fill: parent
-        arrowHeight: 8
         arrowX: root.arrowX
-        radius: 18
         opacity: root.contentOpacity
         MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
     }
-    Column {
-        x: 18; y: 15
-        width: parent.width - 36
-        spacing: 8
+    // Interim header: the title, filter field and Open in Dolphin keep working
+    // here until the header slices replace them.
+    Text {
+        x: root.sidePadding + 4; y: 26
+        width: parent.width - x - headerActions.width - root.sidePadding - 28
         opacity: root.contentOpacity
-        Text {
-            width: parent.width
-            text: root.source.folder.split("/").filter(x => x.length).pop() || "/"
-            color: "white"; font.pixelSize: 16; font.weight: 600
-            elide: Text.ElideMiddle
-        }
+        text: root.source.folder.split("/").filter(x => x.length).pop() || "/"
+        color: "white"; font.pixelSize: 16; font.weight: 600
+        elide: Text.ElideMiddle
+    }
+    Row {
+        id: headerActions
+        anchors.right: parent.right; anchors.rightMargin: root.sidePadding + 4
+        y: 22
+        spacing: 12
+        opacity: root.contentOpacity
         Rectangle {
-            width: parent.width; height: 30; radius: 7
+            width: 240; height: 30; radius: 7
             color: "#18000000"; border.color: "#35ffffff"
             TextInput {
                 id: search
@@ -109,11 +135,20 @@ Item {
                 Text { text: "Filter files…"; color: "#aaffffff"; visible: !search.text }
             }
         }
+        Text {
+            id: openLink
+            anchors.verticalCenter: parent.verticalCenter
+            text: "Open in Dolphin  ↗"; color: "#ddffffff"; font.pixelSize: 13
+            MouseArea { anchors.fill: parent; onClicked: root.activated(root.source.folderUri) }
+        }
     }
     Flickable {
         id: scroll
         objectName: "stackGridViewport"
-        x: 12; y: 94; width: parent.width - 24; height: parent.height - y - 48
+        x: root.sidePadding + Math.floor((parent.width - root.sidePadding * 2 - root.columns * root.cellWidth) / 2)
+        y: root.headerHeight
+        width: root.columns * root.cellWidth
+        height: parent.height - y - root.bottomPadding - root.arrowHeight
         contentHeight: Math.ceil(root.source.model.count/root.columns) * root.cellHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -136,7 +171,7 @@ Item {
                 opacity: root.contentOpacity
                 scale: 0.5 + 0.5 * root.progress
                 StackItem {
-                    x: (parent.width-width)/2; y: 6; width: 62; height: 62
+                    x: (parent.width-width)/2; y: 8; width: 96; height: 96
                     name: cell.name; uri: cell.uri; preview: cell.preview; icon: cell.icon
                     mime: cell.mime
                     directory: cell.directory
@@ -144,7 +179,7 @@ Item {
                     interactive: false
                 }
                 Text {
-                    x: 4; y: 74; width: parent.width-8
+                    x: 4; y: 118; width: parent.width-8
                     text: cell.name; color: "white"; font.pixelSize: 12
                     elide: Text.ElideMiddle; horizontalAlignment: Text.AlignHCenter
                 }
@@ -159,12 +194,5 @@ Item {
                 }
             }
         }
-    }
-    Text {
-        anchors.bottom: parent.bottom; anchors.bottomMargin: 20
-        anchors.horizontalCenter: parent.horizontalCenter
-        text: "Open in Dolphin  ↗"; color: "#ddffffff"; font.pixelSize: 13
-        opacity: root.contentOpacity
-        MouseArea { anchors.fill: parent; onClicked: root.activated(root.source.folderUri) }
     }
 }

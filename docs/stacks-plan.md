@@ -20,12 +20,14 @@ in File Manager launches isolated through the KIO companion. Packaging:
 
 **Pending:**
 
-- PDF previews.
-- Dedicated Grid polish, including its shadow decision.
+- Grid visual revamp, in slices: [plan, decisions and progress](stacks-grid-revamp.md).
+  Grid thumbnails keep Fan's frame and drop shadow (user, 2026-09-26).
 - Multiple outputs and hot-unplug: unverified, only one output has been available.
 - Smaller: the resident helper keeps the tooltip settings it started with, and the
   frame/shadow/video-thumbnail settings and a Fan bend slider are deferred to the
   settings stage.
+- PDF previews: deprioritized by the user (2026-09-26). Last in line, or skipped;
+  PDFs keep their MIME icon meanwhile.
 
 **Evidence:** each dated section under [Progress](#progress) records its
 validation and limits. Live-run logs and captures are in ignored `build/`
@@ -95,7 +97,8 @@ directory entry and no more than 50 preview candidates per request.
   64-preview limit nor its 32 MiB byte budget. See the review below.
   [Backend comparison, limits and evidence](stacks-video-thumbnails.md).
 - Still pending: validated freedesktop-cache reuse and KDE thumbnail generation
-  for PDFs/other supported formats, bounded concurrency and cancellation. An
+  for PDFs/other supported formats, bounded concurrency and cancellation. PDFs are
+  deprioritized (2026-09-26): last, or skipped. An
   unsupported/corrupt file keeps an appropriate theme icon and cannot kill the UI.
 - Video size limit (user direction, 2026-09-23): source files larger than 500 MB
   (500,000,000 bytes) keep their video MIME icon. Check size before cache lookup

@@ -20,6 +20,10 @@ Scope {
     property string token: ""
     property string outputName: ""
     property var pendingOpen: null
+    // Grid rows the window is sized for, fixed at each opening's first
+    // selection so filtering never resizes the surface.
+    property int gridRows: 1
+    property bool gridSized: false
     Component.onCompleted: {
         QuickshellSettings.watchFiles = false;
         if (hosted) host.send({event: "ready"});
@@ -96,6 +100,7 @@ Scope {
         source.cancel();
         gridView.resetSession();
         filterDelay.stop();
+        if (!panel.visible) gridSized = false;
         grid = nextGrid;
         requestedLimit = nextLimit;
         source.folder = message.folder;
@@ -173,6 +178,10 @@ Scope {
         limit: app.grid ? Math.min(50, app.requestedLimit)
             : FanLayout.itemLimit(panel.screen.height-app.bottomMargin-24, app.requestedLimit)
         onSelectionReady: {
+            if (!app.gridSized) {
+                app.gridRows = Math.ceil(model.count / gridView.columnsFor(panel.implicitWidth));
+                app.gridSized = true;
+            }
             if (!panel.visible) {
                 panel.visible = true;
                 motion.restart();
@@ -215,8 +224,8 @@ Scope {
         // keyboard interaction without normal-window outlines/close effects.
         WlrLayershell.namespace: "utility"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
-        implicitWidth: app.grid ? Math.min(524, screen.width-16) : Math.min(FanLayout.windowWidth, screen.width-16)
-        implicitHeight: app.grid ? Math.min(650, screen.height-app.bottomMargin-24)
+        implicitWidth: app.grid ? Math.min(gridView.implicitWidth, screen.width-16) : Math.min(FanLayout.windowWidth, screen.width-16)
+        implicitHeight: app.grid ? Math.min(gridView.implicitHeight, screen.height-app.bottomMargin-24)
             : Math.min(FanLayout.heightForSlots(source.selected
                 ? Math.max(1, source.model.count + (source.matches > source.model.count ? 1 : 0))
                 : source.limit+1), screen.height-app.bottomMargin-24)
@@ -247,8 +256,10 @@ Scope {
             // shadows fade their blur with the shadow instead of blurring the
             // backdrop out to a hard contour. Needs the effect's alpha-threshold
             // capability; otherwise the compositor's default alpha path stays.
+            // Grid's body is the plate fill, lighter than the pills; below
+            // the threshold it would get partial blur (coverage = alpha / T).
             BlurShape {
-                threshold: TooltipStyle.fillColor.a
+                threshold: app.grid ? PlateStyle.fillColor.a : TooltipStyle.fillColor.a
                 enabled: panel.visible
                 onStateChanged: console.log("Stack blur shape:", status)
             }
@@ -307,7 +318,7 @@ Scope {
                 visible: app.grid
                 focus: app.grid
                 source: source
-                columns: Math.max(1,Math.floor((width-24)/100))
+                rows: app.gridRows
                 arrowX: panel.pinX-panel.margins.left
                 progress: app.progress
                 contentOpacity: surfaceFade.available ? 1 : app.progress

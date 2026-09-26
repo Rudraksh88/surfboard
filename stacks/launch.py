@@ -8,14 +8,15 @@ from pathlib import Path
 from runtime import resolve
 
 
-def tooltip_settings():
-    """The dock's live `surfaces.tooltip` settings as JSON, so stack pills track
-    the active preset. Read-only; empty when unavailable (QML falls back to the
-    helper defaults)."""
+def surface_settings(name):
+    """The dock's live `surfaces.<name>` settings as JSON, so stack surfaces
+    track the active preset: `tooltip` for pills and the Grid's arrow, `plate`
+    for the Grid panel's glass. Read-only; empty when unavailable (QML falls
+    back to the dock's defaults)."""
     base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     try:
         with open(base / "surfboard" / "config.json", encoding="utf-8") as handle:
-            return json.dumps(json.load(handle)["surfaces"]["tooltip"])
+            return json.dumps(json.load(handle)["surfaces"][name])
     except (OSError, ValueError, KeyError, TypeError):
         return ""
 
@@ -54,8 +55,10 @@ def main():
         env["SURFBOARD_STACK_HOST"] = "1"
     env["QML_IMPORT_PATH"] = str(paths["imports"]) + (os.pathsep + env["QML_IMPORT_PATH"] if env.get("QML_IMPORT_PATH") else "")
     env["QS_APP_ID"] = "surfboard-stacks"
-    if not env.get("SURFBOARD_STACK_TOOLTIP"):
-        env["SURFBOARD_STACK_TOOLTIP"] = tooltip_settings()
+    for name in ("tooltip", "plate"):
+        key = "SURFBOARD_STACK_" + name.upper()
+        if not env.get(key):
+            env[key] = surface_settings(name)
     env.update(SURFBOARD_STACK_FOLDER=str(args.folder.expanduser().absolute()),
                SURFBOARD_STACK_VIEW=args.view, SURFBOARD_STACK_X=str(args.pin_x),
                SURFBOARD_STACK_BOTTOM=str(args.bottom), SURFBOARD_STACK_TIMEOUT=str(args.timeout),

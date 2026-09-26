@@ -27,7 +27,7 @@ class HostedTests(unittest.TestCase):
             env = dict(os.environ, QML_IMPORT_PATH=str(repo / "build/stacks-native"),
                        SURFBOARD_STACK_HOST="1", SURFBOARD_STACK_VIEW="fan",
                        SURFBOARD_STACK_FOLDER=str(root), SURFBOARD_STACK_TOOLTIP="{}",
-                       SURFBOARD_STACK_CACHE=str(root / "cache"),
+                       SURFBOARD_STACK_PLATE="{}", SURFBOARD_STACK_CACHE=str(root / "cache"),
                        SURFBOARD_STACK_BACKEND=str(repo / "stacks/folder.py"))
             with tempfile.TemporaryFile(mode="w+") as output:
                 process = subprocess.Popen([
@@ -59,7 +59,7 @@ class HostedTests(unittest.TestCase):
                 (first / f"file-{i}.txt").write_text("fixture")
             (second / "two.txt").write_text("two")
             launcher = Path(os.environ.get("STACKS_TEST_LAUNCHER") or Path(__file__).resolve().parent / "launch.py")
-            env = dict(os.environ, SURFBOARD_STACK_TOOLTIP="{}")
+            env = dict(os.environ, SURFBOARD_STACK_TOOLTIP="{}", SURFBOARD_STACK_PLATE="{}")
             with (root / "stderr").open("w+") as errors:
                 process = subprocess.Popen(["python3", str(launcher), "--host", "--cache", str(root / "cache")],
                                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,

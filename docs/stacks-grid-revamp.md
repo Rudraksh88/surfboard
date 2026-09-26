@@ -1,0 +1,128 @@
+# Grid visual revamp
+
+Started 2026-09-26 from `ac23ba4`. The user supplied mockups (kept outside the
+repository in the checkout's untracked `reference/`): the Grid on the desktop,
+the header's left and right halves, search results in the header, and the
+selected-file treatment, plus `Spinner.qml`, `MacWhiteLabel.qml` and a clear
+icon. The [product contract](stacks-plan.md#product-contract) is unchanged: at
+most 50 items with filtering before the cap, Escape clears the filter and then
+dismisses, identity and request generations for asynchronous work, native menus
+and drag-out, focus-loss and close-tile dismissal, the panel's reported zone,
+and fade/teardown through `wp_alpha_modifier`.
+
+## Target appearance
+
+Measured from the desktop mockup, which is a 2880×1800 capture of the user's
+1.5-scale output, so logical sizes are physical / 1.5:
+
+| element | logical size |
+|---|---|
+| panel | about 1006 × 703, six columns |
+| column / row pitch | about 161 / 218 |
+| thumbnail highlight square | about 112 |
+| selected label block | about 143 wide, four lines in about 71 |
+| selected label fill | `#067CE2`, opaque |
+| thumbnail highlight | a light lift of about +36…46/255 over the backdrop |
+
+- **Panel**: the dock plate's glass with the plate's values for now (tunable in
+  settings later), and the tooltip's arrow.
+- **Header left**: folder name in `MacWhiteLabel`'s main variant, elided; a
+  subtitle that cycles on tap ("Showing 50 of 9120 items", counts, total size)
+  and reads "Search Results for '…'" while filtering, with the result count
+  beside the title; the `Spinner` fades in while work is pending.
+- **Header right**: a glass pill with Open in file manager and Search. Search
+  morphs the pill into a field: the folder button splits off to the **left** as
+  its own pill with springy, gooey physics, the icons blur and fade, and a clear
+  button sits at the field's right end.
+- **Scrolling**: content scrolls under the header, which has a progressive
+  blur and fade from its bottom to the top, and a smaller one at the bottom edge
+  while more content remains. Overscroll bounces at both ends.
+- **Selection and hover**: a rounded rectangle behind the thumbnail with the
+  subdued vibrancy; label rows on an accent fill that follows the text, with
+  rounded concave shoulders. A shoulder appears whole or its rows merge, as in
+  the user's Dolphin fork (`createConnectedTextPath` in
+  `src/kitemviews/kitemlistwidget.cpp`).
+- **Decisions (user, 2026-09-26)**: mockup size; folder pill splits to the
+  left; Inter Variable for all Grid text. Grid thumbnails keep Fan's frame and
+  drop shadow: the user first chose shadow without frame, then, seeing them in
+  the Grid, kept both. The selection fill is the mockup blue for now: the
+  KDE accent here is grey (104,107,111). An accent setting comes later.
+
+## Blur
+
+Coverage is `clamp(alpha / T, 0, 1)` with `T` published per window class by
+`BlurShape`, and Fan and Grid share the class. The pill threshold (0.32) would
+leave the Grid body's 0.30 plate fill at 94% blur, so the threshold follows
+the view. Every Grid element sits inside the panel fill, so Grid content,
+including thumbnail shadows, cannot shape the blur.
+
+Content captures (`--capture`) unpremultiply the window, which clips the
+superluminant pixels of the glass bands and the vibrancy effects. Use the
+headless KWin rig for review captures that include them.
+
+## Slices
+
+Each slice stops for the user's review.
+
+0. Documentation: this plan; PDF previews deprioritized.
+1. Panel and window: plate glass with the tooltip arrow, window size and
+   per-view blur threshold.
+2. Cells: thumbnail squares, name/size/kind labels, selection and hover.
+3. Header left: title, subtitle modes, spinner.
+4. Header right: glass pill and search field, without the morph.
+5. Split morph physics.
+6. Scrolling: progressive blur/fade strips and overscroll bounce.
+
+## Progress
+
+### Slice 1: panel and window — 2026-09-26
+
+- `surfaces/PlatePanel.qml` is a `TooltipSurface` (the tooltip helper's cairo
+  painter) fed the plate's radius, fill and glass from `surfaces/PlateStyle.qml`
+  and the tooltip's arrow height, half width, shoulder, tip and inset. The dock
+  plate and the tooltip share the glass painter's band equations; the tooltip's
+  version adds the arrow opening. `GlassSurface.qml` and `Geometry.js`, used only
+  by the Grid, are removed.
+- The host passes `surfaces.plate` as `SURFBOARD_STACK_PLATE` next to the tooltip
+  JSON (`src/stacks.rs`); `launch.py` reads it from `config.json` when run alone.
+  Like the tooltip settings, the resident helper keeps what it started with.
+- Grid geometry follows the mockup: six 161×218 cells, 20 px sides, a 90 px
+  header, body height at most 703. The window's rows are fixed at each opening's
+  first selection, so filtering never resizes the surface. Narrow outputs drop
+  columns.
+- `BlurShape` publishes the plate fill alpha (0.30 by default) while the Grid
+  shows and the pill fill alpha for Fan.
+- Fix found in the first capture: the first selection's reveal measured the
+  viewport before the window grew to Grid size and scrolled row one under the
+  header. A fresh selection now starts at the top; only a retained selection is
+  revealed.
+- Interim: the old filter field and Open in Dolphin sit in the header's right
+  half, and cells keep the old look at the new size, until slices 2–4.
+
+**Arrow light (user report).** The first build showed a darker column above
+the arrow, running into the arrow itself. The tooltip painter clears a column
+of every light band above the pointer, as tall as the band is deep, then
+repaints it with pointer contours faded out above the mouth. The dock tooltip's
+6 px glow hides that; the plate's 26 px glow does not (offline: up to 8/255
+darker with hard sides; `tooltipsurface-test` measures it). The dock tooltip
+stays as it is (user). The Grid panel sets the stacks-only
+`continuousArrowLight`: the deep glow runs straight across the mouth and each
+column of the pointer continues the glow's brightest value just above it,
+while the rim's contours follow the outline with the pointer shrinking with
+depth, flattening where an inward offset of the flanks would close
+(A·sin φ / (1 − sin φ), about 19 px here). The helper's extra tip pass is off
+in this mode: with the rim already running round the tip it clipped to white.
+Pills paint byte-identical pixels in either mode, and the panel's pixels away
+from the pointer are unchanged; both are tested. Offline, the glow above the
+mouth now equals the rest of the lower contour on every row down to the rim,
+and the pointer's centre column rises without a dip into the tip. Headless
+compositor captures on a flat backdrop (arrow centred and clamped near the
+panel corner) and on the wallpaper show no column.
+
+Validation: 167 Rust tests and the release build, native build, CTest 5/5, 29 Python tests (two opt-in skips), Fan
+layout 5/5, `InteractionTest.qml` offscreen pass. Both hosted Wayland tests pass
+inside a headless KWin (`Virtual-0` at 1.5, the user's copied config and blur
+effect), so no window mapped on the user's session. A headless capture of
+Downloads (read-only, scratch preview cache) shows the plate glass, the arrow
+under `--pin-x 1300`, blur behind the panel and the published shape
+`quickshell alpha-threshold 0.300008`. The user's live look is the acceptance.

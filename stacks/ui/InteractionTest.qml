@@ -199,6 +199,25 @@ Scope {
             grid.resetSession();
             test.verify(test.query === "" && grid.currentId === "" && viewport.contentY === 0,
                 "new opening clears Grid filter, selection and scroll");
+            const actions = lookup.findChild(grid, "stackGridActions");
+            test.verify(!actions.searchOpen, "a new opening starts with the search field closed");
+            grid.forceActiveFocus();
+            events.keyClick(Qt.Key_Tab, Qt.NoModifier, 0);
+            test.verify(actions.searchOpen && actions.inputFocused, "Tab opens the search field");
+            events.keyClick(Qt.Key_Down, Qt.NoModifier, 0);
+            test.verify(!actions.searchOpen && grid.activeFocus, "leaving an empty field closes it");
+            events.keyClickChar("C", Qt.NoModifier, 0);
+            test.verify(actions.searchOpen && test.query === "C", "typing opens the field with the text");
+            events.keyClick(Qt.Key_Down, Qt.NoModifier, 0);
+            test.verify(actions.searchOpen && grid.activeFocus, "a field with text stays open");
+            events.keyClick(Qt.Key_Escape, Qt.NoModifier, 0);
+            test.verify(!actions.searchOpen && test.query === "" && test.gridDismissals === 1,
+                "Escape clears and closes the field before dismissing");
+            events.mouseClick(actions, actions.width - actions.pillWidth + 22, 22, Qt.LeftButton, Qt.NoModifier, 0);
+            test.verify(test.activatedUri === "file:///fixture", "the folder button opens the folder");
+            events.mouseClick(actions, actions.width - 29, 22, Qt.LeftButton, Qt.NoModifier, 0);
+            test.verify(actions.searchOpen && actions.inputFocused, "the search button opens the field");
+            grid.resetSession();
             grid.visible = false;
             pointer.visible = true;
             events.mousePress(pointer, 20, 20, Qt.LeftButton, Qt.NoModifier, 0);

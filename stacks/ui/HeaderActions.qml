@@ -1,0 +1,181 @@
+import QtQuick
+import QtQuick.Effects
+import "surfaces"
+
+// The Grid header's right side, after the user's mockup: a glass pill with
+// Open in file manager and Search. Search splits it into a folder button and a
+// search field (one GlassBlob, two capsules): at rest the folder capsule sits
+// inside the pill, so their union is the pill; opening slides it out to the
+// left while the field widens. The search glyph blurs and fades out as the
+// field's own contents blur in. Geometry at 1.5 scale from the mockup: a
+// 100 x 44 pill, 25 and 23 px glyphs centred 29 px in from either end.
+Item {
+    id: actions
+    property bool searchOpen: false
+    property alias text: input.text
+    property int fieldWidth: 260
+    readonly property int pillWidth: 100
+    readonly property int size: 44
+    readonly property int gap: 8
+    readonly property bool inputFocused: input.activeFocus
+    signal openFolder()
+    signal textEdited(string text)
+    signal activate()
+    // Down, Tab or Backtab in the field: back to the results.
+    signal leave()
+    // Escape with nothing left to clear.
+    signal dismissed()
+    width: size + gap + fieldWidth
+    height: size
+
+    function openSearch() { searchOpen = true; input.forceActiveFocus(); }
+    function type(characters) { openSearch(); input.text += characters; }
+    // Escape's first stage and the clear button's follow-up when leaving.
+    function clearAndClose() { input.clear(); searchOpen = false; }
+    // A new opening starts closed and empty, without animating.
+    function reset() {
+        morphMotion.enabled = false;
+        input.clear();
+        searchOpen = false;
+        morphMotion.enabled = true;
+    }
+
+    // 0 closed, 1 open. Slice 5 replaces this ease with spring physics.
+    property real morph: searchOpen ? 1 : 0
+    Behavior on morph { id: morphMotion; NumberAnimation { duration: 260; easing.type: Easing.InOutCubic } }
+    function lerp(a, b, t) { return a + (b - a) * t; }
+    function smooth(a, b, t) { const x = Math.max(0, Math.min(1, (t - a) / (b - a))); return x * x * (3 - 2 * x); }
+    readonly property rect folderRect: Qt.rect(lerp(width - pillWidth, 0, morph), 0, size, size)
+    readonly property rect fieldRect: Qt.rect(lerp(width - pillWidth, width - fieldWidth, morph), 0,
+        lerp(pillWidth, fieldWidth, morph), size)
+    readonly property real searchGlyphOpacity: 1 - smooth(0, 0.6, morph)
+    readonly property real fieldOpacity: smooth(0.35, 1, morph)
+    readonly property bool morphing: morph > 0 && morph < 1
+
+    onSearchOpenChanged: if (!searchOpen && input.activeFocus) actions.leave()
+
+    GlassBlob {
+        anchors.fill: parent
+        first: actions.folderRect
+        second: actions.fieldRect
+    }
+
+    // Open in file manager: the folder capsule (the pill's left end at rest).
+    Item {
+        x: actions.folderRect.x; width: actions.size; height: actions.size
+        HeaderGlyph {
+            kind: "folder"
+            width: 25; height: 25
+            x: actions.lerp(29, 22, actions.morph) - width / 2
+            y: (parent.height - height) / 2
+            scale: folderArea.pressed ? 0.88 : 1
+            opacity: folderArea.containsMouse ? 1 : 0.92
+            Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+        }
+        MouseArea {
+            id: folderArea
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: actions.openFolder()
+        }
+    }
+
+    // Search: the pill's right end while closed.
+    Item {
+        x: actions.width - actions.pillWidth / 2 - 6
+        width: actions.pillWidth / 2 + 6; height: actions.size
+        visible: actions.searchGlyphOpacity > 0
+        HeaderGlyph {
+            kind: "search"
+            width: 23; height: 23
+            x: parent.width - 29 - width / 2
+            y: (parent.height - height) / 2
+            scale: searchArea.pressed ? 0.88 : 1
+            opacity: actions.searchGlyphOpacity * (searchArea.containsMouse ? 1 : 0.92)
+            Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+            layer.enabled: actions.morphing
+            layer.effect: MultiEffect { blurEnabled: true; blurMax: 12; blur: Math.min(1, actions.morph * 1.6) }
+        }
+        MouseArea {
+            id: searchArea
+            anchors.fill: parent
+            enabled: !actions.searchOpen
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: actions.openSearch()
+        }
+    }
+
+    // The field's contents: magnifier, text, placeholder, clear button.
+    Item {
+        id: field
+        x: actions.fieldRect.x; width: actions.fieldRect.width; height: actions.size
+        opacity: actions.fieldOpacity
+        visible: opacity > 0
+        layer.enabled: actions.morphing
+        layer.effect: MultiEffect { blurEnabled: true; blurMax: 12; blur: 1 - actions.fieldOpacity }
+        HeaderGlyph {
+            kind: "search"
+            width: 18; height: 18
+            x: 14; y: (parent.height - height) / 2
+            color: Qt.rgba(1, 1, 1, 0.6)
+        }
+        TextInput {
+            id: input
+            x: 39; width: parent.width - x - 36; height: parent.height
+            verticalAlignment: TextInput.AlignVCenter
+            clip: true
+            color: Qt.rgba(1, 1, 1, 0.92)
+            selectionColor: GridStyle.selectionColor
+            selectedTextColor: "white"
+            selectByMouse: true
+            font.family: GridStyle.fontFamily
+            font.pixelSize: 14
+            font.weight: GridStyle.fontWeight
+            font.variableAxes: GridStyle.fontVariableAxes
+            font.features: GridStyle.fontFeatures
+            renderType: Text.NativeRendering
+            onTextChanged: actions.textEdited(text)
+            onActiveFocusChanged: if (!activeFocus && !text) actions.searchOpen = false
+            Keys.onEscapePressed: {
+                if (text) { actions.clearAndClose(); } else actions.dismissed();
+            }
+            Keys.onDownPressed: actions.leave()
+            Keys.onTabPressed: actions.leave()
+            Keys.onBacktabPressed: actions.leave()
+            Keys.onReturnPressed: actions.activate()
+            Keys.onEnterPressed: actions.activate()
+            Text {
+                anchors.fill: parent
+                verticalAlignment: Text.AlignVCenter
+                visible: !input.text
+                text: qsTr("Search")
+                color: Qt.rgba(1, 1, 1, 0.45)
+                font: input.font
+                renderType: Text.NativeRendering
+            }
+        }
+        // Clear: appears with text, anchored to the field's right end.
+        Item {
+            width: 30; height: parent.height
+            x: parent.width - width - 6
+            opacity: input.text ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
+            HeaderGlyph {
+                kind: "clear"
+                width: 16; height: 16
+                anchors.centerIn: parent
+                color: clearArea.containsMouse ? Qt.rgba(1, 1, 1, 0.75) : Qt.rgba(1, 1, 1, 0.5)
+            }
+            MouseArea {
+                id: clearArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: { input.clear(); input.forceActiveFocus(); }
+            }
+        }
+    }
+}

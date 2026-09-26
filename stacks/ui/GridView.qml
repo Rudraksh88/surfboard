@@ -52,7 +52,7 @@ Item {
     focus: true
 
     function resetSession() {
-        search.clear();
+        actions.reset();
         currentId = "";
         scroll.contentY = 0;
     }
@@ -89,19 +89,19 @@ Item {
     }
     Keys.onPressed: event => {
         if (event.key === Qt.Key_Escape) {
-            if (search.text) search.clear(); else root.dismissed();
+            if (actions.text) actions.clearAndClose(); else root.dismissed();
         } else if (event.key === Qt.Key_Right) moveSelection(1);
         else if (event.key === Qt.Key_Left) moveSelection(-1);
         else if (event.key === Qt.Key_Down) moveSelection(columns);
         else if (event.key === Qt.Key_Up) moveSelection(-columns);
         else if (event.key === Qt.Key_Home) moveSelection(-source.model.count);
         else if (event.key === Qt.Key_End) moveSelection(source.model.count);
-        else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) search.forceActiveFocus();
+        else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) actions.openSearch();
         else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             activateSelection();
         } else if (event.text && event.text.charCodeAt(0) >= 32
             && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
-            search.forceActiveFocus(); search.text += event.text;
+            actions.type(event.text);
         } else return;
         event.accepted = true;
     }
@@ -114,11 +114,11 @@ Item {
     GridHeader {
         id: header
         x: 30
-        width: headerActions.x - x - 16
+        width: actions.x - x - 16
         height: root.headerHeight
         opacity: root.contentOpacity
         folder: root.source.folder
-        query: search.text
+        query: actions.text
         shown: root.source.model.count
         matches: root.source.matches
         directories: root.source.directories
@@ -127,38 +127,18 @@ Item {
         busy: root.filterPending || root.source.busy
         onModeChosen: mode => root.subtitleModeChosen(mode)
     }
-    // Interim: the filter field and Open in Dolphin stay here until the header
-    // pill replaces them.
-    Row {
-        id: headerActions
-        anchors.right: parent.right; anchors.rightMargin: root.sidePadding + 4
-        y: 22
-        spacing: 12
+    // Open in file manager and Search, from 25 px in and 23 px down (mockup).
+    HeaderActions {
+        id: actions
+        objectName: "stackGridActions"
+        anchors.right: parent.right; anchors.rightMargin: 25
+        y: 23
         opacity: root.contentOpacity
-        Rectangle {
-            width: 240; height: 30; radius: 7
-            color: "#18000000"; border.color: "#35ffffff"
-            TextInput {
-                id: search
-                anchors.fill: parent; anchors.margins: 6
-                color: "white"; font.pixelSize: 13
-                selectByMouse: true
-                onTextChanged: root.filterChanged(text)
-                Keys.onEscapePressed: { if (text) clear(); else root.dismissed(); }
-                Keys.onDownPressed: { root.forceActiveFocus(); root.moveSelection(0); }
-                Keys.onTabPressed: { root.forceActiveFocus(); root.moveSelection(0); }
-                Keys.onBacktabPressed: { root.forceActiveFocus(); root.moveSelection(0); }
-                Keys.onReturnPressed: root.activateSelection()
-                Keys.onEnterPressed: root.activateSelection()
-                Text { text: "Filter files…"; color: "#aaffffff"; visible: !search.text }
-            }
-        }
-        Text {
-            id: openLink
-            anchors.verticalCenter: parent.verticalCenter
-            text: "Open in Dolphin  ↗"; color: "#ddffffff"; font.pixelSize: 13
-            MouseArea { anchors.fill: parent; onClicked: root.activated(root.source.folderUri) }
-        }
+        onOpenFolder: root.activated(root.source.folderUri)
+        onTextEdited: text => root.filterChanged(text)
+        onActivate: root.activateSelection()
+        onLeave: { root.forceActiveFocus(); root.moveSelection(0); }
+        onDismissed: root.dismissed()
     }
     Flickable {
         id: scroll

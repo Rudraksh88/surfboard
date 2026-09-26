@@ -207,3 +207,50 @@ The headless rig now has its own `XDG_STATE_HOME`.
 Headless captures of Downloads with a cold preview cache (spinner up while
 previews generate) and a warm one (no spinner). The search look and tap
 cycling are the user's to check live.
+
+### Slice 4: header pill and search field — 2026-09-26
+
+- `surfaces/GlassBlob.qml` + `glassblob.frag`: the dock tooltip's surface
+  (Glass, or Dual when that is the tooltip style) on one or two capsules
+  joined by a smooth union, so the pill can split. Per fragment it evaluates
+  what the tooltip painter draws: the fill; each light band stroke by stroke
+  as the painter rasterises it on its 1x map (strokes of step + 0.5 on the
+  contours at innerEdge + i·step, composited over each other), with the
+  vertical top/bottom mask and the bilinear scale-up, added without alpha;
+  and the plus-darker ring with its side-to-centre gradient. Capsule
+  contours at inset i are exactly the level sets of the capsule distance; the
+  cubic corner handle k becomes a p-norm exponent (within 0.035 px of the
+  painter's curve at radius 21). Rings use the difference of two edge
+  coverages: `coverage(abs(d) - w/2)` had a kink at the ring centre that
+  broke the slope estimate (up to 43 levels off on the capsule ends).
+- `GlassBlobTest.qml` compares a GlassBlob capsule and split pair with
+  TooltipSurface capsules at 1.5 on an opaque backdrop: with the user's glass
+  settings mean 0.42 / max 12 levels, with the default Dual style mean 0.90 /
+  max 9 (cairo's 16-bit colour rounding is a uniform ±1 over the fill). The
+  comparison needs grid-exact sizes: at 101 px TooltipSurface squeezes its
+  152 px texture into 151.5 device px, so the pill is 100 px (mockup 101).
+- `HeaderActions.qml`: the 100 × 44 pill 25 px from the right and 23 px down,
+  with folder and magnifier glyphs (`surfaces/HeaderGlyph.qml`, vectors sized
+  to the mockup: 25 and 23 px, 1.5 px strokes) 29 px in from either end.
+  Search splits it into a 44 px folder capsule and a 260 px field: at rest
+  the folder capsule lies inside the pill, so the union is the pill; opening
+  slides it out while the field widens, over 260 ms here (springs are slice
+  5). The search glyph blurs and fades out as the field's magnifier, text and
+  placeholder blur in; the clear button (the user's `clear.svg` path, drawn
+  as a vector so no asset needs installing) appears with text.
+- Behaviour: typing or Tab opens the field; Down, Tab or Backtab returns to
+  the results, closing an empty field; Enter opens the selection; the clear
+  button clears and keeps focus; Escape clears and closes the field, and with
+  nothing to clear dismisses (the contract's two stages). The folder button
+  opens the folder in the file manager as the old link did. A new opening
+  resets the field without animating.
+
+Validation: `InteractionTest.qml` offscreen with new checks (a new opening
+starts closed, Tab opens the field, leaving an empty field closes it, typing
+opens it with the text, a field with text stays open, Escape clears and
+closes before dismissing, the folder and search buttons by pointer), both
+hosted tests in the headless KWin, `GlassBlobTest.qml` in the headless KWin
+with the default and the user's tooltip settings. A scratch preview (outside
+the repository) renders both header states on the panel glass in the headless
+KWin next to the mockup; a headless capture of the real Grid shows the pill in
+place. The open/close motion and hover states are the user's to judge live.

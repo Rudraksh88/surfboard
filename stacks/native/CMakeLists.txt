@@ -20,7 +20,7 @@ qt_add_qml_module(stacks-native
         mimeicons.h mimeicons.cpp hostchannel.h hostchannel.cpp blurshape.h blurshape.cpp)
 qt_add_shaders(stacks-native thumbnail-shaders
     PREFIX "/surfboard/stacks"
-    FILES thumbnail.frag vibrant.frag)
+    FILES thumbnail.frag vibrant.frag glassblob.frag)
 qt6_generate_wayland_protocol_client_sources(stacks-native FILES
     "${WaylandProtocols}/staging/alpha-modifier/alpha-modifier-v1.xml")
 target_link_libraries(stacks-native PUBLIC Qt6::Quick)

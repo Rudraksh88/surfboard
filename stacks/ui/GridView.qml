@@ -46,6 +46,9 @@ Item {
     signal dragRequested(string uri, string icon, string preview)
     signal dismissed()
     signal filterChanged(string query)
+    // The header's subtitle mode; the shell stores the user's choice.
+    property alias subtitleMode: header.mode
+    signal subtitleModeChosen(int mode)
     focus: true
 
     function resetSession() {
@@ -108,16 +111,24 @@ Item {
         opacity: root.contentOpacity
         MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
     }
-    // Interim header: the title, filter field and Open in Dolphin keep working
-    // here until the header slices replace them.
-    Text {
-        x: root.sidePadding + 4; y: 26
-        width: parent.width - x - headerActions.width - root.sidePadding - 28
+    GridHeader {
+        id: header
+        x: 30
+        width: headerActions.x - x - 16
+        height: root.headerHeight
         opacity: root.contentOpacity
-        text: root.source.folder.split("/").filter(x => x.length).pop() || "/"
-        color: "white"; font.pixelSize: 16; font.weight: 600
-        elide: Text.ElideMiddle
+        folder: root.source.folder
+        query: search.text
+        shown: root.source.model.count
+        matches: root.source.matches
+        directories: root.source.directories
+        bytes: root.source.bytes
+        ready: root.source.selected
+        busy: root.filterPending || root.source.busy
+        onModeChosen: mode => root.subtitleModeChosen(mode)
     }
+    // Interim: the filter field and Open in Dolphin stay here until the header
+    // pill replaces them.
     Row {
         id: headerActions
         anchors.right: parent.right; anchors.rightMargin: root.sidePadding + 4

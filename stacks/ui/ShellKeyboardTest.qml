@@ -54,13 +54,20 @@ Scope {
                 if (!test.verify(!test.panel.visible, "reopened Fan dismisses")) return;
                 test.open("grid", false);
                 break;
-            case 4:
+            case 4: {
+                // The subtitle mode comes back from the state file and a new
+                // choice is written to it (the runner checks the file).
+                const grid = result.findChild(test.stack, "stackGridView");
+                if (!test.verify(grid.subtitleMode === 2, "Grid restores the saved subtitle mode")) return;
+                grid.subtitleModeChosen(3);
+                if (!test.verify(grid.subtitleMode === 3, "a chosen subtitle mode applies")) return;
                 events.keyClick(Qt.Key_A, Qt.NoModifier, 0);
                 test.pressEscape();
                 if (!test.verify(!test.stack.closing, "first Grid Escape clears its filter")) return;
                 test.pressEscape();
                 test.verify(test.stack.closing, "second Grid Escape dismisses");
                 break;
+            }
             case 5:
                 if (!test.verify(!test.panel.visible, "Grid Escape unmaps the surface")) return;
                 test.open("fan", false);

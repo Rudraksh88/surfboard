@@ -40,6 +40,21 @@ class FolderTests(unittest.TestCase):
             self.assertIn("%0A", next(item["uri"] for item in result["items"] if "\n" in item["name"]))
             self.assertEqual(len(select(link, hidden=True)["items"]), 5)
 
+    def test_totals_count_every_match_not_just_the_selection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for i in range(60):
+                (root / f"file-{i:02}.bin").write_bytes(b"x" * i)
+            for i in range(3):
+                (root / f"dir-{i}").mkdir()
+            (root / ".hidden").write_bytes(b"x" * 1000)
+            result = select(root, 5)
+            self.assertEqual(len(result["items"]), 5)
+            self.assertEqual((result["matches"], result["directories"]), (63, 3))
+            self.assertEqual(result["bytes"], sum(range(60)))
+            filtered = select(root, 5, "dir")
+            self.assertEqual((filtered["matches"], filtered["directories"], filtered["bytes"]), (3, 3, 0))
+
     def test_invalid_limit_and_missing_folder(self):
         with self.assertRaises(ValueError):
             select("/tmp", 51)

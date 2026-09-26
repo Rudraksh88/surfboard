@@ -13,7 +13,12 @@ Item {
     property bool selected: false
     property string error: ""
     property string folderUri: ""
+    // Totals over every match of the current query (not just the selection):
+    // visible entries scanned, matches, folders among them, bytes of files.
+    property int entries: 0
     property int matches: 0
+    property int directories: 0
+    property real bytes: 0
     property alias model: rows
     signal selectionReady()
     ListModel { id: rows }
@@ -50,7 +55,10 @@ Item {
         if (message.generation !== generation) return;
         if (message.type === "selection") {
             folderUri = message.uri;
+            entries = message.entries;
             matches = message.matches;
+            directories = message.directories || 0;
+            bytes = message.bytes || 0;
             for (const item of message.items) rows.append(item);
             selected = true;
             console.log("Stack selection:", rows.count, "of", message.entries, "in", message.elapsed_ms, "ms");

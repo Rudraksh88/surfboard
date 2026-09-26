@@ -28,6 +28,20 @@ Scope {
         QuickshellSettings.watchFiles = false;
         if (hosted) host.send({event: "ready"});
     }
+    // Small UI state that outlives the helper: the Grid subtitle mode. The
+    // launcher passes the file (under XDG_STATE_HOME); without one nothing
+    // is read or written.
+    FileView {
+        id: stateFile
+        path: Quickshell.env("SURFBOARD_STACK_STATE")
+        blockLoading: true
+        printErrors: false
+        onAdapterUpdated: if (path) writeAdapter()
+        JsonAdapter {
+            id: savedState
+            property int gridSubtitle: 0
+        }
+    }
     HostChannel {
         id: host
         onReceived: message => app.receive(message)
@@ -314,11 +328,14 @@ Scope {
             }
             StackViews.GridView {
                 id: gridView
+                objectName: "stackGridView"
                 anchors.fill: parent
                 visible: app.grid
                 focus: app.grid
                 source: source
                 rows: app.gridRows
+                subtitleMode: savedState.gridSubtitle
+                onSubtitleModeChosen: mode => savedState.gridSubtitle = mode
                 arrowX: panel.pinX-panel.margins.left
                 progress: app.progress
                 contentOpacity: surfaceFade.available ? 1 : app.progress

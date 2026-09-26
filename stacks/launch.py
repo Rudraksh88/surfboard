@@ -21,6 +21,17 @@ def surface_settings(name):
         return ""
 
 
+def state_file():
+    """Where the stacks UI keeps small state across runs (the Grid subtitle
+    mode). Empty when the directory cannot be created: nothing is saved."""
+    base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "surfboard"
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return ""
+    return str(base / "stacks.json")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--folder", type=Path, default=Path.home() / "Downloads")
@@ -55,6 +66,8 @@ def main():
         env["SURFBOARD_STACK_HOST"] = "1"
     env["QML_IMPORT_PATH"] = str(paths["imports"]) + (os.pathsep + env["QML_IMPORT_PATH"] if env.get("QML_IMPORT_PATH") else "")
     env["QS_APP_ID"] = "surfboard-stacks"
+    if not env.get("SURFBOARD_STACK_STATE"):
+        env["SURFBOARD_STACK_STATE"] = state_file()
     for name in ("tooltip", "plate"):
         key = "SURFBOARD_STACK_" + name.upper()
         if not env.get(key):

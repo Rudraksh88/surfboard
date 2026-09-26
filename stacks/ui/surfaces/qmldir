@@ -8,3 +8,5 @@ PlatePanel 1.0 PlatePanel.qml
 singleton GridStyle 1.0 GridStyle.qml
 GridLabel 1.0 GridLabel.qml
 VibrantRect 1.0 VibrantRect.qml
+MacWhiteLabel 1.0 MacWhiteLabel.qml
+Spinner 1.0 Spinner.qml

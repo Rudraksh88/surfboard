@@ -16,7 +16,9 @@ def select(folder, limit=50, query="", hidden=False):
     if not 1 <= limit <= 50:
         raise ValueError("limit must be between 1 and 50")
     folder = Path(folder).expanduser().absolute()
-    counts = {"entries": 0, "matches": 0, "skipped": 0}
+    # Totals over every match, for the Grid header: `directories` among them
+    # and `bytes` of the regular files. Matches are stat'ed anyway.
+    counts = {"entries": 0, "matches": 0, "skipped": 0, "directories": 0, "bytes": 0}
     query = query.casefold()
 
     def candidates():
@@ -32,9 +34,14 @@ def select(folder, limit=50, query="", hidden=False):
                 except OSError:
                     counts["skipped"] += 1
                     continue
-                if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+                directory = stat.S_ISDIR(info.st_mode)
+                if not (directory or stat.S_ISREG(info.st_mode)):
                     continue
                 counts["matches"] += 1
+                if directory:
+                    counts["directories"] += 1
+                else:
+                    counts["bytes"] += info.st_size
                 yield (-info.st_mtime_ns, entry.name, entry.path, info)
 
     best = heapq.nsmallest(limit, candidates(), key=lambda item: item[:2])

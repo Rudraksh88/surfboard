@@ -23,6 +23,11 @@ Scope {
         property var model: rows
         property string folder: "/fixture"
         property string folderUri: "file:///fixture"
+        property int matches: rows.count
+        property int directories: 0
+        property real bytes: 0
+        property bool selected: true
+        property bool busy: false
         signal selectionReady()
     }
     Window {
@@ -38,6 +43,13 @@ Scope {
             onDismissed: test.gridDismissals++
             onFilterChanged: query => { test.query = query; filterPending = true; }
             onDragRequested: (uri, icon, preview) => test.gridDrags++
+        }
+        Stacks.GridHeader {
+            id: header
+            width: 400; height: 90
+            folder: Quickshell.env("HOME") + "/Downloads"
+            shown: 50; matches: 9120; directories: 170; bytes: 5 * 1024 * 1024 * 1024
+            ready: true
         }
         FilePointer {
             id: pointer
@@ -65,6 +77,26 @@ Scope {
             size: 1024 * n};
     }
     Component.onCompleted: {
+        verify(header.title === "Downloads", "header title is the folder name");
+        const subtitles = [];
+        for (let mode = 0; mode < header.modes.length; mode++) { header.mode = mode; subtitles.push(header.subtitle); }
+        verify(JSON.stringify(subtitles) === JSON.stringify(["Showing 50 of 9120 items", "8950 files, 170 folders",
+            "5.0 GiB in 8950 files", "~/Downloads"]), "header subtitle modes: " + JSON.stringify(subtitles));
+        header.mode = 0; header.shown = 1; header.matches = 1; header.directories = 0;
+        verify(header.subtitle === "1 item", "a single item is not plural");
+        header.ready = false; header.query = "flash";
+        verify(header.subtitle === "Search Results for ‘flash’" && !header.searchCounted,
+            "a pending first search shows no count and is not reported empty");
+        header.matches = 10; header.ready = true;
+        verify(header.subtitle === "Search Results for ‘flash’" && header.searchCounted, "search results and count");
+        header.ready = false; header.query = "flashp";
+        verify(header.searchCounted && header.subtitleKind === "results", "typing keeps the count and the subtitle kind");
+        header.matches = 0; header.ready = true;
+        verify(header.subtitle === "No results for ‘flashp’", "empty search subtitle");
+        header.ready = false; header.query = "flashph";
+        verify(header.subtitle === "No results for ‘flashph’", "typing keeps no-results until results arrive");
+        header.query = ""; header.matches = 1; header.ready = true;
+        verify(!header.searchCounted && header.subtitle === "1 item", "clearing the search restores the mode subtitle");
         for (let i = 0; i < 50; i++) rows.append(row(i));
         source.selectionReady();
         verify(grid.currentIndex === 0, "initial selection");

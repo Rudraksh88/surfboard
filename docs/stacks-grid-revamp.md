@@ -164,3 +164,46 @@ show the square highlight, the shouldered label including the mockup's
 narrow middle row, wrapping and elision. Not measured: opening latency with
 the heavier cells (the scroll slice's performance check covers it). Live
 hover and fade are the user's to judge.
+
+### Slice 3: header left — 2026-09-26
+
+- `GridHeader.qml` replaces the interim title. The user's `MacWhiteLabel.qml`
+  and `Spinner.qml` now live in `surfaces/` unchanged. Measured from the
+  desktop mockup at 1.5: the title in the main variant at 16 px with its
+  baseline 39 px below the panel top, the subtitle in the subdued variant at
+  14 px with its baseline at 63, both 30 px in; a 14 px spinner 13 px after
+  the title, centred on its capitals.
+- The spinner shows while the folder request is pending, while previews are
+  still being generated, and during the filter debounce, after 150 ms so a
+  warm opening does not flash it; it fades over 200 ms.
+- Tapping the subtitle cycles "Showing 50 of 9120 items" (or "12 items"),
+  "8950 files, 170 folders", "5.0 GiB in 8950 files" and the folder path with
+  `~`. While filtering it reads "Search Results for ‘flash’" (or "No results
+  for ‘flash’") with the match count beside the title, as in the mockup.
+- User nits, fixed: the subtitle and count faded on every keystroke (each
+  one dropped `ready` until its results arrived). A search now keeps its last
+  answer while the next runs: the count stays, "No results" stays until
+  results exist, and the subtitle crossfades only when its kind changes (a
+  mode tap, entering or leaving a search, results versus none); query text
+  and numbers update in place. And the mode now survives runs, not just
+  openings: the shell keeps it in `$XDG_STATE_HOME/surfboard/stacks.json`
+  through Quickshell's `FileView`/`JsonAdapter`. `launch.py` creates the
+  directory and passes the file as `SURFBOARD_STACK_STATE`; without one
+  nothing is read or written. The header only reports a tap (`modeChosen`).
+- The adapter reports `directories` and `bytes` over every match alongside
+  `matches`; without a query every entry is stat'ed already, so the totals
+  cost nothing. `FolderSource` keeps them per request.
+
+Validation: 30 Python tests (new totals case; two opt-in skips),
+`InteractionTest.qml` offscreen with new header checks (every subtitle mode,
+singular count, a first pending search without count or "no results", the
+count and subtitle kind held while typing, "no results" held until results,
+and the mode subtitle back when the search clears), node 13/13, CTest 5/5,
+both hosted tests in the headless KWin. The keyboard lifecycle test now seeds
+the state file with mode 2, checks the production Grid restores it, chooses 3
+and the runner reads 3 back from disk. A probe with the same `FileView` setup
+confirms a missing file loads defaults and is created on the first choice.
+The headless rig now has its own `XDG_STATE_HOME`.
+Headless captures of Downloads with a cold preview cache (spinner up while
+previews generate) and a warm one (no spinner). The search look and tap
+cycling are the user's to check live.

@@ -126,3 +126,41 @@ effect), so no window mapped on the user's session. A headless capture of
 Downloads (read-only, scratch preview cache) shows the plate glass, the arrow
 under `--pin-x 1300`, blur behind the panel and the published shape
 `quickshell alpha-threshold 0.300008`. The user's live look is the acceptance.
+
+### Slice 2: cells, labels and selection — 2026-09-26
+
+- Cells follow the mockup: a 112 px square holding a 100 px `StackItem` (Fan's
+  frame and drop shadow), then the label from 4 px below. Cell positions snap
+  to the device grid, since 161 px columns fall on half pixels at 1.5.
+- `surfaces/GridLabel.qml`: the filename on up to two lines, then size and
+  kind. `LabelShape.wrapName` breaks after spaces or punctuation (the break
+  points `KStringHandler::preProcessWrap` gives Dolphin), else at the last
+  character that fits; the second line is middle-elided so the extension
+  stays. Sizes use KDE's IEC units ("54.2 KiB"; Qt's "1 bytes" becomes
+  "1 byte"); kinds come from shared-mime-info through the new
+  `MimeIcons.description` ("JPEG image", "Zip archive", "Folder").
+- Selection keeps the existing model (hover and keys move one current item).
+  The thumbnail square gets `VibrantRect`: `vibrant.frag` outputs the
+  premultiplied light MacWhiteLabel's subdued MultiEffect produces from a
+  white fill (grey 15.4·a at alpha a), at a lift matched to the mockup
+  (0.14), without a layer. The label rows sit on one `#067CE2` fill
+  from `LabelShape.connectedPath`, a port of the Dolphin fork's
+  `createConnectedTextPath`: rows padded 7/2 px, edges closer than two
+  5 px radii snap to the wider row, the rest meet in concave shoulders. Both
+  fade over 150 ms, as in the fork.
+- Text is Inter Variable 13 px, weight 500, native rendering, 17 px rows.
+  Names are white at 0.9 and size/kind at 0.6, flat approximations of
+  MacWhiteLabel's main and subdued vibrancy over the Grid's dark glass.
+  Values live in `surfaces/GridStyle.qml` for the settings stage.
+
+Validation: native build (new shader), CTest 5/5 including a `mimeicons`
+description case pinned to the C locale, `stacks/label-shape.test.cjs` 8/8
+(wrapping, merging, a symmetric outline for the mockup's rows; added to
+`check()` and `release-check.sh`), Fan layout 5/5, 29 Python tests (two
+opt-in skips), `InteractionTest.qml` offscreen and both hosted tests in the
+headless KWin. Headless captures of Downloads (read-only) and a disposable
+fixture (a folder, a name without break points, a long kind, a 1-byte file)
+show the square highlight, the shouldered label including the mockup's
+narrow middle row, wrapping and elision. Not measured: opening latency with
+the heavier cells (the scroll slice's performance check covers it). Live
+hover and fade are the user's to judge.

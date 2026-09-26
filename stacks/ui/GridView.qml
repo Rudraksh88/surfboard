@@ -1,4 +1,5 @@
 import QtQuick
+import Surfboard.Stacks.Native
 import "surfaces"
 
 Item {
@@ -31,6 +32,12 @@ Item {
         return Math.max(1, Math.min(maxColumns, Math.floor((panelWidth - sidePadding * 2) / cellWidth)));
     }
     property int rows: 1
+    readonly property int thumbnailBox: 112
+    readonly property int thumbnailSize: 100
+    readonly property real dpr: Screen.devicePixelRatio
+    // Cells land on the device grid so labels, frames and previews stay crisp
+    // at fractional scales (161 px columns are 241.5 device px at 1.5).
+    function snap(v) { return Math.round(v * dpr) / dpr; }
     implicitWidth: sidePadding * 2 + maxColumns * cellWidth
     implicitHeight: Math.min(maxBodyHeight, headerHeight + Math.max(1, rows) * cellHeight + bottomPadding)
         + arrowHeight
@@ -163,25 +170,48 @@ Item {
                 required property string icon
                 required property string mime
                 required property bool directory
+                required property real size
+                readonly property bool current: index === root.currentIndex
                 width: root.cellWidth; height: root.cellHeight
-                readonly property real targetX: (index % root.columns) * width
-                readonly property real targetY: Math.floor(index / root.columns) * height
+                readonly property real targetX: root.snap((index % root.columns) * width)
+                readonly property real targetY: root.snap(Math.floor(index / root.columns) * height)
                 x: targetX * root.progress + (root.arrowX-scroll.x-width/2) * (1-root.progress)
                 y: targetY * root.progress + (scroll.height-height/2) * (1-root.progress)
                 opacity: root.contentOpacity
                 scale: 0.5 + 0.5 * root.progress
-                StackItem {
-                    x: (parent.width-width)/2; y: 8; width: 96; height: 96
-                    name: cell.name; uri: cell.uri; preview: cell.preview; icon: cell.icon
-                    mime: cell.mime
-                    directory: cell.directory
-                    selected: cell.index === root.currentIndex
-                    interactive: false
+                Item {
+                    id: box
+                    x: root.snap((cell.width - width) / 2)
+                    width: root.thumbnailBox; height: root.thumbnailBox
+                    VibrantRect {
+                        rectWidth: box.width; rectHeight: box.height
+                        cornerRadius: GridStyle.highlightRadius
+                        lift: GridStyle.highlightLift
+                        opacity: cell.current ? 1 : 0
+                        visible: opacity > 0
+                        Behavior on opacity {
+                            NumberAnimation { duration: GridStyle.highlightFadeMs; easing.type: Easing.OutCubic }
+                        }
+                    }
+                    // Fan's accepted photo frame and drop shadow (user, 2026-09-26).
+                    StackItem {
+                        x: (box.width - width) / 2; y: x
+                        width: root.thumbnailSize; height: root.thumbnailSize
+                        name: cell.name; uri: cell.uri; preview: cell.preview; icon: cell.icon
+                        mime: cell.mime
+                        directory: cell.directory
+                        interactive: false
+                        hoverHighlight: false
+                        previewDecodeSize: Math.min(256, Math.ceil(width * root.dpr))
+                    }
                 }
-                Text {
-                    x: 4; y: 118; width: parent.width-8
-                    text: cell.name; color: "white"; font.pixelSize: 12
-                    elide: Text.ElideMiddle; horizontalAlignment: Text.AlignHCenter
+                GridLabel {
+                    y: box.height + 4
+                    width: cell.width
+                    name: cell.name
+                    bytes: cell.directory ? -1 : cell.size
+                    kind: MimeIcons.description(cell.uri, cell.directory)
+                    selected: cell.current
                 }
                 FilePointer {
                     anchors.fill: parent

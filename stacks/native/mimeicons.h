@@ -18,4 +18,7 @@ public:
     Q_INVOKABLE QStringList candidates(const QUrl &uri, bool directory) const;
     // First candidate the current icon theme provides, else `fallback`.
     Q_INVOKABLE QString themeIcon(const QUrl &uri, bool directory, const QString &fallback) const;
+    // The type's human-readable name from shared-mime-info ("JPEG image",
+    // "Zip archive", "Folder"), capitalised like Dolphin's Type column.
+    Q_INVOKABLE QString description(const QUrl &uri, bool directory) const;
 };

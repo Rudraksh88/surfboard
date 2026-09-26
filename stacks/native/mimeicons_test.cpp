@@ -20,6 +20,14 @@ private slots:
         QCOMPARE(icons.candidates(QUrl::fromLocalFile(QStringLiteral("/tmp/dir")), true).first(),
                  QStringLiteral("folder"));
     }
+    void descriptionsNameTheTypeLikeDolphin() {
+        MimeIcons icons;
+        // shared-mime-info's English comments (the test runs with LANGUAGE=C).
+        QCOMPARE(icons.description(QUrl::fromLocalFile(QStringLiteral("/tmp/a.jpg")), false), QStringLiteral("JPEG image"));
+        QCOMPARE(icons.description(QUrl::fromLocalFile(QStringLiteral("/tmp/a.zip")), false), QStringLiteral("Zip archive"));
+        QCOMPARE(icons.description(QUrl::fromLocalFile(QStringLiteral("/tmp/dir")), true), QStringLiteral("Folder"));
+        QVERIFY(!icons.description(QUrl::fromLocalFile(QStringLiteral("/tmp/no-extension")), false).isEmpty());
+    }
     void themeLookupFallsBackWhenNothingExists() {
         MimeIcons icons;
         // Offscreen has no icon theme; the fallback must come back untouched.

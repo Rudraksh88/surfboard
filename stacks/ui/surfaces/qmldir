@@ -5,3 +5,6 @@ TooltipBubble 1.0 TooltipBubble.qml
 TooltipLabel 1.0 TooltipLabel.qml
 OpenFolderGlyph 1.0 OpenFolderGlyph.qml
 PlatePanel 1.0 PlatePanel.qml
+singleton GridStyle 1.0 GridStyle.qml
+GridLabel 1.0 GridLabel.qml
+VibrantRect 1.0 VibrantRect.qml

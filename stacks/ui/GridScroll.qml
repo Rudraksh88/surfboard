@@ -23,7 +23,7 @@ Flickable {
     interactive: false
     clip: true
 
-    readonly property var bounds: ({ lo: 0, hi: Math.max(0, contentHeight - height), extent: height })
+    readonly property var bounds: ({ lo: 0, hi: Math.max(0, contentHeight - height) })
     property var motion: ScrollMotion.create(0)
     property bool moving: false
     function snap(v) { return Math.round(v * dpr) / dpr; }
@@ -80,7 +80,7 @@ Flickable {
     layer.enabled: true
     layer.smooth: true
     layer.effect: ScrollEdges {
-        topHeight: scroll.headerHeight
+        topHeight: scroll.headerHeight + GridStyle.headerEdgeBelow
         // Fades out over the last strip's height of scrolling.
         bottomStrength: Math.max(0, Math.min(1, (scroll.bounds.hi - scroll.contentY) / GridStyle.bottomEdgeHeight))
     }

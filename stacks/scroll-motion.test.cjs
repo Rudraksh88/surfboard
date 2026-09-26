@@ -6,7 +6,7 @@ const motion = vm.createContext({});
 vm.runInContext(readFileSync(`${__dirname}/ui/ScrollMotion.js`, 'utf8'), motion);
 
 // A Grid of nine rows in a 711 px viewport.
-const b = { lo: 0, hi: 1300, extent: 711 };
+const b = { lo: 0, hi: 1300 };
 const begin = 1, update = 2, end = 3, none = 0;
 
 // A touchpad gesture: `deltas` (Qt signs: positive scrolls towards the top)
@@ -55,7 +55,8 @@ test('past an end the content follows ever less, then springs back exactly', () 
         assert.ok(shown[i] > shown[i - 1]);
         assert.ok(shown[i] - shown[i - 1] <= shown[i - 1] - (shown[i - 2] ?? 0) + 1e-9);
     }
-    assert.ok(shown.at(-1) > 100 && shown.at(-1) < 200, `400 px pulled shows ${shown.at(-1)}`);
+    // It tightens towards 130 px: 400 px pulled shows well short of that.
+    assert.ok(shown.at(-1) > 60 && shown.at(-1) < 100, `400 px pulled shows ${shown.at(-1)}`);
     motion.wheel(s, { phase: end }, b, 40 / 120 + 0.004);
     let crossed = false;
     settle(s, 60, 3, y => { crossed = crossed || y > 0.01; });
@@ -134,12 +135,34 @@ test('notches pushing past an end stretch a smooth rubber band that springs back
     // Stretching: the content only moves outwards, without steps back.
     for (let i = 1; i <= turn; i++) assert.ok(path[i] <= path[i - 1] + 1e-9, `stretch reverses at ${i}`);
     // Past the last notch it holds briefly, then returns without crossing in.
-    assert.ok(turn > 16 && lowest < -40 && lowest > -b.extent / 5, `stretched to ${lowest} at ${turn}`);
+    assert.ok(turn > 16 && lowest < -40 && lowest > -120, `stretched to ${lowest} at ${turn}`);
     for (let i = turn + 1; i < path.length; i++) {
         assert.ok(path[i] >= path[i - 1] - 1e-9 && path[i] <= 1e-9, `return wavers at ${i}: ${path[i]}`);
     }
     settle(s);
     assert.equal(s.y, 0);
+});
+
+test('each further notch past an end stretches the wheel band less, within a limit', () => {
+    // A spun wheel's peak stretch past the top after n notches 33 ms apart.
+    const peakAfter = n => {
+        const s = motion.create(0);
+        let lowest = 0;
+        for (let frame = 1; frame <= 2 * n + 90; frame++) {
+            if (frame % 2 === 1 && frame <= 2 * n) notch(s, 1);
+            motion.step(s, 1 / 60, b);
+            lowest = Math.min(lowest, s.y);
+        }
+        return -lowest;
+    };
+    const counts = [1, 2, 4, 8, 16], peaks = counts.map(peakAfter);
+    let previous = Infinity;
+    for (let i = 1; i < peaks.length; i++) {
+        const perNotch = (peaks[i] - peaks[i - 1]) / (counts[i] - counts[i - 1]);
+        assert.ok(perNotch > 0 && perNotch < 0.85 * previous, `stretch per further notch: ${peaks}`);
+        previous = perNotch;
+    }
+    assert.ok(peakAfter(40) < 120, `forty notches stretch ${peakAfter(40)}`);
 });
 
 test('a wheel notch past an end bumps a little past it and settles back', () => {
@@ -181,7 +204,7 @@ test('touching the pad mid-bounce picks the content up where it is', () => {
 test('bounds shrinking under a moving scroll settle inside the new ones', () => {
     const s = notch(motion.create(1200), -1);
     motion.step(s, 1 / 60, b);
-    const narrow = { lo: 0, hi: 400, extent: 711 };
+    const narrow = { lo: 0, hi: 400 };
     for (let i = 0; i < 240 && motion.moving(s); i++) motion.step(s, 1 / 60, narrow);
     assert.equal(s.y, 400);
 });

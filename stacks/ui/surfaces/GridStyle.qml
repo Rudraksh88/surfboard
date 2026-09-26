@@ -34,6 +34,9 @@ QtObject {
     // while more content remains (the mockup's last label lines, over about
     // 44 px).
     readonly property real headerEdgeBlur: 7
+    // The header strip reaches this far below the header: rows start to blur
+    // just before they pass under it.
+    readonly property real headerEdgeBelow: 30
     readonly property real headerEdgeAlpha: 0.3
     readonly property real headerEdgeFadeEnd: 1
     readonly property real bottomEdgeHeight: 44

@@ -620,3 +620,22 @@ wheel bounce now waits for the band's release), both hosted tests. Rig
 captures: the header strip mid-scroll and at the end, and a disposable
 nine-image folder that fits bounced at both ends, blurring under the header
 and at the bottom edge.
+
+**Nits after slice 6 (pkgrel 18).** (1) The header strip now starts 10 px
+below the header (`GridStyle.headerEdgeBelow`), so rows begin to blur just
+before they pass under it; the hover guard stays at the header itself. (2) A
+mouse wheel pushed past an end kept stretching at nearly the same rate: its
+band used the touchpad's rubber band, which tightens towards the viewport's
+height (711 px), so notch after notch added 15, 14.8, 14.2 px and forty
+notches stretched 335 px. The wheel's band now tightens towards 120 px: the
+first notch still stretches about 14 px, each further one less (11, 9,
+7.5 px…), and forty stay under 120 px. The touchpad keeps its curve. New
+test: a spun wheel's stretch per further notch shrinks by at least 15% each
+time the notches double, and forty notches stay under 120 px (the old curve
+fails it).
+Then (pkgrel 19), accepted wheel feel extended: the touchpad's band now
+tightens the same way, towards 130 px instead of the viewport's height
+(pulling 50, 100, 200, 400 and 800 px past an end shows 23, 39, 60, 82 and
+100 px, against 26, 51, 95, 168 and 272 before), and the header strip
+reaches 120 px down (30 px below the header). Bounds no longer carry the
+viewport height, which only the rubber band used.

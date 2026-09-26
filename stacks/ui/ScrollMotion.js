@@ -2,21 +2,24 @@
 // at both ends. Pure functions over a small state object, so the motion can be
 // stepped by a frame clock or by tests.
 //
-// Bounds `b`: { lo, hi, extent } in content px: the scroll range and the
-// viewport's height, which scales the rubber band.
+// Bounds `b`: { lo, hi }, the scroll range in content px.
 //
 // A touchpad (Wayland sends ScrollBegin, pixel deltas, ScrollEnd and no
 // momentum of its own) moves the content with the fingers; past an end it
 // follows ever less, like a rubber band. On release it springs back from past
 // an end, or carries on with momentum that decays and, running into an end,
 // overshoots it and springs back. A mouse wheel eases the content a few lines
-// per notch; notches pushing past an end stretch the same rubber band, which
-// springs back once they stop.
+// per notch; notches pushing past an end stretch a rubber band too, which
+// springs back once they stop. Both bands tighten gradually towards a limit.
 
 var wheelLine = 24;           // px per wheel line, as Qt's Flickable
 var wheelSpring = 24;         // /s: a wheel step eases in (critically damped)
 var bounceSpring = 20;        // /s: the spring back from past an end
-var rubberStiffness = 0.55;   // x px past an end shows as D (1 - 1 / (1 + c x / D))
+var rubberStiffness = 0.55;   // x px past an end shows as L (1 - 1 / (1 + c x / L))
+// The limits L the bands tighten towards: the first px pulled past an end
+// show at the same rate (c), each further one less.
+var touchBandLimit = 130;
+var wheelBandLimit = 120;
 var flingDecay = 0.4;         // s: momentum's time constant
 var minFling = 150;           // px/s: slower releases just stop
 var stopSpeed = 20;           // px/s: momentum ends below this
@@ -57,14 +60,14 @@ function unrubber(r, d) {
 
 // The content position shown for an unconstrained finger position p, and back.
 function banded(p, b) {
-    if (p < b.lo) return b.lo - rubber(b.lo - p, b.extent);
-    if (p > b.hi) return b.hi + rubber(p - b.hi, b.extent);
+    if (p < b.lo) return b.lo - rubber(b.lo - p, touchBandLimit);
+    if (p > b.hi) return b.hi + rubber(p - b.hi, touchBandLimit);
     return p;
 }
 
 function unbanded(y, b) {
-    if (y < b.lo) return b.lo - unrubber(b.lo - y, b.extent);
-    if (y > b.hi) return b.hi + unrubber(y - b.hi, b.extent);
+    if (y < b.lo) return b.lo - unrubber(b.lo - y, touchBandLimit);
+    if (y > b.hi) return b.hi + unrubber(y - b.hi, touchBandLimit);
     return y;
 }
 
@@ -165,7 +168,7 @@ function step(s, dt, b) {
             s.since += h;
             if (s.since > wheelRelease) { s.band = 0; s.mode = "spring"; }
         }
-        var goal = s.target + (s.band > 0 ? 1 : -1) * rubber(Math.abs(s.band) * wheelStretch, b.extent);
+        var goal = s.target + (s.band > 0 ? 1 : -1) * rubber(Math.abs(s.band) * wheelStretch, wheelBandLimit);
         var w = s.mode === "wheel" ? wheelSpring : bounceSpring;
         var x = s.y - goal, c = s.v + w * x, decay = Math.exp(-w * h);
         s.y = goal + (x + c * h) * decay;

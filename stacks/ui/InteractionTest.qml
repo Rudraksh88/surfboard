@@ -230,9 +230,26 @@ Scope {
             events.mouseMove(pointer, 100, 100, 0, Qt.LeftButton, Qt.NoModifier);
             events.mouseRelease(pointer, 100, 100, Qt.LeftButton, Qt.NoModifier, 0);
             test.verify(test.pointerDrags === 1 && test.pointerClicks === 1, "drag crosses threshold once without a click");
+            // The split runs on the frame clock and settles exactly.
+            grid.visible = true;
+            const split = lookup.findChild(grid, "stackGridActions");
+            split.openSearch();
+            test.verify(split.moving, "opening the field starts the split motion");
+            settle.split = split;
+            settle.start();
+        }
+    }
+    Timer {
+        id: settle
+        property var split
+        interval: 2500
+        onTriggered: {
+            const shape = split.shape;
+            test.verify(!split.moving && shape.folder.x === 0 && shape.field.x === split.width - split.fieldWidth
+                && shape.blend === 0 && shape.neckLeft.baseRadius === 0, "the split settles on the open shape");
             console.log("PASS: selection, filtering, focus suspension, keyboard and file gestures");
             Qt.quit();
         }
     }
-    Timer { interval: 5000; running: true; onTriggered: Qt.exit(2) }
+    Timer { interval: 9000; running: true; onTriggered: Qt.exit(2) }
 }

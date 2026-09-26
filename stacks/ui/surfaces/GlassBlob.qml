@@ -1,8 +1,10 @@
 import QtQuick
+// Loads the native library that carries the shader resources.
+import Surfboard.Stacks.Native
 
-// The dock tooltip's surface (Glass or Dual) on one or two capsules (glassblob.frag), for surfaces
-// that change shape: the Grid header's action pill and its split into a
-// folder button and a search field. At rest a capsule matches a TooltipSurface
+// The dock tooltip's surface (Glass or Dual) on one or two capsules
+// (glassblob.frag), for surfaces that change shape: the Grid header's action
+// pill and its gooey split into a folder button and a search field. At rest a capsule matches a TooltipSurface
 // pill of the same size (GlassBlobTest.qml). Capsule rectangles are in
 // this item's coordinates; give them whole-pixel sizes, as the painter's 1x
 // light map assumes. The item itself only needs to cover them.
@@ -11,7 +13,13 @@ ShaderEffect {
     property rect first: Qt.rect(0, 0, width, height)
     // Zero width: a single capsule.
     property rect second: Qt.rect(0, 0, 0, 0)
-    // Smooth-union radius joining the two capsules; 0 keeps them apart.
+    // The capsules combine as a plain union. A liquid neck of two tapered
+    // halves on the line y = neckY, each (base x, tip x, base radius, tip
+    // radius), is unioned into them, smoothly with radius `blend`: neckLeft
+    // into the first, neckRight into the second. Zero radii: no neck.
+    property vector4d neckLeft: Qt.vector4d(0, 0, 0, 0)
+    property vector4d neckRight: Qt.vector4d(0, 0, 0, 0)
+    property real neckY: height / 2
     property real blend: 0
 
     readonly property size itemSize: Qt.size(width, height)

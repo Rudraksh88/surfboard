@@ -11,7 +11,7 @@ echo "== frontend tests + production build"
 (cd frontend && bun run test && bun run build)
 echo "== stacks logic"
 python3 -m unittest discover -s stacks -p 'test_*.py'
-node --test stacks/fan-layout.test.cjs stacks/label-shape.test.cjs
+node --test stacks/fan-layout.test.cjs stacks/label-shape.test.cjs stacks/split-motion.test.cjs
 echo "== stacks native build + tests"
 scripts/stacks-run.sh --check
 ctest --test-dir build/stacks-native --output-on-failure

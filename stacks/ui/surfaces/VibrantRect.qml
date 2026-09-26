@@ -1,4 +1,6 @@
 import QtQuick
+// Loads the native library that carries the shader resources.
+import Surfboard.Stacks.Native
 
 // A rounded rectangle in MacWhiteLabel's subdued vibrancy: it adds light to
 // whatever is behind it instead of painting over it (vibrant.frag). The quad

@@ -8,6 +8,11 @@ Item {
     property string query: ""
     property int limit: 50
     property int generation: 0
+    // Grid: keep the current rows until a replacement selection arrives, then
+    // update them in place (see applySelection), so a filter typed and cleared
+    // again rebuilds nothing. Fan reads rows by index once per slot and needs
+    // the rows cleared and refilled instead.
+    property bool incremental: false
     property bool pending: false
     property bool busy: false
     property bool selected: false
@@ -29,7 +34,7 @@ Item {
         selected = false;
         error = "";
         busy = true;
-        rows.clear();
+        if (!incremental) rows.clear();
         if (worker.running) worker.running = false;
         else start();
     }
@@ -49,6 +54,29 @@ Item {
         worker.running = true;
         timeout.restart();
     }
+    // Turn the current rows into `items` with as few changes as possible: rows
+    // for files still selected are kept (and moved into order), so their
+    // delegates survive; only new files are inserted. An unchanged file keeps
+    // its decoded preview; the adapter re-sends cache hits by id anyway.
+    function applySelection(items) {
+        const wanted = new Set(items.map(item => item.id));
+        for (let i = rows.count - 1; i >= 0; i--)
+            if (!wanted.has(rows.get(i).id)) rows.remove(i);
+        for (let i = 0; i < items.length; i++) {
+            const item = items[i];
+            let at = -1;
+            for (let j = i; j < rows.count; j++)
+                if (rows.get(j).id === item.id) { at = j; break; }
+            if (at < 0) { rows.insert(i, item); continue; }
+            if (at !== i) rows.move(at, i, 1);
+            const row = rows.get(i);
+            const unchanged = row.mtime_ns === item.mtime_ns && row.size === item.size;
+            for (const key in item) {
+                if (key === "preview" && unchanged && row.preview) continue;
+                if (row[key] !== item[key]) rows.setProperty(i, key, item[key]);
+            }
+        }
+    }
     function receive(line) {
         let message;
         try { message = JSON.parse(line); } catch (_) { return; }
@@ -59,7 +87,8 @@ Item {
             matches = message.matches;
             directories = message.directories || 0;
             bytes = message.bytes || 0;
-            for (const item of message.items) rows.append(item);
+            if (incremental) applySelection(message.items);
+            else for (const item of message.items) rows.append(item);
             selected = true;
             console.log("Stack selection:", rows.count, "of", message.entries, "in", message.elapsed_ms, "ms");
             selectionReady();
@@ -71,6 +100,7 @@ Item {
                 }
             }
         } else if (message.type === "error") {
+            if (incremental) rows.clear();
             error = message.message;
             busy = false;
         } else if (message.type === "done") {

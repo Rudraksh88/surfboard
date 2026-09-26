@@ -254,3 +254,79 @@ with the default and the user's tooltip settings. A scratch preview (outside
 the repository) renders both header states on the panel glass in the headless
 KWin next to the mockup; a headless capture of the real Grid shows the pill in
 place. The open/close motion and hover states are the user's to judge live.
+
+### Slice 5: the gooey split — 2026-09-26
+
+- `SplitMotion.js`: springs for the folder capsule (opening underdamped, about
+  7% / 15 px overshoot; closing near-critically damped, since its glyph rides
+  the capsule and would run into the search glyph), the field's left end
+  (a small bounce either way), a liquid neck and a jelly wobble. A
+  `FrameAnimation` steps it in fixed 1/240 s substeps (stalls clamped to
+  50 ms) while anything moves, then settles exactly on whole pixels.
+  Reversible mid-flight.
+- The neck: the two capsules only ever form a plain union (a smooth union
+  bulges where their top and bottom edges coincide while they overlap). A
+  neck bar from the folder's left cap centre to the field's left cap centre
+  joins them. While they overlap it is full height with no smoothing, so the
+  union is their crease-free outline and the pill stretches like liquid. As
+  they part it thins to a waist, smooth-unioned into each capsule with a
+  fillet that grows as it thins, stretches with the folder's overshoot and
+  pinches off (about 0.26 s in); the stubs retract and the snap kicks the
+  wobble. Closing, the neck reaches out as the gap closes and the pieces
+  merge back into the pill. At rest there is no neck either way.
+- The folder capsule stretches along its flight (up to 16%, from its speed)
+  only once it has left the pill: a squashed capsule inside the pill left a
+  step in the outline. Its glyph squashes with it.
+- Shader: `glassblob.frag` takes the neck pieces and unions them into the
+  capsules, smoothly with `blend` or plainly without. The first cut skipped
+  the neck whenever `blend` was 0, which was exactly the overlap phase.
+- Fixes found on the way: GlassBlob and VibrantRect import the native module
+  themselves (its library carries their shaders), and the initial motion
+  state is created on completion, removing a binding loop on `shape`.
+
+Validation: `stacks/split-motion.test.cjs` 6/6 (exact resting shapes with no
+neck, bounded overshoot, exactly one snap with a neck before it and none
+after, merge neck on closing, mid-flight reversal, 60 against 240 Hz within
+1 px, finite shapes through stalls and repeated toggles; in `check()` and
+`release-check.sh`). `InteractionTest.qml` offscreen now also opens the field
+and checks the frame clock settles it on the exact open shape.
+`GlassBlobTest.qml` is unchanged at rest (user glass mean 0.42, Dual 0.90);
+both hosted tests pass in the headless KWin; Python 30 (two opt-in skips);
+CTest 5/5. Motion was reviewed on 60 Hz filmstrips of the real HeaderActions
+stepped through the same physics in the headless KWin, opening and closing:
+creases while overlapping, a hump from a large fillet, a ledge from the
+squash and the skipped neck were each found there and fixed. Live feel,
+timing and the wobble strength are the user's to judge; the constants sit at
+the top of `SplitMotion.js`.
+
+**User nits, fixed before commit.** (1) Frame by frame, the bridge snapped
+while still a few pixels thick, and its stubs appeared at once. The neck is
+now two tapered halves (exact uneven-capsule distance in the shader, checked
+against brute force), thick at the capsules and thinner at the waist. Opening
+thins the waist to a hair before it parts (0.16 px at the break in a 60 Hz
+trace, from 15 px over nine frames), then each half retracts as a point into
+its capsule, starting and ending just inside it so nothing pops. Closing, the
+points reach out from both capsules, touch (0.8 px apart) and only then
+thicken; the last of the crease fills over several frames as the capsules
+overlap. A started pinch runs to the break even if the folder's bounce
+narrows the gap again. (2) Typing and pressing Escape rebuilt every cell:
+each refresh cleared the list, so all 50 delegates were destroyed and
+recreated even for the same files, and the grid blanked meanwhile.
+`FolderSource.incremental` (the Grid only; Fan reads rows by index once per
+slot) keeps the rows until the replacement selection arrives and updates them
+in place, keeping delegates for files that stay. Applying the unchanged
+selection after type-and-Escape now takes 1 ms instead of about 45 ms.
+
+Validation added: `split-motion.test.cjs` 8/8 (the bridge parts only below
+0.6 px and never returns, the neck only appears or vanishes collapsed or
+hair-thin, the halves never jump, closing joins only with the tips within
+1.5 px); `SourceTest.qml` now checks in-place updates keep every delegate
+object for an unchanged selection, keep and move survivors and create only
+new ones for a reordered subset, and keep or drop previews by file
+signature. A scratch probe in the headless KWin (production shell on
+Downloads, "a" then Escape 80 ms later) logged the old clear-and-rebuild
+stalling the UI thread 45–109 ms at the rebuild in every run; with in-place
+updates that stall is gone. Both variants also showed occasional ~117 ms
+UI-thread stalls, which a control run reproduced with no typing, no refresh
+and no blur layers, so they belong to the headless compositor's pacing, not
+to this path; the user's live check is the acceptance.

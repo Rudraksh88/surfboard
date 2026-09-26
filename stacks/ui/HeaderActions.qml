@@ -1,14 +1,17 @@
 import QtQuick
 import QtQuick.Effects
 import "surfaces"
+import "SplitMotion.js" as SplitMotion
 
 // The Grid header's right side, after the user's mockup: a glass pill with
 // Open in file manager and Search. Search splits it into a folder button and a
 // search field (one GlassBlob, two capsules): at rest the folder capsule sits
-// inside the pill, so their union is the pill; opening slides it out to the
-// left while the field widens. The search glyph blurs and fades out as the
-// field's own contents blur in. Geometry at 1.5 scale from the mockup: a
-// 100 x 44 pill, 25 and 23 px glyphs centred 29 px in from either end.
+// inside the pill, so their union is the pill; opening springs it out to the
+// left while the field widens, stretching a liquid neck until it snaps
+// (SplitMotion.js); closing merges them back. The search glyph blurs and fades
+// out as the field's own contents blur in. Geometry at 1.5 scale from the
+// mockup: a 100 x 44 pill, 25 and 23 px glyphs centred 29 px in from either
+// end.
 Item {
     id: actions
     property bool searchOpen: false
@@ -34,40 +37,88 @@ Item {
     function clearAndClose() { input.clear(); searchOpen = false; }
     // A new opening starts closed and empty, without animating.
     function reset() {
-        morphMotion.enabled = false;
         input.clear();
         searchOpen = false;
-        morphMotion.enabled = true;
+        motion = SplitMotion.create(false, geometry);
+        moving = false;
+        frame++;
     }
 
-    // 0 closed, 1 open. Slice 5 replaces this ease with spring physics.
-    property real morph: searchOpen ? 1 : 0
-    Behavior on morph { id: morphMotion; NumberAnimation { duration: 260; easing.type: Easing.InOutCubic } }
+    // Spring state, stepped by the frame clock while anything moves; `frame`
+    // re-evaluates the shapes after each step.
+    readonly property var geometry: ({ width: width, pill: pillWidth, size: size, field: fieldWidth })
+    property var motion: null
+    property bool moving: false
+    property int frame: 0
+    readonly property var shape: {
+        frame;
+        return SplitMotion.shapes(motion || SplitMotion.create(searchOpen, geometry), geometry);
+    }
+    Component.onCompleted: motion = SplitMotion.create(searchOpen, geometry)
+    // Opening progress, 0 closed .. 1 open, for the fades.
+    readonly property real morph: Math.max(0, Math.min(1, shape.progress))
     function lerp(a, b, t) { return a + (b - a) * t; }
     function smooth(a, b, t) { const x = Math.max(0, Math.min(1, (t - a) / (b - a))); return x * x * (3 - 2 * x); }
-    readonly property rect folderRect: Qt.rect(lerp(width - pillWidth, 0, morph), 0, size, size)
-    readonly property rect fieldRect: Qt.rect(lerp(width - pillWidth, width - fieldWidth, morph), 0,
-        lerp(pillWidth, fieldWidth, morph), size)
     readonly property real searchGlyphOpacity: 1 - smooth(0, 0.6, morph)
     readonly property real fieldOpacity: smooth(0.35, 1, morph)
-    readonly property bool morphing: morph > 0 && morph < 1
+    readonly property bool morphing: moving
 
-    onSearchOpenChanged: if (!searchOpen && input.activeFocus) actions.leave()
+    onSearchOpenChanged: {
+        moving = true;
+        if (!searchOpen && input.activeFocus) actions.leave();
+    }
+    // A size change at rest jumps to the new rest shape (after the binding
+    // pass that changed it).
+    onGeometryChanged: Qt.callLater(() => {
+        if (moving || !motion) return;
+        motion = SplitMotion.create(searchOpen, geometry);
+        frame++;
+    })
+    FrameAnimation {
+        running: actions.moving
+        onTriggered: {
+            // Clamp a long stall so a hitch cannot fling the springs.
+            if (!actions.motion) actions.motion = SplitMotion.create(!actions.searchOpen, actions.geometry);
+            SplitMotion.step(actions.motion, Math.min(frameTime, 0.05), actions.searchOpen, actions.geometry);
+            if (SplitMotion.atRest(actions.motion, actions.searchOpen, actions.geometry)) {
+                SplitMotion.settle(actions.motion, actions.searchOpen, actions.geometry);
+                actions.moving = false;
+            }
+            actions.frame++;
+        }
+    }
 
     GlassBlob {
-        anchors.fill: parent
-        first: actions.folderRect
-        second: actions.fieldRect
+        id: glass
+        // Room for the folder's overshoot and squash beyond the resting pill.
+        readonly property real bleedX: 40
+        readonly property real bleedY: 8
+        function place(r) { return Qt.rect(r.x + bleedX, r.y + bleedY, r.width, r.height); }
+        function placeHalf(h) { return Qt.vector4d(h.base + bleedX, h.tip + bleedX, h.baseRadius, h.tipRadius); }
+        x: -bleedX; y: -bleedY
+        width: actions.width + bleedX * 2; height: actions.height + bleedY * 2
+        first: place(actions.shape.folder)
+        second: place(actions.shape.field)
+        neckLeft: placeHalf(actions.shape.neckLeft)
+        neckRight: placeHalf(actions.shape.neckRight)
+        neckY: actions.shape.neckY + bleedY
+        blend: actions.shape.blend
     }
 
     // Open in file manager: the folder capsule (the pill's left end at rest).
+    // Its glyph rides the capsule and squashes with it.
     Item {
-        x: actions.folderRect.x; width: actions.size; height: actions.size
+        x: actions.shape.folder.x + actions.shape.folder.width / 2 - actions.size / 2
+        width: actions.size; height: actions.size
         HeaderGlyph {
             kind: "folder"
             width: 25; height: 25
             x: actions.lerp(29, 22, actions.morph) - width / 2
             y: (parent.height - height) / 2
+            transform: Scale {
+                origin.x: 12.5; origin.y: 12.5
+                xScale: actions.shape.folderScaleX; yScale: actions.shape.folderScaleY
+            }
             scale: folderArea.pressed ? 0.88 : 1
             opacity: folderArea.containsMouse ? 1 : 0.92
             Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
@@ -110,7 +161,7 @@ Item {
     // The field's contents: magnifier, text, placeholder, clear button.
     Item {
         id: field
-        x: actions.fieldRect.x; width: actions.fieldRect.width; height: actions.size
+        x: actions.shape.field.x; width: actions.shape.field.width; height: actions.size
         opacity: actions.fieldOpacity
         visible: opacity > 0
         layer.enabled: actions.morphing

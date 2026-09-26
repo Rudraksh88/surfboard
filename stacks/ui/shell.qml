@@ -188,6 +188,7 @@ Scope {
     }
     FolderSource {
         id: source
+        incremental: app.grid
         folder: Quickshell.env("SURFBOARD_STACK_FOLDER")
         limit: app.grid ? Math.min(50, app.requestedLimit)
             : FanLayout.itemLimit(panel.screen.height-app.bottomMargin-24, app.requestedLimit)

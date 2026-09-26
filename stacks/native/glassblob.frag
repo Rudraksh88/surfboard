@@ -1,7 +1,11 @@
 #version 440
 
-// Tooltip glass (or its Dual style) on up to two capsules joined by a smooth union, for the Grid
+// Tooltip glass (or its Dual style) on up to two capsules, for the Grid
 // header's action pill and its split into a folder button and a search field.
+// The capsules combine as a plain union; a liquid neck between them, two
+// tapered halves (cones with round ends), is smooth-unioned into each
+// (neckLeft into the first, neckRight into the second), so their coinciding
+// top and bottom edges never bulge.
 // It evaluates what the tooltip painter (tooltippaint.cpp, Glass style) draws,
 // per fragment, so the capsules match a TooltipSurface pill:
 //  - the fill on the outline at `inset`;
@@ -23,7 +27,10 @@ layout(std140, binding = 0) uniform buf {
     vec2 itemSize;
     vec4 first;         // capsule rectangles in item coordinates (x, y, w, h)
     vec4 second;        // zero width: absent
-    float blend;        // smooth-union radius; 0 is a plain union
+    vec4 neckLeft;      // neck halves on y = neckY: base x, tip x, base radius,
+    vec4 neckRight;     // tip radius; zero radii: absent
+    float neckY;
+    float blend;        // the neck's smooth-union radius
     float cornerExponent;
     float inset;
     float innerEdge;
@@ -119,20 +126,56 @@ float band(float d, float a, float b) {
     return max(coverage(d + a) - coverage(d + b), 0.0);
 }
 
+float cross2(vec2 a, vec2 b) {
+    return a.x * b.y - a.y * b.x;
+}
+
+// Exact distance to the hull of two circles (Inigo Quilez's uneven capsule):
+// radius ra at pa, rb at pb. One circle inside the other is that circle.
+float unevenCapsule(vec2 p, vec2 pa, vec2 pb, float ra, float rb) {
+    p -= pa;
+    pb -= pa;
+    float h = dot(pb, pb);
+    float b = ra - rb;
+    if (h <= b * b + 1e-4) return ra >= rb ? length(p) - ra : length(p - pb) - rb;
+    vec2 q = vec2(dot(p, vec2(pb.y, -pb.x)), dot(p, pb)) / h;
+    q.x = abs(q.x);
+    vec2 c = vec2(sqrt(h - b * b), b);
+    float k = cross2(c, q);
+    float m = dot(c, q);
+    float n = dot(q, q);
+    if (k < 0.0) return sqrt(h * n) - ra;
+    if (k > c.x) return sqrt(h * (n + 1.0 - 2.0 * q.y)) - rb;
+    return m - ra;
+}
+
+float neckHalf(vec2 p, vec4 h) {
+    return unevenCapsule(p, vec2(h.x, neckY), vec2(h.y, neckY), h.z, h.w);
+}
+
+// Polynomial smooth minimum: a fillet of radius k where a and b meet.
+float smoothUnion(float a, float b, float k) {
+    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    return mix(b, a, h) - k * h * (1.0 - h);
+}
+
 void main() {
     vec2 p = qt_TexCoord0 * itemSize;
-    float d = capsuleDistance(p, first);
-    float weight = 1.0; // share of the first capsule, for per-capsule terms
-    if (second.z > 0.0) {
-        float other = capsuleDistance(p, second);
-        if (blend > 0.0) {
-            weight = clamp(0.5 + 0.5 * (other - d) / blend, 0.0, 1.0);
-            d = mix(other, d, weight) - blend * weight * (1.0 - weight);
-        } else {
-            weight = d <= other ? 1.0 : 0.0;
-            d = min(d, other);
-        }
+    float a = capsuleDistance(p, first);
+    float b = second.z > 0.0 ? capsuleDistance(p, second) : 1e5;
+    // A neck with no blend joins as a plain union (while the capsules overlap
+    // it spans them at full height).
+    if (neckLeft.z > 0.0) {
+        float n = neckHalf(p, neckLeft);
+        a = blend > 0.0 ? smoothUnion(a, n, blend) : min(a, n);
     }
+    if (neckRight.z > 0.0) {
+        float n = neckHalf(p, neckRight);
+        b = blend > 0.0 ? smoothUnion(b, n, blend) : min(b, n);
+    }
+    float d = min(a, b);
+    // Share of the first capsule for per-capsule terms, eased across the neck.
+    float weight = clamp(0.5 + 0.5 * (b - a) / max(blend, 0.75), 0.0, 1.0);
     vec4 rect = mix(second, first, weight);
     float depth = -d;
     float bodyBottom = rect.w - inset;

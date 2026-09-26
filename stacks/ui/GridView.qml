@@ -131,7 +131,7 @@ Item {
     HeaderActions {
         id: actions
         objectName: "stackGridActions"
-        anchors.right: parent.right; anchors.rightMargin: 25
+        x: root.snap(parent.width - 25 - width)
         y: 23
         opacity: root.contentOpacity
         onOpenFolder: root.activated(root.source.folderUri)

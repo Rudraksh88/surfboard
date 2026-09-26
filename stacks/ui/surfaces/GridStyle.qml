@@ -28,4 +28,15 @@ QtObject {
     readonly property real highlightLift: 0.14
     readonly property real highlightRadius: 6
     readonly property int highlightFadeMs: 150
+    // Scroll edges (ScrollEdges.qml): content under the header blurs to this
+    // Gaussian sigma and fades to this opacity at the panel's top, over this
+    // share of the strip; a shallower strip does the same at the bottom edge
+    // while more content remains (the mockup's last label lines, over about
+    // 44 px).
+    readonly property real headerEdgeBlur: 7
+    readonly property real headerEdgeAlpha: 0.3
+    readonly property real headerEdgeFadeEnd: 1
+    readonly property real bottomEdgeHeight: 44
+    readonly property real bottomEdgeBlur: 3.5
+    readonly property real bottomEdgeAlpha: 0.35
 }

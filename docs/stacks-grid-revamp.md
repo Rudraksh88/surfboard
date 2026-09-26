@@ -514,3 +514,109 @@ pixel of outline); the neck's middle keeps the centre strength. Joining, the
 notch walls now continue the caps' full-strength ring a little further down,
 so that notch reads slightly darker than before. `GlassBlobTest` unchanged
 (0.42 / 0.90); real-shader filmstrips at 60 and 144 Hz.
+
+### Slice 6: scrolling — 2026-09-27
+
+- `GridScroll.qml` is the Grid's scrolling body. It now spans the whole panel
+  body, so rows scroll up under the header and down to the bottom edge; cells
+  still lay out from the header's lower edge, so `contentY` 0 shows the first
+  row just below the header and the keyboard reveal is unchanged (it measures
+  against `bodyHeight`, the height between the header and the bottom
+  padding). It sits on whole device pixels, under the header's items, and a
+  guard over the header strip keeps cells scrolled under it from taking hover
+  or clicks (wheel events still scroll).
+- Edges (`surfaces/ScrollEdges.qml`, `edgeblur.frag`), the body's layer
+  effect while there is anything to scroll: each row gets a Gaussian of its
+  own width, across the rows in one pass and down the columns in the second,
+  which also fades. Under the header the blur grows from nothing at its lower
+  edge to a 10 px sigma at the panel's top, while the content fades out over
+  the strip's lower 60% so the title stays on clear glass and the subtitle
+  sits over it at about half strength. At the bottom a 44 px strip blurs to
+  3.5 px and fades to 35%, as the mockup's last label lines do, and scales
+  out over the last 44 px of scrolling, so the end of the content is sharp.
+  Rows outside the strips pass through untouched: against the same scroll
+  position rendered without the effect, labels match exactly (a centred
+  label on a half pixel can round to the next device pixel).
+- Scrolling (`ScrollMotion.js`, pure and node-tested) replaces Flickable's
+  own. On Wayland a mouse wheel sends notches with no phase and a touchpad
+  sends pixel deltas between ScrollBegin and ScrollEnd with no momentum of its
+  own; Qt 6.11's Flickable rejects a notch at an end outright and caps a
+  touchpad's overshoot by speed, so there was no bounce to tune. A touchpad
+  now moves the content with the fingers and, past an end, follows ever less
+  (Apple's rubber band, x px past showing as D (1 - 1 / (1 + 0.55 x / D)) for
+  the viewport height D: 200 px pulled shows as about 95). On release it
+  springs back (critically damped, no overshoot into the content) or carries
+  on with momentum (0.4 s time constant), which running into an end bounces
+  past it (speed capped at 2000 px/s, about 40 px) and settles exactly on it.
+  A wheel notch eases three lines (72 px, as Flickable) over about 0.25 s; a
+  notch pushing past an end bumps past it by a fifth of the excess (about
+  14 px from rest), the spring's speed solved exactly from its closed form,
+  which also steps the springs so the motion does not depend on the frame
+  rate. At rest the content lands on the device grid.
+
+Validation: `stacks/scroll-motion.test.cjs` 11/11 (in `release-check.sh`):
+1:1 touchpad movement, a monotonic rubber band with a spring back that never
+overshoots, momentum that stops inside the bounds or bounces 20–90 px past an
+end and settles on it, no momentum after resting fingers, notches adding up,
+wheel bumps of 3–25 px from rest or just short of an end, 60 against 240 Hz
+within 1 px, picking up mid-bounce without a jump, bounds shrinking
+mid-motion, programmatic scrolls stopping motion. `InteractionTest.qml` in the
+headless KWin, both variants: a real wheel notch scrolls 72 px and settles, a
+notch past the top bumps above it and settles at 0, and a cell under the
+header takes no hover while the same cell below it does. Hosted tests pass;
+`release-check.sh` green. A rig-only harness (a patched copy of the UI via
+`SURFBOARD_QUICKSHELL`, nothing in the repository) captured the real Grid on
+Downloads over the wallpaper at the top, middle and end of its 1361 px range
+and filmed wheel and touchpad bounces at both ends at 60 Hz. With the rig's
+client on the machine's GPU (Radeon 880M), 16 wheel notches rendered at the
+output's 60 Hz with the render thread's submission at 0 ms median with and
+without the edges; GPU time was not measured. Live feel (rubber band,
+momentum, bounce) and the strips' strength are the user's to judge; the
+constants sit at the top of `ScrollMotion.js` and in `GridStyle.qml`.
+
+**Live fix: no scrolling at all.** The first build (pkgrel 15) took no wheel
+or touchpad input live, while every rig test passed. Qt Wayland registers a
+single pointing device per seat on KWin, a touchpad (for pointer gestures),
+and labels every wheel event, a mouse wheel's too, with the seat's primary
+pointing device, which is then that touchpad; touchpad scrolling is also
+marked as system-synthesized. A WheelHandler takes only mice by default and
+drops synthesized events unless it takes touchpads, so it dropped everything.
+The rig's events came from Qt's generic mouse (the headless KWin has no input
+devices), and Flickable, which scrolled before, never checks device types.
+The handler now takes mice and touchpads. CTest `gridscroll` loads the real
+`GridScroll.qml` (with a stand-in for Quickshell's `env`, the only Quickshell
+API the surfaces use), registers only a touchpad device as Qt Wayland does,
+and sends a mouse-wheel notch and a touchpad swipe through the platform event
+path: both were dropped before the fix and scroll after it (the notch settles
+72 px down; the swipe moves the content 90 px with the fingers and its
+release coasts on).
+
+**User nits (pkgrel 16), fixed.** Live, the scroll feel was right apart from
+four things. (1) A touchpad flick carried no momentum at any speed: the
+release speed counted movement only if the fingers had moved within 50 ms of
+ScrollEnd, and a touchpad reports the lift a few frames after the fingers
+last moved (libinput's lift detection), so it read as zero. It now takes, as
+GTK's kinetic scrolling does, all movement in the 150 ms before the release
+over that whole time: a flick with a 60 ms lift gap now leaves at 811 px/s
+and coasts 315 px (it stopped dead before), and a pause of 200 ms still
+releases without momentum. (2) A wheel pushing past an end kicked a bump per
+notch, quick and bumpy under a spinning wheel. Notches past an end now
+stretch the same rubber band as the touchpad (0.4 px of pull per px pushed),
+which the content glides into and holds while notches keep coming, and 150 ms
+after the last one it springs back with the touchpad's spring: one notch
+stretches about 15 px, eight quick ones about 100 px, monotonically out and
+back. (3) A Grid that fits showed no blur when bounced: the edges were only on
+while there was anything to scroll; they are now always on, since rows
+between the strips pass through untouched. (4) The header's content vanished
+in the strip's top 40% under the strongest blur, leaving an empty band: it now
+blurs to 7 px and fades to 30% over the whole strip, reaching the panel's top
+like the bottom strip (which the user kept as it was).
+
+Validation: `scroll-motion.test.cjs` 13/13 (new: a flick through a 60 ms lift
+gap keeps momentum and a faster one coasts more than twice as far; notches
+past an end stretch monotonically, hold, return without crossing into the
+content and settle exactly), CTest 6/6, InteractionTest both variants (the
+wheel bounce now waits for the band's release), both hosted tests. Rig
+captures: the header strip mid-scroll and at the end, and a disposable
+nine-image folder that fits bounced at both ends, blurring under the header
+and at the bottom edge.

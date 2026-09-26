@@ -54,7 +54,7 @@ Item {
     function resetSession() {
         actions.reset();
         currentId = "";
-        scroll.contentY = 0;
+        scroll.scrollTo(0);
     }
     function select(index, reveal) {
         const count = source.model.count;
@@ -65,8 +65,8 @@ Item {
             const top = Math.floor(index / columns) * cellHeight;
             let y = scroll.contentY;
             if (top < y) y = top;
-            else if (top + cellHeight > y + scroll.height) y = top + cellHeight - scroll.height;
-            scroll.contentY = Math.max(0, Math.min(Math.max(0, scroll.contentHeight-scroll.height), y));
+            else if (top + cellHeight > y + scroll.bodyHeight) y = top + cellHeight - scroll.bodyHeight;
+            scroll.scrollTo(Math.max(0, Math.min(scroll.bounds.hi, y)));
         }
     }
     function moveSelection(delta) {
@@ -84,7 +84,7 @@ Item {
         function onSelectionReady() {
             if (root.currentIndex >= 0) { root.select(root.currentIndex, true); return; }
             root.select(0, false);
-            scroll.contentY = 0;
+            scroll.scrollTo(0);
         }
     }
     Keys.onPressed: event => {
@@ -111,45 +111,17 @@ Item {
         opacity: root.contentOpacity
         MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
     }
-    GridHeader {
-        id: header
-        x: 30
-        width: actions.x - x - 16
-        height: root.headerHeight
-        opacity: root.contentOpacity
-        folder: root.source.folder
-        query: actions.text
-        shown: root.source.model.count
-        matches: root.source.matches
-        directories: root.source.directories
-        bytes: root.source.bytes
-        ready: root.source.selected
-        busy: root.filterPending || root.source.busy
-        onModeChosen: mode => root.subtitleModeChosen(mode)
-    }
-    // Open in file manager and Search, from 25 px in and 23 px down (mockup).
-    HeaderActions {
-        id: actions
-        objectName: "stackGridActions"
-        x: root.snap(parent.width - 25 - width)
-        y: 23
-        opacity: root.contentOpacity
-        onOpenFolder: root.activated(root.source.folderUri)
-        onTextEdited: text => root.filterChanged(text)
-        onActivate: root.activateSelection()
-        onLeave: { root.forceActiveFocus(); root.moveSelection(0); }
-        onDismissed: root.dismissed()
-    }
-    Flickable {
+    // Rows scroll under the header and down to the bottom edge (GridScroll):
+    // the body spans the panel, on whole device pixels for its edge effect.
+    GridScroll {
         id: scroll
         objectName: "stackGridViewport"
-        x: root.sidePadding + Math.floor((parent.width - root.sidePadding * 2 - root.columns * root.cellWidth) / 2)
-        y: root.headerHeight
+        x: root.snap(root.sidePadding + Math.floor((parent.width - root.sidePadding * 2 - root.columns * root.cellWidth) / 2))
         width: root.columns * root.cellWidth
-        height: parent.height - y - root.bottomPadding - root.arrowHeight
-        contentHeight: Math.ceil(root.source.model.count/root.columns) * root.cellHeight
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
+        height: Math.floor((parent.height - root.arrowHeight) * root.dpr) / root.dpr
+        headerHeight: root.headerHeight
+        bottomPadding: root.bottomPadding
+        rowsHeight: Math.ceil(root.source.model.count / root.columns) * root.cellHeight
         Repeater {
             model: root.visible ? root.source.model : null
             delegate: Item {
@@ -167,7 +139,7 @@ Item {
                 readonly property real targetX: root.snap((index % root.columns) * width)
                 readonly property real targetY: root.snap(Math.floor(index / root.columns) * height)
                 x: targetX * root.progress + (root.arrowX-scroll.x-width/2) * (1-root.progress)
-                y: targetY * root.progress + (scroll.height-height/2) * (1-root.progress)
+                y: targetY * root.progress + (scroll.bodyHeight-height/2) * (1-root.progress)
                 opacity: root.contentOpacity
                 scale: 0.5 + 0.5 * root.progress
                 Item {
@@ -215,5 +187,41 @@ Item {
                 }
             }
         }
+    }
+    // Cells scrolled under the header are only glimpsed there: no hover or
+    // clicks reach them (wheel events still scroll).
+    MouseArea {
+        width: parent.width; height: root.headerHeight
+        hoverEnabled: true
+        acceptedButtons: Qt.AllButtons
+    }
+    GridHeader {
+        id: header
+        x: 30
+        width: actions.x - x - 16
+        height: root.headerHeight
+        opacity: root.contentOpacity
+        folder: root.source.folder
+        query: actions.text
+        shown: root.source.model.count
+        matches: root.source.matches
+        directories: root.source.directories
+        bytes: root.source.bytes
+        ready: root.source.selected
+        busy: root.filterPending || root.source.busy
+        onModeChosen: mode => root.subtitleModeChosen(mode)
+    }
+    // Open in file manager and Search, from 25 px in and 23 px down (mockup).
+    HeaderActions {
+        id: actions
+        objectName: "stackGridActions"
+        x: root.snap(parent.width - 25 - width)
+        y: 23
+        opacity: root.contentOpacity
+        onOpenFolder: root.activated(root.source.folderUri)
+        onTextEdited: text => root.filterChanged(text)
+        onActivate: root.activateSelection()
+        onLeave: { root.forceActiveFocus(); root.moveSelection(0); }
+        onDismissed: root.dismissed()
     }
 }

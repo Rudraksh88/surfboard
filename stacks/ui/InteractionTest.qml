@@ -247,9 +247,56 @@ Scope {
             const shape = split.shape;
             test.verify(!split.moving && shape.folder.x === 0 && shape.field.x === split.width - split.fieldWidth
                 && shape.bridge.radius === 0, "the split settles on the open shape");
-            console.log("PASS: selection, filtering, focus suspension, keyboard and file gestures");
-            Qt.quit();
+            scrolling.start();
         }
     }
-    Timer { interval: 9000; running: true; onTriggered: Qt.exit(2) }
+    // Wheel scrolling runs on the frame clock: a notch eases a few lines, one
+    // pushing past the top stretches above it and springs back; cells
+    // scrolled under the header take no hover.
+    Timer {
+        id: scrolling
+        property int stage: 0
+        // The last stage waits for a stretched wheel band to spring back.
+        interval: stage === 2 ? 1500 : 700
+        onTriggered: {
+            const viewport = lookup.findChild(grid, "stackGridViewport");
+            if (stage === 0) {
+                grid.resetSession();
+                rows.clear();
+                for (let i = 0; i < 50; i++) rows.append(test.row(i));
+                source.selectionReady();
+                grid.filterPending = false;
+                events.mouseWheel(grid, 100, 300, Qt.NoButton, Qt.NoModifier, 0, -120, 0);
+                test.verify(viewport.moving, "a wheel notch starts the scroll motion");
+            } else if (stage === 1) {
+                test.verify(!viewport.moving && viewport.contentY === Qt.styleHints.wheelScrollLines * 24,
+                    "a wheel notch scrolls a few lines and settles (" + viewport.contentY + ")");
+                // Column 2's first cell now reaches up under the header.
+                const current = grid.currentIndex;
+                events.mouseMove(grid, 450, 80, 0, Qt.NoButton, Qt.NoModifier);
+                test.verify(grid.currentIndex === current && current !== 2, "cells under the header take no hover");
+                events.mouseMove(grid, 450, 150, 0, Qt.NoButton, Qt.NoModifier);
+                test.verify(grid.currentIndex === 2, "cells below the header take hover");
+                events.mouseWheel(grid, 100, 300, Qt.NoButton, Qt.NoModifier, 0, 240, 0);
+                lowest.value = 0;
+                lowest.start();
+            } else {
+                lowest.stop();
+                test.verify(lowest.value < -1 && !viewport.moving && viewport.contentY === 0,
+                    "a notch past the top stretches above it and springs back (" + lowest.value + ")");
+                console.log("PASS: selection, filtering, focus suspension, keyboard and file gestures");
+                Qt.quit();
+                return;
+            }
+            stage++;
+            restart();
+        }
+    }
+    Timer {
+        id: lowest
+        property real value: 0
+        interval: 5; repeat: true
+        onTriggered: value = Math.min(value, lookup.findChild(grid, "stackGridViewport").contentY)
+    }
+    Timer { interval: 12000; running: true; onTriggered: Qt.exit(2) }
 }

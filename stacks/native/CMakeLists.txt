@@ -20,7 +20,7 @@ qt_add_qml_module(stacks-native
         mimeicons.h mimeicons.cpp hostchannel.h hostchannel.cpp blurshape.h blurshape.cpp)
 qt_add_shaders(stacks-native thumbnail-shaders
     PREFIX "/surfboard/stacks"
-    FILES thumbnail.frag vibrant.frag glassblob.frag)
+    FILES thumbnail.frag vibrant.frag glassblob.frag edgeblur.frag)
 qt6_generate_wayland_protocol_client_sources(stacks-native FILES
     "${WaylandProtocols}/staging/alpha-modifier/alpha-modifier-v1.xml")
 target_link_libraries(stacks-native PUBLIC Qt6::Quick)
@@ -70,4 +70,13 @@ if(BUILD_TESTING)
     target_link_libraries(blurshape-test PRIVATE stacks-native Qt6::Test Qt6::DBus)
     add_test(NAME blurshape COMMAND blurshape-test)
     set_tests_properties(blurshape PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+    qt_add_executable(gridscroll-test gridscroll_test.cpp)
+    target_link_libraries(gridscroll-test PRIVATE Qt6::Test Qt6::Quick Qt6::GuiPrivate)
+    target_compile_definitions(gridscroll-test PRIVATE
+        STACKS_UI="${CMAKE_CURRENT_SOURCE_DIR}/../ui" STACKS_IMPORTS="${CMAKE_BINARY_DIR}"
+        STACKS_TEST_IMPORTS="${CMAKE_CURRENT_SOURCE_DIR}/testqml")
+    add_dependencies(gridscroll-test stacks-nativeplugin)
+    add_test(NAME gridscroll COMMAND gridscroll-test)
+    set_tests_properties(gridscroll PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 30)
 endif()

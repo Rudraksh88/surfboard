@@ -497,3 +497,20 @@ real-shader filmstrips at 60 and 144 Hz in the headless KWin on a mid-grey
 background. `GlassBlobTest` unchanged (0.42 / 0.90); InteractionTest passes in
 both variants (whichever runs first in a fresh headless KWin can miss its
 first key click, as before); both hosted tests; `release-check.sh` green.
+
+**Ring nit.** Frame by frame, the dark ring along the neck changed strength
+in a hard step where the bridge met each cap (and less so while joining). It
+was not the thin-neck fade (which is inactive at those waists) but the ring's
+side-to-centre gradient: the shader took it from a rectangle interpolated
+between the 44 px folder and the 260 px field, so leaving the folder's side
+put a point in the middle of a much wider rectangle within a pixel (0.50 to
+0.22 opacity between adjacent pixels in a trace along the ring). The ring
+now mixes the two capsules' own gradients by the same weight, so it is exact
+on either capsule, and eases to the centre strength towards the middle of a
+bridge, only where the bridge adds to the capsules. Along the ring the
+largest step between adjacent pixels is now 0.05 opening (was 0.28) and 0.10
+joining (was 0.21, where the notch's steep walls make that about half per
+pixel of outline); the neck's middle keeps the centre strength. Joining, the
+notch walls now continue the caps' full-strength ring a little further down,
+so that notch reads slightly darker than before. `GlassBlobTest` unchanged
+(0.42 / 0.90); real-shader filmstrips at 60 and 144 Hz.

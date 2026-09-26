@@ -206,7 +206,16 @@ void main() {
     colour.rgb = min(colour.rgb + added * coverage(d + innerEdge), vec3(1.0));
 
     float ringInset = max(outerWidth, inset);
-    float ring = band(d, ringInset - outerWidth * 0.5, ringInset + outerWidth * 0.5) * ringOpacity(p.x, rect) * thin;
+    // The ring's side-to-centre gradient: each capsule's own, shared by the
+    // weight (so exact on either capsule), easing to the centre strength
+    // towards the middle of a bridge, as along the middle of one outline. (An
+    // interpolated rectangle jumped from one capsule's side to the middle of a
+    // wider one within a pixel.)
+    float capsuleShare = mix(ringOpacity(p.x, second), ringOpacity(p.x, first), weight);
+    float midway = 1.0 - abs(clamp((b - a) / 12.0, -1.0, 1.0));
+    float onBridge = smoothstep(0.0, 2.0, plain - d);
+    float ringAlpha = mix(capsuleShare, outerOpacity * outerCenterStrength, midway * onBridge);
+    float ring = band(d, ringInset - outerWidth * 0.5, ringInset + outerWidth * 0.5) * ringAlpha * thin;
     colour = colour * (1.0 - ring) + vec4(0.0, 0.0, 0.0, ring);
     fragColor = colour * qt_Opacity;
 }

@@ -13,14 +13,16 @@ ShaderEffect {
     property rect first: Qt.rect(0, 0, width, height)
     // Zero width: a single capsule.
     property rect second: Qt.rect(0, 0, 0, 0)
-    // The capsules combine as a plain union. A liquid neck of two tapered
-    // halves on the line y = neckY, each (base x, tip x, base radius, tip
-    // radius), is unioned into them, smoothly with radius `blend`: neckLeft
-    // into the first, neckRight into the second. Zero radii: no neck.
-    property vector4d neckLeft: Qt.vector4d(0, 0, 0, 0)
-    property vector4d neckRight: Qt.vector4d(0, 0, 0, 0)
+    // The capsules combine as a plain union with a liquid bridge on the line
+    // y = neckY between their facing caps (SplitMotion.js): (cap centre x1,
+    // cap centre x2, fillet circle centre x, its height above the line) and
+    // the fillet radius (zero: no bridge). `melt` fades the outline into a
+    // field blend of the capsules: a smooth union of radius meltRadius.
+    property vector4d bridge: Qt.vector4d(0, 0, 0, 0)
+    property real bridgeRadius: 0
+    property real melt: 0
+    property real meltRadius: 0
     property real neckY: height / 2
-    property real blend: 0
 
     readonly property size itemSize: Qt.size(width, height)
     // The painter's cubic corner handle k as a p-norm exponent with the same

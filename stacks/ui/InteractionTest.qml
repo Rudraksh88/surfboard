@@ -246,7 +246,7 @@ Scope {
         onTriggered: {
             const shape = split.shape;
             test.verify(!split.moving && shape.folder.x === 0 && shape.field.x === split.width - split.fieldWidth
-                && shape.blend === 0 && shape.neckLeft.baseRadius === 0, "the split settles on the open shape");
+                && shape.bridge.radius === 0, "the split settles on the open shape");
             console.log("PASS: selection, filtering, focus suspension, keyboard and file gestures");
             Qt.quit();
         }

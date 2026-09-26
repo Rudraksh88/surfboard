@@ -2,10 +2,12 @@
 
 // Tooltip glass (or its Dual style) on up to two capsules, for the Grid
 // header's action pill and its split into a folder button and a search field.
-// The capsules combine as a plain union; a liquid neck between them, two
-// tapered halves (cones with round ends), is smooth-unioned into each
-// (neckLeft into the first, neckRight into the second), so their coinciding
-// top and bottom edges never bulge.
+// The capsules combine as a plain union with a liquid bridge between their
+// facing caps: the region bounded above and below by arcs of a fillet circle
+// tangent to both caps (SplitMotion.js sizes it), so its junctions are concave
+// and tangent, its waist is round and it never rises above the capsules. As it
+// thins it melts into a field blend of the capsules (a quadratic smooth union,
+// as metaballs merge), which also shapes the parted caps' receding swellings.
 // It evaluates what the tooltip painter (tooltippaint.cpp, Glass style) draws,
 // per fragment, so the capsules match a TooltipSurface pill:
 //  - the fill on the outline at `inset`;
@@ -27,10 +29,12 @@ layout(std140, binding = 0) uniform buf {
     vec2 itemSize;
     vec4 first;         // capsule rectangles in item coordinates (x, y, w, h)
     vec4 second;        // zero width: absent
-    vec4 neckLeft;      // neck halves on y = neckY: base x, tip x, base radius,
-    vec4 neckRight;     // tip radius; zero radii: absent
+    vec4 bridge;        // on y = neckY: facing cap centres x1, x2, and the upper
+                        // fillet circle's centre x and height above the line
+    float bridgeRadius; // the fillet circle's radius; zero: no bridge
+    float melt;         // 0 .. 1: the outline fades into the field blend
+    float meltRadius;   // the field blend's smooth-union radius
     float neckY;
-    float blend;        // the neck's smooth-union radius
     float cornerExponent;
     float inset;
     float innerEdge;
@@ -130,53 +134,58 @@ float cross2(vec2 a, vec2 b) {
     return a.x * b.y - a.y * b.x;
 }
 
-// Exact distance to the hull of two circles (Inigo Quilez's uneven capsule):
-// radius ra at pa, rb at pb. One circle inside the other is that circle.
-float unevenCapsule(vec2 p, vec2 pa, vec2 pb, float ra, float rb) {
-    p -= pa;
-    pb -= pa;
-    float h = dot(pb, pb);
-    float b = ra - rb;
-    if (h <= b * b + 1e-4) return ra >= rb ? length(p) - ra : length(p - pb) - rb;
-    vec2 q = vec2(dot(p, vec2(pb.y, -pb.x)), dot(p, pb)) / h;
-    q.x = abs(q.x);
-    vec2 c = vec2(sqrt(h - b * b), b);
-    float k = cross2(c, q);
-    float m = dot(c, q);
-    float n = dot(q, q);
-    if (k < 0.0) return sqrt(h * n) - ra;
-    if (k > c.x) return sqrt(h * (n + 1.0 - 2.0 * q.y)) - rb;
-    return m - ra;
+// The bridge: inside the wedge from the upper fillet circle's centre to both
+// cap centres, whatever lies outside that circle (mirrored below the centre
+// line). Its edge meets each cap at the tangent point, where the two
+// distances agree.
+float bridgeDistance(vec2 p) {
+    if (bridgeRadius <= 0.0) return 1e5;
+    vec2 q = vec2(p.x, abs(p.y - neckY));
+    vec2 centre = bridge.zw;
+    vec2 v = q - centre;
+    if (cross2(vec2(bridge.x, 0.0) - centre, v) < 0.0 || cross2(v, vec2(bridge.y, 0.0) - centre) < 0.0)
+        return 1e5;
+    return bridgeRadius - length(v);
 }
 
-float neckHalf(vec2 p, vec4 h) {
-    return unevenCapsule(p, vec2(h.x, neckY), vec2(h.y, neckY), h.z, h.w);
-}
-
-// Polynomial smooth minimum: a fillet of radius k where a and b meet.
+// Quadratic polynomial smooth minimum: a blend of radius k.
 float smoothUnion(float a, float b, float k) {
-    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
-    return mix(b, a, h) - k * h * (1.0 - h);
+    float h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
 }
 
 void main() {
     vec2 p = qt_TexCoord0 * itemSize;
     float a = capsuleDistance(p, first);
     float b = second.z > 0.0 ? capsuleDistance(p, second) : 1e5;
-    // A neck with no blend joins as a plain union (while the capsules overlap
-    // it spans them at full height).
-    if (neckLeft.z > 0.0) {
-        float n = neckHalf(p, neckLeft);
-        a = blend > 0.0 ? smoothUnion(a, n, blend) : min(a, n);
+    float plain = min(a, b);
+    float d = min(plain, bridgeDistance(p));
+    if (melt > 0.0) {
+        float field = meltRadius > 0.0 ? smoothUnion(a, b, meltRadius) : plain;
+        // A smooth union lifts where two edges run close, as the shoulders do
+        // around the break: the pill's own top and bottom lines bound it.
+        field = max(field, abs(p.y - neckY) - 0.5 * max(first.w, second.w));
+        d = mix(d, field, melt);
+        // The blend compresses its distances where the capsules pull against
+        // each other (their facing sides), which would widen the ring and the
+        // light bands there: rescale to true distances (the outline, where
+        // d is zero, stays put).
+        float unit = length(vec2(dFdx(p.x), dFdy(p.x)));
+        d /= clamp(length(vec2(dFdx(d), dFdy(d))) / max(unit, 1e-6), 0.25, 1.0);
     }
-    if (neckRight.z > 0.0) {
-        float n = neckHalf(p, neckRight);
-        b = blend > 0.0 ? smoothUnion(b, n, blend) : min(b, n);
-    }
-    float d = min(a, b);
-    // Share of the first capsule for per-capsule terms, eased across the neck.
-    float weight = clamp(0.5 + 0.5 * (b - a) / max(blend, 0.75), 0.0, 1.0);
+    // Share of the first capsule for per-capsule terms, eased across the bridge.
+    float weight = clamp(0.5 + 0.5 * (b - a) / clamp(max(bridgeRadius, meltRadius), 0.75, 12.0), 0.0, 1.0);
     vec4 rect = mix(second, first, weight);
+    // Between the caps, where the bridge or the blend adds to the capsules, the
+    // dark ring fades where a neck is thin (|y| - d estimates its half-height),
+    // so one about to part (or just joined) reads as glass rather than a black
+    // thread, and the rings meeting in its X do not knot. Parted, only along
+    // the edge: across a tip (the edge facing sideways) the ring stays, or the
+    // tip would seem to poke out past its outline.
+    vec2 slope = vec2(dFdx(d), dFdy(d));
+    float along = bridgeRadius > 0.0 ? 1.0 : slope.y * slope.y / max(dot(slope, slope), 1e-8);
+    float thin = p.x > bridge.x && p.x < bridge.y && d < plain - 0.01
+        ? mix(1.0, smoothstep(0.75, 4.0, abs(p.y - neckY) - d), along) : 1.0;
     float depth = -d;
     float bodyBottom = rect.w - inset;
     float y = p.y - rect.y;
@@ -185,9 +194,9 @@ void main() {
     vec4 colour = fillColor * fill;
     if (dual > 0.5) {
         // Dual: an opaque 1 px ring on the outline, a 20% white one inside it.
-        float outer = band(d, inset - 0.5, inset + 0.5);
+        float outer = band(d, inset - 0.5, inset + 0.5) * thin;
         colour = colour * (1.0 - outer) + outerColor * outer;
-        float inner = band(d, inset + 0.5, inset + 1.5);
+        float inner = band(d, inset + 0.5, inset + 1.5) * thin;
         colour = colour * (1.0 - innerColor.a * inner) + innerColor * inner;
         fragColor = colour * qt_Opacity;
         return;
@@ -197,7 +206,7 @@ void main() {
     colour.rgb = min(colour.rgb + added * coverage(d + innerEdge), vec3(1.0));
 
     float ringInset = max(outerWidth, inset);
-    float ring = band(d, ringInset - outerWidth * 0.5, ringInset + outerWidth * 0.5) * ringOpacity(p.x, rect);
+    float ring = band(d, ringInset - outerWidth * 0.5, ringInset + outerWidth * 0.5) * ringOpacity(p.x, rect) * thin;
     colour = colour * (1.0 - ring) + vec4(0.0, 0.0, 0.0, ring);
     fragColor = colour * qt_Opacity;
 }

@@ -2,54 +2,62 @@
 // a search field, and merging back. Pure functions over a small state object,
 // so the motion can be stepped by a frame clock or by tests.
 //
-// Geometry `g`: { width, pill, size, field } in logical px. At rest closed,
-// the folder capsule lies inside the pill (union = pill); at rest open, it
-// sits at x 0 and the field fills the right `field` px.
+// Geometry `g`: { width, pill, size, field, exponent } in logical px; the
+// exponent is the glass corner's (GlassBlob.cornerExponent; the user's glass
+// if absent). At rest closed, the folder capsule lies inside the pill (union
+// = pill); at rest open, it sits at x 0 and the field fills the right `field`
+// px.
 //
-// Goo: the capsules themselves only ever combine as a plain union (a smooth
-// union would bulge where their top and bottom edges coincide while they
-// overlap). A neck joins them instead: two tapered halves, each from a
-// capsule's cap centre towards the midpoint, thick at the capsule and thinner
-// where they meet. While the capsules overlap both halves are full height
-// with no smoothing, so the outline is crease-free, as surface tension would
-// make it. As they part the neck narrows into a waist, smoothed into each
-// capsule; the folder's overshoot stretches it and the waist pinches to a
-// hair before it parts, so the break is continuous. The halves then retract
-// into their capsules as points and the snap kicks a jelly wobble. Closing
-// runs the other way: the points reach out, touch and thicken into the pill.
+// Goo: the capsules combine as a plain union, joined by a liquid bridge
+// between their facing caps: the region between the caps bounded above and
+// below by circular arcs tangent to both (arcs of a fillet circle), so every
+// junction is concave and tangent and the waist, the arcs' lowest point, is
+// round; nothing ever rises above the capsules. One signed waist sets it: the
+// bridge's half-height at its narrowest, negative once parted. Joined, the
+// fillet radius is fixed, so the bridge thins as the capsules part and
+// flattens into the pill as they fuse. As it thins it melts, over several
+// frames, into a field blend of the two capsules (a quadratic smooth union:
+// metaballs, as a blur-and-threshold goo filter draws them), whose waist
+// narrows into an X before the break. Opening, the waist pinches as a liquid
+// thread does, its width falling with the square root of the time left, so it
+// is hair-thin for a few milliseconds at most. Parted, each facing side is a
+// convex, lemon-like swelling whose point blunts as it recedes, easing out
+// like surface tension pulling it in. Closing runs the other way: the facing
+// sides swell towards each other, touch and the bridge widens from the touch.
 
 var folderSpring = { stiffness: 200, damping: 18 };   // opening: ~7% overshoot, then settle
 // Closing, the folder glides home without overshoot: its glyph rides the
 // capsule and would run into the search glyph. The pill still bounces.
 var folderCloseSpring = { stiffness: 200, damping: 26 };
 var fieldSpring = { stiffness: 260, damping: 24 };
-var neckSpring = { stiffness: 400, damping: 40 };
-var pinchSpring = { stiffness: 900, damping: 60 };     // the waist thinning to a hair (~130 ms)
-var retractSpring = { stiffness: 260, damping: 26 };  // halves pulling back after the snap
-var reachSpring = { stiffness: 1600, damping: 80 };   // halves reaching out to merge (~100 ms)
 var wobbleSpring = { stiffness: 420, damping: 9 };    // lightly damped jelly
-// Neck thickness at the capsules as a share of their height: full while they
-// overlap, this much once stretched. The waist narrows further, to this
-// share of that at the snap gap, before pinching off.
-var neckHeightStretched = 0.56;
-var waistStretched = 0.4;
-// Smooth-union radius of the stretched neck; none while the capsules overlap,
-// where the full-height neck's edges run along theirs.
-var neckBlend = 12;
-var snapGap = 18;             // the stretched neck pinches off past this gap
+var mergeSpring = { stiffness: 1100, damping: 66 };   // coalescing: quick, then easing in
+var joinFillet = 14;          // fillet radius of the joined bridge (px)
+var flatOverlap = 20;         // overlap (px) by which the joined bridge is flat
+// Below meltHigh the arcs melt into the field blend, which alone shapes the
+// bridge below meltLow and the parted swellings.
+var meltHigh = 11;
+var meltLow = 4;
+var pinchGap = 9;             // opening: the bridge pinches past this gap
 var settleGap = 2;            // ...or once the folder slows with any gap
-var mergeGap = 12;            // closing: the halves reach out below this gap
-var pinched = 0.9;            // pinch at which the hair-thin waist parts
-// Retracted, a half's tip rests this far out from its cap centre (as a share
-// of the cap radius): just inside the capsule, so reaching out shows from the
-// first frame and retracting ends out of sight.
-var tipRest = 0.7;
+// Pinching, the waist narrows as a liquid thread does, ever faster into the
+// break: pinchSpeed * (time left)^pinchShape px, from the waist it had when
+// the pinch began. Closing, a fresh bridge widens steadily from the touch.
+var pinchSpeed = 36;          // px / s^pinchShape
+var pinchShape = 0.5;
+// Parted, the swellings recede on an exponential ease-out with this time
+// constant (s), gone after retractTime; closing, they grow the same way.
+var recedeTime = 0.065;
+var retractTime = 0.26;
+var mergeGap = 14;            // closing: the facing sides swell below this gap
 var snapKick = 12;            // wobble velocity from a snap
 var stretchPerSpeed = 1 / 2600;
 var maxStretch = 0.16;
 var wobbleSquash = 0.1;
 var fieldRecoil = 5;          // px the field's end gives with the wobble
 var maxStep = 1 / 240;        // integration substep (s)
+// The user's glass corner (tooltip corner ratio 0.6073) as a p-norm exponent.
+var defaultExponent = -1 / Math.log2(0.5 + 0.375 * 0.6073);
 
 function smoothstep(a, b, x) {
     var t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -61,23 +69,17 @@ function targets(open, g) {
                 : { folder: g.width - g.pill, field: g.width - g.pill };
 }
 
-// Rest: closed, a full neck that collapses onto the folder capsule and draws
-// nothing; open, parted and retracted.
+// Rest: closed, fully joined (the folder inside the pill draws no bridge);
+// open, parted.
 function create(open, g) {
     var t = targets(open, g);
     return { folder: t.folder, folderV: 0, field: t.field, fieldV: 0,
-             neck: open ? 0 : 1, neckV: 0, pinch: open ? 1 : 0, pinchV: 0,
-             reach: open ? 0 : 1, reachV: 0, wobble: 0, wobbleV: 0, snapped: open, pinching: false, snaps: 0 };
+             goo: open ? 0 : 1, gooV: 0, pinching: false, pinchFrom: 0, pinchTime: 0,
+             parted: open, wobble: 0, wobbleV: 0, snaps: 0 };
 }
 
 function gapOf(s, g) {
     return s.field - (s.folder + g.size);
-}
-
-// How much neck the gap supports while joined: full while they overlap,
-// thinning as they part.
-function neckTarget(gap) {
-    return 1 - smoothstep(-4, 26, gap);
 }
 
 function spring(x, v, target, spec, dt) {
@@ -97,34 +99,45 @@ function step(s, dt, open, g) {
         r = spring(s.field, s.fieldV, t.field, fieldSpring, h);
         s.field = r[0]; s.fieldV = r[1];
         var gap = gapOf(s, g);
-        if (s.snapped && !open && gap < mergeGap) s.snapped = false;
-        // Opening, a pinch that has started runs to the break even if the
-        // folder's bounce narrows the gap again; closing cancels it.
-        if (!open) s.pinching = false;
-        else if (!s.snapped && (gap > snapGap || (gap > settleGap && Math.abs(s.folderV) < 30))) s.pinching = true;
-        var pinchTarget, neckGoal, reachGoal, neckSpec, reachSpec;
-        if (s.snapped) {
-            pinchTarget = 1; neckGoal = 0; reachGoal = 0;
-            neckSpec = retractSpring; reachSpec = retractSpring;
+        if (open) {
+            // Pinch once stretched far enough, or once the folder settles apart;
+            // a started pinch runs to the end even if the bounce narrows the gap.
+            if (!s.pinching && s.goo > 0 && (gap > pinchGap || (gap > settleGap && Math.abs(s.folderV) < 30))) {
+                if (s.goo > 0.5) {
+                    s.pinchFrom = Math.max(0, waistOf(s, g));
+                    s.pinchTime = Math.max(maxStep, Math.pow(s.pinchFrom / pinchSpeed, 1 / pinchShape));
+                    s.goo = 1;
+                }
+                s.pinching = true;
+                s.gooV = 0;
+            }
+            if (s.pinching) {
+                // goo 1 .. 0.5 thins the waist to the break; 0.5 .. 0 lets
+                // the swellings recede.
+                s.goo = Math.max(0, s.goo - h * 0.5 / (s.goo > 0.5 ? s.pinchTime : retractTime));
+                if (s.goo <= 0) s.pinching = false;
+            }
         } else {
-            // Opening, the waist pinches once stretched far enough (or once the
-            // folder settles apart); closing, it joins once the halves touch.
-            pinchTarget = open ? (s.pinching ? 1 : 0) : (s.reach > 0.9 ? 0 : 1);
-            neckGoal = neckTarget(gap); reachGoal = 1;
-            neckSpec = neckSpring; reachSpec = reachSpring;
+            if (s.pinching) {
+                // Carry on merging from the waist the pinch had reached.
+                if (s.goo > 0.5) {
+                    var b = bounds(s, g), w = waistOf(s, g);
+                    s.goo = 0.5 + 0.5 * Math.max(0, Math.min(1, (w - b.least) / Math.max(1e-6, b.joined - b.least)));
+                }
+                s.pinching = false;
+            }
+            if (gap < mergeGap || s.goo > 0) {
+                r = spring(s.goo, s.gooV, 1, mergeSpring, h);
+                s.goo = Math.max(0, Math.min(1, r[0])); s.gooV = r[1];
+            }
         }
-        r = spring(s.pinch, s.pinchV, pinchTarget, pinchSpring, h);
-        s.pinch = Math.max(0, Math.min(1, r[0])); s.pinchV = r[1];
-        r = spring(s.neck, s.neckV, neckGoal, neckSpec, h);
-        s.neck = Math.max(0, r[0]); s.neckV = r[1];
-        r = spring(s.reach, s.reachV, reachGoal, reachSpec, h);
-        s.reach = Math.max(0, Math.min(1, r[0])); s.reachV = r[1];
-        if (!s.snapped && open && s.pinch > pinched) {
-            s.snapped = true;
-            s.pinching = false;
+        // The waist crossing zero is the break (or the join).
+        var parted = waistOf(s, g) < 0;
+        if (parted && !s.parted && open) {
             s.snaps++;
             s.wobbleV += snapKick;
         }
+        s.parted = parted;
         r = spring(s.wobble, s.wobbleV, 0, wobbleSpring, h);
         s.wobble = r[0]; s.wobbleV = r[1];
     }
@@ -133,11 +146,9 @@ function step(s, dt, open, g) {
 
 function atRest(s, open, g) {
     var t = targets(open, g);
-    var rest = create(open, g);
     return Math.abs(s.folder - t.folder) < 0.02 && Math.abs(s.folderV) < 0.5
         && Math.abs(s.field - t.field) < 0.02 && Math.abs(s.fieldV) < 0.5
-        && Math.abs(s.neck - rest.neck) < 0.002 && Math.abs(s.neckV) < 0.05
-        && Math.abs(s.pinch - rest.pinch) < 0.002 && Math.abs(s.reach - rest.reach) < 0.002
+        && Math.abs(s.goo - (open ? 0 : 1)) < 0.002 && Math.abs(s.gooV) < 0.05 && !s.pinching
         && Math.abs(s.wobble) < 0.001 && Math.abs(s.wobbleV) < 0.02;
 }
 
@@ -150,16 +161,89 @@ function settle(s, open, g) {
 }
 
 function rect(x, y, w, h) { return { x: x, y: y, width: w, height: h }; }
-// A neck half: from `base` (a capsule's cap centre) to `tip`, radii at each
-// end, on the capsules' centre line. Zero radii: absent.
-function half(base, tip, baseRadius, tipRadius) {
-    return { base: base, tip: tip, baseRadius: baseRadius, tipRadius: tipRadius };
-}
-var noHalf = half(0, 0, 0, 0);
 
-// Capsules, neck halves and blend for GlassBlob, plus the folder glyph's
-// squash and the opening progress (0 closed .. 1 open, beyond on overshoot).
-function shapes(s, g) {
+// The glass capsule distance (glassblob.frag): p-norm corners with the
+// tooltip's corner exponent (the user's glass unless the geometry says).
+function capsuleDistance(px, py, r, e) {
+    var hx = r.width / 2, hy = r.height / 2, rad = Math.min(hx, hy);
+    var qx = Math.abs(px - r.x - hx) - hx + rad, qy = Math.abs(py - r.y - hy) - hy + rad;
+    var ox = Math.max(qx, 0), oy = Math.max(qy, 0);
+    var corner = ox === 0 && oy === 0 ? 0 : Math.pow(Math.pow(ox, e) + Math.pow(oy, e), 1 / e);
+    return corner + Math.min(Math.max(qx, qy), 0) - rad;
+}
+
+// Quadratic polynomial smooth minimum: a blend of radius k. Of the usual
+// smooth minimums it draws the goo filter's lemon-shaped tips most closely.
+function smin(a, b, k) {
+    if (!(k > 0)) return Math.min(a, b);
+    var h = Math.max(k - Math.abs(a - b), 0) / k;
+    return Math.min(a, b) - h * h * k / 4;
+}
+
+// The field blend's signed waist at radius k: its half-height at the middle
+// of the caps' gap, or, parted, minus how far that point lies outside.
+function fieldWaist(c, caps, k, e, cy) {
+    var xm = (caps.x1 + caps.r1 + caps.x2 - caps.r2) / 2;
+    var at = function (y) { return smin(capsuleDistance(xm, y, c.folder, e), capsuleDistance(xm, y, c.field, e), k); };
+    var mid = at(cy);
+    if (mid > 0) return -mid;
+    var lo = 0, hi = Math.min(c.folder.height, c.field.height) / 2 + 2;
+    for (var i = 0; i < 24; i++) {
+        var m = (lo + hi) / 2;
+        if (at(cy - m) <= 0) lo = m; else hi = m;
+    }
+    return lo;
+}
+
+// The field radius giving a waist w (the waist grows with the radius).
+function fieldRadiusFor(c, caps, w, e, cy) {
+    var lo = 0, hi = 4 * (caps.x2 - caps.x1) + 8;
+    if (fieldWaist(c, caps, lo, e, cy) >= w) return 0;
+    for (var i = 0; i < 28; i++) {
+        var m = (lo + hi) / 2;
+        if (fieldWaist(c, caps, m, e, cy) < w) lo = m; else hi = m;
+    }
+    return (lo + hi) / 2;
+}
+
+// The capsules' facing caps as circles on the centre line: centres x1 < x2.
+function capsOf(folder, field) {
+    var r1 = Math.min(folder.width, folder.height) / 2, r2 = Math.min(field.width, field.height) / 2;
+    return { x1: folder.x + folder.width - r1, r1: r1, x2: field.x + r2, r2: r2 };
+}
+
+// The fillet circle of radius k tangent to both caps (outside them), above the
+// centre line: its centre's x and height. Null when the caps are too far apart
+// for one.
+function fillet(caps, k) {
+    var d = caps.x2 - caps.x1, a = caps.r1 + k, b = caps.r2 + k;
+    if (d <= 1e-6 || a + b < d) return null;
+    var px = (d * d + a * a - b * b) / (2 * d);
+    return { x: caps.x1 + px, height: Math.sqrt(Math.max(0, a * a - px * px)) };
+}
+
+// Signed waist of the bridge with fillet radius k: the arc's lowest point
+// above the centre line, negative once the arcs cut it.
+function waistFor(caps, k) {
+    var f = fillet(caps, k);
+    return f ? f.height - k : -Infinity;
+}
+
+// The fillet radius giving a waist w (the waist grows with the radius).
+function radiusFor(caps, w) {
+    var d = caps.x2 - caps.x1;
+    var lo = Math.max(0, (d - caps.r1 - caps.r2) / 2), hi = 1e4;
+    if (w <= waistFor(caps, lo)) return lo;
+    if (w >= waistFor(caps, hi)) return hi;
+    for (var i = 0; i < 60; i++) {
+        var mid = (lo + hi) / 2;
+        if (waistFor(caps, mid) < w) lo = mid; else hi = mid;
+    }
+    return (lo + hi) / 2;
+}
+
+// The capsules at this state, before the bridge.
+function capsules(s, g) {
     var gap = gapOf(s, g);
     // The folder stretches along its flight only once it has left the pill;
     // inside, a shorter capsule would leave a step in the outline.
@@ -167,36 +251,96 @@ function shapes(s, g) {
     var sx = (1 + stretch) * (1 + wobbleSquash * s.wobble);
     var sy = (1 - stretch * 0.5) * (1 - wobbleSquash * s.wobble);
     var fw = g.size * sx, fh = g.size * sy;
-    var folder = rect(s.folder + (g.size - fw) / 2, (g.size - fh) / 2, fw, fh);
     var fieldX = s.field + fieldRecoil * s.wobble;
-    var field = rect(fieldX, 0, g.width - fieldX, g.size);
-    var neckLeft = noHalf, neckRight = noHalf, blend = 0;
-    // Between the facing cap centres. (The folder is a circle while the
-    // capsules overlap, where its stretch is off.)
-    var from = folder.x + folder.width - folder.height / 2;
-    var to = field.x + field.height / 2;
-    // Overlapping, the neck is exactly full height even while its spring is
-    // still arriving; apart, its spring sets it.
-    var amount = Math.max(s.neck, 1 - smoothstep(-24, -2, gap));
-    var baseRadius = Math.min(folder.height, field.height) / 2
-        * (1 - (1 - neckHeightStretched) * smoothstep(-6, 14, gap)) * amount;
-    // The waist narrows further than the ends and pinches to nothing; while
-    // the capsules overlap it stays full, so no crease shows as they merge.
-    var waistOpen = Math.max(1 - s.pinch, 1 - smoothstep(-24, -2, gap));
-    var waistRadius = baseRadius * (1 - (1 - waistStretched) * smoothstep(-6, snapGap, gap)) * waistOpen;
-    if (baseRadius > 0.125 && to > from) {
-        var mid = (from + to) / 2;
-        var leftRest = Math.min(tipRest * folder.height / 2, mid - from);
-        var rightRest = Math.min(tipRest * field.height / 2, to - mid);
-        blend = neckBlend * s.neck * smoothstep(-6, 8, gap);
-        neckLeft = half(from, from + leftRest + (mid - from - leftRest) * s.reach, baseRadius, waistRadius);
-        neckRight = half(to, to - rightRest - (to - mid - rightRest) * s.reach, baseRadius, waistRadius);
+    return { folder: rect(s.folder + (g.size - fw) / 2, (g.size - fh) / 2, fw, fh),
+             field: rect(fieldX, 0, g.width - fieldX, g.size), sx: sx, sy: sy };
+}
+
+// The joined bridge's waists at this state: `joined` with the fixed fillet
+// (flat once the caps have fused), `least` where overlapping caps stop
+// thinning (0 once they are apart); `gap` between the caps.
+function bounds(s, g) {
+    var c = capsules(s, g);
+    var caps = capsOf(c.folder, c.field);
+    var d = caps.x2 - caps.x1;
+    if (d <= 1e-6) return { touching: true, least: caps.r1, joined: caps.r1, gap: -caps.r1 - caps.r2 };
+    var gap = d - caps.r1 - caps.r2;
+    var joined = waistFor(caps, joinFillet);
+    joined += (waistFor(caps, 1e4) - joined) * smoothstep(0, flatOverlap, -gap);
+    var least = gap >= 0 ? 0 : waistFor(caps, joinFillet * 0.5 * smoothstep(0, 8, -gap));
+    return { touching: false, least: least, joined: joined, gap: gap };
+}
+
+// How far the facing sides swell towards touching (0 .. 1) at the parted
+// clock v (1 at the break, 0 once gone): an exponential ease-out in time.
+function swell(v) {
+    var end = Math.exp(-retractTime / recedeTime);
+    return Math.max(0, (Math.exp(-(1 - v) * retractTime / recedeTime) - end) / (1 - end));
+}
+
+// The waist `goo` asks for: 1, joined with the fixed fillet; 0.5, the break;
+// 0, apart, the swellings gone. Overlapping caps never part: they keep a
+// rounded junction, flattening out as they fuse.
+function waistOf(s, g) {
+    var b = bounds(s, g);
+    if (b.touching) return b.least;
+    var gap = b.gap, least = b.least;
+    var f = 2 * s.goo - 1;
+    if (s.goo >= 0.5) {
+        return s.pinching ? Math.max(least, s.pinchFrom * Math.pow(f, pinchShape))
+                          : least + (b.joined - least) * f;
+    }
+    if (gap < 0) return least;
+    // Parted, each facing side reaches `reach` towards the other (half the
+    // gap at the touch). Along the centre line the capsule distances run
+    // straight, so the field blend reaching that far has radius
+    // gap + 2 sqrt(reach (gap - reach)), and the waist it draws (minus the
+    // gap's midpoint distance) is a quarter of that less half the gap.
+    var reach = gap / 2 * swell(2 * s.goo);
+    return Math.sqrt(reach * (gap - reach)) / 2 - gap / 4;
+}
+
+// Capsules and bridge for GlassBlob, plus the folder glyph's squash and the
+// opening progress (0 closed .. 1 open, beyond on overshoot). The bridge: the
+// facing cap centres x1 < x2 (the blends' extent, given even without one)
+// and the upper fillet circle's centre (x, height above the centre line) and
+// radius (zero: none). `melt` (0 .. 1) fades the outline into the field blend
+// of radius `meltRadius`. `waist` is the signed waist they were built for.
+function shapes(s, g) {
+    var c = capsules(s, g);
+    var caps = capsOf(c.folder, c.field);
+    var bridge = { x1: caps.x1, x2: caps.x2, x: 0, height: 0, radius: 0 };
+    var waist = waistOf(s, g);
+    var gap = caps.x2 - caps.x1 - caps.r1 - caps.r2;
+    var e = g.exponent || defaultExponent, cy = g.size / 2;
+    var melt = 0, meltRadius = 0;
+    if (caps.x2 - caps.x1 > 1e-3) {
+        if (waist > 0) {
+            var k = radiusFor(caps, waist);
+            var f = fillet(caps, k);
+            if (f && k > 1e-3) bridge = { x1: caps.x1, x2: caps.x2, x: f.x, height: f.height, radius: k };
+        }
+        if (waist < meltHigh) {
+            melt = 1 - smoothstep(meltLow, meltHigh, waist);
+            // Joined, the blend's radius gives the arcs' waist, so the two
+            // agree while one melts into the other. (Near the break it would
+            // lift the shoulders a little; the shader clips it to the pill's
+            // own top and bottom lines.)
+            if (waist >= 0) {
+                meltRadius = fieldRadiusFor(c, caps, waist, e, cy);
+            } else if (gap > 0) {
+                // Parted: the radius drawing this waist, exactly (see
+                // waistOf); one no wider than the gap adds nothing.
+                meltRadius = 2 * gap + 4 * waist;
+                if (meltRadius <= gap + 1e-6) { melt = 0; meltRadius = 0; }
+            }
+        }
     }
     var closedX = g.width - g.pill;
     return {
-        folder: folder, field: field, neckLeft: neckLeft, neckRight: neckRight,
-        neckY: g.size / 2, blend: blend,
-        folderScaleX: sx, folderScaleY: sy,
+        folder: c.folder, field: c.field, bridge: bridge, neckY: g.size / 2, waist: waist,
+        melt: melt, meltRadius: meltRadius,
+        folderScaleX: c.sx, folderScaleY: c.sy,
         progress: closedX > 0 ? (closedX - s.folder) / closedX : 1
     };
 }

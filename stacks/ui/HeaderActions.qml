@@ -7,7 +7,7 @@ import "SplitMotion.js" as SplitMotion
 // Open in file manager and Search. Search splits it into a folder button and a
 // search field (one GlassBlob, two capsules): at rest the folder capsule sits
 // inside the pill, so their union is the pill; opening springs it out to the
-// left while the field widens, stretching a liquid neck until it snaps
+// left while the field widens, stretching a liquid bridge until it parts
 // (SplitMotion.js); closing merges them back. The search glyph blurs and fades
 // out as the field's own contents blur in. Geometry at 1.5 scale from the
 // mockup: a 100 x 44 pill, 25 and 23 px glyphs centred 29 px in from either
@@ -46,7 +46,8 @@ Item {
 
     // Spring state, stepped by the frame clock while anything moves; `frame`
     // re-evaluates the shapes after each step.
-    readonly property var geometry: ({ width: width, pill: pillWidth, size: size, field: fieldWidth })
+    readonly property var geometry: ({ width: width, pill: pillWidth, size: size, field: fieldWidth,
+                                       exponent: glass.cornerExponent })
     property var motion: null
     property bool moving: false
     property int frame: 0
@@ -94,15 +95,16 @@ Item {
         readonly property real bleedX: 40
         readonly property real bleedY: 8
         function place(r) { return Qt.rect(r.x + bleedX, r.y + bleedY, r.width, r.height); }
-        function placeHalf(h) { return Qt.vector4d(h.base + bleedX, h.tip + bleedX, h.baseRadius, h.tipRadius); }
+        readonly property var span: actions.shape.bridge
         x: -bleedX; y: -bleedY
         width: actions.width + bleedX * 2; height: actions.height + bleedY * 2
         first: place(actions.shape.folder)
         second: place(actions.shape.field)
-        neckLeft: placeHalf(actions.shape.neckLeft)
-        neckRight: placeHalf(actions.shape.neckRight)
+        bridge: Qt.vector4d(span.x1 + bleedX, span.x2 + bleedX, span.x + bleedX, span.height)
+        bridgeRadius: span.radius
+        melt: actions.shape.melt
+        meltRadius: actions.shape.meltRadius
         neckY: actions.shape.neckY + bleedY
-        blend: actions.shape.blend
     }
 
     // Open in file manager: the folder capsule (the pill's left end at rest).

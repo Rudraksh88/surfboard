@@ -345,6 +345,15 @@ sized to the band) and `TooltipSurface` splits a continuous-arrow surface into
 a body texture, rendered once per size or style, and a pointer band of about
 42 px redrawn alone: 1.06 ms (1.52 worst) per step. Accepted live.
 
+(2) Tried and rejected live: concave fillets at the bridge's junctions sized
+from each corner's depth (so they flatten as the blobs fuse), the two neck
+halves smooth-unioned at the waist, and round bead tips while apart. Tests and
+headless filmstrips looked right, but live the split looked worse than the
+slice 5 motion, which stays as shipped. Useful if this is revisited: a smooth
+union of radius k lifts an edge lying within k of the other shape, so a
+junction fillet larger than the corner depth raises the pill's top edge (a 2x
+fillet measured 0.7 px).
+
 Validation added: CTest `tooltipsurface` 12 (bands stitch into the full
 surface within one level; rows above the pointer band are identical for
 pointer offsets -90 and 80); cargo (`Requests::arrow` only for the open,
@@ -354,3 +363,137 @@ pointer, stale tokens and a closing Grid are ignored, a new opening points at
 rest) through both hosted tests in the headless KWin. There, a hosted Grid on
 Downloads with anchors at rest, +60, -150 and beyond its corner (clamped) and
 a 120 Hz sweep kept the panel still and showed no seam at the band split.
+
+**Third round: the split reworked.** Comparing both live, the user found the
+rejected version cleaner (no hair-thin thread) but late, with no time to thin
+before snapping, and the slice 5 one hair-thin for too long, its dark ring
+reading as a black thread; closing, a frame or two still met blob to blob
+with no concave junction. Offline filmstrips (a JS copy of the shader's
+distance field, stepped at 60 Hz) showed why: slice 5 approached the break
+exponentially (five 60 Hz frames under 1.2 px), the rejected fillets met in
+an X that held five frames and then parted into points, and both left V
+creases at the waist and, closing, V notches where the caps' circles crossed
+while the neck lagged.
+
+The neck halves are gone. A liquid bridge joins the facing caps: the region
+between them bounded by arcs of a fillet circle tangent to both, so every
+junction is concave and tangent, the waist (the arcs' lowest point) is round,
+and nothing can rise above the capsules. One signed waist drives it; below
+zero the arcs cut the centre line and leave two stubs, their ends rounded by a
+smooth intersection of the upper and lower arcs, that recede as it falls.
+Joined, the fillet radius is fixed (14 px), so the bridge thins as the
+capsules part and flattens into the pill as they fuse (flat by 20 px of
+overlap); overlapping caps always keep a fillet. Opening, past a 9 px gap the
+waist pinches on a clock, 0.1 s to the break along a curve that narrows ever
+faster (waist ~ progress^0.4), so at 60 Hz it reads 10.5, 8.0, 5.6, 3.8, 2.5,
+1.4, parted, breaking at 0.30 s instead of 0.38 s, and is under 1 px for about
+3 ms at any refresh rate; the stubs recede over 70 ms. Closing, the stubs
+reach out, touch and the bridge widens steadily (a critically damped merge;
+the fast curve would pop 4 px in a step there). The shader fades the dark
+ring where the bridge is under 3 px thick, so the last frame before the break
+(or the first after joining) is a hair of glass, not a black thread. The
+spring motion (overshoot, wobble, stretch) is unchanged.
+
+Validation: `split-motion.test.cjs` rewritten, 11/11 (resting shapes; one
+snap between 0.15 and 0.4 s; reversals; 60 against 240 Hz; finite shapes;
+the waist never steps 3 px or more, thins from 8 px for over 60 ms and is
+hair-thin for at most one 240 Hz step, the stubs round at once; closing joins
+without a jump; overlapping caps always have a fillet radius over 8 px; a JS
+copy of the shader's distance field shows no rise above the capsules; the
+fillet circle touches both caps and the drawn waist is where the shapes say).
+Real-shader filmstrips in the headless KWin match the offline ones.
+`GlassBlobTest` unchanged (user glass mean 0.42, Dual 0.90); InteractionTest
+and both hosted tests pass (one InteractionTest run failed its first key
+click before the window was active, and passed on rerun); CTest 5/5. Feel
+and timing are the user's to judge live; the constants sit at the top of
+`SplitMotion.js`.
+
+**Fourth round: the metaball melt.** Live, everything but the stubs was
+accepted; they kept a one- or two-pixel pointed join. The user's reference
+(a metaball merge and split GIF) showed the target: before touching and
+after parting, each blob's facing side swells into a convex, lemon-like tip
+that blunts within a couple of frames, and the caps flow into the bridge with
+no seam. The arcs cannot do that: past the break they leave concave horns,
+and a circle meeting a tangent arc jumps in curvature. So near the break the
+bridge now melts into a field blend of the two capsules, a C2 (cubic) smooth
+union computed on the capsules shrunk by 3 px and grown back (the capsules
+stay exact; anything the blend adds is rounded to at least 3 px, so a small
+bulge swells instead of pointing). Below a 4 px waist the outline fades from
+the arcs to the blend, whose radius is solved to give the same waist, so the
+two agree throughout; parted (and, closing, before the touch) the blend alone
+shapes the caps, its radius falling from touching to the gap's width. A
+smooth union lifts where two edges run close, here the shoulders around the
+break, so the shader clips the blend to the pill's own top and bottom lines;
+a first attempt that capped its radius instead parted the blend before the
+arcs and pushed out spikes for three 144 Hz frames. Offline silhouettes
+looked right but the real shader still showed a pixel nub at every tip:
+the ring fade, meant for thin necks, also removed the dark outline at the
+tips (they sit on the centre line) but not on their flanks, so each tip
+seemed to poke out past its outline. The fade now applies only where the
+edge runs along the neck (from the outline's slope), never across a tip.
+Filmstrips on a mid-grey background then showed a wider dark ring on the
+facing sides while they swell: the blend compresses its distances there (the
+capsules pull against each other), and the ring and light bands are drawn a
+fixed distance wide. While melting, the shader rescales the blended distance
+by its gradient, so they keep their true widths.
+
+Validation: `split-motion.test.cjs` 12/12, now on the drawn outline (a JS
+copy of the shader's distance field, arcs plus melt): 60 Hz opening reads
+12.7, 10.5, 8.0, 5.6, 3.8, 2.5, 1.4, parted; hair-thin for at most one 240 Hz
+step; no rise above the capsules; and the parted tips' radius of curvature
+is over 8 px from one 240 Hz step after the break or before the touch
+(measured 14 to 40 px). Real-shader filmstrips at 60 and 144 Hz in the
+headless KWin: one lemon-tip frame at the split and the touch, round
+swellings otherwise, no nub. GlassBlobTest unchanged (0.42 / 0.90);
+InteractionTest and both hosted tests pass; CTest 5/5.
+
+**Fifth round: the goo filter's timing.** Live, the melt had no sharp joins,
+but the snap felt a little abrupt. Measured against the user's reference GIF,
+the reference is a goo filter (blur and threshold) with a constant reach: at
+its first four parted frames a Gaussian of constant width (about 0.34 of the
+small blob's radius r) reproduces the tips' profiles, and so does a quadratic
+smooth minimum of constant radius (about 0.92 r, within 0.01 r at 10, 20 and
+30 px from the tip); the cubic one is blunter at the first frame. Its waist
+narrows as the square root of the time left (about 0.95 px per √ms at our
+size over the last 150 ms), and after the break each tip recedes on an
+exponential (halving every 40 ms or so): pointed for a frame at 25 fps, blunt
+by about 110 ms. Here, 4 ms after the break the tips already had a 13.7 px
+radius of curvature and 18.5 px at 8 ms (the caps' is 22), so the lemon lasted
+less than a 144 Hz frame and the X became two round swellings at once. And the
+"3 px rounding" of the fourth round did nothing: a polynomial smooth minimum
+depends only on a − b, so smin(a + R, b + R) − R = smin(a, b).
+
+- The field blend is the quadratic smooth minimum, and the arcs melt into it
+  from an 11 px waist down to 4 px (was below 4 px), so the round waist
+  narrows into the X over about five 60 Hz frames.
+- The pinch runs from the waist it had when it began, at
+  36 px · √(time left): 12.7, 10.8, 9.8, 8.6, 7.3, 5.6, 3.1, parted at 60 Hz
+  (the break at 0.29 s as before). A first cut applied the square root to the
+  joined waist, which shrinks as the capsules part; that held the neck near
+  2 px for 40 ms at 144 Hz.
+- Parted, each facing side reaches half the gap times an exponential ease-out
+  (time constant 65 ms, gone at 260 ms), and the blend's radius is solved from
+  that reach exactly: along the centre line the capsule distances run
+  straight, so it is gap + 2√(reach · (gap − reach)). Closing, the facing
+  sides swell the same way before they touch. At 144 Hz the tip radius is
+  2 px at the break, 5 px at +8 ms, 15 px at +42 ms and the cap's own by
+  +90 ms; the reach falls from 8.9 px to 4.2 at +42 ms and 1.0 at +108 ms.
+  The break happens at a gap of 0.84 r (the reference's is 0.49 r), which the
+  unchanged folder flight sets, so the lemons are longer than the
+  reference's.
+- Real-shader filmstrips then showed the dark rings of the X's arms knotting
+  at the crossing for a frame, since the ring fade was weighted by the edge's
+  direction (to keep it on parted tips) and the arms run diagonally. Joined,
+  there are no tips, so the ring now fades by the neck's thickness alone,
+  from 4 px (was 3).
+
+Validation: `split-motion.test.cjs` 12/12, with the pinch checked against the
+square-root law over its last 60 ms (hair-thin for at most one 240 Hz step)
+and a new check that parted swellings are convex everywhere, recede
+monotonically in steps under 1 px, blunt monotonically while visible, are
+pointed at first (tip radius under 8 px) and are gone after 0.15 to 0.3 s.
+Silhouette sheets aligned on the break against the reference frames, and
+real-shader filmstrips at 60 and 144 Hz in the headless KWin on a mid-grey
+background. `GlassBlobTest` unchanged (0.42 / 0.90); InteractionTest passes in
+both variants (whichever runs first in a fresh headless KWin can miss its
+first key click, as before); both hosted tests; `release-check.sh` green.

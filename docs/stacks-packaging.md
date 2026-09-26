@@ -86,7 +86,7 @@ including `quickshell`, by hand. From `packaging/`:
 
 ```sh
 makepkg -f -c --nodeps &&
-  sudo pacman -U --noconfirm --overwrite='*' surfboard-0.1.0-6-x86_64.pkg.tar.zst &&
+  sudo pacman -U --noconfirm --overwrite='*' surfboard-0.1.0-13-x86_64.pkg.tar.zst &&
   systemctl --user restart surfboard.service
 ```
 

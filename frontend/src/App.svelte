@@ -1,6 +1,6 @@
 <script>
   import stackCloseIconUrl from './assets/stack-close.svg';
-  import { createStackControl, tooltipOverlapsStack } from './lib/stack-control.js';
+  import { createStackAnchor, createStackControl, tooltipOverlapsStack } from './lib/stack-control.js';
   import { folderPreferenceCommand, sameFolderState } from './lib/folder-menu.js';
   import { flushSync, tick, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
@@ -93,6 +93,7 @@
   let tasks = $state([]); // one entry per window, including host-assigned matched_pin_id
   let stackOpen = $state(false);
   const stackControl = createStackControl();
+  const stackAnchor = createStackAnchor();
   let stackPin = $state(null);
   // Span the open stack occupies above the dock (screen-centre coordinates);
   // tooltips overlapping it stay hidden, all others keep working.
@@ -479,6 +480,8 @@
     stackState: (state) => {
       stackOpen = Boolean(state.open);
       stackPin = stackControl.update(state);
+      stackAnchor.follow(stackPin);
+      syncStackAnchor();
       stackZone = stackOpen && Array.isArray(state.zone) ? state.zone : null;
       // Only an opening displaces the popup: a click on a grouped app closes the
       // stack and opens its popup, and the closing report must not undo that.
@@ -2460,6 +2463,7 @@
     scales = s;
     syncThumbArrowAnchor();
     syncMenuArrowAnchor();
+    syncStackAnchor();
     setTooltipForTiles(nextTiles, nearest, nearestX);
     noteThumbHover(nearest >= 0 ? nextTiles[nearest] : null);
     sendPlateW(plateEnvelope);
@@ -3183,6 +3187,9 @@
       toRust({ type: 'stack', id: g.id,
         offset_x: restRow(displayTiles).centers[index] ?? 0,
         bottom: TOOLTIP_ANCHOR_BOTTOM });
+      // The body opens at rest; its pointer starts at the live centre.
+      stackAnchor.follow(g.id);
+      syncStackAnchor();
       return;
     }
     if (!isRunning(g)) {
@@ -3431,6 +3438,11 @@
     if (arrowOffsetX === lastThumbArrowOffsetX) return;
     lastThumbArrowOffsetX = arrowOffsetX;
     toRust({ type: 'thumbanchor', offset_x: arrowOffsetX });
+  }
+
+  function syncStackAnchor() {
+    const offsetX = stackAnchor.next(thumbVisualCenterOffsets);
+    if (offsetX !== null) toRust({ type: 'stackanchor', id: stackAnchor.key, offset_x: offsetX });
   }
 
   function syncMenuArrowAnchor() {

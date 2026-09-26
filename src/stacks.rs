@@ -17,6 +17,8 @@ struct Requests {
     held: bool,
     shown: bool,
     closing: bool,
+    /// The output's logical centre, which the helper's x is measured from.
+    center: f64,
     /// The folder tile's resting centre, relative to the screen centre.
     anchor: f64,
     /// Horizontal span the stack occupies in the dock's tooltip band, in the
@@ -31,12 +33,13 @@ enum Deadline {
 }
 
 impl Requests {
-    fn open(&mut self, pin: &str, anchor: f64) -> String {
+    fn open(&mut self, pin: &str, center: f64, anchor: f64) -> String {
         self.generation += 1;
         self.pin = Some(pin.into());
         self.held = true;
         self.shown = false;
         self.closing = false;
+        self.center = center;
         self.anchor = anchor;
         self.zone = None;
         self.generation.to_string()
@@ -48,6 +51,14 @@ impl Requests {
         let (left, right) = (zone.first()?.as_f64()?, zone.get(1)?.as_f64()?);
         (left.is_finite() && right.is_finite() && left <= right)
             .then_some((self.anchor + left, self.anchor + right))
+    }
+
+    /// The helper request that points the open stack at its folder tile's
+    /// live centre, `offset_x` from the screen centre: only while that folder
+    /// is open and not closing, so a late update cannot move a replacement.
+    fn arrow(&self, pin: &str, offset_x: f64) -> Option<Value> {
+        (self.held && !self.closing && self.pin.as_deref() == Some(pin) && offset_x.is_finite())
+            .then(|| json!({"op":"anchor", "token":self.generation.to_string(), "x":self.center + offset_x}))
     }
 
     fn close(&mut self) -> bool {
@@ -200,7 +211,7 @@ impl Stacks {
             return;
         }
         let settings = pin.stack.unwrap_or_default();
-        let token = self.0.requests.borrow_mut().open(&pin.id, anchor);
+        let token = self.0.requests.borrow_mut().open(&pin.id, center, anchor);
         if !self.write(&json!({"op":"open", "token":token, "folder":folder,
             "screen":screen, "x":x, "bottom":bottom,
             "view":settings.view, "limit":settings.effective_limit()}))
@@ -212,6 +223,16 @@ impl Stacks {
         }
         self.publish(None);
         self.arm_deadline(Deadline::Open);
+    }
+
+    /// Follow the open folder tile's live (magnified) centre with the stack's
+    /// pointer; the body keeps its resting anchor, as menus and the thumbnail
+    /// popup do.
+    pub fn anchor(&self, pin: &str, offset_x: f64) {
+        let request = self.0.requests.borrow().arrow(pin, offset_x);
+        if let Some(request) = request {
+            let _ = self.write(&request);
+        }
     }
 
     /// Open and not yet closing: the stack still owns the space above the dock.
@@ -430,9 +451,9 @@ mod tests {
     #[test]
     fn shown_completes_only_the_current_open_deadline() {
         let mut requests = Requests::default();
-        let old = requests.open("folder-a", 0.0);
+        let old = requests.open("folder-a", 960.0, 0.0);
         let old_generation = requests.generation;
-        let current = requests.open("folder-b", 0.0);
+        let current = requests.open("folder-b", 960.0, 0.0);
         let generation = requests.generation;
         assert!(!requests.waiting_for(old_generation, Deadline::Open));
         assert!(requests.waiting_for(generation, Deadline::Open));
@@ -450,7 +471,7 @@ mod tests {
     fn close_deadline_survives_duplicate_close_and_late_shown_but_not_reopen() {
         let mut requests = Requests::default();
         assert!(!requests.close(), "idle close cannot arm a deadline");
-        let token = requests.open("folder-a", 0.0);
+        let token = requests.open("folder-a", 960.0, 0.0);
         let generation = requests.generation;
         assert!(requests.close());
         assert!(!requests.close(), "repeated closes must not restart the clock");
@@ -458,7 +479,7 @@ mod tests {
         assert!(requests.waiting_for(generation, Deadline::Close));
         assert!(!requests.report(&json!({"event":"shown", "token":token})));
         assert!(requests.waiting_for(generation, Deadline::Close));
-        let replacement = requests.open("folder-a", 0.0);
+        let replacement = requests.open("folder-a", 960.0, 0.0);
         let next_generation = requests.generation;
         assert!(!requests.shown);
         assert!(!requests.waiting_for(generation, Deadline::Close));
@@ -473,7 +494,7 @@ mod tests {
     #[test]
     fn helper_initiated_close_waits_for_terminal_frame_only() {
         let mut requests = Requests::default();
-        let token = requests.open("folder-a", 0.0);
+        let token = requests.open("folder-a", 960.0, 0.0);
         let generation = requests.generation;
         assert!(requests.report(&json!({"event":"shown", "token":token})));
         assert!(requests.report(&json!({"event":"closing", "token":token})));
@@ -488,8 +509,8 @@ mod tests {
     #[test]
     fn zone_is_anchored_refined_by_shown_and_cleared_on_close() {
         let mut requests = Requests::default();
-        let old = requests.open("folder-a", -120.0);
-        let token = requests.open("folder-b", 300.0);
+        let old = requests.open("folder-a", 960.0, -120.0);
+        let token = requests.open("folder-b", 960.0, 300.0);
         // Stale and malformed reports never set the zone.
         assert!(!requests.report(&json!({"event":"opened", "token":old, "zone":[-10.0, 10.0]})));
         assert!(!requests.report(&json!({"event":"opened", "token":token, "zone":[20.0, -20.0]})));
@@ -506,17 +527,34 @@ mod tests {
         assert_eq!(requests.zone, Some((150.0, 332.0)));
         assert!(requests.report(&json!({"event":"closed", "token":token})));
         assert!(requests.zone.is_none());
-        let reopened = requests.open("folder-b", 300.0);
+        let reopened = requests.open("folder-b", 960.0, 300.0);
         assert!(requests.zone.is_none(), "a new opening never inherits the old zone");
         assert!(requests.report(&json!({"event":"shown", "token":reopened})));
         assert!(requests.zone.is_none());
     }
 
     #[test]
+    fn arrow_follows_only_the_open_folder_until_it_closes() {
+        let mut requests = Requests::default();
+        assert!(requests.arrow("folder-a", 10.0).is_none(), "nothing open");
+        let old = requests.open("folder-a", 960.0, -120.0);
+        let token = requests.open("folder-b", 960.0, 300.0);
+        assert_ne!(old, token);
+        assert!(requests.arrow("folder-a", -118.0).is_none(), "the replaced folder");
+        assert!(requests.arrow("folder-b", f64::NAN).is_none());
+        assert_eq!(
+            requests.arrow("folder-b", 304.25),
+            Some(json!({"op":"anchor", "token":token, "x":1264.25}))
+        );
+        assert!(requests.close());
+        assert!(requests.arrow("folder-b", 300.0).is_none(), "closing keeps its pointer");
+    }
+
+    #[test]
     fn stale_close_cannot_release_replacement_or_its_visibility_lease() {
         let mut requests = Requests::default();
-        let old = requests.open("folder-a", 0.0);
-        let new = requests.open("folder-b", 0.0);
+        let old = requests.open("folder-a", 960.0, 0.0);
+        let new = requests.open("folder-b", 960.0, 0.0);
         assert!(!requests.report(&json!({"event":"closed", "token":old})));
         assert_eq!(requests.pin.as_deref(), Some("folder-b"));
         assert!(requests.held);

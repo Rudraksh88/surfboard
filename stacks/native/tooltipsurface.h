@@ -3,6 +3,7 @@
 #include <QColor>
 #include <QImage>
 #include <QQuickItem>
+class QSGSimpleTextureNode;
 #include <QtQml/qqmlregistration.h>
 #include <algorithm>
 
@@ -110,10 +111,14 @@ private:
         invalidate();
     }
     void invalidate();
+    bool splitsPointer() const;
+    qreal pointerBandHeight() const;
+    void upload(QSGSimpleTextureNode *node, const QImage &image) const;
     tooltip::Shape m_shape;
     tooltip::Paint m_paint;
     qreal m_arrowX = qQNaN();
     qreal m_supersample = 1;
     qreal m_renderedScale = 0;
     bool m_dirty = true;
+    bool m_bandDirty = true;
 };

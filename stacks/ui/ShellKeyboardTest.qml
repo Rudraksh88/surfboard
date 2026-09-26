@@ -61,11 +61,22 @@ Scope {
                 if (!test.verify(grid.subtitleMode === 2, "Grid restores the saved subtitle mode")) return;
                 grid.subtitleModeChosen(3);
                 if (!test.verify(grid.subtitleMode === 3, "a chosen subtitle mode applies")) return;
+                // The pointer follows the folder tile's live centre; the
+                // panel keeps its resting anchor.
+                const left = test.panel.margins.left;
+                if (!test.verify(grid.arrowX === test.panel.pinX - left, "the pointer opens at rest")) return;
+                test.stack.receive({op: "anchor", token: test.stack.token, x: 830.5});
+                if (!test.verify(grid.arrowX === 830.5 - left && test.panel.margins.left === left,
+                    "an anchor moves only the pointer")) return;
+                test.stack.receive({op: "anchor", token: "stale", x: 700});
+                if (!test.verify(grid.arrowX === 830.5 - left, "a stale anchor is ignored")) return;
                 events.keyClick(Qt.Key_A, Qt.NoModifier, 0);
                 test.pressEscape();
                 if (!test.verify(!test.stack.closing, "first Grid Escape clears its filter")) return;
                 test.pressEscape();
-                test.verify(test.stack.closing, "second Grid Escape dismisses");
+                if (!test.verify(test.stack.closing, "second Grid Escape dismisses")) return;
+                test.stack.receive({op: "anchor", token: test.stack.token, x: 760});
+                test.verify(grid.arrowX === 830.5 - left, "a closing Grid keeps its pointer");
                 break;
             }
             case 5:
@@ -78,6 +89,8 @@ Scope {
                 break;
             case 8:
                 if (!test.verify(test.panel.visible && !test.stack.closing, "Grid opens before error transfer")) return;
+                if (!test.verify(result.findChild(test.stack, "stackGridView").arrowX
+                        === test.panel.pinX - test.panel.margins.left, "a new opening points at rest")) return;
                 test.open("fan", true);
                 break;
             case 10:

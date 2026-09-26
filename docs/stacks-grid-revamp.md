@@ -330,3 +330,27 @@ updates that stall is gone. Both variants also showed occasional ~117 ms
 UI-thread stalls, which a control run reproduced with no typing, no refresh
 and no blur layers, so they belong to the headless compositor's pacing, not
 to this path; the user's live check is the acceptance.
+
+**Second nit round.** (1) The Grid's pointer now follows the folder tile's
+live magnified centre, as menus and the thumbnail popup do; the panel keeps
+its resting anchor. The dock sends `stackanchor` (folder id, quarter-pixel
+steps, deduped in `stack-control.js`) from the same pass that moves the menu
+and popup arrows, and once as the open request goes out; the host forwards it
+to the helper as `{"op":"anchor"}` only while that folder is open and not
+closing; the helper applies it to the current token (or holds it for an
+opening waiting on the old surface), and each opening starts at rest. Fan
+ignores it. Redrawing the whole 1006x711 panel per pointer step would cost
+8.7 ms at 1.5 (13.8 worst), so the painter renders row bands (its light maps
+sized to the band) and `TooltipSurface` splits a continuous-arrow surface into
+a body texture, rendered once per size or style, and a pointer band of about
+42 px redrawn alone: 1.06 ms (1.52 worst) per step. Accepted live.
+
+Validation added: CTest `tooltipsurface` 12 (bands stitch into the full
+surface within one level; rows above the pointer band are identical for
+pointer offsets -90 and 80); cargo (`Requests::arrow` only for the open,
+non-closing folder; `stackanchor` parse); frontend 160 (anchor dedupe,
+replacement, reopening); `ShellKeyboardTest.qml` (an anchor moves only the
+pointer, stale tokens and a closing Grid are ignored, a new opening points at
+rest) through both hosted tests in the headless KWin. There, a hosted Grid on
+Downloads with anchors at rest, +60, -150 and beyond its corner (clamped) and
+a 120 Hz sweep kept the panel still and showed no seam at the band split.

@@ -77,6 +77,16 @@ Scope {
             else close();
             return;
         }
+        if (message.op === "anchor") {
+            // The folder tile's live centre moves only the Grid's pointer; the
+            // panel stays at its resting anchor. An opening still waiting for
+            // the old surface to unmap keeps its latest position.
+            const x = Number(message.x);
+            if (!Number.isFinite(x) || !message.token) return;
+            if (pendingOpen && pendingOpen.token === message.token) pendingOpen.arrow = x;
+            else if (message.token === token && !closing) arrowAnchor = x;
+            return;
+        }
         if (message.op !== "open" || !message.token || !message.folder) return;
         if (fileActions.interacting) { pendingOpen = message; return; }
         const screen = Quickshell.screens.find(s => s.name === message.screen);
@@ -106,6 +116,7 @@ Scope {
         outputName = message.screen;
         panel.screen = screen;
         requestedX = Math.max(0, Math.min(screen.width, Number(message.x)));
+        arrowAnchor = typeof message.arrow === "number" ? message.arrow : -1;
         bottomMargin = Math.max(0, Math.min(screen.height - 80, Number(message.bottom)));
         finalFrame.cancel();
         closing = false;
@@ -155,6 +166,9 @@ Scope {
     }
     property int bottomMargin: Number(Quickshell.env("SURFBOARD_STACK_BOTTOM") || "90")
     property real requestedX: Number(Quickshell.env("SURFBOARD_STACK_X") || "-1")
+    // Where the Grid's pointer aims, in screen x: the folder tile's live
+    // centre while the dock magnifies, else (-1) the resting anchor.
+    property real arrowAnchor: -1
     property int requestedLimit: Number(Quickshell.env("SURFBOARD_STACK_LIMIT") || (grid ? "50" : "8"))
 
     function close() {
@@ -337,7 +351,8 @@ Scope {
                 rows: app.gridRows
                 subtitleMode: savedState.gridSubtitle
                 onSubtitleModeChosen: mode => savedState.gridSubtitle = mode
-                arrowX: panel.pinX-panel.margins.left
+                arrowX: (app.arrowAnchor < 0 ? panel.pinX
+                    : Math.max(0, Math.min(panel.screen.width, app.arrowAnchor))) - panel.margins.left
                 progress: app.progress
                 contentOpacity: surfaceFade.available ? 1 : app.progress
                 filterPending: filterDelay.running || !source.selected

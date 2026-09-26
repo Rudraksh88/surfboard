@@ -122,7 +122,7 @@ void maskAndAdd(cairo_t *lcr, cairo_pattern_t *mask) {
 // Preserve fill alpha while adding light to its premultiplied RGB: zero the
 // light map's alpha bytes, then ADD inside the outline. See docs on plus-lighter.
 void addLightMap(cairo_t *cr, cairo_surface_t *light, int w, int h, const PathFn &appendPath,
-                 double innerEdge) {
+                 double innerEdge, int rowTop = 0) {
     cairo_surface_flush(light);
     if (unsigned char *data = cairo_image_surface_get_data(light)) {
         const int stride = cairo_image_surface_get_stride(light);
@@ -137,7 +137,7 @@ void addLightMap(cairo_t *cr, cairo_surface_t *light, int w, int h, const PathFn
     appendPath(cr, innerEdge);
     cairo_clip(cr);
     cairo_set_operator(cr, CAIRO_OPERATOR_ADD);
-    cairo_set_source_surface(cr, light, 0.0, 0.0);
+    cairo_set_source_surface(cr, light, 0.0, rowTop);
     cairo_paint(cr);
     cairo_restore(cr);
 }
@@ -255,14 +255,23 @@ void paintPlusLighterPairs(cairo_t *cr, double width, double height, double body
 //    pointer shrinking with depth (`appendRimPath`), so the rim bends around
 //    the shoulders and the tip without a line across the mouth.
 // Both keep the helper's band strokes and vertical body fade, so everything
-// away from the pointer is unchanged.
+// away from the pointer is unchanged. Its 1x light maps cover rows rowTop to
+// rowTop + rowCount only, so a band of the surface renders at the band's cost.
 void paintContinuousArrowLight(cairo_t *cr, double width, double height, double bodyRadius,
                                const GlassGeometry &geometry, double innerEdge, double glowLine,
                                const std::pair<double, double> (&pairs)[2], const PathFn &appendPath,
-                               const PathFn &appendBodyPath, const PathFn &appendRimPath) {
+                               const PathFn &appendBodyPath, const PathFn &appendRimPath, int rowTop,
+                               int rowCount) {
     const int w = static_cast<int>(std::ceil(width));
-    const int h = static_cast<int>(std::ceil(height));
+    const int fullHeight = static_cast<int>(std::ceil(height));
+    const int h = rowCount;
     if (w <= 0 || h <= 0) return;
+    // Contexts on the row-range surfaces keep the full surface's coordinates.
+    auto begin = [rowTop](cairo_surface_t *surface) {
+        cairo_t *c = cairo_create(surface);
+        cairo_translate(c, 0.0, -rowTop);
+        return c;
+    };
     cairo_surface_t *light = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
     cairo_surface_t *band = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
     cairo_surface_t *pointer = cairo_image_surface_create(CAIRO_FORMAT_A8, w, h);
@@ -271,15 +280,15 @@ void paintContinuousArrowLight(cairo_t *cr, double width, double height, double 
         && cairo_surface_status(pointer) == CAIRO_STATUS_SUCCESS;
     if (ready) {
         // Coverage of the pointer below the glow's outermost band.
-        cairo_t *pcr = cairo_create(pointer);
-        cairo_rectangle(pcr, 0.0, glowLine, w, h - glowLine);
+        cairo_t *pcr = begin(pointer);
+        cairo_rectangle(pcr, 0.0, glowLine, w, fullHeight - glowLine);
         cairo_clip(pcr);
         appendPath(pcr, innerEdge);
         cairo_fill(pcr);
         cairo_destroy(pcr);
         cairo_surface_flush(pointer);
 
-        cairo_t *lcr = cairo_create(light);
+        cairo_t *lcr = begin(light);
         for (std::size_t index = 0; index < 2; ++index) {
             const auto [depth, amount] = pairs[index];
             if (depth <= 0.0 || amount <= 0.0) continue;
@@ -287,7 +296,7 @@ void paintContinuousArrowLight(cairo_t *cr, double width, double height, double 
             const double step = depth / static_cast<double>(steps);
             const bool glow = index == 0;
 
-            cairo_t *bcr = cairo_create(band);
+            cairo_t *bcr = begin(band);
             cairo_set_operator(bcr, CAIRO_OPERATOR_CLEAR);
             cairo_paint(bcr);
             cairo_set_operator(bcr, CAIRO_OPERATOR_OVER);
@@ -298,18 +307,21 @@ void paintContinuousArrowLight(cairo_t *cr, double width, double height, double 
                 const int stride = cairo_image_surface_get_stride(band);
                 const auto *coverage = cairo_image_surface_get_data(pointer);
                 const int coverageStride = cairo_image_surface_get_stride(pointer);
-                const int line = std::clamp(static_cast<int>(std::floor(glowLine)), 0, h - 1);
+                const int line = std::clamp(static_cast<int>(std::floor(glowLine)), 0, fullHeight - 1);
+                const int first = std::max(line - 2, rowTop), last = std::min(fullHeight, rowTop + h);
                 auto pixel = [&](int x, int y) -> std::uint32_t & {
-                    return reinterpret_cast<std::uint32_t *>(pixels + static_cast<std::ptrdiff_t>(y) * stride)[x];
+                    return reinterpret_cast<std::uint32_t *>(pixels + static_cast<std::ptrdiff_t>(y - rowTop) * stride)[x];
                 };
-                for (int x = 0; x < w; ++x) {
-                    std::uint32_t edge = 0;
-                    for (int y = std::max(line - 2, 0); y <= line; ++y) edge = std::max(edge, pixel(x, y) >> 24);
-                    for (int y = line; y < h; ++y) {
-                        const std::uint32_t c = coverage[static_cast<std::ptrdiff_t>(y) * coverageStride + x];
-                        const std::uint32_t value = (edge * c + 127) / 255;
-                        // White light: premultiplied channels equal alpha.
-                        if (value > (pixel(x, y) >> 24)) pixel(x, y) = value * 0x0101'0101u;
+                if (line >= rowTop && line < last) {
+                    for (int x = 0; x < w; ++x) {
+                        std::uint32_t edge = 0;
+                        for (int y = first; y <= line; ++y) edge = std::max(edge, pixel(x, y) >> 24);
+                        for (int y = line; y < last; ++y) {
+                            const std::uint32_t c = coverage[static_cast<std::ptrdiff_t>(y - rowTop) * coverageStride + x];
+                            const std::uint32_t value = (edge * c + 127) / 255;
+                            // White light: premultiplied channels equal alpha.
+                            if (value > (pixel(x, y) >> 24)) pixel(x, y) = value * 0x0101'0101u;
+                        }
                     }
                 }
                 cairo_surface_mark_dirty(band);
@@ -328,11 +340,11 @@ void paintContinuousArrowLight(cairo_t *cr, double width, double height, double 
             cairo_destroy(bcr);
 
             cairo_set_operator(lcr, CAIRO_OPERATOR_ADD);
-            cairo_set_source_surface(lcr, band, 0.0, 0.0);
+            cairo_set_source_surface(lcr, band, 0.0, rowTop);
             cairo_paint(lcr);
         }
         cairo_destroy(lcr);
-        addLightMap(cr, light, w, h, appendPath, innerEdge);
+        addLightMap(cr, light, w, h, appendPath, innerEdge, rowTop);
     }
     cairo_surface_destroy(pointer);
     cairo_surface_destroy(band);
@@ -341,13 +353,14 @@ void paintContinuousArrowLight(cairo_t *cr, double width, double height, double 
 
 void drawGlassOutline(cairo_t *cr, double width, double height, double bodyRadius,
                       const GlassGeometry &geometry, const GlassPaint &glass, const PathFn &appendPath,
-                      const PathFn &appendBodyPath, const PathFn *appendRimPath, double glowLine) {
+                      const PathFn &appendBodyPath, const PathFn *appendRimPath, double glowLine,
+                      int rowTop, int rowCount) {
     const double innerEdge = glassInnerEffectEdge(glass.outerWidth);
     const std::pair<double, double> pairs[2] = {{glass.deepDepth, glass.deepLight},
                                                 {glass.rimDepth, glass.rimLight}};
     if (appendRimPath)
         paintContinuousArrowLight(cr, width, height, bodyRadius, geometry, innerEdge, glowLine, pairs,
-                                  appendPath, appendBodyPath, *appendRimPath);
+                                  appendPath, appendBodyPath, *appendRimPath, rowTop, rowCount);
     else
         paintPlusLighterPairs(cr, width, height, bodyRadius, geometry, innerEdge, pairs, appendPath,
                               appendBodyPath);
@@ -471,11 +484,22 @@ void appendBodyPath(cairo_t *cr, double width, double height, double inset, cons
 }
 
 void paint(cairo_t *cr, double width, double height, const Shape &rawShape, const Paint &rawPaint,
-           double arrowOffset) {
+           double arrowOffset, double bandTop, double bandBottom) {
     const Shape shape = rawShape.normalized();
     const Paint style = rawPaint.normalized();
     const double cubicK = style.cubicK(shape);
     cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
+    // A band clips all drawing to its rows; the continuous-arrow path also
+    // sizes its light maps to them (plus two rows either side, which its
+    // bilinear scale-up reads at the band's edges).
+    const bool banded = bandBottom > bandTop;
+    int rowTop = 0, rowCount = static_cast<int>(std::ceil(height));
+    if (banded) {
+        cairo_rectangle(cr, 0.0, bandTop, width, bandBottom - bandTop);
+        cairo_clip(cr);
+        rowTop = std::max(0, static_cast<int>(std::floor(bandTop)) - 2);
+        rowCount = std::min(static_cast<int>(std::ceil(height)), static_cast<int>(std::ceil(bandBottom)) + 2) - rowTop;
+    }
 
     appendPath(cr, width, height, shape.inset, shape, cubicK, arrowOffset);
     cairo_set_source_rgba(cr, style.fillRgb[0], style.fillRgb[1], style.fillRgb[2], style.fillOpacity);
@@ -534,21 +558,27 @@ void paint(cairo_t *cr, double width, double height, const Shape &rawShape, cons
         [&](cairo_t *c, double inset) {
             appendBodyPath(c, width, height, std::max(inset, shape.inset), shape, cubicK);
         },
-        continuous ? &rimPath : nullptr, glowLine);
+        continuous ? &rimPath : nullptr, glowLine, rowTop, rowCount);
 }
 
 void render(QImage &image, double width, double height, double scale, const Shape &shape,
-            const Paint &style, double arrowOffset) {
+            const Paint &style, double arrowOffset, int firstRow, int endRow) {
     const int w = std::max(1, static_cast<int>(std::ceil(width * scale)));
-    const int h = std::max(1, static_cast<int>(std::ceil(height * scale)));
+    const int fullRows = std::max(1, static_cast<int>(std::ceil(height * scale)));
+    const bool banded = endRow > firstRow;
+    firstRow = banded ? std::clamp(firstRow, 0, fullRows) : 0;
+    endRow = banded ? std::clamp(endRow, firstRow, fullRows) : fullRows;
+    const int h = std::max(1, endRow - firstRow);
     if (image.width() != w || image.height() != h || image.format() != QImage::Format_ARGB32_Premultiplied)
         image = QImage(w, h, QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
     cairo_surface_t *surface = cairo_image_surface_create_for_data(
         image.bits(), CAIRO_FORMAT_ARGB32, w, h, static_cast<int>(image.bytesPerLine()));
     cairo_t *cr = cairo_create(surface);
+    cairo_translate(cr, 0.0, -firstRow);
     cairo_scale(cr, scale, scale);
-    paint(cr, width, height, shape, style, arrowOffset);
+    if (banded) paint(cr, width, height, shape, style, arrowOffset, firstRow / scale, endRow / scale);
+    else paint(cr, width, height, shape, style, arrowOffset);
     cairo_destroy(cr);
     cairo_surface_flush(surface);
     cairo_surface_destroy(surface);

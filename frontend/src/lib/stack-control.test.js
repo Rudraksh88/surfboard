@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createStackControl, tooltipOverlapsStack } from './stack-control.js';
+import { createStackAnchor, createStackControl, tooltipOverlapsStack } from './stack-control.js';
 
 test('the arrow follows the open folder through replacement, closing and failure', () => {
   const control = createStackControl();
@@ -45,6 +45,30 @@ test('other pins, cancellation and presses on a closed folder cannot close', () 
   assert.equal(control.takeClose('a'), false, 'pointer left the dock');
   assert.equal(control.press('a'), false, 'nothing open: a press is a normal folder press');
   assert.equal(control.takeClose('a'), false);
+});
+
+test('the stack pointer follows its folder tile in quarter-pixel steps', () => {
+  const anchor = createStackAnchor();
+  const offsets = new Map([['a', 100.1], ['b', -40]]);
+  assert.equal(anchor.next(offsets), null, 'nothing open');
+  anchor.follow('a');
+  assert.equal(anchor.next(offsets), 100);
+  assert.equal(anchor.next(offsets), null, 'unchanged');
+  offsets.set('a', 100.05);
+  assert.equal(anchor.next(offsets), null, 'below a quarter pixel');
+  offsets.set('a', 112.4);
+  assert.equal(anchor.next(offsets), 112.5);
+  anchor.follow('a');
+  assert.equal(anchor.next(offsets), null, 'a repeated report keeps the dedupe');
+  anchor.follow('b');
+  assert.equal(anchor.next(offsets), -40, 'a replacement always gets its first position');
+  offsets.delete('b');
+  assert.equal(anchor.next(offsets), null, 'the tile is gone');
+  anchor.follow(null);
+  offsets.set('b', 3);
+  assert.equal(anchor.next(offsets), null, 'closing');
+  anchor.follow('b');
+  assert.equal(anchor.next(offsets), 3, 'a reopening starts fresh');
 });
 
 test('tooltips hide only where they would overlap the stack zone', () => {

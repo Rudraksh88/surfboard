@@ -145,6 +145,8 @@ pub enum Command {
     CloseThumbs,
     /// Toggle the authoritative folder pin at the dock's logical anchor.
     Stack { id: String, offset_x: f64, bottom: f64 },
+    /// Move only the open stack's pointer to its folder tile's live centre.
+    StackAnchor { id: String, offset_x: f64 },
     CloseStack,
     StackSettings { id: String, change: crate::stack_settings::Change },
     OpenFolder { id: String },
@@ -616,6 +618,14 @@ mod tests {
         assert!(matches!(
             parse(r#"{"type":"thumbanchor","offset_x":-412.5}"#),
             Some(Command::ThumbAnchor { offset_x }) if offset_x == -412.5
+        ));
+    }
+
+    #[test]
+    fn stack_arrow_anchor_names_its_folder() {
+        assert!(matches!(
+            parse(r#"{"type":"stackanchor","id":"pin-1","offset_x":212.25}"#),
+            Some(Command::StackAnchor { id, offset_x }) if id == "pin-1" && offset_x == 212.25
         ));
     }
 

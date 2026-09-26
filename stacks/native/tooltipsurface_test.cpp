@@ -132,6 +132,37 @@ private slots:
         for (int y = mouth + 6; y <= mouth + 10; ++y) tipRim = qMax(tipRim, red(panel, cx, y));
         QVERIFY(tipRim > red(panel, cx, mouth) + 20);
     }
+    void bandsStitchIntoTheFullSurface() {
+        // The Grid panel redraws only its pointer's rows when the pointer
+        // moves: a top band plus a bottom band must equal one full render.
+        QImage full, top, bottom;
+        const auto paint = plateGlass(true);
+        tooltip::render(full, 400, 160, 1.5, panelShape(), paint, 37.0);
+        const int split = 180;
+        tooltip::render(top, 400, 160, 1.5, panelShape(), paint, 37.0, 0, split);
+        tooltip::render(bottom, 400, 160, 1.5, panelShape(), paint, 37.0, split, full.height());
+        QCOMPARE(top.height() + bottom.height(), full.height());
+        int worst = 0;
+        for (int y = 0; y < full.height(); ++y) {
+            const QImage &part = y < split ? top : bottom;
+            const int row = y < split ? y : y - split;
+            for (int x = 0; x < full.width(); ++x) {
+                const QRgb a = full.pixel(x, y), b = part.pixel(x, row);
+                worst = std::max({worst, qAbs(qRed(a) - qRed(b)), qAbs(qGreen(a) - qGreen(b)),
+                                  qAbs(qBlue(a) - qBlue(b)), qAbs(qAlpha(a) - qAlpha(b))});
+            }
+        }
+        QVERIFY2(worst <= 1, qPrintable(QStringLiteral("stitched bands differ by %1").arg(worst)));
+    }
+    void rowsAboveThePointerBandDoNotDependOnIt() {
+        // What the Grid panel keeps while its pointer follows the dock tile.
+        QImage left, right;
+        const auto paint = plateGlass(true);
+        const int split = 240 - 63; // the band TooltipSurface splits off for plate glass at 1.5
+        tooltip::render(left, 400, 160, 1.5, panelShape(), paint, -90.0, 0, split);
+        tooltip::render(right, 400, 160, 1.5, panelShape(), paint, 80.0, 0, split);
+        QCOMPARE(left, right);
+    }
     void itemDefaultsToPillAndTracksProperties() {
         TooltipSurface surface;
         QCOMPARE(surface.arrowHeight(), 0.0);

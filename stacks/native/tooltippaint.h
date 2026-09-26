@@ -66,12 +66,16 @@ void appendBodyPath(cairo_t *cr, double width, double height, double inset, cons
 
 // Paint the tooltip into a context whose user space is logical pixels. The
 // caller applies any device scale first, as GTK does for the helper.
+// With bandBottom > bandTop, only those rows (logical px) are drawn.
 void paint(cairo_t *cr, double width, double height, const Shape &shape, const Paint &paint,
-           double arrowOffset);
+           double arrowOffset, double bandTop = 0.0, double bandBottom = 0.0);
 
 // Convenience for tests and the QML item: paint into a premultiplied ARGB32
-// QImage of `width * scale` by `height * scale` device pixels.
+// QImage of `width * scale` by `height * scale` device pixels, or with
+// endRow > firstRow only those device rows. With Paint::continuousArrowLight
+// a band costs in proportion to its rows, so the pointer's rows can be
+// redrawn alone when it moves.
 void render(QImage &image, double width, double height, double scale, const Shape &shape,
-            const Paint &paint, double arrowOffset);
+            const Paint &paint, double arrowOffset, int firstRow = 0, int endRow = 0);
 
 } // namespace tooltip

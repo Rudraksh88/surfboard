@@ -39,7 +39,7 @@ commit when you do.
   default 8) with image/video previews, native file actions and drag-out. Dock
   integration, pre-packaging hardening, packaging on the system Quickshell and
   the [Grid visual revamp](docs/stacks-grid-revamp.md) are done, user-verified
-  on one output (master builds package release 26). Pending: multi-output and
+  on one output (master builds package release 29). Pending: multi-output and
   hot-unplug validation; the settings stage (Grid glass and selection accent,
   `GridStyle` tunables, thumbnail and video-preview settings, a Fan bend slider,
   live settings for the resident helper); Fan's tilted thin-line beading. PDF
@@ -49,6 +49,14 @@ commit when you do.
   and [video previews](docs/stacks-video-thumbnails.md).
 
 ## Far Future / On Demand
+
+- **Reduce transparency (accessibility)**
+  One switch that turns off the decorative blurs and glass, for weak GPUs and
+  readability, like macOS's Reduce Transparency: in folder stacks the Grid's
+  scroll edges and header pill backdrop, glass pills and plates, and their
+  compositor blur regions; possibly the dock's own surfaces too. Individual
+  effects stay always on without toggles of their own (decided 2026-09-27
+  with the Grid pill's backdrop blur, [docs/stacks-grid-revamp.md](docs/stacks-grid-revamp.md)).
 
 - **Pin model phase 6 — provider seam → plugin framework**
   External providers, live icons and jump lists ([docs/pin-model.md](docs/pin-model.md)).

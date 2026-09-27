@@ -51,6 +51,7 @@ layout(std140, binding = 0) uniform buf {
     float dual;         // 1: the painter's Dual style instead of glass
     vec4 outerColor;    // Dual rings, premultiplied (inner at 20% alpha)
     vec4 innerColor;
+    float coverageOnly; // 1: the fill's coverage alone, as a mask
 };
 
 float capsuleDistance(vec2 p, vec4 rect) {
@@ -172,6 +173,10 @@ void main() {
         // d is zero, stays put).
         float unit = length(vec2(dFdx(p.x), dFdy(p.x)));
         d /= clamp(length(vec2(dFdx(d), dFdy(d))) / max(unit, 1e-6), 0.25, 1.0);
+    }
+    if (coverageOnly > 0.5) {
+        fragColor = vec4(coverage(d + inset)) * qt_Opacity;
+        return;
     }
     // Share of the first capsule for per-capsule terms, eased across the bridge.
     float weight = clamp(0.5 + 0.5 * (b - a) / clamp(max(bridgeRadius, meltRadius), 0.75, 12.0), 0.0, 1.0);

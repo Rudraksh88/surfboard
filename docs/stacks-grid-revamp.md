@@ -10,9 +10,10 @@ dismisses, identity and request generations for asynchronous work, native menus
 and drag-out, focus-loss and close-tile dismissal, the panel's reported zone,
 and fade/teardown through `wp_alpha_modifier`.
 
-Status: done on 2026-09-27 (`c50e73a`, package release 26). All six slices,
-their nit rounds, a cosmetic pass, click to select and the Grid messages
-landed; the [Progress](#progress) log records each. Remaining Grid work (glass,
+Status: done on 2026-09-27 (`c50e73a`, package release 26; the header pill's
+backdrop blur followed in release 29). All six slices, their nit rounds, a
+cosmetic pass, click to select and the Grid messages landed; the
+[Progress](#progress) log records each. Remaining Grid work (glass,
 accent and `GridStyle` settings) belongs to the settings stage in the plan's
 [current state](stacks-plan.md#current-state--2026-09-27).
 
@@ -739,3 +740,58 @@ pill.
 Validation: InteractionTest in both variants (empty folder and empty search
 wording, the wording held until the next result, the message clearing when
 files show), both hosted tests, and a headless capture of an empty folder.
+
+### Header pill backdrop — 2026-09-27
+
+User request: the header's glass pill (Open in file manager, Search) blurs
+what scrolls behind it, so it reads as a layer over the header's progressive
+strip rather than a window into it. Kept on the condition that it costs
+nothing measurable, and accepted live on pkgrel 29 ("more correct and
+beautiful"). No toggle of its own: a global reduce-transparency switch is in
+the ROADMAP's far future instead.
+
+- **Look.** Under the pill's silhouette, rows scrolled under the header show
+  an even Gaussian (sigma 12, `GridStyle.pillBackdropBlur`, the strip's
+  strongest) of what the strip shows there, faded as the strip fades it,
+  instead of the strip's own blur, which runs from about 10 px at the pill's
+  top to 3.6 px at its bottom. Nothing is behind the pill until the Grid
+  scrolls, so an unscrolled Grid is unchanged.
+- **Mechanism.** `surfaces/HeaderBackdrop.qml` renders two small textures
+  over the pill's area on the device grid. The first is the scroll body's
+  layer (already a texture, for the edges) blurred across its rows and then
+  down its columns (`backdropblur.frag`, one pass per axis at half
+  resolution; the rows reach above and below the area as far as the second
+  pass does, and nothing beyond the scroll body counts). The second is the
+  pill's silhouette: `GlassBlob` in a new coverage-only mode, bound to the
+  glass's shape, so it follows the split. The edges' second pass
+  (`edgeblur.frag`) mixes the first into its output by the second, two
+  lookups. The area is the capsules' extent at rest and the whole glass item
+  while they move. Neither texture updates unless rows are scrolled under the
+  header (`contentY > 0`), and the backdrop fades with the pill's opacity.
+- **Cost.** Headless KWin on the machine's GPU (Radeon 880M), Downloads, the
+  same build with the backdrop on and off (a rig switch), two runs each, GPU
+  frame times from Qt's timestamps (`QSG_RHI_PROFILE=1`,
+  `QSG_RENDER_TIMING=1`). Wheel scrolling with rows under the pill: medians
+  0.302 and 0.331 ms on against 0.288 and 0.319 off. Opening the search field
+  while scrolled: 0.179 and 0.187 against 0.166 and 0.169. Identical runs
+  differ by about 0.03 ms. Unscrolled, it does no work; its textures take a
+  few hundred KB. Two first attempts cost more. The vertical pass inside the
+  edges' full-panel pass cost about 0.1 ms per frame (a long dependent loop
+  on a small cluster of pixels), and freezing either texture did not change
+  that. Binding the textures to the edges' first pass as well re-rendered
+  that full-panel pass on every silhouette update (+0.19 ms while the pill
+  morphed). The small offscreen passes measured free.
+
+Validation: `InteractionTest.qml` in both variants, twice. At rest the
+backdrop and its textures stay off; a wheel notch turns it on, its area on
+the device grid around the silhouette. With 16 px black stripes scrolled
+under the open field, horizontal detail there (against a grab with nothing
+under the field, which takes out the glass) falls to 0.13 of the backdrop-off
+value: the strip alone leaves the stripes at about ±40 levels, the backdrop
+±5. Just below the field, over the same stripes, nothing changes. With a
+sigma of 2 the check fails (0.85). CTest 6/6 (`gridscroll` loads GridScroll
+without a backdrop), `GlassBlobTest` unchanged (0.899 / 0.424), both hosted
+tests and the package's `check()`. Rig captures of Downloads scrolled 160
+and 330 px, pill closed and search open, with and without the backdrop
+(`bd-*` runs). Not filmed: the split frame by frame with rows under it (the
+silhouette and the glass share their shape bindings).

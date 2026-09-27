@@ -15,6 +15,8 @@ Flickable {
     property real bottomPadding: 0
     // Height of the laid-out rows.
     property real rowsHeight: 0
+    // The header pill's backdrop, shown by the edges (HeaderBackdrop).
+    property HeaderBackdrop glassBackdrop: null
     default property alias cells: body.data
     // The visible height between the header and the bottom padding.
     readonly property real bodyHeight: height - headerHeight - bottomPadding
@@ -84,5 +86,6 @@ Flickable {
         topHeight: scroll.headerHeight + GridStyle.headerEdgeBelow
         // Fades out over the last strip's height of scrolling.
         bottomStrength: Math.max(0, Math.min(1, (scroll.bounds.hi - scroll.contentY) / GridStyle.bottomEdgeHeight))
+        glassBackdrop: scroll.glassBackdrop
     }
 }

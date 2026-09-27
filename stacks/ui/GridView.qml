@@ -141,6 +141,7 @@ Item {
         headerHeight: root.headerHeight
         bottomPadding: root.bottomPadding
         rowsHeight: Math.ceil(root.source.model.count / root.columns) * root.cellHeight
+        glassBackdrop: backdrop
         Repeater {
             model: root.visible ? root.source.model : null
             delegate: Item {
@@ -223,6 +224,20 @@ Item {
                 }
             }
         }
+    }
+    // The header pill's own blur, shown by the scroll edges while rows are
+    // scrolled under the header.
+    HeaderBackdrop {
+        id: backdrop
+        objectName: "stackGridBackdrop"
+        source: scroll
+        silhouette: actions.silhouette
+        glass: Qt.rect(actions.x + actions.glassRect.x - scroll.x, actions.y + actions.glassRect.y - scroll.y,
+                       actions.glassRect.width, actions.glassRect.height)
+        extent: actions.silhouetteExtent
+        active: scroll.contentY > 0
+        topHeight: scroll.headerHeight + GridStyle.headerEdgeBelow
+        strength: actions.opacity
     }
     // Whether the empty result on screen came from a search: its wording
     // follows the result, not the query still being typed.

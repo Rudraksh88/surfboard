@@ -82,4 +82,7 @@ QtObject {
     readonly property real bottomEdgeHeight: 44
     readonly property real bottomEdgeBlur: 3.5
     readonly property real bottomEdgeAlpha: 0.35
+    // Behind the header's pill, rows blur evenly to this sigma instead
+    // (HeaderBackdrop.qml), so the pill reads as a layer over the strip.
+    readonly property real pillBackdropBlur: 12
 }

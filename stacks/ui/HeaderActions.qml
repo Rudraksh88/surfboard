@@ -21,6 +21,18 @@ Item {
     readonly property int size: 44
     readonly property int gap: 8
     readonly property bool inputFocused: input.activeFocus
+    // The glass item (the pill with room for the folder's overshoot) and its
+    // silhouette, for the blur behind it (surfaces/HeaderBackdrop.qml), which
+    // needs only the silhouette's extent in the item: its capsules at rest,
+    // the whole item while they move.
+    readonly property rect glassRect: Qt.rect(glass.x, glass.y, glass.width, glass.height)
+    readonly property alias silhouette: silhouette
+    readonly property rect silhouetteExtent: {
+        if (moving) return Qt.rect(0, 0, glass.width, glass.height);
+        const a = glass.first, b = glass.second.width > 0 ? glass.second : glass.first;
+        const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+        return Qt.rect(x, y, Math.max(a.x + a.width, b.x + b.width) - x, Math.max(a.y + a.height, b.y + b.height) - y);
+    }
     signal openFolder()
     signal textEdited(string text)
     signal activate()
@@ -110,6 +122,16 @@ Item {
         melt: actions.shape.melt
         meltRadius: actions.shape.meltRadius
         neckY: actions.shape.neckY + bleedY
+    }
+    // Rendered only into HeaderBackdrop's mask.
+    GlassBlob {
+        id: silhouette
+        visible: false
+        coverageOnly: 1
+        x: glass.x; y: glass.y; width: glass.width; height: glass.height
+        first: glass.first; second: glass.second
+        bridge: glass.bridge; bridgeRadius: glass.bridgeRadius
+        melt: glass.melt; meltRadius: glass.meltRadius; neckY: glass.neckY
     }
 
     // Open in file manager: the folder capsule (the pill's left end at rest).

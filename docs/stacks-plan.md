@@ -7,8 +7,8 @@ completion. The first acceptance folder is the user's Downloads (8,500+ entries)
 
 ## Current state — 2026-09-27
 
-**Works** from packages built from master (package release 26 at `c50e73a`, on
-the system `quickshell` 0.3.0) and from a checkout, user-verified on a single
+**Works** from packages built from master (package release 29, on the system
+`quickshell` 0.3.0) and from a checkout, user-verified on a single
 output: folder pins from drops or `surfboard --pin`; per-pin Fan (default 8) or
 Grid (at most 50, type-to-filter) with View as / Maximum items menus; cached
 image and video previews; native file actions and drag-out (a drop closes the
@@ -24,9 +24,9 @@ launches isolated through the KIO companion. Packaging:
 [plan, measurements and progress log](stacks-grid-revamp.md)). The Grid has the
 mockup's size and the dock plate's glass with the tooltip arrow; thumbnail
 squares with name, size and kind labels on a shouldered selection fill; a header
-with the folder title, a cycling subtitle and a spinner; a glass pill whose
-search button opens a field while the folder button splits off with gooey
-spring physics; scrolling under progressively blurred edges with momentum and
+with the folder title, a cycling subtitle and a spinner; a glass pill that
+blurs what scrolls behind it and whose search button opens a field while the
+folder button splits off with gooey spring physics; scrolling under progressively blurred edges with momentum and
 rubber-band overscroll; click to select, with a hover highlight; and subdued
 messages for an empty folder, an empty search and an unavailable folder. Each
 slice and nit round stopped for the user's live review, and the user's own

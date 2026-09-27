@@ -48,5 +48,8 @@ ShaderEffect {
     readonly property real outerWidth: Math.max(0.25, Math.min(3, TooltipStyle.glassOuterWidth))
     readonly property real outerCenterStrength: TooltipStyle.glassOuterCenterStrength
     readonly property real outerCornerReach: TooltipStyle.glassOuterCornerReach
+    // 1: draw only the fill's coverage, in white, as a mask for the blur
+    // behind the glass (HeaderBackdrop.qml).
+    property real coverageOnly: 0
     fragmentShader: "qrc:/surfboard/stacks/glassblob.frag.qsb"
 }

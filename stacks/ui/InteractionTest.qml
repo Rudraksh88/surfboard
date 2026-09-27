@@ -295,6 +295,38 @@ Scope {
             scrolling.start();
         }
     }
+    Component {
+        id: stripes
+        Row {
+            objectName: "stripes"
+            Repeater {
+                model: 13
+                Rectangle { required property int index; width: 16; height: 100; color: index % 2 ? "transparent" : "black" }
+            }
+        }
+    }
+    // Horizontal detail that a grabbed image adds to a base grab in a region
+    // (logical rectangle, images at the window's scale): summed squared
+    // differences between neighbouring pixels in a row, which fall as
+    // vertical edges blur.
+    function detail(image, base, scale, x0, y0, x1, y1) {
+        let sum = 0;
+        const at = (channel, x, y) => image[channel](x, y) - base[channel](x, y);
+        for (let y = Math.round(y0 * scale); y < Math.round(y1 * scale); y++)
+            for (let x = Math.round(x0 * scale); x < Math.round(x1 * scale); x++)
+                for (const channel of ["red", "green", "blue"])
+                    sum += Math.pow(at(channel, x + 1, y) - at(channel, x, y), 2);
+        return sum;
+    }
+    // Largest channel difference between two grabs in a region.
+    function difference(a, b, scale, x0, y0, x1, y1) {
+        let worst = 0;
+        for (let y = Math.round(y0 * scale); y < Math.round(y1 * scale); y++)
+            for (let x = Math.round(x0 * scale); x < Math.round(x1 * scale); x++)
+                for (const channel of ["red", "green", "blue"])
+                    worst = Math.max(worst, Math.abs(a[channel](x, y) - b[channel](x, y)));
+        return worst;
+    }
     // Wheel scrolling runs on the frame clock: a notch eases a few lines, one
     // pushing past the top stretches above it and springs back; cells
     // scrolled under the header take no hover.
@@ -302,7 +334,7 @@ Scope {
         id: scrolling
         property int stage: 0
         // The last stage waits for a stretched wheel band to spring back.
-        interval: stage === 2 ? 1500 : 700
+        interval: stage === 4 ? 1500 : 700
         onTriggered: {
             const viewport = lookup.findChild(grid, "stackGridViewport");
             // The first row's first and last cells.
@@ -315,11 +347,63 @@ Scope {
                 for (let i = 0; i < 50; i++) rows.append(test.row(i));
                 source.selectionReady();
                 grid.filterPending = false;
+                const backdrop = lookup.findChild(grid, "stackGridBackdrop");
+                test.verify(!backdrop.active && !backdrop.texture.live, "the pill's backdrop rests while nothing is scrolled");
                 events.mouseWheel(grid, firstX, 300, Qt.NoButton, Qt.NoModifier, 0, -120, 0);
                 test.verify(viewport.moving, "a wheel notch starts the scroll motion");
             } else if (stage === 1) {
                 test.verify(!viewport.moving && viewport.contentY === Qt.styleHints.wheelScrollLines * 24,
                     "a wheel notch scrolls a few lines and settles (" + viewport.contentY + ")");
+                // Rows under the header: the pill's backdrop runs, its area on
+                // the device grid around the pill's silhouette.
+                const backdrop = lookup.findChild(grid, "stackGridBackdrop");
+                const actions = lookup.findChild(grid, "stackGridActions");
+                const dpr = window.devicePixelRatio;
+                const whole = v => Math.abs(v * dpr - Math.round(v * dpr)) < 0.01;
+                const area = backdrop.area, glass = backdrop.glass, extent = actions.silhouetteExtent;
+                test.verify(backdrop.active && backdrop.texture.live && whole(viewport.x) && whole(area.x)
+                    && whole(area.y) && whole(area.width) && whole(area.height)
+                    && area.x <= glass.x + extent.x && area.y <= glass.y + extent.y
+                    && area.x + area.width >= glass.x + extent.x + extent.width
+                    && area.y + area.height >= glass.y + extent.y + extent.height,
+                    "scrolled rows turn the pill's backdrop on, around its silhouette (" + [area, glass, extent] + ")");
+                // Stripes scrolled under the open field (16 px bars, black and
+                // clear), from above it to below it.
+                stripes.createObject(viewport.contentItem, { x: 160, y: viewport.contentY + 10 });
+                actions.openSearch();
+            } else if (stage === 2) {
+                // Under the field, where the strip alone leaves the stripes
+                // plain (about ±40 levels), the backdrop all but erases them
+                // (±5; both against a grab with nothing under the field, which
+                // takes out the glass); just below the field, still over the
+                // stripes, nothing changes.
+                const backdrop = lookup.findChild(grid, "stackGridBackdrop");
+                const actions = lookup.findChild(grid, "stackGridActions");
+                // Once the field's split has settled.
+                if (actions.moving) { restart(); return; }
+                const scrolled = viewport.contentY;
+                // Columns right of the placeholder (its glyphs scale what
+                // shows through them) and clear of the pattern's blurred end.
+                const left = actions.x + actions.width - actions.fieldWidth + 100;
+                const right = viewport.x + 160 + 13 * 16 - 36;
+                const bottom = actions.y + actions.height;
+                viewport.scrollTo(0);
+                const base = lookup.grabImage(grid);
+                const scale = base.width / grid.width;
+                viewport.scrollTo(scrolled);
+                const on = lookup.grabImage(grid);
+                backdrop.active = false;
+                const off = lookup.grabImage(grid);
+                backdrop.active = Qt.binding(() => viewport.contentY > 0);
+                const inside = [test.detail(on, base, scale, left, actions.y + 8, right, bottom - 8),
+                                test.detail(off, base, scale, left, actions.y + 8, right, bottom - 8)];
+                const below = test.difference(on, off, scale, left, bottom + 3, right, bottom + 18);
+                test.verify(inside[0] < inside[1] * 0.3 && below <= 1,
+                    "the backdrop blurs under the pill's silhouette only (detail " + inside
+                        + ", below " + below + ")");
+                viewport.contentItem.children.filter(child => child.objectName === "stripes").forEach(child => child.destroy());
+                grid.forceActiveFocus();
+            } else if (stage === 3) {
                 // The last column's first cell now reaches up under the header;
                 // its thumbnail shows below it at y 110.
                 const current = grid.currentIndex;
@@ -393,7 +477,7 @@ Scope {
                 events.mouseWheel(grid, firstX, 300, Qt.NoButton, Qt.NoModifier, 0, 240, 0);
                 lowest.value = 0;
                 lowest.start();
-            } else {
+            } else if (stage === 4) {
                 lowest.stop();
                 test.verify(lowest.value < -1 && !viewport.moving && viewport.contentY === 0,
                     "a notch past the top stretches above it and springs back (" + lowest.value + ")");
@@ -411,5 +495,5 @@ Scope {
         interval: 5; repeat: true
         onTriggered: value = Math.min(value, lookup.findChild(grid, "stackGridViewport").contentY)
     }
-    Timer { interval: 12000; running: true; onTriggered: Qt.exit(2) }
+    Timer { interval: 20000; running: true; onTriggered: Qt.exit(2) }
 }

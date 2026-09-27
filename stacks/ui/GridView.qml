@@ -15,14 +15,14 @@ Item {
             if (source.model.get(i).id === currentId) return i;
         return -1;
     }
-    // Geometry measured from the user's mockup at 1.5 scale (logical px); see
-    // docs/stacks-grid-revamp.md. The shell sizes the window from implicitWidth
-    // and implicitHeight, and fixes `rows` per opening so filtering never
-    // resizes the surface.
+    // Geometry from the user's mockup at 1.5 scale (logical px), cells and
+    // sides retuned live; see docs/stacks-grid-revamp.md. The shell sizes the
+    // window from implicitWidth and implicitHeight, and fixes `rows` per
+    // opening so filtering never resizes the surface.
     readonly property int maxColumns: 6
-    readonly property int cellWidth: 161
-    readonly property int cellHeight: 218
-    readonly property int sidePadding: 20
+    readonly property int cellWidth: 166
+    readonly property int cellHeight: 232
+    readonly property int sidePadding: 22
     readonly property int headerHeight: 90
     readonly property int bottomPadding: 12
     readonly property int maxBodyHeight: 703
@@ -36,7 +36,7 @@ Item {
     readonly property int thumbnailSize: 100
     readonly property real dpr: Screen.devicePixelRatio
     // Cells land on the device grid so labels, frames and previews stay crisp
-    // at fractional scales (161 px columns are 241.5 device px at 1.5).
+    // at fractional scales (166 px columns are 207.5 device px at 1.25).
     function snap(v) { return Math.round(v * dpr) / dpr; }
     implicitWidth: sidePadding * 2 + maxColumns * cellWidth
     implicitHeight: Math.min(maxBodyHeight, headerHeight + Math.max(1, rows) * cellHeight + bottomPadding)

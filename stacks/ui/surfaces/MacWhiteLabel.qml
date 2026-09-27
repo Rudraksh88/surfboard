@@ -23,13 +23,13 @@ Text {
 
     property string variant: "main"
     readonly property bool __sub: variant === "sub"
-    property int __fontWeight: __sub ? Font.Medium : Font.Bold
+    property int __fontWeight: __sub ? Font.Medium : 690
 
     textFormat: Text.PlainText
     color: __sub ? "#08FFFFFF" : Qt.rgba(1, 1, 1, 0.88)
     opacity: __sub ? 1.0 : 0.48
     font.weight: __fontWeight
-    font.letterSpacing: __sub ? 0 : 0.2
+    font.letterSpacing: __sub ? 0 : -0.1
     font.features: ({ "cpsp": 1, "ss04": 1, "cv03": 1, "cv04": 1 })
     // Use the live VARIABLE Inter face (inter-font's InterVariable.ttf), not the static
     // "Inter" .ttc whose named instances make font.weight snap to the nearest step. Keeping

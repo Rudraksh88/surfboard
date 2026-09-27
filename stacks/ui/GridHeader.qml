@@ -5,8 +5,8 @@ import "surfaces"
 // The Grid header's left half, after the user's mockup: the folder name in
 // MacWhiteLabel's main style, the result count beside it while filtering, a
 // spinner while work is pending, and a subtitle that cycles through folder
-// facts on tap (or names the search). Baselines are measured from the mockup
-// at 1.5 scale, relative to the panel's top edge.
+// facts on tap (or names the search). Baselines are relative to the panel's
+// top edge: measured from the mockup at 1.5 scale, then tuned live.
 Item {
     id: header
     property string folder: ""
@@ -36,9 +36,9 @@ Item {
     onReadyChanged: latchSearch()
     onMatchesChanged: latchSearch()
     readonly property real titleBaseline: 39
-    readonly property real subtitleBaseline: 63
-    readonly property real spinnerSize: 14
-    readonly property real spinnerGap: 13
+    readonly property real subtitleBaseline: 61
+    readonly property real spinnerSize: 15
+    readonly property real spinnerGap: 10
 
     readonly property string title: folder.split("/").filter(part => part.length).pop() || "/"
     function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
@@ -76,7 +76,7 @@ Item {
     MacWhiteLabel {
         id: titleLabel
         variant: "main"
-        font.pixelSize: 16
+        font.pixelSize: 15
         y: header.titleBaseline - baselineOffset
         width: Math.min(implicitWidth, Math.max(0, header.width - (count.visible ? count.implicitWidth + 8 : 0)
             - header.spinnerGap - header.spinnerSize))
@@ -86,7 +86,7 @@ Item {
     MacWhiteLabel {
         id: count
         variant: "sub"
-        font.pixelSize: 16
+        font.pixelSize: 15
         x: titleLabel.width + 8
         y: header.titleBaseline - baselineOffset
         opacity: header.searching && header.searchCounted ? 1 : 0
@@ -99,7 +99,9 @@ Item {
         x: (count.visible ? count.x + count.implicitWidth : titleLabel.width) + header.spinnerGap
         // Centred on the title's capitals.
         y: header.titleBaseline - titleLabel.font.pixelSize * 0.727 / 2 - size / 2
-        opacity: header.spinning ? 1 : 0
+        // In the title's Mac white: its opacity over the spinner's matching
+        // effect layer.
+        opacity: header.spinning ? titleLabel.opacity : 0
         visible: opacity > 0
         running: visible
         Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.InOutQuad } }

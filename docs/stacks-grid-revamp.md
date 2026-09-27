@@ -639,3 +639,50 @@ tightens the same way, towards 130 px instead of the viewport's height
 100 px, against 26, 51, 95, 168 and 272 before), and the header strip
 reaches 120 px down (30 px below the header). Bounds no longer carry the
 viewport height, which only the rubber band used.
+
+### Cosmetic pass — 2026-09-27
+
+The user retuned the Grid live; the review kept their values and moved them
+into `GridStyle` where they belong:
+
+- Cells are 166 × 232 with 22 px sides (were 161 × 218 and 20), so the panel
+  is 1040 px wide and every column lands on whole device pixels at 1.5.
+- Labels: names in Inter 14 px at weight 600, size and kind 13 px at 550,
+  both tracked −0.1. Rows are 19 px, and size and kind rows are 18
+  (`detailRowHeight`, the name row scaled by the font sizes), so the
+  selection fill pads the smaller text as it pads the name. Names are white
+  at 0.85, size and kind at 0.5. The selection fill is white at 0.2 instead
+  of the mockup's blue; the search field's text selection follows it, and its
+  text takes the new 550 weight.
+- Header: title and count at 15 px (were 16); the title in MacWhiteLabel's
+  main variant at weight 690 (was bold), tracked −0.1 (was +0.2); the
+  subtitle's baseline at 61 (was 63). The spinner is 15 px, 10 px after the
+  title, with spokes at least 1.8 px, in the title's Mac white:
+  MacWhiteLabel's main-variant effect layer and the title's 0.48 opacity.
+- Pill: a white 0.1 fill and the glass's dark ring at 60% of the tooltip's
+  (`GridStyle.pillFillColor`, `pillRingStrength`). GlassBlob keeps the
+  tooltip's values by default, so `GlassBlobTest` still compares it with the
+  painter.
+- Header strip: blur 12, reaching 15 px below the header, content fading to
+  0.1 (were 7, 30 px and 0.3). At 1.5 that sigma is 18 device px and the
+  kernel reaches 45 px, inside the shader's 60 px cap.
+
+**Label measurement fix.** Since slice 2 each label measured its rows (the
+wrapping and the fill's widths) with its own `FontMetrics`. A component's
+bindings run before its children's, so the rows were measured while those
+still held the default UI font (GitLab Sans here), and never again, since
+`advanceWidth()` records no dependency. Names came out about a pixel off
+either way; with the smaller size and kind text, those rows padded 12 to
+15 px instead of 7. The two metrics now live in `GridStyle`, a singleton that
+is complete before any label reads it (one pair for all cells instead of 100
+objects): every row pads 7 px plus its glyphs' side bearing, and names wrap
+where the drawn text runs out.
+
+Validation: `InteractionTest.qml` checks a label's rows against the widths of
+its drawn text (a copy with label-local metrics fails it: "Plain text
+document" measured 135.8 px against 122.4 drawn), and its pointer checks take
+cell positions from the Grid's geometry (its 524 px window now fits two
+columns, centred). Both variants pass in the headless KWin, as do
+`GlassBlobTest` (0.42 / 0.90, unchanged) and both hosted tests. Headless
+captures of Downloads before and after the clean-ups match in the header and
+the pill; only the labels change.

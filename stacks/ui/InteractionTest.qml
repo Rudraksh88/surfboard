@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import QtTest
 import "." as Stacks
+import "surfaces" as Surfaces
 
 // Headless behavioral checks using Quickshell's actual QML types.
 Scope {
@@ -51,6 +52,13 @@ Scope {
             shown: 50; matches: 9120; directories: 170; bytes: 5 * 1024 * 1024 * 1024
             ready: true
         }
+        Surfaces.GridLabel {
+            id: label
+            width: 166
+            name: "Screenshot_20260927_101112_long_capture.png"
+            bytes: 1258291
+            kind: "Plain text document"
+        }
         FilePointer {
             id: pointer
             visible: false
@@ -97,6 +105,14 @@ Scope {
         verify(header.subtitle === "No results for ‘flashph’", "typing keeps no-results until results arrive");
         header.query = ""; header.matches = 1; header.ready = true;
         verify(!header.searchCounted && header.subtitle === "1 item", "clearing the search restores the mode subtitle");
+        // The selection fill hugs each row: rows are measured in the fonts
+        // they are drawn with (a label's own FontMetrics once measured them
+        // in the default UI font).
+        const drawn = label.children.filter(child => child.text !== undefined);
+        verify(label.rows.length === 4 && label.rows.every(row => drawn.some(text => text.text === row.text
+            && Math.abs(text.contentWidth - row.width) < 0.5)), "label rows are measured as drawn: "
+            + JSON.stringify(label.rows.map(row => [row.text, row.width]))
+            + JSON.stringify(drawn.map(text => [text.text, text.contentWidth])));
         for (let i = 0; i < 50; i++) rows.append(row(i));
         source.selectionReady();
         verify(grid.currentIndex === 0, "initial selection");
@@ -175,9 +191,11 @@ Scope {
             events.keyClick(Qt.Key_Down, Qt.NoModifier, 0);
             test.verify(grid.currentIndex === grid.columns, "Down advances a row");
             const beforeDragY = viewport.contentY;
-            events.mousePress(grid, 30, 124, Qt.LeftButton, Qt.NoModifier, 0);
-            events.mouseMove(grid, 30, 184, 0, Qt.LeftButton, Qt.NoModifier);
-            events.mouseRelease(grid, 30, 184, Qt.LeftButton, Qt.NoModifier, 0);
+            // The first cell, beside its thumbnail; columns centre in the window.
+            const cellX = viewport.x + 10;
+            events.mousePress(grid, cellX, 124, Qt.LeftButton, Qt.NoModifier, 0);
+            events.mouseMove(grid, cellX, 184, 0, Qt.LeftButton, Qt.NoModifier);
+            events.mouseRelease(grid, cellX, 184, Qt.LeftButton, Qt.NoModifier, 0);
             test.verify(test.gridDrags === 1 && test.activations === 2, "vertical Grid gesture drags a file without clicking");
             test.verify(viewport.contentY === beforeDragY, "Flickable does not steal the file drag");
             events.keyClickChar("A", Qt.ShiftModifier, 0);
@@ -260,24 +278,28 @@ Scope {
         interval: stage === 2 ? 1500 : 700
         onTriggered: {
             const viewport = lookup.findChild(grid, "stackGridViewport");
+            // The first row's first and last cells.
+            const column = grid.columns - 1;
+            const firstX = viewport.x + grid.cellWidth / 2;
+            const lastX = viewport.x + (column + 0.5) * grid.cellWidth;
             if (stage === 0) {
                 grid.resetSession();
                 rows.clear();
                 for (let i = 0; i < 50; i++) rows.append(test.row(i));
                 source.selectionReady();
                 grid.filterPending = false;
-                events.mouseWheel(grid, 100, 300, Qt.NoButton, Qt.NoModifier, 0, -120, 0);
+                events.mouseWheel(grid, firstX, 300, Qt.NoButton, Qt.NoModifier, 0, -120, 0);
                 test.verify(viewport.moving, "a wheel notch starts the scroll motion");
             } else if (stage === 1) {
                 test.verify(!viewport.moving && viewport.contentY === Qt.styleHints.wheelScrollLines * 24,
                     "a wheel notch scrolls a few lines and settles (" + viewport.contentY + ")");
-                // Column 2's first cell now reaches up under the header.
+                // The last column's first cell now reaches up under the header.
                 const current = grid.currentIndex;
-                events.mouseMove(grid, 450, 80, 0, Qt.NoButton, Qt.NoModifier);
-                test.verify(grid.currentIndex === current && current !== 2, "cells under the header take no hover");
-                events.mouseMove(grid, 450, 150, 0, Qt.NoButton, Qt.NoModifier);
-                test.verify(grid.currentIndex === 2, "cells below the header take hover");
-                events.mouseWheel(grid, 100, 300, Qt.NoButton, Qt.NoModifier, 0, 240, 0);
+                events.mouseMove(grid, lastX, 80, 0, Qt.NoButton, Qt.NoModifier);
+                test.verify(grid.currentIndex === current && current !== column, "cells under the header take no hover");
+                events.mouseMove(grid, lastX, 150, 0, Qt.NoButton, Qt.NoModifier);
+                test.verify(grid.currentIndex === column, "cells below the header take hover");
+                events.mouseWheel(grid, firstX, 300, Qt.NoButton, Qt.NoModifier, 0, 240, 0);
                 lowest.value = 0;
                 lowest.start();
             } else {

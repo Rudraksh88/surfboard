@@ -37,13 +37,15 @@ ShaderEffect {
     // A capsule's requested radius, which the painter's fades are sized from
     // (clamped to 32 like TooltipSurface).
     property real bodyRadius: Math.min(32, first.height / 2)
+    // The fill and the glass's dark ring strength default to the tooltip's
+    // (the Grid's pill sets its own, GridStyle).
     property color fillColor: TooltipStyle.fillColor
+    property real outerOpacity: TooltipStyle.glassOuterOpacity
     readonly property real deepDepth: Math.max(0, Math.min(64, TooltipStyle.glassDeepDepth))
     readonly property real deepLight: TooltipStyle.glassDeepLight
     readonly property real rimDepth: Math.max(0, Math.min(12, TooltipStyle.glassRimDepth))
     readonly property real rimLight: TooltipStyle.glassRimLight
     readonly property real outerWidth: Math.max(0.25, Math.min(3, TooltipStyle.glassOuterWidth))
-    readonly property real outerOpacity: TooltipStyle.glassOuterOpacity
     readonly property real outerCenterStrength: TooltipStyle.glassOuterCenterStrength
     readonly property real outerCornerReach: TooltipStyle.glassOuterCornerReach
     fragmentShader: "qrc:/surfboard/stacks/glassblob.frag.qsb"

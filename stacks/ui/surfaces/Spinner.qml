@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 
 // The iOS indeterminate spinner: spokes around a circle, each dimmer than the
 // one ahead of it, stepped round rather than swept. The discrete tick is what
@@ -24,7 +25,8 @@ Item {
         Rectangle {
             required property int index
 
-            width: Math.max(1, root.size * 0.115)
+            // No thinner than 1.8 px, so a small spinner still reads.
+            width: Math.max(1.8, root.size * 0.115)
             height: root.size * 0.3
             radius: width / 2
             color: root.color
@@ -46,5 +48,16 @@ Item {
         interval: Math.max(16, root.cycle / root.spokes)
         repeat: true
         onTriggered: root.rotation = (root.rotation + 360 / root.spokes) % 360
+    }
+
+    // MacWhiteLabel's main-variant effect, so the spinner sits in the same
+    // "Mac white" as a title beside it (give it that label's opacity too).
+    layer.enabled: visible
+    layer.smooth: true
+    layer.textureSize: Qt.size(width * 2.2, height * 2.2)
+    layer.effect: MultiEffect {
+        brightness: 0.88
+        contrast: 0.1
+        saturation: 1.0
     }
 }

@@ -17,33 +17,30 @@ Item {
     property string kind: ""
     property bool selected: false
     property real maxTextWidth: width - 24
-    readonly property real rowHeight: GridStyle.rowHeight
     readonly property real padY: GridStyle.labelPaddingY
     readonly property var nameLines: LabelShape.wrapName(name, maxTextWidth,
-        text => metrics.advanceWidth(text),
-        (text, width) => metrics.elidedText(text, Qt.ElideMiddle, width))
+        text => GridStyle.nameMetrics.advanceWidth(text),
+        (text, width) => GridStyle.nameMetrics.elidedText(text, Qt.ElideMiddle, width))
+    // Each row's text box ({text, detail, width, top, height}), measured in
+    // the font it is drawn with; size and kind rows are smaller.
     readonly property var rows: {
         const rows = nameLines.map(text => ({ text: text, detail: false }));
         if (size) rows.push({ text: size, detail: true });
         if (kind) rows.push({ text: kind, detail: true });
+        let top = padY;
+        for (const row of rows) {
+            const metrics = row.detail ? GridStyle.detailMetrics : GridStyle.nameMetrics;
+            row.width = Math.min(maxTextWidth, metrics.advanceWidth(row.text));
+            row.height = row.detail ? GridStyle.detailRowHeight : GridStyle.rowHeight;
+            row.top = top;
+            top += row.height;
+        }
         return rows;
     }
     readonly property string fillPath: LabelShape.connectedPath(LabelShape.rowRects(
-        rows.map((row, index) => ({
-            width: Math.min(maxTextWidth, metrics.advanceWidth(row.text)),
-            top: padY + index * rowHeight,
-            height: rowHeight
-        })), width / 2, GridStyle.labelPaddingX, padY), GridStyle.labelRadius)
-    implicitHeight: rows.length * rowHeight + padY * 2
+        rows, width / 2, GridStyle.labelPaddingX, padY), GridStyle.labelRadius)
+    implicitHeight: rows.reduce((height, row) => height + row.height, padY * 2)
 
-    FontMetrics {
-        id: metrics
-        font.family: GridStyle.fontFamily
-        font.pixelSize: GridStyle.fontPixelSize
-        font.weight: GridStyle.fontWeight
-        font.variableAxes: GridStyle.fontVariableAxes
-        font.features: GridStyle.fontFeatures
-    }
     Shape {
         anchors.fill: parent
         opacity: label.selected ? 1 : 0
@@ -62,10 +59,9 @@ Item {
         model: label.rows
         Text {
             required property var modelData
-            required property int index
-            y: label.padY + index * label.rowHeight
+            y: modelData.top
             width: label.width
-            height: label.rowHeight
+            height: modelData.height
             text: modelData.text
             color: label.selected ? GridStyle.selectedTextColor
                 : modelData.detail ? GridStyle.detailColor : GridStyle.nameColor
@@ -73,10 +69,11 @@ Item {
                 ColorAnimation { duration: GridStyle.highlightFadeMs; easing.type: Easing.OutCubic }
             }
             font.family: GridStyle.fontFamily
-            font.pixelSize: GridStyle.fontPixelSize
-            font.weight: GridStyle.fontWeight
-            font.variableAxes: GridStyle.fontVariableAxes
+            font.pixelSize: modelData.detail ? GridStyle.detailFontPixelSize : GridStyle.fontPixelSize
+            font.weight: modelData.detail ? GridStyle.fontWeight : GridStyle.nameFontWeight
+            font.variableAxes: modelData.detail ? GridStyle.fontVariableAxes : GridStyle.nameFontVariableAxes
             font.features: GridStyle.fontFeatures
+            font.letterSpacing: GridStyle.letterSpacing
             renderType: Text.NativeRendering
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter

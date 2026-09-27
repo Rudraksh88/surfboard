@@ -25,7 +25,10 @@ Scope {
     property int gridRows: 1
     property bool gridSized: false
     Component.onCompleted: {
-        QuickshellSettings.watchFiles = false;
+        // No live reload: a package upgrade replacing these files under the
+        // resident helper reloaded it and crashed quickshell 0.3.0 (its file
+        // watcher). QuickshellSettings.watchFiles does not stop that reload.
+        Quickshell.watchFiles = false;
         if (hosted) host.send({event: "ready"});
     }
     // Small UI state that outlives the helper: the Grid subtitle mode. The
@@ -171,9 +174,12 @@ Scope {
     property real arrowAnchor: -1
     property int requestedLimit: Number(Quickshell.env("SURFBOARD_STACK_LIMIT") || (grid ? "50" : "8"))
 
+    // A close requested while a file is being dragged (host close, focus
+    // loss) waits for the native source to be released; see dragFinished.
+    property bool closeAfterDrag: false
     function close() {
         if (closing) return;
-        if (fileActions.dragging) return; // dragFinished closes after the native source is released
+        if (fileActions.dragging) { closeAfterDrag = true; return; }
         closing = true;
         fileActions.dismissPopup();
         report("closing");
@@ -218,6 +224,8 @@ Scope {
             }
         }
         onErrorChanged: {
+            // An unavailable Grid opens one row tall around its explanation.
+            if (error && !app.gridSized) { app.gridRows = 1; app.gridSized = true; }
             if (error && !panel.visible) { panel.visible = true; motion.restart(); app.focusView(); }
         }
         Component.onCompleted: { if (!app.hosted) refresh(); }
@@ -296,7 +304,14 @@ Scope {
                 id: fileActions
                 objectName: "stackFileActions"
                 onActionAccepted: app.close()
-                onDragFinished: app.close()
+                // A drop somewhere closes the stack; a drag abandoned (Escape,
+                // released over the stack or anywhere nothing takes it) leaves
+                // it open to pick again.
+                onDragFinished: accepted => {
+                    const requested = app.closeAfterDrag;
+                    app.closeAfterDrag = false;
+                    if (accepted || requested) app.close();
+                }
                 onFinished: Qt.quit()
                 onFailed: message => { app.actionError = message; actionErrorTimer.restart(); }
                 onInteractingChanged: {
@@ -355,7 +370,8 @@ Scope {
                     : Math.max(0, Math.min(panel.screen.width, app.arrowAnchor))) - panel.margins.left
                 progress: app.progress
                 contentOpacity: surfaceFade.available ? 1 : app.progress
-                filterPending: filterDelay.running || !source.selected
+                // Waiting for a selection; a folder that failed has none coming.
+                filterPending: filterDelay.running || (!source.selected && !source.error)
                 onActivated: uri => app.activate(uri)
                 onMenuRequested: (anchor, uri, position) => fileActions.showMenu(anchor, uri, position)
                 onDragRequested: (uri, icon, preview) => fileActions.startDrag(uri, icon, preview)
@@ -368,9 +384,11 @@ Scope {
                     filterDelay.restart();
                 }
             }
+            // Fan's error and either view's empty state; the Grid explains an
+            // unavailable folder itself (GridUnavailable).
             TooltipLabel {
                 anchors.centerIn: parent
-                visible: !!source.error || (source.selected && source.model.count === 0)
+                visible: (!!source.error && !app.grid) || (source.selected && source.model.count === 0)
                 text: source.error || (source.query ? "No matching files" : "This folder is empty")
                 maximumWidth: parent.width-20
                 opacity: surfaceFade.available ? 1 : app.progress

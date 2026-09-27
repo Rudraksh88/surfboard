@@ -6,15 +6,30 @@
 #include <QtWaylandClient/QWaylandClientExtensionTemplate>
 #include <qpa/qplatformnativeinterface.h>
 #include "qwayland-alpha-modifier-v1.h"
+#include <wayland-client.h>
+#include <unistd.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
+// Protocol requests are safe only from the process that made the objects and
+// while its connection lives. A forked copy of the helper once tore itself
+// down and crashed destroying the alpha-modifier global: a child shares the
+// parent's Wayland socket, so its requests would land on the parent's
+// connection. Without a live connection the process is exiting anyway.
+static bool connectionUsable(pid_t owner) {
+    if (getpid() != owner) return false;
+    auto *native = QGuiApplication::platformNativeInterface();
+    auto *display = native ? static_cast<wl_display *>(native->nativeResourceForIntegration("wl_display")) : nullptr;
+    return display && wl_display_get_error(display) == 0;
+}
+
 class AlphaManager : public QWaylandClientExtensionTemplate<AlphaManager>,
                      public QtWayland::wp_alpha_modifier_v1 {
 public:
-    AlphaManager() : QWaylandClientExtensionTemplate(1) { initialize(); }
-    ~AlphaManager() override { if (isInitialized()) destroy(); }
+    AlphaManager() : QWaylandClientExtensionTemplate(1), owner(getpid()) { initialize(); }
+    ~AlphaManager() override { if (isInitialized() && connectionUsable(owner)) destroy(); }
+    const pid_t owner;
 };
 
 SurfaceFade::SurfaceFade(QQuickItem *parent) : QQuickItem(parent) {
@@ -79,7 +94,7 @@ void SurfaceFade::stage() {
 
 void SurfaceFade::release() {
     if (m_surface) {
-        wp_alpha_modifier_surface_v1_destroy(m_surface);
+        if (connectionUsable(m_manager->owner)) wp_alpha_modifier_surface_v1_destroy(m_surface);
         m_surface = nullptr;
     }
     m_sent = -1;

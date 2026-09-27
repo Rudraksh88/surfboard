@@ -138,8 +138,10 @@ Item {
                 width: root.cellWidth; height: root.cellHeight
                 readonly property real targetX: root.snap((index % root.columns) * width)
                 readonly property real targetY: root.snap(Math.floor(index / root.columns) * height)
+                // Opening and closing, cells gather at the pointer: at the
+                // visible body's bottom edge, wherever it is scrolled.
                 x: targetX * root.progress + (root.arrowX-scroll.x-width/2) * (1-root.progress)
-                y: targetY * root.progress + (scroll.bodyHeight-height/2) * (1-root.progress)
+                y: targetY * root.progress + (scroll.contentY+scroll.bodyHeight-height/2) * (1-root.progress)
                 opacity: root.contentOpacity
                 scale: 0.5 + 0.5 * root.progress
                 Item {
@@ -187,6 +189,21 @@ Item {
                 }
             }
         }
+    }
+    // A folder that cannot be listed: centred in the whole Grid, header
+    // included (user), and gathering at the pointer with the cells as the
+    // Grid opens and closes.
+    GridUnavailable {
+        id: unavailable
+        objectName: "stackGridUnavailable"
+        readonly property real bodyBottom: scroll.y + root.headerHeight + scroll.bodyHeight
+        visible: !!root.source.error
+        reason: root.source.error || ""
+        x: root.snap((parent.width - width) / 2) * root.progress + (root.arrowX - width / 2) * (1 - root.progress)
+        y: root.snap(scroll.y + (root.headerHeight + scroll.bodyHeight - height) / 2) * root.progress
+            + (bodyBottom - height / 2) * (1 - root.progress)
+        scale: 0.5 + 0.5 * root.progress
+        opacity: root.contentOpacity
     }
     // Cells scrolled under the header are only glimpsed there: no hover or
     // clicks reach them (wheel events still scroll).

@@ -29,6 +29,7 @@ Scope {
         property real bytes: 0
         property bool selected: true
         property bool busy: false
+        property string error: ""
         signal selectionReady()
     }
     Window {
@@ -299,6 +300,27 @@ Scope {
                 test.verify(grid.currentIndex === current && current !== column, "cells under the header take no hover");
                 events.mouseMove(grid, lastX, 150, 0, Qt.NoButton, Qt.NoModifier);
                 test.verify(grid.currentIndex === column, "cells below the header take hover");
+                // Closing while scrolled, cells still gather at the pointer on
+                // the visible body's bottom edge.
+                grid.progress = 0;
+                const bottom = viewport.y + grid.headerHeight + viewport.bodyHeight;
+                const cells = viewport.contentItem.children[0].children.filter(child => child.targetY !== undefined);
+                test.verify(cells.length > 0 && cells.every(cell => {
+                    const centre = cell.mapToItem(grid, cell.width / 2, cell.height / 2);
+                    return Math.abs(centre.x - grid.arrowX) < 0.5 && Math.abs(centre.y - bottom) < 0.5;
+                }), "scrolled cells collapse to the pointer at the body's bottom edge");
+                grid.progress = 1;
+                // A folder it cannot list shows the Unavailable state, centred
+                // in the whole Grid (header included), until the error clears.
+                const unavailable = lookup.findChild(grid, "stackGridUnavailable");
+                source.error = "This folder was moved or deleted.";
+                const middle = unavailable.mapToItem(grid, unavailable.width / 2, unavailable.height / 2);
+                test.verify(unavailable.visible && unavailable.reason === source.error
+                    && Math.abs(middle.x - grid.width / 2) < 1
+                    && Math.abs(middle.y - (viewport.y + (grid.headerHeight + viewport.bodyHeight) / 2)) < 1,
+                    "an unlistable folder shows its reason, centred in the Grid");
+                source.error = "";
+                test.verify(!unavailable.visible, "the Unavailable state clears with the error");
                 events.mouseWheel(grid, firstX, 300, Qt.NoButton, Qt.NoModifier, 0, 240, 0);
                 lowest.value = 0;
                 lowest.start();

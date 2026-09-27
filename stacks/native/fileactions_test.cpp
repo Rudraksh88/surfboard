@@ -314,6 +314,8 @@ private slots:
         actions.startDrag(QUrl::fromLocalFile(path), QStringLiteral("text-plain"));
         QVERIFY(retained);
         QCOMPARE(dragFinished.count(), 1);
+        // A cancelled drag reports no drop, so the stack can stay open.
+        QCOMPARE(dragFinished.takeFirst().at(0).toBool(), false);
         QTRY_COMPARE(finished.count(), 1);
         QVERIFY(QFile::exists(path));
     }

@@ -212,12 +212,14 @@ void FileActions::startDrag(const QUrl &url, const QString &iconName, const QUrl
     QPointer<FileActions> self(this);
     // Qt's native drag owns the Wayland data offer and runs until drop/cancel.
     // Keep its source window mapped and release outside-click interception first.
-    drag->exec(Qt::CopyAction | Qt::MoveAction | Qt::LinkAction, Qt::CopyAction);
+    // Wayland tells the source only whether a target accepted the drop, not
+    // where the pointer was released.
+    const auto action = drag->exec(Qt::CopyAction | Qt::MoveAction | Qt::LinkAction, Qt::CopyAction);
     drag->deleteLater();
     if (!self) return;
     m_dragging = false;
     emit interactingChanged();
-    emit dragFinished();
+    emit dragFinished(action != Qt::IgnoreAction);
     checkFinished();
 }
 

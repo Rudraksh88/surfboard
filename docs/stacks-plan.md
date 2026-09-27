@@ -902,6 +902,66 @@ backed-up effect with `0.1.0-5` and verified it (2026-09-26). A fully blur-free 
 through a new effect flag is parked on `parked/no-blur-shadow-2026-09-26` in
 both repositories.
 
+### Stack fixes after the Grid revamp — 2026-09-27
+
+User reports, each reproduced in the headless KWin before the fix:
+
+- **Closing while scrolled.** Cells gathered at `bodyHeight` in content
+  coordinates, so a scrolled Grid collapsed them towards a point raised by
+  `contentY`, into the header's blur strip and out of the clipped body. They
+  now gather at the pointer on the visible body's bottom edge wherever it is
+  scrolled (the search field was not involved).
+- **Abandoned drags.** Every drag closed the stack. `FileActions.dragFinished`
+  now says whether a target accepted the drop: a drop closes the stack, a
+  cancelled drag (Escape, released over the stack or anywhere nothing takes
+  it) leaves it open. Wayland tells a drag source only that, not where the
+  pointer was released. A close asked for during the drag still happens once
+  it ends.
+- **Missing folders.** A pinned folder that cannot be listed still opens and
+  says why. The Grid shows the user's `exclamationmark.triangle` glyph,
+  "Unavailable" at the folder name's weight and the reason, centred in the
+  whole one-row Grid (header included) in MacWhiteLabel's subdued vibrancy;
+  Fan shows the reason in its pill. `folder.py` words the reasons ("This
+  folder was moved or deleted.", "This folder's drive or network share isn't
+  connected." under `/run/media`, `/media`, `/mnt` or a GVFS share, no
+  permission, not a folder). The pin stays: the user removes it. (Unpinning a
+  deleted or moved folder on click, but not one on a mount location, shipped
+  in pkgrel 21 and was dropped once both views explained themselves.) The
+  Grid's spinner no longer spins for a folder that failed, and its folder
+  button no longer opens the previous folder.
+- **Crashes.** Missing folders did not crash the helper in the rig (Fan, Grid,
+  reopening, a folder vanishing while open, host exit). The user's two
+  quickshell core dumps that day had other causes. At 03:39 a package upgrade
+  replaced the QML under the running helper: quickshell reloaded it and
+  crashed in its file watcher. `QuickshellSettings.watchFiles = false` does
+  not stop that reload in quickshell 0.3.0; `Quickshell.watchFiles = false`
+  does (the rig replaced files as pacman does: two reloads before, none
+  after). At 01:44 a forked copy of the helper (its parent was the helper; it
+  did not exec) ran quickshell's teardown and crashed destroying the
+  alpha-modifier global. What forked it is not known. `SurfaceFade` now makes
+  protocol requests only from the process that created its objects and while
+  that connection has no error, so a forked copy can no longer write to the
+  helper's Wayland socket.
+- **Fan names elided early.** Tilted rows draw their name at 2x, which hints
+  up to 0.05 px wider than the 1x measure the pill was sized from; a width
+  landing exactly on the pixel grid then elided ("packaging", "patches"). The
+  pill now fits the wider of the two.
+
+Not changed: inside a stack window `Screen.devicePixelRatio` reads 2 while the
+window renders at 1.5 (a 100 x 50 item grabs 150 x 75), so the stack QML's
+device-pixel snapping rounds to half pixels at 1.5.
+
+Validation: Python 32 (reasons, mount locations), CTest 6/6 (a cancelled
+drag reports no drop), InteractionTest in both variants (scrolled cells
+collapse to the pointer; the Unavailable state shows its reason centred and
+clears with it), both hosted tests
+(`ShellKeyboardTest`: a missing folder opens the Grid's Unavailable state, a
+cancelled drag keeps the stack open, a drop closes it). Rig films and captures:
+the scrolled close before and after, the Unavailable Grid and Fan, a Fan label
+probe (3 of 23 short names truncated before, none after). Real drag-and-drop
+and focus after a cancelled drag need a live check (the headless KWin has no
+input devices); the user verified every fix live on pkgrel 21.
+
 ### Fan pill styling — 2026-09-22
 
 User direction: Fan labels are the dock icon tooltip with arrow height zero,

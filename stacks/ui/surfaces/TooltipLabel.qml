@@ -20,8 +20,10 @@ TooltipBubble {
     readonly property real dpr: Screen.devicePixelRatio
     function toGrid(v) { return Math.ceil(v * dpr) / dpr; }
     // Measured at 1x regardless of supersampling so every row's pill is the
-    // same height.
-    implicitWidth: toGrid(Math.min(maximumWidth, probe.implicitWidth + paddingX * 2))
+    // same height. The width also fits the text as drawn: hinted at 2x it can
+    // be a hair wider than at 1x, which elided short names on tilted rows.
+    implicitWidth: toGrid(Math.min(maximumWidth,
+        Math.max(probe.implicitWidth, title.implicitWidth / supersample) + paddingX * 2))
     implicitHeight: toGrid(probe.implicitHeight + paddingY * 2 + arrowHeight)
     Text {
         id: probe

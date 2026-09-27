@@ -23,19 +23,22 @@ Text {
 
     property string variant: "main"
     readonly property bool __sub: variant === "sub"
-    property int __fontWeight: __sub ? Font.Medium : 690
+    // The main variant's weight; a subdued label can take it too (the Grid's
+    // Unavailable title matches the folder name's).
+    readonly property int mainWeight: 690
+    property int weight: __sub ? Font.Medium : mainWeight
 
     textFormat: Text.PlainText
     color: __sub ? "#08FFFFFF" : Qt.rgba(1, 1, 1, 0.88)
     opacity: __sub ? 1.0 : 0.48
-    font.weight: __fontWeight
+    font.weight: weight
     font.letterSpacing: __sub ? 0 : -0.1
     font.features: ({ "cpsp": 1, "ss04": 1, "cv03": 1, "cv04": 1 })
     // Use the live VARIABLE Inter face (inter-font's InterVariable.ttf), not the static
     // "Inter" .ttc whose named instances make font.weight snap to the nearest step. Keeping
     // the wght axis on the same explicit value makes intermediate weights (e.g. 632, 650) render.
     font.family: "Inter Variable"
-    font.variableAxes: ({ "wght": __fontWeight })
+    font.variableAxes: ({ "wght": weight })
 
     layer.enabled: visible
     // Smooth sampling keeps the effect texture clean while the parent card

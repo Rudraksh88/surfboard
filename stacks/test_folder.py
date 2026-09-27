@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from PIL import Image
-from folder import select
+from folder import on_mount, select, unavailable_reason
 from previews import PreviewCache
 
 
@@ -60,6 +60,38 @@ class FolderTests(unittest.TestCase):
             select("/tmp", 51)
         with self.assertRaises(FileNotFoundError):
             select("/nonexistent-surfboard-test-folder")
+
+    def test_unavailable_reasons(self):
+        def reason(path):
+            try:
+                select(path)
+            except OSError as error:
+                return unavailable_reason(error, path)
+            return None
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "file").touch()
+            locked = root / "locked"
+            locked.mkdir()
+            self.assertEqual(reason(root / "gone"), "This folder was moved or deleted.")
+            self.assertEqual(reason(root / "file"), "This is no longer a folder.")
+            if os.geteuid() != 0:
+                locked.chmod(0)
+                try:
+                    self.assertEqual(reason(locked), "You don't have permission to open this folder.")
+                finally:
+                    locked.chmod(0o700)
+            # A link into a mount location counts as offline when its target is gone.
+            (root / "usb").symlink_to("/run/media/nobody/USB/Photos")
+            self.assertEqual(reason(root / "usb"), "This folder's drive or network share isn't connected.")
+        self.assertEqual(reason("/run/media/nobody/USB/Photos"),
+                         "This folder's drive or network share isn't connected.")
+
+    def test_mount_locations(self):
+        for path in ("/run/media/me/USB", "/media/disk/a", "/mnt/nas", "/mnt", "/run/user/1000/gvfs/smb-share:server=nas"):
+            self.assertTrue(on_mount(path), path)
+        for path in ("/home/me/mnt", "/run/mediafoo/x", "/mntx", "/run/user/1000/doc/x", "/run/user/1000", "/"):
+            self.assertFalse(on_mount(path), path)
 
 
 class PreviewTests(unittest.TestCase):

@@ -95,6 +95,24 @@ Scope {
                 break;
             case 10:
                 if (!test.verify(!test.panel.visible, "error-state Fan dismisses")) return;
+                test.open("grid", true);
+                break;
+            case 11: {
+                // A missing folder's Grid still opens and explains itself.
+                const unavailable = result.findChild(test.stack, "stackGridUnavailable");
+                if (!test.verify(test.panel.visible && unavailable.visible
+                        && unavailable.reason === "This folder was moved or deleted.",
+                    "an unlistable folder opens the Grid's Unavailable state")) return;
+                // An abandoned drag leaves the stack open; a drop closes it.
+                const actions = result.findChild(test.stack, "stackFileActions");
+                actions.dragFinished(false);
+                if (!test.verify(!test.stack.closing, "a cancelled drag keeps the stack open")) return;
+                actions.dragFinished(true);
+                test.verify(test.stack.closing, "a dropped file closes the stack");
+                break;
+            }
+            case 12:
+                if (!test.verify(!test.panel.visible, "a drop unmaps the surface")) return;
                 console.log("PASS: production Fan/Grid keyboard focus and Escape lifecycle");
                 Qt.quit();
             }

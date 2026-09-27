@@ -17,7 +17,10 @@ Item {
     property bool busy: false
     property bool selected: false
     property string error: ""
+    // Set by each selection; a folder that cannot be listed has none, so the
+    // Grid's folder button never opens the previous folder instead.
     property string folderUri: ""
+    onFolderChanged: folderUri = ""
     // Totals over every match of the current query (not just the selection):
     // visible entries scanned, matches, folders among them, bytes of files.
     property int entries: 0
@@ -118,7 +121,7 @@ Item {
             if (root.pending) root.start();
             else if (root.busy) {
                 root.busy = false;
-                root.error = "The folder request did not finish.";
+                root.error = "This folder couldn't be read.";
             }
         }
     }
@@ -127,7 +130,7 @@ Item {
         interval: 30000
         onTriggered: {
             root.cancel();
-            root.error = "The folder is taking too long to respond.";
+            root.error = "This folder is taking too long to respond.";
         }
     }
 }

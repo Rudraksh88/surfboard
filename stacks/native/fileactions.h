@@ -26,7 +26,8 @@ public:
 signals:
     void interactingChanged();
     void actionAccepted();
-    void dragFinished();
+    // accepted: a target took the drop; false when it was cancelled or refused.
+    void dragFinished(bool accepted);
     void finished();
     void failed(const QString &message);
 private:

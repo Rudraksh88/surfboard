@@ -61,6 +61,36 @@ def select(folder, limit=50, query="", hidden=False):
     return dict(folder=str(folder), uri=folder.as_uri(), items=items, **counts)
 
 
+# Where drives and network shares come and go: a folder missing under one of
+# these is offline rather than moved or deleted.
+MOUNT_ROOTS = ("/run/media", "/media", "/mnt")
+
+
+def on_mount(path):
+    """True for a path under a removable or network mount location: the roots
+    above, or a GVFS share in /run/user/<uid>/gvfs."""
+    for candidate in {os.path.abspath(path), os.path.realpath(path)}:
+        parts = Path(candidate).parts
+        if any(Path(candidate).is_relative_to(root) for root in MOUNT_ROOTS):
+            return True
+        if parts[:3] == ("/", "run", "user") and len(parts) > 4 and parts[4] == "gvfs":
+            return True
+    return False
+
+
+def unavailable_reason(error, folder):
+    """Why a folder cannot be listed, as a sentence that reads on its own (the
+    Fan's pill) and under the Grid's Unavailable title."""
+    if isinstance(error, FileNotFoundError):
+        return ("This folder's drive or network share isn't connected." if on_mount(folder)
+                else "This folder was moved or deleted.")
+    if isinstance(error, NotADirectoryError):
+        return "This is no longer a folder."
+    if isinstance(error, PermissionError):
+        return "You don't have permission to open this folder."
+    return (error.strerror or str(error)).rstrip(".") + "."
+
+
 def main():
     # Quickshell cancels this one process on replacement/closure. Unwind active
     # preview generation so its temporary cache file is removed as well.
@@ -85,7 +115,10 @@ def main():
     started = time.monotonic()
     try:
         result = select(args.folder, args.limit, args.query, args.hidden)
-    except (OSError, ValueError) as error:
+    except OSError as error:
+        emit("error", message=unavailable_reason(error, args.folder))
+        return 1
+    except ValueError as error:
         emit("error", message=str(error))
         return 1
     emit("selection", **result, elapsed_ms=round((time.monotonic() - started) * 1000, 2))

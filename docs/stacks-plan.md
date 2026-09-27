@@ -947,9 +947,22 @@ User reports, each reproduced in the headless KWin before the fix:
   landing exactly on the pixel grid then elided ("packaging", "patches"). The
   pill now fits the wider of the two.
 
-Not changed: inside a stack window `Screen.devicePixelRatio` reads 2 while the
-window renders at 1.5 (a 100 x 50 item grabs 150 x 75), so the stack QML's
-device-pixel snapping rounds to half pixels at 1.5.
+**Device pixel ratio (follow-up, pkgrel 23).** Inside a stack window
+`Screen.devicePixelRatio` is the output's rounded-up integer scale (2 on the
+user's 1.5 output) while the window renders at 1.5 (a 100 x 50 item grabs
+150 x 75), so every "snap to the device grid" in the stack QML rounded to half
+pixels. Grid thumbnails, their highlight and frame sat at 40.5 device px in
+their cells (a half-covered edge column, now a single step), Fan's flat row
+and pill sizes missed the grid, its tilted rows rendered their layers at
+2.67x device where the comments intend 2x, and previews decoded at 200 px for
+150 px squares. The Grid, its scroll body and edges, Fan rows, pills and
+thumbnails now take `Window.window.devicePixelRatio` (Qt 6.11's effective
+ratio, with a change signal), falling back to the screen's only outside a
+window. InteractionTest checks, in the 1.5 rig, that the Grid uses the
+window's ratio and that thumbnail boxes and a pill land on whole device
+pixels (the old ratio fails it). Fan measured within about 1% of its old edge
+energy; whether tilted thin lines bead less at an exact 2:1 is the user's to
+judge live.
 
 Validation: Python 32 (reasons, mount locations), CTest 6/6 (a cancelled
 drag reports no drop), InteractionTest in both variants (scrolled cells

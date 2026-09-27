@@ -53,6 +53,11 @@ Scope {
             shown: 50; matches: 9120; directories: 170; bytes: 5 * 1024 * 1024 * 1024
             ready: true
         }
+        Surfaces.TooltipLabel {
+            id: pill
+            y: 200
+            text: "packaging"
+        }
         Surfaces.GridLabel {
             id: label
             width: 166
@@ -321,6 +326,15 @@ Scope {
                     "an unlistable folder shows its reason, centred in the Grid");
                 source.error = "";
                 test.verify(!unavailable.visible, "the Unavailable state clears with the error");
+                // Snapping uses the window's device pixel ratio (1.5 in the
+                // rig), not the output's integer scale (2): thumbnail boxes and
+                // pills land on whole device pixels.
+                const dpr = window.devicePixelRatio;
+                const whole = v => Math.abs(v * dpr - Math.round(v * dpr)) < 0.01;
+                const boxes = cells.map(cell => cell.children[0].mapToItem(null, 0, 0));
+                test.verify(grid.dpr === dpr && pill.dpr === dpr && boxes.every(p => whole(p.x) && whole(p.y))
+                    && whole(pill.width) && whole(pill.height),
+                    "snapping lands on whole device pixels at " + dpr + " (grid " + grid.dpr + ")");
                 events.mouseWheel(grid, firstX, 300, Qt.NoButton, Qt.NoModifier, 0, 240, 0);
                 lowest.value = 0;
                 lowest.start();

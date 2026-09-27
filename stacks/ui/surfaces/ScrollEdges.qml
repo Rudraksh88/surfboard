@@ -14,7 +14,8 @@ ShaderEffect {
     property real bottomStrength: 0
     readonly property vector2d direction: Qt.vector2d(1, 0)
     readonly property real itemHeight: height
-    readonly property real dpr: Screen.devicePixelRatio
+    // The window's ratio, not the output's integer one (see GridView.dpr).
+    readonly property real dpr: Window.window ? Window.window.devicePixelRatio : Screen.devicePixelRatio
     // Layers render at the device pixel ratio.
     readonly property vector2d texel: Qt.vector2d(1 / Math.max(1, width * dpr), 1 / Math.max(1, height * dpr))
     readonly property real topBlur: GridStyle.headerEdgeBlur

@@ -17,7 +17,9 @@ TooltipBubble {
     property alias textItem: title
 
     // Sizes land on the device pixel grid so the surface texture maps 1:1.
-    readonly property real dpr: Screen.devicePixelRatio
+    // The window's ratio, not the output's integer one (1.5, not 2, on a
+    // 1.5-scale output).
+    readonly property real dpr: Window.window ? Window.window.devicePixelRatio : Screen.devicePixelRatio
     function toGrid(v) { return Math.ceil(v * dpr) / dpr; }
     // Measured at 1x regardless of supersampling so every row's pill is the
     // same height. The width also fits the text as drawn: hinted at 2x it can

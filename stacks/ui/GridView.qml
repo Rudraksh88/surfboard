@@ -34,7 +34,9 @@ Item {
     property int rows: 1
     readonly property int thumbnailBox: 112
     readonly property int thumbnailSize: 100
-    readonly property real dpr: Screen.devicePixelRatio
+    // The window's own device pixel ratio: on a fractional output (1.5)
+    // Screen.devicePixelRatio is the output's rounded-up integer scale (2).
+    readonly property real dpr: Window.window ? Window.window.devicePixelRatio : Screen.devicePixelRatio
     // Cells land on the device grid so labels, frames and previews stay crisp
     // at fractional scales (166 px columns are 207.5 device px at 1.25).
     function snap(v) { return Math.round(v * dpr) / dpr; }

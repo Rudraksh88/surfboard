@@ -18,7 +18,8 @@ Flickable {
     default property alias cells: body.data
     // The visible height between the header and the bottom padding.
     readonly property real bodyHeight: height - headerHeight - bottomPadding
-    readonly property real dpr: Screen.devicePixelRatio
+    // The window's ratio, not the output's integer one (see GridView.dpr).
+    readonly property real dpr: Window.window ? Window.window.devicePixelRatio : Screen.devicePixelRatio
     contentHeight: headerHeight + rowsHeight + bottomPadding
     interactive: false
     clip: true

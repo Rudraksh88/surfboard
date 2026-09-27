@@ -31,6 +31,8 @@ Item {
     // Preserve the theme icon's supersampled layer. The preview mask/frame
     // uses its own coverage shader and shadow layer.
     property real supersample: 1
+    // The window's ratio, not the output's integer one (1.5, not 2).
+    readonly property real dpr: Window.window ? Window.window.devicePixelRatio : Screen.devicePixelRatio
     readonly property bool hovered: pointer.containsMouse
     readonly property bool framed: !!preview && previewImage.status === Image.Ready
     // shared-mime-info icon for the file, falling back to the adapter's coarse name.
@@ -53,8 +55,8 @@ Item {
         layer.enabled: root.supersample > 1
         layer.smooth: true
         layer.mipmap: true
-        layer.textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio * root.supersample),
-            Math.ceil(height * Screen.devicePixelRatio * root.supersample))
+        layer.textureSize: Qt.size(Math.ceil(width * root.dpr * root.supersample),
+            Math.ceil(height * root.dpr * root.supersample))
         Image {
             id: iconImage
             anchors.fill: parent

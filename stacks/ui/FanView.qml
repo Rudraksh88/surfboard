@@ -41,7 +41,8 @@ Item {
             // snapped to the device grid so its textures map 1:1 (1.5x scale
             // puts odd logical coordinates on half device pixels).
             readonly property bool tilted: Layout.angle(index, root.count) > 0
-            readonly property real dpr: Screen.devicePixelRatio
+            // The window's ratio, not the output's integer one (1.5, not 2).
+            readonly property real dpr: Window.window ? Window.window.devicePixelRatio : Screen.devicePixelRatio
             function snap(v) { return Math.round(v * dpr) / dpr; }
             x: snap(root.originX - width/2 + Layout.offset(index, root.count) * pose)
             y: snap(root.height - Layout.bottomPadding - height - index * Layout.step * pose)

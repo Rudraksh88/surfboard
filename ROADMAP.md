@@ -37,9 +37,12 @@ commit when you do.
 
 - Fan and Grid folder pins: bounded recent-file stacks (Grid at most 50, Fan
   default 8) with image/video previews, native file actions and drag-out. Dock
-  integration and pre-packaging hardening are done, user-verified on one output.
-  Packaged on the system Quickshell and user-verified (`0.1.0-3`). Pending: the
-  [Grid visual revamp](docs/stacks-grid-revamp.md), multi-output validation. PDF
+  integration, pre-packaging hardening, packaging on the system Quickshell and
+  the [Grid visual revamp](docs/stacks-grid-revamp.md) are done, user-verified
+  on one output (master builds package release 26). Pending: multi-output and
+  hot-unplug validation; the settings stage (Grid glass and selection accent,
+  `GridStyle` tunables, thumbnail and video-preview settings, a Fan bend slider,
+  live settings for the resident helper); Fan's tilted thin-line beading. PDF
   previews are deprioritized (last, or skipped).
   [Current state, scope and chronology](docs/stacks-plan.md); detail in
   [teardown](docs/stacks-blur-teardown.md), [thumbnails](docs/stacks-thumbnail-coverage.md)

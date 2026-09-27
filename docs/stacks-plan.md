@@ -5,37 +5,69 @@ This supersedes the discarded September 17–20 stack/provider implementation an
 its full-folder model. A working build or isolated rendering test is not feature
 completion. The first acceptance folder is the user's Downloads (8,500+ entries).
 
-## Current state — 2026-09-25
+## Current state — 2026-09-27
 
-**Works** from the installed package (`surfboard 0.1.0-3` on the system
-`quickshell`) and from a checkout, user-verified on a single output: folder pins
-from drops or `surfboard --pin`; per-pin Fan (default 8) or Grid (at most 50,
-type-to-filter) with View as / Maximum items menus; cached image and video
-previews; native file actions and drag-out; the open folder's tile becomes a
-close arrow, focus loss dismisses, and zoom/tooltips stay live over the stack;
-helper startup failures and open/close deadlines surface as dock notices; Open
-in File Manager launches isolated through the KIO companion. Packaging:
+**Works** from packages built from master (package release 26 at `c50e73a`, on
+the system `quickshell` 0.3.0) and from a checkout, user-verified on a single
+output: folder pins from drops or `surfboard --pin`; per-pin Fan (default 8) or
+Grid (at most 50, type-to-filter) with View as / Maximum items menus; cached
+image and video previews; native file actions and drag-out (a drop closes the
+stack, an abandoned drag leaves it open); the open folder's tile becomes a close
+arrow, focus loss dismisses, and zoom/tooltips stay live over the stack; a
+pinned folder that cannot be listed still opens and says why; helper startup
+failures and open/close deadlines surface as dock notices; Open in File Manager
+launches isolated through the KIO companion. Packaging:
 [layout, dependencies and validation](stacks-packaging.md) and
 [the system-Quickshell entry](#quickshell-from-pacman--2026-09-25).
 
+**Grid revamp: done** (2026-09-26 to 2026-09-27;
+[plan, measurements and progress log](stacks-grid-revamp.md)). The Grid has the
+mockup's size and the dock plate's glass with the tooltip arrow; thumbnail
+squares with name, size and kind labels on a shouldered selection fill; a header
+with the folder title, a cycling subtitle and a spinner; a glass pill whose
+search button opens a field while the folder button splits off with gooey
+spring physics; scrolling under progressively blurred edges with momentum and
+rubber-band overscroll; click to select, with a hover highlight; and subdued
+messages for an empty folder, an empty search and an unavailable folder. Each
+slice and nit round stopped for the user's live review, and the user's own
+cosmetic values are in `GridStyle`. Fan keeps its accepted look.
+
 **Pending:**
 
-- Grid visual revamp, in slices: [plan, decisions and progress](stacks-grid-revamp.md).
-  Grid thumbnails keep Fan's frame and drop shadow (user, 2026-09-26).
-- Multiple outputs and hot-unplug: unverified, only one output has been available.
-- Smaller: the resident helper keeps the tooltip settings it started with, and the
-  frame/shadow/video-thumbnail settings and a Fan bend slider are deferred to the
-  settings stage.
+- Multiple outputs and hot-unplug: unverified, only one output has been
+  available. The headless KWin rig can probably emulate two virtual outputs and
+  disable one with `kscreen-doctor` (opening on the second output, moving
+  between outputs, unplugging with a stack open); a real second monitor stays
+  the final check.
+- Settings stage: the Grid's glass and plate values (the dock plate's today), a
+  selection accent (white at 0.2 today), the `GridStyle` tunables (fonts, hover
+  and selection strengths, edge blur), thumbnail frame, shadow and video-preview
+  settings, a Fan bend slider, and live settings for the resident helper, which
+  keeps the tooltip settings it started with.
+- Fan tilted thin-line beading: open, see the
+  [resume note](#resume-note--2026-09-22-tilted-thin-line-beading); the user
+  leans towards a custom resampling shader. Since the device pixel ratio fix
+  (package release 23) tilted rows render their layers at exactly 2x; whether
+  that beads less is the user's to judge live.
 - PDF previews: deprioritized by the user (2026-09-26). Last in line, or skipped;
   PDFs keep their MIME icon meanwhile.
 
-**Evidence:** each dated section under [Progress](#progress) records its
-validation and limits. Live-run logs and captures are in ignored `build/`
-directories (`stacks-prepack-review/`, `stacks-guard-review/`,
-`stacks-dock-review/`, `stacks-pin-settings-review/`). Regressions: `cargo test`,
-frontend tests, `stacks/test_*.py` (`test_hosted.py` is opt-in and needs Wayland),
-CTest in `build/stacks-native`, QML tests in `stacks/ui/`. Topic detail: [teardown](stacks-blur-teardown.md),
-[thumbnails](stacks-thumbnail-coverage.md), [video](stacks-video-thumbnails.md).
+**Evidence:** each dated section under [Progress](#progress) and in the
+[Grid revamp log](stacks-grid-revamp.md#progress) records its validation and
+limits. Progress runs oldest first to 2026-09-27, followed by the Fan styling
+and thumbnail notes of 2026-09-22 and 2026-09-23. Live-run logs and captures
+are in ignored `build/` directories (`stacks-prepack-review/`,
+`stacks-guard-review/`, `stacks-dock-review/`, `stacks-pin-settings-review/`,
+`stacks-package-review/`, `stacks-blur-shadow-review/`); Grid revamp captures
+and films are in the headless KWin rig's run directories
+(`~/dev/surfboard-grid-rig/`, outside the repository, README there).
+Regressions: `cargo test`, frontend tests, `stacks/test_*.py` (`test_hosted.py`
+is opt-in and needs Wayland), the Node tests `stacks/*.test.cjs` (Fan layout,
+label shape, split and scroll motion), CTest in `build/stacks-native` (built by
+`scripts/stacks-run.sh --check`), QML tests in `stacks/ui/`. Run the Wayland
+tests in the headless rig, not on the live session. Topic detail:
+[teardown](stacks-blur-teardown.md), [thumbnails](stacks-thumbnail-coverage.md),
+[video](stacks-video-thumbnails.md).
 
 ## Product contract
 

@@ -10,6 +10,12 @@ dismisses, identity and request generations for asynchronous work, native menus
 and drag-out, focus-loss and close-tile dismissal, the panel's reported zone,
 and fade/teardown through `wp_alpha_modifier`.
 
+Status: done on 2026-09-27 (`c50e73a`, package release 26). All six slices,
+their nit rounds, a cosmetic pass, click to select and the Grid messages
+landed; the [Progress](#progress) log records each. Remaining Grid work (glass,
+accent and `GridStyle` settings) belongs to the settings stage in the plan's
+[current state](stacks-plan.md#current-state--2026-09-27).
+
 ## Target appearance
 
 Measured from the desktop mockup, which is a 2880×1800 capture of the user's

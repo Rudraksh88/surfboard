@@ -686,3 +686,36 @@ columns, centred). Both variants pass in the headless KWin, as do
 `GlassBlobTest` (0.42 / 0.90, unchanged) and both hosted tests. Headless
 captures of Downloads before and after the clean-ups match in the header and
 the pill; only the labels change.
+
+### Click to select — 2026-09-27
+
+Hover no longer selects, which made the Grid unlike a file manager (user).
+Hover only highlights, at half the selected look (`GridStyle.hoverOpacity`):
+the thumbnail square and the label fill, with the text colours unchanged.
+Arrow keys still select. A press selects (either button; a right click then
+asks for the menu), a double click opens, Enter opens the selection; Fan still
+opens on a single click (`FilePointer.clickSelects` is the Grid's). An item is
+its thumbnail square and padded text rows (a typed `containmentMask`: Qt
+ignores a mask whose `contains` is untyped); the rest of a cell, the margins
+and the header's empty space are empty space, and a press there clears the
+selection. With nothing selected, keys start at the first item (End: the
+last). A selected thumbnail square now shows 60% of its lift
+(`selectedSquareOpacity`), fainter than the label's fill: +17/255 over the
+glass in a capture, hover +8.
+
+Pressing an item or empty space takes focus from the search field, which
+closes when empty. Escape in an empty open field now only closes it and hands
+focus back without selecting anything; with text it still clears and closes
+the field, and a closed field's Escape dismisses the Grid. A fresh opening
+selects nothing (user, pkgrel 25): the first arrow key selects the first item,
+Home and End the first and last, a click the item under it. Search results
+still select their first match, so Enter in the field opens it, and a refresh
+without a search leaves nothing selected when the selected file is gone.
+
+Validation: InteractionTest in both variants (a fresh opening selects
+nothing, the first arrow key and Up select the first item, End the last,
+Right by a real key press; hover highlights without selecting, a click selects without opening, a double click opens, a right
+click selects and asks for the menu, empty space deselects and closes an
+empty field, Escape closes an empty field without dismissing or selecting;
+the drag gesture now starts on the thumbnail), both hosted tests. A rig
+capture hovering a cell next to the opening's selection shows both looks.

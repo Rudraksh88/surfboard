@@ -17,6 +17,7 @@ Scope {
     property int pointerMenus: 0
     property int pointerClicks: 0
     property int gridDrags: 0
+    property int gridMenus: 0
     property int stage: 0
     ListModel { id: rows }
     QtObject {
@@ -45,6 +46,7 @@ Scope {
             onDismissed: test.gridDismissals++
             onFilterChanged: query => { test.query = query; filterPending = true; }
             onDragRequested: (uri, icon, preview) => test.gridDrags++
+            onMenuRequested: (anchor, uri, position) => test.gridMenus++
         }
         Stacks.GridHeader {
             id: header
@@ -121,7 +123,15 @@ Scope {
             + JSON.stringify(drawn.map(text => [text.text, text.contentWidth])));
         for (let i = 0; i < 50; i++) rows.append(row(i));
         source.selectionReady();
-        verify(grid.currentIndex === 0, "initial selection");
+        verify(grid.currentIndex === -1, "a fresh opening selects nothing");
+        grid.moveSelection(1);
+        verify(grid.currentIndex === 0, "the first arrow key selects the first item");
+        grid.currentId = "";
+        grid.moveSelection(-grid.columns);
+        verify(grid.currentIndex === 0, "so does Up");
+        grid.currentId = "";
+        grid.moveSelection(100);
+        verify(grid.currentIndex === 49, "End with nothing selected selects the last item");
         grid.moveSelection(100);
         verify(grid.currentIndex === 49, "navigation clamps at last item");
         grid.filterPending = true;
@@ -136,7 +146,7 @@ Scope {
         verify(activatedUri === "file:///fixture/49", "activation uses retained identity");
         rows.clear(); rows.append(row(8));
         source.selectionReady();
-        verify(grid.currentIndex === 0, "removed selection falls back to first result");
+        verify(grid.currentIndex === -1, "a removed selection leaves nothing selected outside a search");
         grid.moveSelection(-100);
         grid.activateSelection();
         verify(activatedUri === "file:///fixture/8", "replacement activation is valid");
@@ -197,8 +207,8 @@ Scope {
             events.keyClick(Qt.Key_Down, Qt.NoModifier, 0);
             test.verify(grid.currentIndex === grid.columns, "Down advances a row");
             const beforeDragY = viewport.contentY;
-            // The first cell, beside its thumbnail; columns centre in the window.
-            const cellX = viewport.x + 10;
+            // The first cell's thumbnail; columns centre in the window.
+            const cellX = viewport.x + grid.cellWidth / 2;
             events.mousePress(grid, cellX, 124, Qt.LeftButton, Qt.NoModifier, 0);
             events.mouseMove(grid, cellX, 184, 0, Qt.LeftButton, Qt.NoModifier);
             events.mouseRelease(grid, cellX, 184, Qt.LeftButton, Qt.NoModifier, 0);
@@ -223,6 +233,11 @@ Scope {
             grid.resetSession();
             test.verify(test.query === "" && grid.currentId === "" && viewport.contentY === 0,
                 "new opening clears Grid filter, selection and scroll");
+            grid.filterPending = false;
+            grid.forceActiveFocus();
+            events.keyClick(Qt.Key_Right, Qt.NoModifier, 0);
+            test.verify(grid.currentIndex === 0, "Right with nothing selected selects the first item");
+            grid.currentId = "";
             const actions = lookup.findChild(grid, "stackGridActions");
             test.verify(!actions.searchOpen, "a new opening starts with the search field closed");
             grid.forceActiveFocus();
@@ -230,6 +245,11 @@ Scope {
             test.verify(actions.searchOpen && actions.inputFocused, "Tab opens the search field");
             events.keyClick(Qt.Key_Down, Qt.NoModifier, 0);
             test.verify(!actions.searchOpen && grid.activeFocus, "leaving an empty field closes it");
+            events.keyClick(Qt.Key_Tab, Qt.NoModifier, 0);
+            const selectedBefore = grid.currentIndex;
+            events.keyClick(Qt.Key_Escape, Qt.NoModifier, 0);
+            test.verify(!actions.searchOpen && grid.activeFocus && test.gridDismissals === 1
+                && grid.currentIndex === selectedBefore, "Escape closes an empty field without dismissing or selecting");
             events.keyClickChar("C", Qt.NoModifier, 0);
             test.verify(actions.searchOpen && test.query === "C", "typing opens the field with the text");
             events.keyClick(Qt.Key_Down, Qt.NoModifier, 0);
@@ -299,12 +319,32 @@ Scope {
             } else if (stage === 1) {
                 test.verify(!viewport.moving && viewport.contentY === Qt.styleHints.wheelScrollLines * 24,
                     "a wheel notch scrolls a few lines and settles (" + viewport.contentY + ")");
-                // The last column's first cell now reaches up under the header.
+                // The last column's first cell now reaches up under the header;
+                // its thumbnail shows below it at y 110.
                 const current = grid.currentIndex;
+                const lastCell = viewport.contentItem.children[0].children.find(child => child.index === column);
                 events.mouseMove(grid, lastX, 80, 0, Qt.NoButton, Qt.NoModifier);
-                test.verify(grid.currentIndex === current && current !== column, "cells under the header take no hover");
-                events.mouseMove(grid, lastX, 150, 0, Qt.NoButton, Qt.NoModifier);
-                test.verify(grid.currentIndex === column, "cells below the header take hover");
+                test.verify(!lastCell.hovered && current !== column, "cells under the header take no hover");
+                events.mouseMove(grid, lastX, 110, 0, Qt.NoButton, Qt.NoModifier);
+                test.verify(lastCell.hovered && grid.currentIndex === current, "hover highlights a cell without selecting it");
+                // A click selects without opening, a double click opens, a
+                // right click selects and asks for the menu, and a press on
+                // empty space (beside the thumbnail) deselects and closes an
+                // empty search field. Delays keep the clicks apart.
+                const opened = test.activations;
+                events.mouseClick(grid, lastX, 110, Qt.LeftButton, Qt.NoModifier, 1000);
+                test.verify(grid.currentIndex === column && test.activations === opened, "a click selects without opening");
+                events.mouseDoubleClickSequence(grid, lastX, 110, Qt.LeftButton, Qt.NoModifier, 1000);
+                test.verify(test.activations === opened + 1 && test.activatedUri === rows.get(column).uri,
+                    "a double click opens");
+                events.mouseClick(grid, firstX, 110, Qt.RightButton, Qt.NoModifier, 1000);
+                test.verify(grid.currentIndex === 0 && test.gridMenus === 1, "a right click selects and asks for the menu");
+                const searchActions = lookup.findChild(grid, "stackGridActions");
+                searchActions.openSearch();
+                events.mouseClick(grid, viewport.x + column * grid.cellWidth + 5, 110, Qt.LeftButton, Qt.NoModifier, 1000);
+                test.verify(grid.currentIndex === -1 && !searchActions.searchOpen && grid.activeFocus,
+                    "empty space deselects and closes an empty search field (" + [grid.currentIndex,
+                        searchActions.searchOpen, grid.activeFocus] + ")");
                 // Closing while scrolled, cells still gather at the pointer on
                 // the visible body's bottom edge.
                 grid.progress = 0;

@@ -73,7 +73,20 @@ Item {
     }
     function moveSelection(delta) {
         if (filterPending) return;
-        select((currentIndex < 0 ? 0 : currentIndex) + delta, true);
+        // With nothing selected, keys start at the first item (End: the last).
+        if (currentIndex < 0) select(delta >= source.model.count ? source.model.count - 1 : 0, true);
+        else select(currentIndex + delta, true);
+    }
+    // A press on an item selects it and takes focus from the search field,
+    // which then closes if empty; a press on empty space clears the selection
+    // the same way. Hover only highlights.
+    function pick(index) {
+        forceActiveFocus();
+        select(index, false);
+    }
+    function clearSelection() {
+        forceActiveFocus();
+        currentId = "";
     }
     function activateSelection() {
         if (!filterPending && currentIndex >= 0)
@@ -81,11 +94,14 @@ Item {
     }
     Connections {
         target: root.source
-        // A fresh opening's first result sits at the top already; revealing it
-        // here would measure the viewport before the window grows to Grid size.
+        // A retained selection is revealed. Otherwise a fresh opening selects
+        // nothing (a click or the first arrow key picks) and search results
+        // select their first match, so Enter in the field opens it; either way
+        // the rows start at the top (revealing would measure the viewport
+        // before the window grows to Grid size).
         function onSelectionReady() {
             if (root.currentIndex >= 0) { root.select(root.currentIndex, true); return; }
-            root.select(0, false);
+            if (actions.text) root.select(0, false);
             scroll.scrollTo(0);
         }
     }
@@ -111,7 +127,7 @@ Item {
         anchors.fill: parent
         arrowX: root.arrowX
         opacity: root.contentOpacity
-        MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
+        MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onPressed: root.clearSelection() }
     }
     // Rows scroll under the header and down to the bottom edge (GridScroll):
     // the body spans the panel, on whole device pixels for its edge effect.
@@ -137,6 +153,7 @@ Item {
                 required property bool directory
                 required property real size
                 readonly property bool current: index === root.currentIndex
+                readonly property bool hovered: cellPointer.containsMouse
                 width: root.cellWidth; height: root.cellHeight
                 readonly property real targetX: root.snap((index % root.columns) * width)
                 readonly property real targetY: root.snap(Math.floor(index / root.columns) * height)
@@ -154,7 +171,8 @@ Item {
                         rectWidth: box.width; rectHeight: box.height
                         cornerRadius: GridStyle.highlightRadius
                         lift: GridStyle.highlightLift
-                        opacity: cell.current ? 1 : 0
+                        opacity: cell.current ? GridStyle.selectedSquareOpacity
+                            : cell.hovered ? GridStyle.selectedSquareOpacity * GridStyle.hoverOpacity : 0
                         visible: opacity > 0
                         Behavior on opacity {
                             NumberAnimation { duration: GridStyle.highlightFadeMs; easing.type: Easing.OutCubic }
@@ -173,18 +191,31 @@ Item {
                     }
                 }
                 GridLabel {
+                    id: cellLabel
                     y: box.height + 4
                     width: cell.width
                     name: cell.name
                     bytes: cell.directory ? -1 : cell.size
                     kind: MimeIcons.description(cell.uri, cell.directory)
                     selected: cell.current
+                    hovered: cell.hovered
                 }
                 FilePointer {
+                    id: cellPointer
                     anchors.fill: parent
+                    // The item is its thumbnail square and text rows; the
+                    // rest of the cell is empty space. (Qt takes the mask only
+                    // with this typed signature.)
+                    containmentMask: QtObject {
+                        function contains(point: point): bool {
+                            return point.x >= box.x && point.x < box.x + box.width && point.y >= box.y
+                                && point.y < box.y + box.height || cellLabel.hits(point.x - cellLabel.x, point.y - cellLabel.y);
+                        }
+                    }
                     enabled: !root.filterPending
                     uri: cell.uri; icon: cell.icon; preview: cell.preview
-                    onEntered: root.select(cell.index, false)
+                    clickSelects: true
+                    onSelectRequested: root.pick(cell.index)
                     onActivated: uri => root.activated(uri)
                     onMenuRequested: (anchor, uri, position) => root.menuRequested(anchor, uri, position)
                     onDragRequested: (uri, icon, preview) => root.dragRequested(uri, icon, preview)
@@ -208,11 +239,13 @@ Item {
         opacity: root.contentOpacity
     }
     // Cells scrolled under the header are only glimpsed there: no hover or
-    // clicks reach them (wheel events still scroll).
+    // clicks reach them (wheel events still scroll). The header's own empty
+    // space is empty space too.
     MouseArea {
         width: parent.width; height: root.headerHeight
         hoverEnabled: true
         acceptedButtons: Qt.AllButtons
+        onPressed: root.clearSelection()
     }
     GridHeader {
         id: header
@@ -241,6 +274,7 @@ Item {
         onTextEdited: text => root.filterChanged(text)
         onActivate: root.activateSelection()
         onLeave: { root.forceActiveFocus(); root.moveSelection(0); }
+        onReturnFocus: root.forceActiveFocus()
         onDismissed: root.dismissed()
     }
 }

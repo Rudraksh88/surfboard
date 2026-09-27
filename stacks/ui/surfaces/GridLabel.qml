@@ -16,6 +16,8 @@ Item {
         : bytes === 1 ? qsTr("1 byte") : Qt.locale().formattedDataSize(bytes, 1, Locale.DataSizeIecFormat)
     property string kind: ""
     property bool selected: false
+    // Hover shows the fill fainter, without selecting.
+    property bool hovered: false
     property real maxTextWidth: width - 24
     readonly property real padY: GridStyle.labelPaddingY
     readonly property var nameLines: LabelShape.wrapName(name, maxTextWidth,
@@ -37,13 +39,17 @@ Item {
         }
         return rows;
     }
-    readonly property string fillPath: LabelShape.connectedPath(LabelShape.rowRects(
-        rows, width / 2, GridStyle.labelPaddingX, padY), GridStyle.labelRadius)
+    readonly property var rowRects: LabelShape.rowRects(rows, width / 2, GridStyle.labelPaddingX, padY)
+    readonly property string fillPath: LabelShape.connectedPath(rowRects, GridStyle.labelRadius)
+    // Whether a point (in this item) is on the text rows, padded as the fill.
+    function hits(x, y) {
+        return rowRects.some(rect => x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom);
+    }
     implicitHeight: rows.reduce((height, row) => height + row.height, padY * 2)
 
     Shape {
         anchors.fill: parent
-        opacity: label.selected ? 1 : 0
+        opacity: label.selected ? 1 : label.hovered ? GridStyle.hoverOpacity : 0
         visible: opacity > 0
         Behavior on opacity {
             NumberAnimation { duration: GridStyle.highlightFadeMs; easing.type: Easing.OutCubic }

@@ -55,8 +55,13 @@ QtObject {
     readonly property real labelPaddingY: 2
     readonly property real labelRadius: 5
     // Thumbnail highlight: light added by the subdued vibrancy, sized to the
-    // mockup's lift (about +36/255 over the glass).
+    // mockup's lift (about +36/255 over the glass). A selected square shows
+    // this share of it, fainter than the label's fill (user, 2026-09-27);
+    // hover shows the selected look (square and label fill) at hoverOpacity,
+    // without selecting.
     readonly property real highlightLift: 0.14
+    readonly property real selectedSquareOpacity: 0.6
+    readonly property real hoverOpacity: 0.5
     readonly property real highlightRadius: 6
     readonly property int highlightFadeMs: 150
     // The header's action pill (HeaderActions): a light fill in place of the

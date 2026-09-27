@@ -3,6 +3,9 @@
 STACKS_TEST_OUTPUT=eDP-1 python3 -m unittest discover -s stacks -p test_hosted.py
 All folder/cache state is disposable. The helper briefly maps real Fan windows.
 STACKS_TEST_LAUNCHER selects a staged/installed launcher for the lifecycle test.
+STACKS_TEST_UNPLUG_OUTPUT names a second output that the outputs test disables
+and re-enables with kscreen-doctor: set it only in a disposable compositor
+(the headless KWin rig), never in a desktop session.
 """
 import json
 import os
@@ -15,6 +18,86 @@ import time
 import unittest
 
 from runtime import resolve
+
+
+class Helper:
+    """A resident helper (launch.py --host) on disposable state in `root`, with
+    its event stream. Use as a context manager; `finish` checks a clean exit."""
+
+    def __init__(self, test, root):
+        self.test = test
+        launcher = Path(os.environ.get("STACKS_TEST_LAUNCHER") or Path(__file__).resolve().parent / "launch.py")
+        env = dict(os.environ, SURFBOARD_STACK_TOOLTIP="{}", SURFBOARD_STACK_PLATE="{}",
+                   SURFBOARD_STACK_STATE=str(root / "state.json"))
+        self.errors = (root / "stderr").open("w+")
+        self.process = subprocess.Popen(["python3", str(launcher), "--host", "--cache", str(root / "cache")],
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors,
+                                        text=True, env=env)
+        self.messages = queue.Queue()
+        self.lines = []
+        self.reader = threading.Thread(target=self.read, daemon=True)
+        self.reader.start()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        if self.process.poll() is None:
+            self.process.terminate()
+            self.process.wait(timeout=5)
+        if not self.process.stdin.closed:
+            self.process.stdin.close()
+        self.process.stdout.close()
+        self.errors.close()
+
+    def read(self):
+        for line in self.process.stdout:
+            self.lines.append(line)
+            try:
+                self.messages.put(json.loads(line))
+            except ValueError:
+                pass
+        self.messages.put({"event": "EOF"})
+
+    def send(self, **message):
+        self.process.stdin.write(json.dumps(message) + "\n")
+        self.process.stdin.flush()
+
+    def diagnostics(self):
+        self.errors.flush()
+        self.errors.seek(0)
+        return "".join(self.lines) + self.errors.read()
+
+    def wait(self, event, token=None):
+        """The next `event` (or one of a tuple of events) for `token`."""
+        events = (event,) if isinstance(event, str) else event
+        end = time.monotonic() + 8
+        while time.monotonic() < end:
+            try:
+                message = self.messages.get(timeout=max(.01, end - time.monotonic()))
+            except queue.Empty:
+                break
+            self.test.assertNotEqual(message.get("event"), "EOF", "helper exited: " + "".join(self.lines))
+            if message.get("event") in events and (token is None or message.get("token") == token):
+                return message
+        self.test.fail(f"No {event}/{token}: {self.diagnostics()}")
+
+    def quiet(self, seconds):
+        """Events arriving within `seconds`."""
+        end, events = time.monotonic() + seconds, []
+        while True:
+            try:
+                events.append(self.messages.get(timeout=max(.01, end - time.monotonic())))
+            except queue.Empty:
+                return events
+
+    def finish(self):
+        self.process.stdin.close()
+        self.test.assertEqual(self.process.wait(timeout=8), 0)
+        self.reader.join(timeout=2)
+        diagnostics = self.diagnostics()
+        for problem in ("ReferenceError", "TypeError", "Cannot assign", "is not a type"):
+            self.test.assertNotIn(problem, diagnostics)
 
 
 @unittest.skipUnless(os.environ.get("STACKS_TEST_OUTPUT"), "requires explicit Wayland output")
@@ -63,106 +146,135 @@ class HostedTests(unittest.TestCase):
             for i in range(60):
                 (first / f"file-{i}.txt").write_text("fixture")
             (second / "two.txt").write_text("two")
-            launcher = Path(os.environ.get("STACKS_TEST_LAUNCHER") or Path(__file__).resolve().parent / "launch.py")
-            env = dict(os.environ, SURFBOARD_STACK_TOOLTIP="{}", SURFBOARD_STACK_PLATE="{}",
-                       SURFBOARD_STACK_STATE=str(root / "state.json"))
-            with (root / "stderr").open("w+") as errors:
-                process = subprocess.Popen(["python3", str(launcher), "--host", "--cache", str(root / "cache")],
-                                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
-                                           text=True, env=env)
-                messages = queue.Queue()
-                lines = []
-
-                def read():
-                    for line in process.stdout:
-                        lines.append(line)
-                        try:
-                            messages.put(json.loads(line))
-                        except ValueError:
-                            pass
-                    messages.put({"event": "EOF"})
-
-                reader = threading.Thread(target=read, daemon=True)
-                reader.start()
-
-                def send(**message):
-                    process.stdin.write(json.dumps(message) + "\n")
-                    process.stdin.flush()
-
-                def wait(event, token=None):
-                    end = time.monotonic() + 8
-                    while time.monotonic() < end:
-                        try:
-                            message = messages.get(timeout=max(.01, end - time.monotonic()))
-                        except queue.Empty:
-                            break
-                        self.assertNotEqual(message.get("event"), "EOF", "helper exited: " + "".join(lines))
-                        if message.get("event") == event and (token is None or message.get("token") == token):
-                            return message
-                    errors.flush()
-                    errors.seek(0)
-                    self.fail(f"No {event}/{token}: {''.join(lines)}\n{errors.read()}")
+            with Helper(self, root) as helper:
+                send, wait = helper.send, helper.wait
 
                 def opening(token, folder=first, screen=None, view="fan", limit=None):
                     send(op="open", token=token, folder=str(folder),
                          screen=screen or os.environ["STACKS_TEST_OUTPUT"], x=1400, bottom=90, view=view, limit=limit)
 
+                wait("ready")
+                opening("1")
+                opened = wait("opened", "1")
+                shown = wait("shown", "1")
+                # The dock hides tooltips under this zone (relative to the
+                # anchor x). Fan: the whole panel until items arrive, then
+                # just the bottom row: its pill left of the icon, the icon's
+                # right edge (half of 64) right of the anchor.
+                self.assertGreater(opened["zone"][1] - opened["zone"][0], shown["zone"][1] - shown["zone"][0])
+                self.assertAlmostEqual(shown["zone"][1], 32, delta=1)
+                self.assertLess(shown["zone"][0], -32 - 14)
+                send(op="close", token="1")
+                wait("closing", "1")
+                opening("2")  # reverse the closing motion before its final commit
+                wait("shown", "2")
+                opening("3", second)
+                wait("closed", "2")
+                wait("shown", "3")
+                opening("4", first)
+                send(op="close", token="4")  # cancel a pending folder transfer
+                wait("closed", "4")
+                opening("5", second)
+                wait("shown", "5")
+                send(op="close", token="5")
+                wait("closed", "5")
+                self.assertIsNone(helper.process.poll(), "closed helper must remain reusable")
+                opening("6", screen="nonexistent-output")
+                wait("unavailable", "6")
+                opening("7", view="grid", limit=5)
+                shown = wait("shown", "7")
+                self.assertEqual((shown["view"], shown["items"]), ("grid", 5))
+                left, right = shown["zone"]  # Grid: its whole panel, centred on the anchor
+                self.assertLess(left, 0)
+                self.assertGreater(right, 0)
+                self.assertGreater(right - left, 400)
+                opening("8", view="grid", limit=99)
+                shown = wait("shown", "8")
+                self.assertEqual((shown["limit"], shown["items"]), (50, 50))
+                opening("9", view="fan", limit=3)
+                shown = wait("shown", "9")
+                self.assertEqual((shown["view"], shown["items"]), ("fan", 3))
+                opening("10", root / "missing")
+                wait("shown", "10")  # unavailable folder is a visible error, not a crash
+                helper.finish()
+
+    @unittest.skipUnless(os.environ.get("STACKS_TEST_UNPLUG_OUTPUT"),
+                         "requires a second output it may disable (a disposable compositor only)")
+    def test_outputs_transfer_and_unplug(self):
+        """A stack moves between outputs; it closes when its output goes away
+        while shown, opening or closing, stays when the other one goes, and
+        opens there again once the output returns."""
+        stay, gone = os.environ["STACKS_TEST_OUTPUT"], os.environ["STACKS_TEST_UNPLUG_OUTPUT"]
+
+        def output(state):
+            subprocess.run(["kscreen-doctor", f"output.{gone}.{state}"], check=True,
+                           capture_output=True, timeout=10)
+
+        with tempfile.TemporaryDirectory(prefix="surfboard-outputs-") as directory:
+            root = Path(directory)
+            folder = root / "folder"
+            folder.mkdir()
+            for i in range(30):
+                (folder / f"file-{i}.txt").write_text("fixture")
+            with Helper(self, root) as helper:
+                send, wait = helper.send, helper.wait
+
+                def opening(token, screen, view="grid"):
+                    send(op="open", token=token, folder=str(folder), screen=screen, x=600, bottom=90,
+                         view=view, limit=20)
+
+                def replug(token):
+                    # The helper learns of the returning output a moment later.
+                    output("enable")
+                    for attempt in range(20):
+                        opening(f"{token}.{attempt}", gone)
+                        if wait(("shown", "unavailable"), f"{token}.{attempt}")["event"] == "shown":
+                            send(op="close", token=f"{token}.{attempt}")
+                            wait("closed", f"{token}.{attempt}")
+                            return
+                        time.sleep(.25)
+                    self.fail("the returning output never took a stack")
+
                 try:
                     wait("ready")
-                    opening("1")
-                    opened = wait("opened", "1")
-                    shown = wait("shown", "1")
-                    # The dock hides tooltips under this zone (relative to the
-                    # anchor x). Fan: the whole panel until items arrive, then
-                    # just the bottom row: its pill left of the icon, the icon's
-                    # right edge (half of 64) right of the anchor.
-                    self.assertGreater(opened["zone"][1] - opened["zone"][0], shown["zone"][1] - shown["zone"][0])
-                    self.assertAlmostEqual(shown["zone"][1], 32, delta=1)
-                    self.assertLess(shown["zone"][0], -32 - 14)
-                    send(op="close", token="1")
-                    wait("closing", "1")
-                    opening("2")  # reverse the closing motion before its final commit
+                    opening("1", gone)
+                    wait("shown", "1")
+                    opening("2", stay, "fan")  # transfer: closes on the old output first
+                    wait("closed", "1")
                     wait("shown", "2")
-                    opening("3", second)
+                    opening("3", gone)
                     wait("closed", "2")
                     wait("shown", "3")
-                    opening("4", first)
-                    send(op="close", token="4")  # cancel a pending folder transfer
+                    output("disable")  # while shown
+                    wait("closed", "3")
+                    opening("4", stay)
+                    wait("shown", "4")
+                    send(op="close", token="4")
                     wait("closed", "4")
-                    opening("5", second)
-                    wait("shown", "5")
-                    send(op="close", token="5")
-                    wait("closed", "5")
-                    self.assertIsNone(process.poll(), "closed helper must remain reusable")
-                    opening("6", screen="nonexistent-output")
-                    wait("unavailable", "6")
-                    opening("7", view="grid", limit=5)
-                    shown = wait("shown", "7")
-                    self.assertEqual((shown["view"], shown["items"]), ("grid", 5))
-                    left, right = shown["zone"]  # Grid: its whole panel, centred on the anchor
-                    self.assertLess(left, 0)
-                    self.assertGreater(right, 0)
-                    self.assertGreater(right - left, 400)
-                    opening("8", view="grid", limit=99)
-                    shown = wait("shown", "8")
-                    self.assertEqual((shown["limit"], shown["items"]), (50, 50))
-                    opening("9", view="fan", limit=3)
-                    shown = wait("shown", "9")
-                    self.assertEqual((shown["view"], shown["items"]), ("fan", 3))
-                    opening("10", root / "missing")
-                    wait("shown", "10")  # unavailable folder is a visible error, not a crash
-                    process.stdin.close()
-                    self.assertEqual(process.wait(timeout=8), 0)
-                    reader.join(timeout=2)
-                    errors.flush()
-                    errors.seek(0)
-                    diagnostics = "".join(lines) + errors.read()
-                    for problem in ("ReferenceError", "TypeError", "Cannot assign", "is not a type"):
-                        self.assertNotIn(problem, diagnostics)
+                    opening("5", gone)
+                    wait("unavailable", "5")
+                    replug("6")
+                    opening("7", gone)
+                    wait("opened", "7")
+                    output("disable")  # while opening
+                    wait("closed", "7")
+                    replug("8")
+                    opening("9", gone)
+                    wait("shown", "9")
+                    send(op="close", token="9")
+                    wait("closing", "9")
+                    output("disable")  # while closing
+                    wait("closed", "9")
+                    self.assertFalse([m for m in helper.quiet(1) if m.get("event") == "closed"], "closed once")
+                    replug("10")
+                    opening("11", stay)
+                    wait("shown", "11")
+                    output("disable")  # the other output
+                    self.assertFalse([m for m in helper.quiet(1.5) if m.get("event") in ("closing", "closed")],
+                                     "a stack stays open when another output goes away")
+                    send(op="close", token="11")
+                    wait("closed", "11")
+                    replug("12")
+                    helper.finish()
                 finally:
-                    if process.poll() is None:
-                        process.terminate()
-                        process.wait(timeout=5)
-                    if not process.stdin.closed:
-                        process.stdin.close()
-                    process.stdout.close()
+                    subprocess.run(["kscreen-doctor", f"output.{gone}.enable"], capture_output=True, timeout=10)

@@ -39,8 +39,9 @@ commit when you do.
   default 8) with image/video previews, native file actions and drag-out. Dock
   integration, pre-packaging hardening, packaging on the system Quickshell and
   the [Grid visual revamp](docs/stacks-grid-revamp.md) are done, user-verified
-  on one output (master builds package release 29). Pending: multi-output and
-  hot-unplug validation; the settings stage (Grid glass and selection accent,
+  on one output (master builds package release 29). Multiple outputs and
+  hot-unplug pass in the headless rig (2026-09-28). Pending: a real second
+  monitor for that; the settings stage (Grid glass and selection accent,
   `GridStyle` tunables, thumbnail and video-preview settings, a Fan bend slider,
   live settings for the resident helper); Fan's tilted thin-line beading. PDF
   previews are deprioritized (last, or skipped).

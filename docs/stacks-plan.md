@@ -34,11 +34,19 @@ cosmetic values are in `GridStyle`. Fan keeps its accepted look.
 
 **Pending:**
 
-- Multiple outputs and hot-unplug: unverified, only one output has been
-  available. The headless KWin rig can probably emulate two virtual outputs and
-  disable one with `kscreen-doctor` (opening on the second output, moving
-  between outputs, unplugging with a stack open); a real second monitor stays
-  the final check.
+- Multiple outputs and hot-unplug: verified in the headless KWin rig with two
+  virtual outputs at mixed scales, a disabled output standing in for an unplug
+  ([details](#multiple-outputs-and-hot-unplug--2026-09-28)). Still open: a real
+  second monitor (the user has none), and a native menu or drag open during an
+  unplug (the headless KWin has no input devices).
+- Fan near a screen edge (known limitation, accepted for now, 2026-09-28): its
+  window stays whole on screen, so with the folder tile within about 300 px of
+  the left edge or 120 px of the right one, the Fan shifts off its tile (155 px
+  with the tile 20 px from the left edge, 77 px at 20 px from the right). A
+  centred dock on one wide screen never gets there; a full-width dock on a small
+  screen can. Options when it matters: mirror the Fan near the left edge
+  (labels on the right, curving the other way), or let the window's transparent
+  padding leave the screen (right edge only; untested whether KWin allows it).
 - Settings stage: the Grid's glass and plate values (the dock plate's today), a
   selection accent (white at 0.2 today), the `GridStyle` tunables (fonts, hover
   and selection strengths, edge blur), thumbnail frame, shadow and video-preview
@@ -1006,6 +1014,45 @@ the scrolled close before and after, the Unavailable Grid and Fan, a Fan label
 probe (3 of 23 short names truncated before, none after). Real drag-and-drop
 and focus after a cancelled drag need a live check (the headless KWin has no
 input devices); the user verified every fix live on pkgrel 21.
+
+### Multiple outputs and hot-unplug — 2026-09-28
+
+No real second monitor was available. The headless KWin rig ran two virtual
+outputs (`--output-count 2`) at mixed scales, 1.5 beside 1 or 1.25, and a 960 x
+600 logical output (scale 3) for small-screen layout; `kscreen-doctor ...
+disable` stood in for an unplug. The client sees both the same way (the
+`wl_output` goes away), though a real unplug's timing may differ. Rig-only
+drivers ran the real helper through its host protocol. The code for output
+transfer and removal (`shell.qml`'s transfer after the old surface's final
+commit, `onScreensChanged`) was already in place and needed no change.
+
+- A stack opens on the output the dock names, at its x, on either output. An
+  open on the other output closes the stack first and reopens it there.
+- Unplugging the stack's output while it is shown, opening or closing closes
+  it once (the host's tile reverts on `closed`); the helper stays resident
+  and opens on the remaining output. An open naming the missing output gets
+  `unavailable`; once the output returns, it opens there again.
+- Unplugging the other output leaves an open stack alone.
+- A stack moved between outputs of different scales (1.5 and 1.25, both
+  views) renders pixel-identical to a fresh opening on that output.
+- On the 960 x 600 output the Grid narrows to 944 px (five columns) and
+  scrolls, with its arrow stopping just inside the corner at either edge; Fan
+  fits four rows.
+- Fan near a screen edge shifts off its tile (see Current state): accepted for
+  now by the user.
+- The helper logged no warnings and exited cleanly after every run.
+
+Validation: `test_hosted.py` gains `test_outputs_transfer_and_unplug`, opt-in
+with `STACKS_TEST_UNPLUG_OUTPUT` (it disables and re-enables that output with
+`kscreen-doctor`, so only in a disposable compositor): transfer both ways,
+unplug while shown, opening and closing (one `closed` each), `unavailable` on
+the missing output, reopening after it returns, and the other output going
+away. The helper harness moved into a shared `Helper` class for both hosted
+tests. In the rig with two outputs all three hosted tests pass; with one
+output the new test skips and the others pass. With `onScreensChanged`
+disabled the new test fails ("No closed/3"). Python 33 (three opt-in skips).
+Rig drivers and captures: `multi-drive.py`, `multi-dpr.py`, `multi-small.py`,
+`session-hosted-multi.sh`, runs `grid-rig/mo-*`.
 
 ### Fan pill styling — 2026-09-22
 

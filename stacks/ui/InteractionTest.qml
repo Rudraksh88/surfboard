@@ -31,6 +31,7 @@ Scope {
         property bool selected: true
         property bool busy: false
         property string error: ""
+        property string query: ""
         signal selectionReady()
     }
     Window {
@@ -357,15 +358,15 @@ Scope {
                 grid.progress = 1;
                 // A folder it cannot list shows the Unavailable state, centred
                 // in the whole Grid (header included), until the error clears.
-                const unavailable = lookup.findChild(grid, "stackGridUnavailable");
+                const message = lookup.findChild(grid, "stackGridMessage");
                 source.error = "This folder was moved or deleted.";
-                const middle = unavailable.mapToItem(grid, unavailable.width / 2, unavailable.height / 2);
-                test.verify(unavailable.visible && unavailable.reason === source.error
-                    && Math.abs(middle.x - grid.width / 2) < 1
+                const middle = message.mapToItem(grid, message.width / 2, message.height / 2);
+                test.verify(message.visible && message.warning && message.title === "Unavailable"
+                    && message.detail === source.error && Math.abs(middle.x - grid.width / 2) < 1
                     && Math.abs(middle.y - (viewport.y + (grid.headerHeight + viewport.bodyHeight) / 2)) < 1,
                     "an unlistable folder shows its reason, centred in the Grid");
                 source.error = "";
-                test.verify(!unavailable.visible, "the Unavailable state clears with the error");
+                test.verify(!message.visible, "the Unavailable state clears with the error");
                 // Snapping uses the window's device pixel ratio (1.5 in the
                 // rig), not the output's integer scale (2): thumbnail boxes and
                 // pills land on whole device pixels.
@@ -375,6 +376,20 @@ Scope {
                 test.verify(grid.dpr === dpr && pill.dpr === dpr && boxes.every(p => whole(p.x) && whole(p.y))
                     && whole(pill.width) && whole(pill.height),
                     "snapping lands on whole device pixels at " + dpr + " (grid " + grid.dpr + ")");
+                // An empty folder and a search without matches say so in the
+                // same place as plain subdued text, worded by the result.
+                rows.clear();
+                source.selectionReady();
+                test.verify(message.visible && !message.warning && message.title === "This folder is empty"
+                    && !message.detail, "an empty folder says so");
+                source.query = "zz";
+                source.selectionReady();
+                test.verify(message.visible && message.title === "No matching files", "an empty search says so");
+                source.query = "";
+                test.verify(message.title === "No matching files", "the wording waits for the next result");
+                for (let i = 0; i < 50; i++) rows.append(test.row(i));
+                source.selectionReady();
+                test.verify(!message.visible, "the message clears when files show");
                 events.mouseWheel(grid, firstX, 300, Qt.NoButton, Qt.NoModifier, 0, 240, 0);
                 lowest.value = 0;
                 lowest.start();

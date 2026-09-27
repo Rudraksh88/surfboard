@@ -99,9 +99,9 @@ Scope {
                 break;
             case 11: {
                 // A missing folder's Grid still opens and explains itself.
-                const unavailable = result.findChild(test.stack, "stackGridUnavailable");
-                if (!test.verify(test.panel.visible && unavailable.visible
-                        && unavailable.reason === "This folder was moved or deleted.",
+                const message = result.findChild(test.stack, "stackGridMessage");
+                if (!test.verify(test.panel.visible && message.visible && message.title === "Unavailable"
+                        && message.detail === "This folder was moved or deleted.",
                     "an unlistable folder opens the Grid's Unavailable state")) return;
                 // An abandoned drag leaves the stack open; a drop closes it.
                 const actions = result.findChild(test.stack, "stackFileActions");

@@ -3,18 +3,22 @@ import QtQuick.Effects
 import QtQuick.Shapes
 import "surfaces"
 
-// The Grid's state for a folder it cannot list (moved or deleted, a drive or
-// share that isn't connected, no permission): the user's
-// exclamationmark.triangle glyph, "Unavailable" at the folder name's weight
-// and the reason, centred and all in MacWhiteLabel's subdued vibrancy.
+// A message centred in the Grid, all in MacWhiteLabel's subdued vibrancy: a
+// title at the folder name's weight and an optional detail line, under the
+// user's exclamationmark.triangle glyph for a folder it cannot list
+// ("Unavailable" and the reason); plain text for an empty folder or a search
+// with no matches.
 Column {
     id: root
-    property string reason: ""
+    property bool warning: false
+    property string title: ""
+    property string detail: ""
     property real maximumWidth: 360
     spacing: 5
 
     Item {
         id: icon
+        visible: root.warning
         // Glyph units to px. The item leaves half a unit round the glyph and
         // ten below it, its gap to the title (the effect layer clips to it).
         readonly property real unit: width / (glyph.width + 1)
@@ -22,7 +26,7 @@ Column {
         width: 36
         height: Math.round((glyph.height + 10) * unit)
         // The subdued label's colour and effect layer, as MacWhiteLabel does.
-        layer.enabled: root.visible
+        layer.enabled: root.visible && visible
         layer.smooth: true
         layer.textureSize: Qt.size(width * 2.2, height * 2.2)
         layer.effect: MultiEffect { brightness: 10.0; contrast: 8.8; saturation: 0.0 }
@@ -64,7 +68,7 @@ Column {
         variant: "sub"
         weight: mainWeight
         font.pixelSize: 15
-        text: qsTr("Unavailable")
+        text: root.title
     }
     MacWhiteLabel {
         anchors.horizontalCenter: parent.horizontalCenter
@@ -73,6 +77,7 @@ Column {
         font.pixelSize: 14
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
-        text: root.reason
+        visible: text.length > 0
+        text: root.detail
     }
 }

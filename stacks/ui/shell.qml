@@ -384,11 +384,10 @@ Scope {
                     filterDelay.restart();
                 }
             }
-            // Fan's error and either view's empty state; the Grid explains an
-            // unavailable folder itself (GridUnavailable).
+            // Fan's error and empty state; the Grid shows its own (GridMessage).
             TooltipLabel {
                 anchors.centerIn: parent
-                visible: (!!source.error && !app.grid) || (source.selected && source.model.count === 0)
+                visible: !app.grid && (!!source.error || (source.selected && source.model.count === 0))
                 text: source.error || (source.query ? "No matching files" : "This folder is empty")
                 maximumWidth: parent.width-20
                 opacity: surfaceFade.available ? 1 : app.progress

@@ -100,6 +100,7 @@ Item {
         // the rows start at the top (revealing would measure the viewport
         // before the window grows to Grid size).
         function onSelectionReady() {
+            root.emptySearch = !!root.source.query;
             if (root.currentIndex >= 0) { root.select(root.currentIndex, true); return; }
             if (actions.text) root.select(0, false);
             scroll.scrollTo(0);
@@ -223,15 +224,21 @@ Item {
             }
         }
     }
-    // A folder that cannot be listed: centred in the whole Grid, header
-    // included (user), and gathering at the pointer with the cells as the
-    // Grid opens and closes.
-    GridUnavailable {
-        id: unavailable
-        objectName: "stackGridUnavailable"
+    // Whether the empty result on screen came from a search: its wording
+    // follows the result, not the query still being typed.
+    property bool emptySearch: false
+    // An unavailable folder, an empty one or a search without matches:
+    // centred in the whole Grid, header included (user), and gathering at the
+    // pointer with the cells as the Grid opens and closes.
+    GridMessage {
+        id: message
+        objectName: "stackGridMessage"
+        readonly property bool unavailable: !!root.source.error
         readonly property real bodyBottom: scroll.y + root.headerHeight + scroll.bodyHeight
-        visible: !!root.source.error
-        reason: root.source.error || ""
+        visible: unavailable || root.source.model.count === 0
+        warning: unavailable
+        title: unavailable ? qsTr("Unavailable") : root.emptySearch ? qsTr("No matching files") : qsTr("This folder is empty")
+        detail: unavailable ? root.source.error : ""
         x: root.snap((parent.width - width) / 2) * root.progress + (root.arrowX - width / 2) * (1 - root.progress)
         y: root.snap(scroll.y + (root.headerHeight + scroll.bodyHeight - height) / 2) * root.progress
             + (bodyBottom - height / 2) * (1 - root.progress)

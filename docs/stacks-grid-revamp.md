@@ -719,3 +719,17 @@ click selects and asks for the menu, empty space deselects and closes an
 empty field, Escape closes an empty field without dismissing or selecting;
 the drag gesture now starts on the thumbnail), both hosted tests. A rig
 capture hovering a cell next to the opening's selection shows both looks.
+
+### Grid messages — 2026-09-27
+
+An empty folder and a search without matches no longer show a tooltip pill in
+the Grid: they say "This folder is empty" or "No matching files" in the
+Unavailable state's subdued title style, without the glyph, in the same place.
+`GridUnavailable.qml` became `GridMessage.qml` (optional glyph, title, detail)
+for all three. The wording follows the result on screen, so clearing a search
+does not flash "This folder is empty" before the files return. Fan keeps its
+pill.
+
+Validation: InteractionTest in both variants (empty folder and empty search
+wording, the wording held until the next result, the message clearing when
+files show), both hosted tests, and a headless capture of an empty folder.

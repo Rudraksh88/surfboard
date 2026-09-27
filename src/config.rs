@@ -169,6 +169,8 @@ key_string_enum_serde!(VisibilityMode);
 key_string_enum_serde!(LaunchAnimation);
 key_string_enum_serde!(CounterBadgeLabel);
 
+pub mod stacks;
+
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Config {
     #[serde(default)]
@@ -195,6 +197,10 @@ pub struct Config {
     /// Visibility of optional native context-menu provider sections.
     #[serde(default)]
     pub menus: MenuSettings,
+    /// Folder stacks: Grid glass and selection, thumbnails, video, Fan curve,
+    /// new-pin defaults and the preview cache.
+    #[serde(default)]
+    pub stacks: stacks::StackSettings,
     /// Last normal (non-maximized) Settings toplevel allocation.
     #[serde(default)]
     pub settings_window: SettingsWindowSettings,
@@ -385,6 +391,8 @@ pub struct DockSettings {
     pub window_previews: WindowPreviewSettings,
     #[serde(default)]
     pub menus: MenuSettings,
+    #[serde(default)]
+    pub stacks: stacks::StackSettings,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
@@ -791,57 +799,7 @@ impl SurfaceSettings {
 
     pub fn apply_patch(&mut self, patch: &SurfaceSettingsPatch) {
         if let Some(plate) = &patch.plate {
-            if let Some(value) = plate.radius {
-                self.plate.radius = value;
-            }
-            if let Some(value) = plate.blur_radius {
-                self.plate.blur_radius = value;
-            }
-            if let Some(value) = plate.k {
-                self.plate.k = value;
-            }
-            if let Some(value) = &plate.background_color {
-                self.plate.background_color = value.clone();
-            }
-            if let Some(value) = plate.background_opacity {
-                self.plate.background_opacity = value;
-            }
-            if let Some(value) = &plate.outline_style {
-                self.plate.outline_style = value.clone();
-            }
-            if let Some(value) = &plate.outer_outline_color {
-                self.plate.outer_outline_color = value.clone();
-            }
-            if let Some(value) = &plate.inner_outline_color {
-                self.plate.inner_outline_color = value.clone();
-            }
-            if let Some(value) = plate.glass_deep_depth {
-                self.plate.glass_deep_depth = value;
-            }
-            if let Some(value) = plate.glass_deep_light {
-                self.plate.glass_deep_light = value;
-            }
-            if let Some(value) = plate.glass_rim_depth {
-                self.plate.glass_rim_depth = value;
-            }
-            if let Some(value) = plate.glass_rim_light {
-                self.plate.glass_rim_light = value;
-            }
-            if let Some(value) = plate.glass_outer_width {
-                self.plate.glass_outer_width = value;
-            }
-            if let Some(value) = plate.glass_outer_opacity {
-                self.plate.glass_outer_opacity = value;
-            }
-            if let Some(value) = plate.glass_outer_plus_darker {
-                self.plate.glass_outer_plus_darker = value;
-            }
-            if let Some(value) = plate.glass_outer_center_strength {
-                self.plate.glass_outer_center_strength = value;
-            }
-            if let Some(value) = plate.glass_outer_corner_reach {
-                self.plate.glass_outer_corner_reach = value;
-            }
+            self.plate.apply_patch(plate);
         }
         if let Some(tooltip) = &patch.tooltip {
             if let Some(value) = tooltip.radius {
@@ -931,6 +889,61 @@ impl SurfaceSettings {
 }
 
 impl PlateShapeSettings {
+    /// Sparse update; the caller normalizes the complete result.
+    pub fn apply_patch(&mut self, patch: &PlateShapePatch) {
+        if let Some(value) = patch.radius {
+            self.radius = value;
+        }
+        if let Some(value) = patch.blur_radius {
+            self.blur_radius = value;
+        }
+        if let Some(value) = patch.k {
+            self.k = value;
+        }
+        if let Some(value) = &patch.background_color {
+            self.background_color = value.clone();
+        }
+        if let Some(value) = patch.background_opacity {
+            self.background_opacity = value;
+        }
+        if let Some(value) = &patch.outline_style {
+            self.outline_style = value.clone();
+        }
+        if let Some(value) = &patch.outer_outline_color {
+            self.outer_outline_color = value.clone();
+        }
+        if let Some(value) = &patch.inner_outline_color {
+            self.inner_outline_color = value.clone();
+        }
+        if let Some(value) = patch.glass_deep_depth {
+            self.glass_deep_depth = value;
+        }
+        if let Some(value) = patch.glass_deep_light {
+            self.glass_deep_light = value;
+        }
+        if let Some(value) = patch.glass_rim_depth {
+            self.glass_rim_depth = value;
+        }
+        if let Some(value) = patch.glass_rim_light {
+            self.glass_rim_light = value;
+        }
+        if let Some(value) = patch.glass_outer_width {
+            self.glass_outer_width = value;
+        }
+        if let Some(value) = patch.glass_outer_opacity {
+            self.glass_outer_opacity = value;
+        }
+        if let Some(value) = patch.glass_outer_plus_darker {
+            self.glass_outer_plus_darker = value;
+        }
+        if let Some(value) = patch.glass_outer_center_strength {
+            self.glass_outer_center_strength = value;
+        }
+        if let Some(value) = patch.glass_outer_corner_reach {
+            self.glass_outer_corner_reach = value;
+        }
+    }
+
     pub fn normalize(&mut self) {
         self.radius = finite_or(self.radius, default_plate_radius()).clamp(1.0, 64.0);
         self.blur_radius =
@@ -1691,6 +1704,7 @@ impl From<&Config> for DockSettings {
             behavior: config.behavior.clone(),
             window_previews: config.window_previews.clone(),
             menus: config.menus.clone(),
+            stacks: config.stacks.clone(),
         }
     }
 }
@@ -1702,6 +1716,7 @@ impl DockSettings {
         self.layout.normalize();
         self.behavior.normalize();
         self.window_previews.normalize();
+        self.stacks.normalize();
     }
 
     pub fn apply_to(&self, config: &mut Config) {
@@ -1713,6 +1728,7 @@ impl DockSettings {
         config.behavior = self.behavior.clone();
         config.window_previews = self.window_previews.clone();
         config.menus = self.menus.clone();
+        config.stacks = self.stacks.clone();
     }
 }
 
@@ -1727,6 +1743,7 @@ impl Config {
         self.layout.normalize();
         self.behavior.normalize();
         self.window_previews.normalize();
+        self.stacks.normalize();
         self.settings_window.normalize();
 
         // Only the not-yet-migrated inline list is normalized here; presets on

@@ -2,14 +2,15 @@ pragma Singleton
 import QtQuick
 import Quickshell
 
-// The dock plate's glass, worn by the Grid panel. Values come from the dock's
-// live `surfaces.plate` settings, passed as JSON in SURFBOARD_STACK_PLATE by
-// the host (or the launcher from config.json). Fallbacks mirror the plate
-// defaults in src/config.rs (`default_plate_*`, `default_glass_*`). The Grid
-// may get its own settings block later; until then it matches the plate.
+// The Grid panel's glass: the dock plate's `surfaces.plate` settings, or the
+// Grid's own (`stacks.grid.glass`) once it leaves Match dock plate. The host
+// sends the resolved values with an opening whenever they changed (shell.qml
+// `applyStyle`); a standalone launch passes them as JSON in
+// SURFBOARD_STACK_PLATE. Fallbacks mirror the plate defaults in src/config.rs
+// (`default_plate_*`, `default_glass_*`).
 QtObject {
     id: style
-    readonly property var settings: {
+    property var settings: {
         try { return JSON.parse(Quickshell.env("SURFBOARD_STACK_PLATE") || "{}") || {}; }
         catch (_) { console.warn("SURFBOARD_STACK_PLATE is not valid JSON; using plate defaults"); return {}; }
     }

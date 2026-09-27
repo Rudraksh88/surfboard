@@ -2543,6 +2543,7 @@ fn open_settings(
     let behavior_preview_dirty = Rc::new(Cell::new(false));
     let window_preview_dirty = Rc::new(Cell::new(false));
     let files_menu_dirty = Rc::new(Cell::new(false));
+    let stacks_dirty = Rc::new(Cell::new(false));
     let settings_applications = settings_application_catalog(
         &mut resolver.borrow_mut(),
         &pins.borrow(),
@@ -2566,6 +2567,7 @@ fn open_settings(
         let behavior_preview_dirty = behavior_preview_dirty.clone();
         let window_preview_dirty = window_preview_dirty.clone();
         let files_menu_dirty = files_menu_dirty.clone();
+        let stacks_dirty = stacks_dirty.clone();
         let settings_applications = settings_applications.clone();
         let advanced_status = advanced_status.clone();
         let user_resize = user_resize.clone();
@@ -2834,6 +2836,24 @@ fn open_settings(
                     settings_changed(&slot, &revision, &config.borrow());
                     files_menu_dirty.set(false);
                 }
+                // Stack settings reach the helper with its next opening; a
+                // stack cannot be open while Settings has keyboard focus.
+                bridge::SettingsCommand::StacksPreview { patch } => {
+                    apply_stack_settings(&patch, &config, &slot, &revision);
+                    stacks_dirty.set(true);
+                }
+                bridge::SettingsCommand::StacksCommit { patch } => {
+                    apply_stack_settings(&patch, &config, &slot, &revision);
+                    config::save(&config.borrow());
+                    stacks_dirty.set(false);
+                }
+                bridge::SettingsCommand::ResetStacks { target } => {
+                    let baseline = baseline_of(&config, &preset_store).stacks;
+                    config.borrow_mut().stacks.reset(target, &baseline);
+                    config::save(&config.borrow());
+                    settings_changed(&slot, &revision, &config.borrow());
+                    stacks_dirty.set(false);
+                }
                 bridge::SettingsCommand::SavePreset { name } => {
                     let settings = config.borrow().dock_settings();
                     match save_preset(&preset_store, &name, &settings) {
@@ -3094,6 +3114,7 @@ fn open_settings(
         let behavior_preview_dirty = behavior_preview_dirty.clone();
         let window_preview_dirty = window_preview_dirty.clone();
         let files_menu_dirty = files_menu_dirty.clone();
+        let stacks_dirty = stacks_dirty.clone();
         let advanced_status = advanced_status.clone();
         let window = settings_window.clone();
         let size_save_source = size_save_source.clone();
@@ -3119,6 +3140,9 @@ fn open_settings(
             }
             if files_menu_dirty.replace(false) {
                 persist_files_menu_settings(&config);
+            }
+            if stacks_dirty.replace(false) {
+                config::save(&config.borrow());
             }
             if let Some(source) = size_save_source.borrow_mut().take() {
                 source.remove();
@@ -3639,6 +3663,20 @@ fn apply_window_preview_settings(
     push_thumbs_config(dock_webview, &config.borrow());
     settings_changed(settings_slot, revision, &config.borrow());
     next
+}
+
+fn apply_stack_settings(
+    patch: &config::stacks::StackSettingsPatch,
+    config: &Rc<RefCell<config::Config>>,
+    settings_slot: &SettingsSlot,
+    revision: &Cell<u64>,
+) {
+    {
+        let mut config = config.borrow_mut();
+        let plate = config.surfaces.plate.clone();
+        config.stacks.apply_patch(patch, &plate);
+    }
+    settings_changed(settings_slot, revision, &config.borrow());
 }
 
 fn persist_window_preview_settings(config: &Rc<RefCell<config::Config>>) {

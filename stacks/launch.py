@@ -8,17 +8,29 @@ from pathlib import Path
 from runtime import resolve
 
 
-def surface_settings(name):
-    """The dock's live `surfaces.<name>` settings as JSON, so stack surfaces
-    track the active preset: `tooltip` for pills and the Grid's arrow, `plate`
-    for the Grid panel's glass. Read-only; empty when unavailable (QML falls
-    back to the dock's defaults)."""
+def standalone_style():
+    """The dock's saved style for a standalone launch, as JSON strings: the
+    tooltip's `surfaces.tooltip` (pills, the Grid's arrow) and the Grid
+    panel's glass (`stacks.grid.glass`, or the plate's `surfaces.plate` while it
+    matches the plate). Read-only; empty when unavailable (QML falls back to the
+    dock's defaults). Hosted, the dock sends these with the first opening."""
     base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     try:
         with open(base / "surfboard" / "config.json", encoding="utf-8") as handle:
-            return json.dumps(json.load(handle)["surfaces"][name])
-    except (OSError, ValueError, KeyError, TypeError):
-        return ""
+            config = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    style = {}
+    try:
+        style["tooltip"] = json.dumps(config["surfaces"]["tooltip"])
+    except (KeyError, TypeError):
+        pass
+    try:
+        glass = ((config.get("stacks") or {}).get("grid") or {}).get("glass")
+        style["plate"] = json.dumps(glass or config["surfaces"]["plate"])
+    except (AttributeError, KeyError, TypeError):
+        pass
+    return style
 
 
 def state_file():
@@ -68,10 +80,12 @@ def main():
     env["QS_APP_ID"] = "surfboard-stacks"
     if not env.get("SURFBOARD_STACK_STATE"):
         env["SURFBOARD_STACK_STATE"] = state_file()
-    for name in ("tooltip", "plate"):
-        key = "SURFBOARD_STACK_" + name.upper()
-        if not env.get(key):
-            env[key] = surface_settings(name)
+    if not args.host:
+        saved = standalone_style()
+        for name in ("tooltip", "plate"):
+            key = "SURFBOARD_STACK_" + name.upper()
+            if not env.get(key):
+                env[key] = saved.get(name, "")
     env.update(SURFBOARD_STACK_FOLDER=str(args.folder.expanduser().absolute()),
                SURFBOARD_STACK_VIEW=args.view, SURFBOARD_STACK_X=str(args.pin_x),
                SURFBOARD_STACK_BOTTOM=str(args.bottom), SURFBOARD_STACK_TIMEOUT=str(args.timeout),

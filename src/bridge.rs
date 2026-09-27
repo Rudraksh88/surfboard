@@ -406,6 +406,15 @@ pub enum SettingsCommand {
         enabled: Option<bool>,
     },
     ResetFilesMenu,
+    StacksPreview {
+        patch: crate::config::stacks::StackSettingsPatch,
+    },
+    StacksCommit {
+        patch: crate::config::stacks::StackSettingsPatch,
+    },
+    ResetStacks {
+        target: crate::config::stacks::StackTarget,
+    },
     SavePreset {
         name: String,
     },
@@ -692,6 +701,30 @@ mod tests {
             parse_settings(r#"{"type":"surfacepreview","patch":{"plate":{"unknown":1}}}"#)
                 .is_none()
         );
+        assert!(matches!(
+            parse_settings(
+                r#"{"type":"stackspreview","patch":{"grid":{"match_plate":false,"glass":{"radius":30}},"video":{"max_source_mb":null},"fan":{"bend":90}}}"#
+            ),
+            Some(SettingsCommand::StacksPreview { patch })
+                if patch.grid.as_ref().is_some_and(|grid|
+                    grid.match_plate == Some(false)
+                        && grid.glass.as_ref().is_some_and(|glass| glass.radius == Some(30.0))
+                )
+                && patch.video.as_ref().is_some_and(|video| video.max_source_mb == Some(None))
+                && patch.fan.as_ref().is_some_and(|fan| fan.bend == Some(90.0))
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"stackscommit","patch":{"thumbnails":{"shadow":false}}}"#),
+            Some(SettingsCommand::StacksCommit { patch })
+                if patch.thumbnails.as_ref().is_some_and(|t| t.shadow == Some(false))
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"resetstacks","target":"new_pins"}"#),
+            Some(SettingsCommand::ResetStacks {
+                target: crate::config::stacks::StackTarget::NewPins
+            })
+        ));
+        assert!(parse_settings(r#"{"type":"stackscommit","patch":{"grid":{"blur":1}}}"#).is_none());
         assert!(matches!(
             parse_settings(
                 r#"{"type":"layoutpreview","patch":{"icon_size":62,"max_zoom":2.1,"indicator_size":7}}"#

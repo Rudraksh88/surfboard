@@ -125,6 +125,7 @@ Item {
         event.accepted = true;
     }
     PlatePanel {
+        objectName: "stackGridPlate"
         anchors.fill: parent
         arrowX: root.arrowX
         opacity: root.contentOpacity

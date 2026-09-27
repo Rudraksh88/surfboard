@@ -71,8 +71,17 @@ Scope {
         const right = panel.margins.left + (row ? row[1] : panel.width);
         return [left - panel.pinX, right - panel.pinX];
     }
+    // The host sends the style with an opening only when it changed. Apply
+    // it on receipt, before an opening can wait or be replaced, so a later
+    // opening without one never misses it. Settings change only while no
+    // stack is open (Settings has keyboard focus), so nothing visible restyles.
+    function applyStyle(style) {
+        if (style.tooltip) TooltipStyle.settings = style.tooltip;
+        if (style.plate) PlateStyle.settings = style.plate;
+    }
     function receive(message) {
         if (hostGone) return;
+        if (message.op === "open" && message.style) applyStyle(message.style);
         if (message.op === "close") {
             pendingOpen = null;
             token = message.token || token;
@@ -296,6 +305,7 @@ Scope {
             // Grid's body is the plate fill, lighter than the pills; below
             // the threshold it would get partial blur (coverage = alpha / T).
             BlurShape {
+                objectName: "stackBlurShape"
                 threshold: app.grid ? PlateStyle.fillColor.a : TooltipStyle.fillColor.a
                 enabled: panel.visible
                 onStateChanged: console.log("Stack blur shape:", status)

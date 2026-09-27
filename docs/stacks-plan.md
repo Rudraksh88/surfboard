@@ -47,11 +47,12 @@ cosmetic values are in `GridStyle`. Fan keeps its accepted look.
   screen can. Options when it matters: mirror the Fan near the left edge
   (labels on the right, curving the other way), or let the window's transparent
   padding leave the screen (right edge only; untested whether KWin allows it).
-- Settings stage: the Grid's glass and plate values (the dock plate's today), a
-  selection accent (white at 0.2 today), the `GridStyle` tunables (fonts, hover
-  and selection strengths, edge blur), thumbnail frame, shadow and video-preview
-  settings, a Fan bend slider, and live settings for the resident helper, which
-  keeps the tooltip settings it started with.
+- Settings stage ([decisions, settings group and progress](stacks-settings.md),
+  started 2026-09-28): a Stacks section with the Grid's glass (Match dock plate
+  or its own) and selection colour, thumbnail frame, radius and shadow, video
+  previews and their size limit, a Fan bend slider, new-pin defaults and the
+  preview cache size. Slice 1 (the `stacks` config group, presets, and a style
+  that rides on the next opening instead of a helper restart) is done.
 - Fan tilted thin-line beading: open, see the
   [resume note](#resume-note--2026-09-22-tilted-thin-line-beading); the user
   leans towards a custom resampling shader. Since the device pixel ratio fix

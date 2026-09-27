@@ -25,6 +25,7 @@ export function changedSections(config, baseline) {
       || !settingsEqual(config.window_previews, baseline.window_previews),
     files: !settingsEqual(config.recent_files, baseline.recent_files)
       || !settingsEqual(config.menus, baseline.menus),
+    stacks: !settingsEqual(config.stacks, baseline.stacks),
   };
   changes.presets = Object.values(changes).some(Boolean);
   return changes;

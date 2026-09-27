@@ -102,39 +102,52 @@ class Helper:
 
 @unittest.skipUnless(os.environ.get("STACKS_TEST_OUTPUT"), "requires explicit Wayland output")
 class HostedTests(unittest.TestCase):
-    def test_shell_keyboard_lifecycle(self):
+    def run_shell_test(self, qml, root, passed, **extra):
+        """Run a QtTest scene over the production shell with disposable paths
+        in `root`; it must exit cleanly and print `passed`."""
         repo = Path(__file__).resolve().parents[1]
+        env = dict(os.environ, QML_IMPORT_PATH=str(repo / "build/stacks-native"),
+                   SURFBOARD_STACK_HOST="1", SURFBOARD_STACK_VIEW="fan",
+                   SURFBOARD_STACK_FOLDER=str(root), SURFBOARD_STACK_TOOLTIP="{}",
+                   SURFBOARD_STACK_PLATE="{}", SURFBOARD_STACK_CACHE=str(root / "cache"),
+                   SURFBOARD_STACK_BACKEND=str(repo / "stacks/folder.py"), **extra)
+        with tempfile.TemporaryFile(mode="w+") as output:
+            process = subprocess.Popen([
+                str(resolve(repo / "stacks", os.environ)["binary"]), "--path",
+                str(repo / "stacks/ui" / qml)],
+                stdin=subprocess.PIPE, stdout=output, stderr=output, env=env)
+            try:
+                code = process.wait(timeout=20)
+                output.seek(0)
+                diagnostics = output.read()
+                self.assertEqual(code, 0, diagnostics)
+                self.assertIn("PASS: " + passed, diagnostics)
+                for problem in ("ReferenceError", "TypeError", "Cannot assign", "is not a type"):
+                    self.assertNotIn(problem, diagnostics)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=5)
+                process.stdin.close()
+
+    def test_shell_keyboard_lifecycle(self):
         with tempfile.TemporaryDirectory(prefix="surfboard-keyboard-") as directory:
             root = Path(directory)
             (root / "one.txt").write_text("fixture")
             state = root / "state.json"
             state.write_text(json.dumps({"gridSubtitle": 2}))
-            env = dict(os.environ, QML_IMPORT_PATH=str(repo / "build/stacks-native"),
-                       SURFBOARD_STACK_HOST="1", SURFBOARD_STACK_VIEW="fan",
-                       SURFBOARD_STACK_FOLDER=str(root), SURFBOARD_STACK_TOOLTIP="{}",
-                       SURFBOARD_STACK_PLATE="{}", SURFBOARD_STACK_CACHE=str(root / "cache"),
-                       SURFBOARD_STACK_STATE=str(state),
-                       SURFBOARD_STACK_BACKEND=str(repo / "stacks/folder.py"))
-            with tempfile.TemporaryFile(mode="w+") as output:
-                process = subprocess.Popen([
-                    str(resolve(repo / "stacks", os.environ)["binary"]), "--path",
-                    str(repo / "stacks/ui/ShellKeyboardTest.qml")],
-                    stdin=subprocess.PIPE, stdout=output, stderr=output, env=env)
-                try:
-                    code = process.wait(timeout=20)
-                    output.seek(0)
-                    diagnostics = output.read()
-                    self.assertEqual(code, 0, diagnostics)
-                    self.assertIn("PASS: production Fan/Grid keyboard focus and Escape lifecycle", diagnostics)
-                    for problem in ("ReferenceError", "TypeError", "Cannot assign", "is not a type"):
-                        self.assertNotIn(problem, diagnostics)
-                    # The Grid's subtitle choice was saved for the next run.
-                    self.assertEqual(json.loads(state.read_text())["gridSubtitle"], 3)
-                finally:
-                    if process.poll() is None:
-                        process.kill()
-                        process.wait(timeout=5)
-                    process.stdin.close()
+            self.run_shell_test("ShellKeyboardTest.qml", root,
+                                "production Fan/Grid keyboard focus and Escape lifecycle",
+                                SURFBOARD_STACK_STATE=str(state))
+            # The Grid's subtitle choice was saved for the next run.
+            self.assertEqual(json.loads(state.read_text())["gridSubtitle"], 3)
+
+    def test_shell_style(self):
+        with tempfile.TemporaryDirectory(prefix="surfboard-style-") as directory:
+            root = Path(directory)
+            (root / "one.txt").write_text("fixture")
+            self.run_shell_test("ShellStyleTest.qml", root, "production shell applies the host's stack style",
+                                SURFBOARD_STACK_STATE=str(root / "state.json"))
 
     def test_reuse_reversal_transfer_cancellation_and_host_exit(self):
         with tempfile.TemporaryDirectory(prefix="surfboard-hosted-") as directory:

@@ -4,13 +4,14 @@ import Quickshell
 
 // The dock icon tooltip's appearance, shared by every stack surface that must
 // match it. Shape and outline values come from the dock's live
-// `surfaces.tooltip` settings, passed as JSON in SURFBOARD_STACK_TOOLTIP by the
-// launcher (later the host). Fallbacks mirror the helper defaults in
+// `surfaces.tooltip` settings: the host sends them with an opening whenever
+// they changed (shell.qml `applyStyle`), a standalone launch passes them as
+// JSON in SURFBOARD_STACK_TOOLTIP. Fallbacks mirror the helper defaults in
 // src/config.rs (`default_tooltip_*`). Label typography is fixed in the
 // helper's CSS (`.tooltip-label` in src/bin/surfboard-tooltip.rs).
 QtObject {
     id: style
-    readonly property var settings: {
+    property var settings: {
         try { return JSON.parse(Quickshell.env("SURFBOARD_STACK_TOOLTIP") || "{}") || {}; }
         catch (_) { console.warn("SURFBOARD_STACK_TOOLTIP is not valid JSON; using tooltip defaults"); return {}; }
     }

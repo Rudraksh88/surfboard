@@ -17,6 +17,7 @@ test('changedSections maps full settings to their sidebar owners', () => {
     window_previews: { thumbnail_width: 280 },
     recent_files: { enabled: true, app_overrides: {} },
     menus: { media_controls: true },
+    stacks: { grid: { glass: null }, fan: { bend: 75 } },
   };
   const config = structuredClone(baseline);
   config.layout.icon_size = 64;
@@ -27,6 +28,17 @@ test('changedSections maps full settings to their sidebar owners', () => {
     behavior: false,
     previews: false,
     files: true,
+    stacks: false,
     presets: true,
   });
+});
+
+test('changedSections owns the stacks group, including leaving Match dock plate', () => {
+  const baseline = { stacks: { grid: { glass: null }, fan: { bend: 75 } } };
+  const config = structuredClone(baseline);
+  assert.equal(changedSections(config, baseline).stacks, false);
+  assert.equal(changedSections(config, baseline).presets, false);
+  config.stacks.grid.glass = { radius: 28 };
+  assert.equal(changedSections(config, baseline).stacks, true);
+  assert.equal(changedSections(config, baseline).presets, true);
 });

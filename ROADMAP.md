@@ -41,9 +41,10 @@ commit when you do.
   the [Grid visual revamp](docs/stacks-grid-revamp.md) are done, user-verified
   on one output (master builds package release 29). Multiple outputs and
   hot-unplug pass in the headless rig (2026-09-28). Pending: a real second
-  monitor for that; the settings stage (Grid glass and selection accent,
-  `GridStyle` tunables, thumbnail and video-preview settings, a Fan bend slider,
-  live settings for the resident helper); Fan's tilted thin-line beading. PDF
+  monitor for that; the [settings stage](docs/stacks-settings.md) (a Stacks
+  section: Grid glass and selection colour, thumbnails, video previews, Fan
+  bend, new-pin defaults, cache size; slice 1 plumbing done); Fan's tilted
+  thin-line beading. PDF
   previews are deprioritized (last, or skipped).
   [Current state, scope and chronology](docs/stacks-plan.md); detail in
   [teardown](docs/stacks-blur-teardown.md), [thumbnails](docs/stacks-thumbnail-coverage.md)

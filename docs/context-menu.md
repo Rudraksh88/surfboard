@@ -164,9 +164,21 @@ The rig has no input devices, so KWin refuses a grabbing popup there
 (`popup_done` at once); the probe opened submenus as tooltip-type popups,
 which take the same positioner path without the grab. The user verified
 grabbing submenus and pointer travel live on package release 36
-(2026-09-29). If the helper
-dies with a menu open, the frontend keeps that menu's state, as before, and
-its tooltips stay hidden until the next press on the dock.
+(2026-09-29).
+
+A helper that dies with a menu open prints no result line. The host now
+reports that menu closed itself, with the same empty-id `menuResult` a
+dismissal sends, when the helper's stdout reaches EOF; before, the dock kept
+the menu's state until the next press on the dock, which kept its tooltips
+hidden and blocked the thumbnail popup. Only the current helper's exit counts.
+Each spawn is numbered, and a helper replaced after a failed write can exit
+after the next menu opened, which is not its menu to close. That exit no longer
+clears `menu_open` for the new menu either. A spec that never reaches a helper
+(spawn failure, or unreachable after the retry) is reported closed the same
+way. In the rig (run `mzd-2`), killing the helper 400 ms into an open menu
+closed the menu in the dock 44 ms later; the tooltips under it returned without
+a press, and the next right-click spawned a new helper and reported its zone
+as before. The user verified it live on package release 37 (2026-09-29).
 
 ## Already shipped (for orientation)
 

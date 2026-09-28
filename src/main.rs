@@ -4038,13 +4038,18 @@ fn unlock_high_refresh(settings: &webkit6::Settings) {
 /// currently on screen clears `menu_open` (the visibility manager's
 /// keep-revealed signal). While a menu is open, {"token","zone"} lines go to
 /// window.__dock.menuZone(zone, token) instead: the spans it covers in the
-/// tooltip band.
+/// tooltip band. A helper that exits with a menu open sends no result, so the
+/// reader reports that menu closed itself.
 fn ensure_menu_helper(
     webview: &WebView,
     menu_helper: &Rc<RefCell<Option<std::process::Child>>>,
     menu_open: &Rc<RefCell<Option<String>>>,
 ) -> bool {
     use std::process::Stdio;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    // Numbers each spawn, so a reader can tell whether its process is still
+    // the current helper when it exits.
+    static SPAWNS: AtomicU64 = AtomicU64::new(0);
 
     {
         let mut slot = menu_helper.borrow_mut();
@@ -4081,6 +4086,7 @@ fn ensure_menu_helper(
         }
     };
 
+    let spawn = SPAWNS.fetch_add(1, Ordering::Relaxed) + 1;
     let stdout = child.stdout.take();
     let (tx, rx) = async_channel::unbounded::<String>();
     std::thread::spawn(move || {
@@ -4128,8 +4134,17 @@ fn ensure_menu_helper(
                 );
                 webview.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
             }
-            // helper gone (EOF): whatever menu it showed died with it
-            *menu_open.borrow_mut() = None;
+            // helper gone (EOF): whatever menu it showed died with it, and no
+            // result line will come for it.
+            let lost = menu_lost_with_helper(
+                SPAWNS.load(Ordering::Relaxed),
+                spawn,
+                &mut menu_open.borrow_mut(),
+            );
+            if let Some(token) = lost {
+                eprintln!("[menu] helper exited with a menu open; closing it in the dock");
+                report_menu_lost(&webview, &token);
+            }
         });
     }
     *menu_helper.borrow_mut() = Some(child);
@@ -4155,7 +4170,8 @@ fn show_native_menu(
     // dead handle and retry once on a fresh spawn.
     for _ in 0..2 {
         if !ensure_menu_helper(webview, menu_helper, menu_open) {
-            return; // spawn failure already reported
+            report_menu_lost(webview, &token); // spawn failure already reported
+            return;
         }
         let delivered = menu_helper
             .borrow_mut()
@@ -4174,6 +4190,28 @@ fn show_native_menu(
         }
     }
     eprintln!("[menu] helper is unreachable; menu dropped");
+    report_menu_lost(webview, &token);
+}
+
+/// The menu a helper process took with it: the open token, when the exiting
+/// process is still the current helper. One replaced after a failed write can
+/// exit after the next menu opened; that menu is not its to close.
+fn menu_lost_with_helper(current: u64, exiting: u64, open: &mut Option<String>) -> Option<String> {
+    if current != exiting {
+        return None;
+    }
+    open.take()
+}
+
+/// Close a menu in the dock that no helper will report on (it died, or never
+/// got the spec): the empty-id result a dismissal sends, so the frontend's
+/// token guard still applies.
+fn report_menu_lost(webview: &WebView, token: &str) {
+    let token_json = serde_json::to_string(token).unwrap_or_else(|_| "\"\"".into());
+    let js = format!(
+        "window.__dock && window.__dock.menuResult && window.__dock.menuResult(\"\", {token_json});"
+    );
+    webview.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
 }
 
 /// Ask the resident helper to close the open menu, if any. The helper answers
@@ -5245,8 +5283,8 @@ fn menu_zone_script(report: &serde_json::Value) -> Option<String> {
 #[cfg(test)]
 mod tooltip_anchor_tests {
     use super::{
-        menu_spec_with_tooltip_geometry, menu_zone_script, thumbs_spec_with_tooltip_geometry,
-        tooltip_screen_bottom, tooltip_zone,
+        menu_lost_with_helper, menu_spec_with_tooltip_geometry, menu_zone_script,
+        thumbs_spec_with_tooltip_geometry, tooltip_screen_bottom, tooltip_zone,
     };
 
     #[test]
@@ -5319,6 +5357,27 @@ mod tooltip_anchor_tests {
         );
         assert!(menu_zone_script(&serde_json::json!({"token": "s:4", "id": ""})).is_none());
         assert!(menu_zone_script(&serde_json::json!({"token": "s:4", "id": "pin"})).is_none());
+    }
+
+    #[test]
+    fn only_the_current_helper_takes_its_menu_with_it() {
+        let mut open = Some("s:4".to_string());
+        assert_eq!(
+            menu_lost_with_helper(3, 2, &mut open),
+            None,
+            "a replaced helper"
+        );
+        assert_eq!(open.as_deref(), Some("s:4"), "the next menu stays open");
+        assert_eq!(
+            menu_lost_with_helper(3, 3, &mut open).as_deref(),
+            Some("s:4")
+        );
+        assert_eq!(open, None);
+        assert_eq!(
+            menu_lost_with_helper(3, 3, &mut open),
+            None,
+            "no menu was open"
+        );
     }
 
     #[test]

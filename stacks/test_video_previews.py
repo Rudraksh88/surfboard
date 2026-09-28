@@ -18,7 +18,7 @@ from video_previews import MAX_VIDEO_BYTES, _run, extract_frame
 import folder
 
 
-def fake_frame(source, destination, edge, timeout):
+def fake_frame(source, destination, edge, timeout, max_bytes=None):
     Image.new('RGB', (edge, edge // 2), 'blue').save(destination, format='PNG')
     return True
 
@@ -188,6 +188,71 @@ class VideoCacheTests(unittest.TestCase):
                     if size > MAX_VIDEO_BYTES:
                         self.assertFalse(cache.root.exists())
 
+    def test_the_size_limit_follows_the_setting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            limit = 100_000_000
+            for size in (limit, limit + 1, MAX_VIDEO_BYTES + 1):
+                source = root / f'{size}.mp4'
+                with source.open('wb') as file:
+                    file.truncate(size)
+                for max_bytes, eligible in ((limit, size <= limit), (None, True)):
+                    cache = PreviewCache(root / f'cache-{size}-{max_bytes}', max_video_bytes=max_bytes)
+                    with patch('previews.extract_frame', side_effect=fake_frame) as extract:
+                        preview, _ = cache.preview(source, kind='video')
+                        self.assertEqual(preview is not None, eligible, (size, max_bytes))
+                        self.assertEqual(extract.call_count, int(eligible))
+                        if eligible:
+                            self.assertEqual(extract.call_args.kwargs['max_bytes'], max_bytes)
+            # A preview cached under a larger limit is not shown under a smaller one.
+            source = root / f'{limit + 1}.mp4'
+            cache = PreviewCache(root / f'cache-{limit + 1}-None', max_video_bytes=limit)
+            with patch('previews.extract_frame', side_effect=AssertionError('no extraction')):
+                self.assertEqual(cache.preview(source, kind='video'), (None, False))
+
+    def test_extractor_honours_its_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'clip.mp4'
+            with source.open('wb') as file:
+                file.truncate(MAX_VIDEO_BYTES + 1)
+            with patch('video_previews._run', return_value=None) as run:
+                self.assertFalse(extract_frame(source, root / 'frame.png', 256))
+                self.assertEqual(run.call_count, 0)  # Refused before probing.
+                self.assertFalse(extract_frame(source, root / 'frame.png', 256, max_bytes=None))
+                self.assertEqual(run.call_count, 1)  # Probed: no limit.
+
+    def test_adapter_skips_videos_when_off_or_over_its_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'photo.png').touch()
+            (root / 'small.mp4').write_bytes(b'x' * 10)
+            with (root / 'large.mp4').open('wb') as file:
+                file.truncate(2_000)
+            def run(*arguments):
+                seen = []
+                def preview(source, *args, **kwargs):
+                    seen.append(source.name)
+                    return None, False
+                with patch.object(sys, 'argv', ['folder.py', str(root), '--cache', str(root / 'cache'), *arguments]), \
+                     patch('previews.PreviewCache.preview', side_effect=preview), \
+                     patch('folder.signal.signal'), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(folder.main(), 0)
+                return sorted(seen)
+            self.assertEqual(run(), ['large.mp4', 'photo.png', 'small.mp4'])
+            self.assertEqual(run('--no-video-previews'), ['photo.png'])
+            self.assertEqual(run('--video-limit', '1000'), ['photo.png', 'small.mp4'])
+            self.assertEqual(run('--video-limit', '0'), ['large.mp4', 'photo.png', 'small.mp4'])
+            # The cache is built with the same limit (0 means none).
+            with patch.object(sys, 'argv', ['folder.py', str(root), '--cache', str(root / 'cache'),
+                                            '--video-limit', '0']), \
+                 patch('previews.PreviewCache.__init__', return_value=None) as build, \
+                 patch('previews.PreviewCache.preview', return_value=(None, False)), \
+                 patch('previews.PreviewCache.prune'), \
+                 patch('folder.signal.signal'), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(folder.main(), 0)
+            self.assertIsNone(build.call_args.kwargs['max_video_bytes'])
+
     def test_video_hits_growth_replacement_and_shared_eviction(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -222,8 +287,8 @@ class VideoCacheTests(unittest.TestCase):
             source = root / 'video.mp4'
             source.write_bytes(b'video')
             cache = PreviewCache(root / 'cache')
-            def replace(*args):
-                fake_frame(*args)
+            def replace(*args, **kwargs):
+                fake_frame(*args, **kwargs)
                 source.write_bytes(b'replacement')
                 return True
             with patch('previews.extract_frame', side_effect=replace):

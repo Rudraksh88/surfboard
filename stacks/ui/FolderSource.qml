@@ -13,6 +13,14 @@ Item {
     // again rebuilds nothing. Fan reads rows by index once per slot and needs
     // the rows cleared and refilled instead.
     property bool incremental: false
+    // Settings → Stacks → Video previews, passed to the adapter per request.
+    // A change drops video previews already shown: an unchanged file keeps its
+    // preview across refreshes (applySelection), and the adapter no longer
+    // sends one that is now off or over the limit.
+    property bool videoPreviews: true
+    property real videoLimit: 500000000 // bytes; 0 has no limit
+    onVideoPreviewsChanged: dropVideoPreviews()
+    onVideoLimitChanged: dropVideoPreviews()
     property bool pending: false
     property bool busy: false
     property bool selected: false
@@ -48,14 +56,26 @@ Item {
         worker.running = false;
         timeout.stop();
     }
+    function command() {
+        let command = ["python3", Quickshell.env("SURFBOARD_STACK_BACKEND"), folder,
+            "--limit", String(limit), "--query", query, "--generation", String(generation),
+            "--video-limit", String(Math.max(0, Math.round(videoLimit)))];
+        if (!videoPreviews) command.push("--no-video-previews");
+        if (Quickshell.env("SURFBOARD_STACK_CACHE"))
+            command = command.concat(["--cache", Quickshell.env("SURFBOARD_STACK_CACHE")]);
+        return command;
+    }
     function start() {
         pending = false;
-        worker.command = ["python3", Quickshell.env("SURFBOARD_STACK_BACKEND"), folder,
-            "--limit", String(limit), "--query", query, "--generation", String(generation)];
-        if (Quickshell.env("SURFBOARD_STACK_CACHE"))
-            worker.command = worker.command.concat(["--cache", Quickshell.env("SURFBOARD_STACK_CACHE")]);
+        worker.command = command();
         worker.running = true;
         timeout.restart();
+    }
+    function dropVideoPreviews() {
+        for (let i = 0; i < rows.count; i++) {
+            const row = rows.get(i);
+            if (row.preview && String(row.mime).startsWith("video/")) rows.setProperty(i, "preview", "");
+        }
     }
     // Turn the current rows into `items` with as few changes as possible: rows
     // for files still selected are kept (and moved into order), so their

@@ -9,7 +9,8 @@ gives the stacks their own settings group and a Stacks section in Settings. The
 Status: slice 1 (plumbing) done, user-verified on package release 30
 (2026-09-28). Slice 2 (the Stacks section and its Grid group) done,
 user-verified on package release 32 with its review fix. Slice 3 (thumbnails
-and video previews) is next.
+and video previews) done, user-verified on package release 33. Slice 4 (Fan
+bend, new-pin defaults, cache size) is next.
 
 ## Decisions (user, 2026-09-28)
 
@@ -97,9 +98,11 @@ values. So the style rides on the next `open`:
   `launch.py` (no `--host`) still reads both from `config.json`, resolving the
   Grid's glass the same way.
 
-Later slices add their groups as they get consumers: thumbnails to the
-helper's style, video and cache limits as arguments to the folder adapter on
-each request, the Fan's bend to its layout.
+The style also carries `thumbnails` (frame width, colour, opacity, radius,
+shadow) for `ThumbnailStyle`, and `video` (`enabled`, `max_source_bytes`, null
+for no limit), which the helper hands to the folder adapter on each request
+(`--no-video-previews`, `--video-limit` in bytes, 0 for none). Slice 4 adds the
+Fan's bend and the cache size the same way.
 
 ### Selection colour
 
@@ -268,3 +271,43 @@ follow `k` only under plate rules, reach shapes the ring at the Grid's width
 only under plate rules, and the Glass panel elsewhere is unchanged),
 `InteractionTest` and `GlassBlobTest` in both variants (0.424 / 0.899), all
 four hosted tests with two outputs. Rig runs `st27-ring` and `st28-dual`.
+
+### Slice 3: thumbnails and video previews — 2026-09-28
+
+- Settings → Stacks gains **Thumbnails** (Frame width 0–6 px in half pixels,
+  Frame color, Frame opacity, Corner radius 0–16 px, Drop shadow) and **Video
+  previews** (the switch, and a Size limit pop-up: 100 MB to 10 GB or No limit;
+  a limit set by hand shows as itself). Each group has its own restore.
+- The helper's new `ThumbnailStyle` feeds `StackItem` in both views. Frames and
+  rounding apply to photos (filmstrips keep their rails); the shadow switch
+  drops the thumbnail's effect layer (`layer.enabled`), so with shadows off the
+  frame draws directly, its coverage evaluated at the target resolution as
+  before.
+- Video previews reach the adapter per request: `folder.py
+  --no-video-previews` skips videos, `--video-limit` replaces the 500 MB
+  constant (`PreviewCache(max_video_bytes=)`, `extract_frame(max_bytes=)`,
+  None for no limit). Either keeps cached previews off screen as the limit
+  always did. Because the Grid keeps an unchanged file's preview across
+  refreshes, `FolderSource` drops video previews it holds whenever either
+  setting changes, and the adapter sends back the ones still allowed.
+
+Validation: Rust 160 + 10 + 10 (the payload's thumbnails and video bytes),
+frontend 165 (size-limit options and round trips) and the production build,
+Python 37 (four opt-in skips; new: a custom and no limit on the cache and the
+extractor, an off or limited adapter skipping videos, cached ones included),
+Node 39, CTest 6/6, `SourceTest` offscreen (turning video off drops only video
+previews, a new limit drops them too, the adapter command carries both).
+Headless Settings: every new control sends its patch through real clicks
+(`{"thumbnails":{"shadow":false}}`, a frame width stepper's preview and
+commit, `{"video":{"max_source_mb":null}}` for No limit,
+`{"video":{"enabled":false}}`), and the restores send `resetstacks`
+`thumbnails` and `video`. Headless KWin: `ShellStyleTest` (a test-owned
+StackItem loses its shadow layer and takes the frame, a style without the
+shadow brings the defaults back, the adapter command gets the video settings,
+and they persist across openings), all four hosted tests with two outputs,
+`InteractionTest` in both variants. Real Fan and Grid on a disposable folder
+of symlinks into Downloads (four images, three videos of 0.17, 0.83 and
+97.5 MB): a 4 px orange frame at radius 10 without shadows on photos in both
+views with filmstrips unchanged; video previews off delivers only the four
+images; a 1 MB limit keeps the 97.5 MB video on its icon though its preview is
+cached. Rig run `st34-thumbs`.

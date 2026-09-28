@@ -29,12 +29,17 @@ def _run(command, deadline, capture=False):
         process.wait()
 
 
-def extract_frame(source, destination, edge, timeout=VIDEO_TIMEOUT):
+def within_limit(size, max_bytes):
+    """Video sources above `max_bytes` keep their icon; None has no limit."""
+    return max_bytes is None or size <= max_bytes
+
+
+def extract_frame(source, destination, edge, timeout=VIDEO_TIMEOUT, max_bytes=MAX_VIDEO_BYTES):
     """Write one PNG; missing tools, malformed files and slow decoders fall back."""
     source = Path(source).absolute()
     deadline = time.monotonic() + timeout
     try:
-        if source.stat().st_size > MAX_VIDEO_BYTES:
+        if not within_limit(source.stat().st_size, max_bytes):
             return False
         data = _run([
             "ffprobe", "-v", "error", "-protocol_whitelist", "file",

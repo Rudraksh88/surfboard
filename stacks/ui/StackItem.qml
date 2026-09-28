@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Effects
 import Quickshell
 import Surfboard.Stacks.Native
+import "surfaces"
 import "surfaces/thumbnail"
 
 Item {
@@ -17,12 +18,14 @@ Item {
     property bool selected: false
     property bool interactive: true
     property bool hoverHighlight: true
-    // User-accepted square photo frame and same-surface drop shadow. The shadow
-    // also contributes to the compositor's alpha blur mask; see
-    // docs/stacks-thumbnail-coverage.md for the accepted rendering tradeoffs.
-    property real frameRadius: 0
-    property real frameWidth: 2
-    property color frameColor: Qt.rgba(1, 1, 1, 0.7)
+    // Photo frame and same-surface drop shadow, from Settings → Stacks
+    // (ThumbnailStyle; the user-accepted square white frame and shadow by
+    // default). The shadow also contributes to the compositor's alpha blur
+    // mask; see docs/stacks-thumbnail-coverage.md for the accepted tradeoffs.
+    property real frameRadius: ThumbnailStyle.cornerRadius
+    property real frameWidth: ThumbnailStyle.frameWidth
+    property color frameColor: ThumbnailStyle.frameColor
+    property bool shadow: ThumbnailStyle.shadow
     // Previews are decoded near their largest on-screen size (2x layer of a
     // 62px item at 1.5x is 186px) and sampled bilinearly: trilinear mip
     // blending from the 256px cache file blurred them.
@@ -87,11 +90,13 @@ Item {
     // The framed preview crossfades in over the theme icon once decoded.
     Item {
         id: frame
+        objectName: "stackThumbnailFrame"
         anchors.fill: parent
         opacity: root.framed ? 1 : 0
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: root.previewFadeMs; easing.type: Easing.OutQuad } }
         ThumbnailSurface {
+            objectName: "stackThumbnailSurface"
             anchors.centerIn: parent
             source: previewImage
             bodySize: Qt.size(previewImage.paintedWidth + (root.video ? root.filmstripRailWidth * 2 : 0),
@@ -103,7 +108,9 @@ Item {
             frameWidth: root.frameWidth
         }
 
-        layer.enabled: true
+        // Without the shadow there is no effect layer: the frame draws
+        // directly (its coverage is evaluated at the target resolution).
+        layer.enabled: root.shadow
         layer.effect: MultiEffect {
             shadowEnabled: true
             shadowBlur: 1.0

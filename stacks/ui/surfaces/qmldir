@@ -14,3 +14,4 @@ GlassBlob 1.0 GlassBlob.qml
 ScrollEdges 1.0 ScrollEdges.qml
 HeaderBackdrop 1.0 HeaderBackdrop.qml
 HeaderGlyph 1.0 HeaderGlyph.qml
+singleton ThumbnailStyle 1.0 ThumbnailStyle.qml

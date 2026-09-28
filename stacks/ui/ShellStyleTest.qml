@@ -30,6 +30,20 @@ Scope {
     }
     function close() { stack.receive({op: "close", token: stack.token}); }
     function blurThreshold() { return result.findChild(stack, "stackBlurShape").threshold; }
+    // Thumbnails, on a StackItem of the test's own (the Grid's delegates are
+    // not reachable by object name), and the video arguments the adapter
+    // receives.
+    property var thumbnail
+    function customThumbnails() {
+        const frame = result.findChild(thumbnail, "stackThumbnailFrame");
+        const surface = result.findChild(thumbnail, "stackThumbnailSurface");
+        const command = result.findChild(stack, "stackFolderSource").command();
+        if (!frame || !surface) return false;
+        const c = surface.frameColor;
+        return frame && !frame.layer.enabled && surface.frameWidth === 4 && surface.cornerRadius === 6
+            && near(c.r, 1) && near(c.g, 0) && near(c.a, 0.5)
+            && command.includes("--no-video-previews") && command[command.indexOf("--video-limit") + 1] === "0";
+    }
     function blueSelection() {
         const c = GridStyle.selectionColor;
         return near(c.r, 6 / 255) && near(c.g, 124 / 255) && near(c.b, 226 / 255) && near(c.a, 0.9)
@@ -39,9 +53,12 @@ Scope {
         const component = Qt.createComponent("shell.qml");
         if (!verify(component.status === Component.Ready, component.errorString())) return;
         stack = component.createObject(test);
+        thumbnail = Qt.createComponent("StackItem.qml").createObject(test, {width: 64, height: 64});
         panel = result.findChild(stack, "stackWindow");
         open("grid", {tooltip: {background_opacity: 0.61}, plate: {background_opacity: 0.55, radius: 30},
-            grid: {selection_color: "#067CE2", selection_opacity: 0.9}});
+            grid: {selection_color: "#067CE2", selection_opacity: 0.9},
+            thumbnails: {frame_width: 4, frame_color: "#FF0000", frame_opacity: 0.5, corner_radius: 6, shadow: false},
+            video: {enabled: false, max_source_bytes: null}});
     }
     Timer {
         interval: 700; running: true; repeat: true
@@ -54,6 +71,15 @@ Scope {
                         && test.near(test.blurThreshold(), 0.55) && test.near(TooltipStyle.fillColor.a, 0.61)
                         && test.blueSelection(),
                     "an opening's style reaches the Grid plate, its blur threshold, the tooltip and the selection")) return;
+                if (!test.verify(test.customThumbnails(),
+                    "thumbnail frames lose their shadow layer and videos reach the adapter as settings")) return;
+                // The shadow comes back as a layer.
+                test.stack.applyStyle({thumbnails: {shadow: true}});
+                if (!test.verify(result.findChild(test.thumbnail, "stackThumbnailFrame").layer.enabled
+                        && result.findChild(test.thumbnail, "stackThumbnailSurface").frameWidth === 2,
+                    "a thumbnails part is sent whole: defaults return with the shadow")) return;
+                test.stack.applyStyle({thumbnails: {frame_width: 4, frame_color: "#FF0000", frame_opacity: 0.5,
+                    corner_radius: 6, shadow: false}});
                 // A light selection fill turns selected text dark.
                 test.stack.applyStyle({grid: {selection_color: "#FFFFFF", selection_opacity: 1}});
                 if (!test.verify(Qt.colorEqual(GridStyle.selectedTextColor, Qt.rgba(0, 0, 0, 0.85)),
@@ -65,7 +91,7 @@ Scope {
             case 1:
                 if (!test.verify(test.panel.visible && test.near(TooltipStyle.fillColor.a, 0.61)
                         && test.near(PlateStyle.fillColor.a, 0.55) && test.near(test.blurThreshold(), 0.55)
-                        && test.blueSelection(),
+                        && test.blueSelection() && test.customThumbnails(),
                     "an opening without a style keeps the last one")) return;
                 // This opening waits for the Grid to unmap; its style applies
                 // at once, so an opening replacing it cannot drop it. Each

@@ -53,7 +53,8 @@ cosmetic values are in `GridStyle`. Fan keeps its accepted look.
   previews and their size limit, a Fan bend slider, new-pin defaults and the
   preview cache size. Slice 1 (the `stacks` config group, presets, and a style
   that rides on the next opening instead of a helper restart) is done, as is
-  slice 2 (the Stacks section with the Grid's glass and selection colour).
+  slice 2 (the Stacks section with the Grid's glass and selection colour);
+  slice 3 (thumbnails and video previews) is done too.
 - Fan tilted thin-line beading: open, see the
   [resume note](#resume-note--2026-09-22-tilted-thin-line-beading); the user
   leans towards a custom resampling shader. Since the device pixel ratio fix
@@ -147,6 +148,9 @@ directory entry and no more than 50 preview candidates per request.
   or extraction; do not generate or display video previews above the limit,
   including previously cached previews. Exactly 500 MB remains eligible. Cover
   below/at/above the boundary in tests; this limit is specific to video previews.
+  Since 2026-09-28 the limit and video previews themselves are settings
+  (Settings → Stacks → Video previews; 500 MB stays the default), see
+  [stacks settings](stacks-settings.md).
 - Never write into the source folder. Test file changes/actions in disposable
   directories; use Downloads read-only for acceptance and performance evidence.
 

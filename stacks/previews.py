@@ -9,7 +9,7 @@ import time
 import warnings
 
 from PIL import Image, ImageOps, UnidentifiedImageError
-from video_previews import MAX_VIDEO_BYTES, VIDEO_TIMEOUT, extract_frame
+from video_previews import MAX_VIDEO_BYTES, VIDEO_TIMEOUT, extract_frame, within_limit
 
 # Inspect the header before enforcing the *decoded* working-set limit. JPEG's
 # native reduced-resolution decode handles large photos without a full raster.
@@ -24,8 +24,11 @@ def signature(path):
 
 
 class PreviewCache:
-    def __init__(self, root, entries=64, byte_limit=32 * 1024 * 1024, edge=256, markers=256):
+    def __init__(self, root, entries=64, byte_limit=32 * 1024 * 1024, edge=256, markers=256,
+                 max_video_bytes=MAX_VIDEO_BYTES):
         self.root = Path(root).expanduser().absolute()
+        # Settings → Stacks → Video previews; None has no size limit.
+        self.max_video_bytes = max_video_bytes
         self.entries = entries
         self.byte_limit = byte_limit
         self.edge = edge
@@ -37,7 +40,7 @@ class PreviewCache:
         if expected_mtime is not None and (str(before[2]) != expected_mtime or before[3] != expected_size):
             return None, False
         # Reject before even looking for an old cached video preview.
-        if kind not in ("image", "video") or (kind == "video" and before[3] > MAX_VIDEO_BYTES):
+        if kind not in ("image", "video") or (kind == "video" and not within_limit(before[3], self.max_video_bytes)):
             return None, False
         version = "video-1" if kind == "video" else 1
         key = hashlib.sha256(json.dumps([str(source), before, self.edge, version]).encode()).hexdigest()
@@ -74,7 +77,8 @@ class PreviewCache:
                 temporary = Path(output.name)
             with warnings.catch_warnings():
                 warnings.simplefilter("error", Image.DecompressionBombWarning)
-                if kind == "video" and not extract_frame(source, temporary, self.edge, timeout):
+                if kind == "video" and not extract_frame(source, temporary, self.edge, timeout,
+                                                         max_bytes=self.max_video_bytes):
                     # A shortened end-of-batch attempt is retried next opening.
                     # Full-budget failures expire too, so transient IO/decoder
                     # problems cannot permanently suppress an unchanged file.

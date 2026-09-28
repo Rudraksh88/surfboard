@@ -79,6 +79,8 @@ Scope {
         if (style.tooltip) TooltipStyle.settings = style.tooltip;
         if (style.plate) PlateStyle.settings = style.plate;
         if (style.grid) GridStyle.settings = style.grid;
+        if (style.thumbnails) ThumbnailStyle.settings = style.thumbnails;
+        if (style.video) ThumbnailStyle.video = style.video;
     }
     function receive(message) {
         if (hostGone) return;
@@ -218,7 +220,10 @@ Scope {
     }
     FolderSource {
         id: source
+        objectName: "stackFolderSource"
         incremental: app.grid
+        videoPreviews: ThumbnailStyle.videoPreviews
+        videoLimit: ThumbnailStyle.videoLimit
         folder: Quickshell.env("SURFBOARD_STACK_FOLDER")
         limit: app.grid ? Math.min(50, app.requestedLimit)
             : FanLayout.itemLimit(panel.screen.height-app.bottomMargin-24, app.requestedLimit)

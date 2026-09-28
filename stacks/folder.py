@@ -105,9 +105,15 @@ def main():
     parser.add_argument("--generation", type=int, default=0)
     parser.add_argument("--hidden", action="store_true")
     parser.add_argument("--no-previews", action="store_true")
+    # Settings → Stacks → Video previews: off keeps every video on its icon,
+    # cached previews included; sources above the limit (bytes, 0 for none) too.
+    parser.add_argument("--no-video-previews", action="store_true")
+    parser.add_argument("--video-limit", type=int, default=None)
     parser.add_argument("--cache", type=Path, default=Path(os.environ.get(
         "XDG_CACHE_HOME", str(Path.home() / ".cache"))) / "surfboard/stack-previews")
     args = parser.parse_args()
+    if args.video_limit is not None and args.video_limit < 0:
+        parser.error("--video-limit must be nonnegative (0: no limit)")
 
     def emit(kind, **data):
         print(json.dumps(dict(type=kind, generation=args.generation, **data)), flush=True)
@@ -125,8 +131,9 @@ def main():
     hits = generated = 0
     if not args.no_previews:
         from previews import PreviewCache
-        from video_previews import MAX_VIDEO_BYTES, VIDEO_BATCH_SECONDS, VIDEO_TIMEOUT
-        cache = PreviewCache(args.cache)
+        from video_previews import MAX_VIDEO_BYTES, VIDEO_BATCH_SECONDS, VIDEO_TIMEOUT, within_limit
+        video_limit = MAX_VIDEO_BYTES if args.video_limit is None else (args.video_limit or None)
+        cache = PreviewCache(args.cache, max_video_bytes=video_limit)
         deadline = time.monotonic() + VIDEO_BATCH_SECONDS
         # Deliver photos first; a slow video must not hold up image previews.
         for item in sorted(result["items"], key=lambda row: row["mime"].startswith("video/")):
@@ -134,7 +141,8 @@ def main():
             if item["directory"] or kind not in ("image", "video"):
                 continue
             remaining = deadline - time.monotonic()
-            if kind == "video" and (item["size"] > MAX_VIDEO_BYTES or remaining <= 0):
+            if kind == "video" and (args.no_video_previews or not within_limit(item["size"], video_limit)
+                                    or remaining <= 0):
                 continue
             try:
                 preview, hit = cache.preview(Path(item["path"]), item["mtime_ns"], item["size"],

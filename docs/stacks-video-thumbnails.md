@@ -17,6 +17,8 @@ the feature on 2026-09-23; dedicated Grid polish comes later.
 - Files **over 500,000,000 bytes** retain their MIME icon. The adapter checks
   selection size, and the cache checks current size before any lookup or decode.
   Exactly 500 MB is eligible. An oversized file cannot reuse an old preview.
+  Since 2026-09-28 the limit (default 500 MB, or none) and video previews
+  themselves are settings: [stacks settings](stacks-settings.md).
 - `stacks/video_previews.py` probes the first actual video stream, excluding
   attached cover art. It requests a keyframe near 10% of the duration, capped
   at 30 seconds; unknown duration uses the beginning. Input fast seek,

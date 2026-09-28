@@ -1,7 +1,7 @@
 //! What stack surfaces wear, as the helper receives it with an opening
 //! (docs/stacks-settings.md). Settings change only while no stack is open:
 //! Settings has keyboard focus, and losing it closes a stack.
-use crate::config::stacks::{GridSettings, SelectionAccent};
+use crate::config::stacks::{GridSettings, SelectionAccent, VideoSettings};
 use serde_json::{json, Value};
 
 /// White at this opacity is the default selection (user, 2026-09-27).
@@ -10,13 +10,24 @@ const WHITE_SELECTION_OPACITY: f64 = 0.2;
 const FALLBACK_ACCENT: &str = "#3DAEE9";
 
 /// The dock tooltip's shape and glass (Fan pills, the Grid's arrow), the Grid
-/// panel's glass (the dock plate's unless the Grid has its own) and the fill
-/// behind selected Grid labels, resolved to a colour and opacity.
+/// panel's glass (the dock plate's unless the Grid has its own), the fill
+/// behind selected Grid labels resolved to a colour and opacity, thumbnail
+/// frames and shadow, and what the folder adapter may preview of videos.
 pub fn style(config: &crate::config::Config) -> Value {
     json!({
         "tooltip": &config.surfaces.tooltip,
         "plate": config.stacks.grid_glass(&config.surfaces.plate),
         "grid": selection(&config.stacks.grid, system_accent),
+        "thumbnails": &config.stacks.thumbnails,
+        "video": video(&config.stacks.video),
+    })
+}
+
+/// The limit travels in bytes (megabytes are 10^6 bytes); null has none.
+fn video(video: &VideoSettings) -> Value {
+    json!({
+        "enabled": video.enabled,
+        "max_source_bytes": video.max_source_mb.map(|mb| u64::from(mb) * 1_000_000),
     })
 }
 
@@ -113,6 +124,33 @@ mod tests {
         assert_eq!(own["plate"]["background_opacity"], 0.55);
         assert_eq!(own["plate"]["radius"], matching["plate"]["radius"]);
         assert_eq!(config.surfaces.plate.background_opacity, 0.42);
+    }
+
+    #[test]
+    fn thumbnails_and_video_limits_travel_with_the_style() {
+        let mut config = crate::config::Config::default();
+        let defaults = style(&config);
+        assert_eq!(defaults["thumbnails"]["frame_width"], 2.0);
+        assert_eq!(defaults["thumbnails"]["frame_opacity"], 0.7);
+        assert_eq!(defaults["thumbnails"]["shadow"], true);
+        assert_eq!(
+            defaults["video"],
+            json!({"enabled": true, "max_source_bytes": 500_000_000u64})
+        );
+        config.stacks.video.enabled = false;
+        config.stacks.video.max_source_mb = None;
+        config.stacks.thumbnails.shadow = false;
+        let changed = style(&config);
+        assert_eq!(
+            changed["video"],
+            json!({"enabled": false, "max_source_bytes": null})
+        );
+        assert_eq!(changed["thumbnails"]["shadow"], false);
+        config.stacks.video.max_source_mb = Some(100_000);
+        assert_eq!(
+            style(&config)["video"]["max_source_bytes"],
+            100_000_000_000u64
+        );
     }
 
     #[test]

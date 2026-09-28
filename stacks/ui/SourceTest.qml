@@ -53,8 +53,13 @@ Scope {
     }
     function record(name, mtime) {
         const uri = "file:///fixture/" + name;
-        return {id: uri, uri: uri, path: "/fixture/" + name, name: name, directory: false, mime: "text/plain",
+        const mime = name.endsWith(".mp4") ? "video/mp4" : name.endsWith(".png") ? "image/png" : "text/plain";
+        return {id: uri, uri: uri, path: "/fixture/" + name, name: name, directory: false, mime: mime,
             icon: "text-x-generic", preview: "", size: 1, mtime_ns: mtime || "1"};
+    }
+    function preview(name) {
+        diff.receive(JSON.stringify({type: "preview", generation: diff.generation, id: "file:///fixture/" + name,
+            uri: "file:///cache/" + name + ".png"}));
     }
     function select(names, changed) {
         diff.receive(JSON.stringify({type: "selection", generation: diff.generation, uri: "file:///fixture",
@@ -77,6 +82,24 @@ Scope {
         check(diff.model.get(2).preview === "file:///cache/a.png", "an unchanged file keeps its preview");
         select(["c", "e", "a"], "a");
         check(diff.model.get(2).preview === "" && diff.model.get(2).mtime_ns === "2", "a changed file drops its preview");
+        // Settings → Stacks → Video previews: the adapter gets them per
+        // request, and a change drops video previews already shown, which an
+        // unchanged file would otherwise keep.
+        const command = diff.command();
+        check(command.includes("--video-limit") && command[command.indexOf("--video-limit") + 1] === "500000000"
+            && !command.includes("--no-video-previews"), "the adapter gets the default video limit");
+        select(["clip.mp4", "photo.png"]);
+        preview("clip.mp4");
+        preview("photo.png");
+        diff.videoPreviews = false;
+        check(diff.model.get(0).preview === "" && diff.model.get(1).preview === "file:///cache/photo.png.png",
+            "turning video previews off drops only video previews");
+        check(diff.command().includes("--no-video-previews"), "the adapter is told to skip videos");
+        diff.videoPreviews = true;
+        preview("clip.mp4");
+        diff.videoLimit = 0;
+        check(diff.model.get(0).preview === "" && diff.command()[diff.command().indexOf("--video-limit") + 1] === "0",
+            "a new size limit drops video previews and reaches the adapter (0: none)");
         console.log("PASS: in-place selection updates keep delegates");
     }
 }

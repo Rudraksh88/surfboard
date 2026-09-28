@@ -4,7 +4,7 @@
   import Rocket from '@lucide/svelte/icons/rocket';
   import GalleryHorizontalEnd from '@lucide/svelte/icons/gallery-horizontal-end';
   import Menu from '@lucide/svelte/icons/menu';
-  import Folders from '@lucide/svelte/icons/folders';
+  import StacksIcon from './lib/settings/StacksIcon.svelte';
   import Wrench from '@lucide/svelte/icons/wrench';
   import Bookmark from '@lucide/svelte/icons/bookmark';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
@@ -145,7 +145,7 @@
     { id: 'behavior', label: 'Behavior', icon: Rocket },
     { id: 'previews', label: 'Window previews', icon: GalleryHorizontalEnd },
     { id: 'files', label: 'Files and menus', icon: Menu },
-    { id: 'stacks', label: 'Stacks', icon: Folders },
+    { id: 'stacks', label: 'Stacks', icon: StacksIcon },
     { id: 'presets', label: 'Presets', icon: Bookmark },
     { id: 'advanced', label: 'Advanced', icon: Wrench },
     { id: 'updates', label: 'Updates', icon: RefreshCw },

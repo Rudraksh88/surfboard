@@ -12,6 +12,7 @@
     subject = 'plate',
     group = 'Dock plate',
     outlineHint = 'Outline drawn around the dock plate',
+    outlinePhotos = false,
     blurRadius = true,
     onpreview = () => {},
     oncommit = () => {},
@@ -20,7 +21,7 @@
 
 <ColorRow label="Background color" hint="Tint of the frosted {subject}" value={plate.background_color} changed={plate.background_color !== baseline.background_color} baseline={baseline.background_color} onpreview={(v) => onpreview('background_color', v)} oncommit={(v) => oncommit('background_color', v)} />
 <SliderRow label="Background opacity" hint="Strength of the {subject} tint" value={plate.background_opacity} min={0} max={1} step={0.01} changed={plate.background_opacity !== baseline.background_opacity} baseline={baseline.background_opacity} onpreview={(v) => onpreview('background_opacity', v)} oncommit={(v) => oncommit('background_opacity', v)} />
-<OutlineStyleRow hint={outlineHint} group={group} value={plate.outline_style} changed={plate.outline_style !== baseline.outline_style} baseline={baseline.outline_style} onchange={(v) => oncommit('outline_style', v)} />
+<OutlineStyleRow hint={outlineHint} group={group} photos={outlinePhotos} value={plate.outline_style} changed={plate.outline_style !== baseline.outline_style} baseline={baseline.outline_style} onchange={(v) => oncommit('outline_style', v)} />
 {#if plate.outline_style === 'dual'}
   <ColorRow label="Outer outline" hint="Dark edge around the {subject}" value={plate.outer_outline_color} changed={plate.outer_outline_color !== baseline.outer_outline_color} baseline={baseline.outer_outline_color} onpreview={(v) => onpreview('outer_outline_color', v)} oncommit={(v) => oncommit('outer_outline_color', v)} />
   <ColorRow label="Inner outline" hint="Light inset edge inside the {subject}" value={plate.inner_outline_color} changed={plate.inner_outline_color !== baseline.inner_outline_color} baseline={baseline.inner_outline_color} onpreview={(v) => onpreview('inner_outline_color', v)} oncommit={(v) => oncommit('inner_outline_color', v)} />

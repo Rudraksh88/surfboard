@@ -356,3 +356,15 @@ cache budget arrive and persist), all four hosted tests with two outputs,
 `InteractionTest` in both variants, and real Fans on a disposable folder of
 symlinks at bends 0, 75 and 150 (bottom row on the same anchor, the top
 filename inside the window at 150; rig run `st38-bend`).
+
+### Nits after the stage — 2026-09-29
+
+- The Outline style choices for the Tooltip and the Grid panel show the
+  user's photographs of a Dual and a Glass pill (`assets/outline-dual.webp`,
+  `outline-glass.webp`: cropped round the pill to the 120 × 68 thumbnail and
+  exported at 3x, 5.2 and 4.7 KB); the dock plate keeps its drawn
+  plate-with-icons thumbnails (pixel-identical in a before/after capture).
+- The Tooltip's Outline style row said "Outline drawn around the dock plate",
+  copied from the plate's; it now speaks of the tooltip.
+- The Stacks sidebar item uses the user's stacks glyph (`StacksIcon.svelte`,
+  three bars fanning up, which the user refined by hand).

@@ -59,7 +59,7 @@
       {/if}
       <ToggleRow label="Match dock plate" hint="Give the Grid panel the dock plate's glass" checked={matching} changed={matching !== baselineMatching} baseline={baselineMatching} onchange={(v) => channel.commit('grid', 'match_plate', v)} />
       {#if !matching}
-        <PlateRows plate={grid.glass} baseline={glassBaseline} subject="Grid panel" group="Grid panel" outlineHint="Outline drawn around the Grid panel" blurRadius={false} onpreview={(field, v) => channel.preview('grid', 'glass', field, v)} oncommit={(field, v) => channel.commit('grid', 'glass', field, v)} />
+        <PlateRows plate={grid.glass} baseline={glassBaseline} subject="Grid panel" group="Grid panel" outlineHint="Outline drawn around the Grid panel" outlinePhotos blurRadius={false} onpreview={(field, v) => channel.preview('grid', 'glass', field, v)} oncommit={(field, v) => channel.commit('grid', 'glass', field, v)} />
       {/if}
     </section>
     <p class="group-footnote">Stacks pick up changes the next time they open. Turning off Match dock plate starts from the plate's current glass.</p>

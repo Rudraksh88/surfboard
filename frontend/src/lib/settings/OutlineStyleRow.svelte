@@ -2,11 +2,16 @@
   import ChangedDot from './ChangedDot.svelte';
   import { tip } from './tooltip.js';
   import wallUrl from '../../assets/outline-wall.webp';
+  import dualPhotoUrl from '../../assets/outline-dual.webp';
+  import glassPhotoUrl from '../../assets/outline-glass.webp';
 
   let {
     value = 'dual',
     hint = 'Outline drawn around the dock plate',
     group = 'Dock plate',
+    // Photographed pills (Tooltip, Grid panel); the dock plate keeps its
+    // drawn plate-with-icons thumbnails.
+    photos = false,
     changed = false,
     baseline = undefined,
     onchange = () => {},
@@ -56,6 +61,9 @@
         onkeydown={(event) => keydown(event, index)}
       >
         <span class="thumb">
+          {#if photos}
+            <img src={option.value === 'glass' ? glassPhotoUrl : dualPhotoUrl} alt="" draggable="false" />
+          {:else}
           <svg viewBox="0 0 120 68" aria-hidden="true">
             <defs>
               <clipPath id={'osr-plate-clip-' + option.value}>
@@ -114,6 +122,7 @@
               <rect x="84" y="46" width="12" height="12" rx="3.5" />
             </g>
           </svg>
+          {/if}
         </span>
         <span class="caption">{option.label}</span>
       </button>
@@ -172,7 +181,9 @@
     border-radius: 8px;
     overflow: hidden;
   }
-  .thumb svg { display: block; width: 100%; height: 100%; }
+  .thumb svg,
+  .thumb img { display: block; width: 100%; height: 100%; }
+  .thumb img { object-fit: cover; }
   /* hairline lives in an overlay: an inset box-shadow on .thumb itself would
      paint underneath the svg content */
   .thumb::after {

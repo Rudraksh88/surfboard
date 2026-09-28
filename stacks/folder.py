@@ -109,11 +109,15 @@ def main():
     # cached previews included; sources above the limit (bytes, 0 for none) too.
     parser.add_argument("--no-video-previews", action="store_true")
     parser.add_argument("--video-limit", type=int, default=None)
+    # Settings → Stacks → Preview cache, in MiB (about 16 previews per MiB).
+    parser.add_argument("--cache-mib", type=int, default=64)
     parser.add_argument("--cache", type=Path, default=Path(os.environ.get(
         "XDG_CACHE_HOME", str(Path.home() / ".cache"))) / "surfboard/stack-previews")
     args = parser.parse_args()
     if args.video_limit is not None and args.video_limit < 0:
         parser.error("--video-limit must be nonnegative (0: no limit)")
+    if args.cache_mib < 1:
+        parser.error("--cache-mib must be at least 1")
 
     def emit(kind, **data):
         print(json.dumps(dict(type=kind, generation=args.generation, **data)), flush=True)
@@ -133,7 +137,7 @@ def main():
         from previews import PreviewCache
         from video_previews import MAX_VIDEO_BYTES, VIDEO_BATCH_SECONDS, VIDEO_TIMEOUT, within_limit
         video_limit = MAX_VIDEO_BYTES if args.video_limit is None else (args.video_limit or None)
-        cache = PreviewCache(args.cache, max_video_bytes=video_limit)
+        cache = PreviewCache.with_budget(args.cache, args.cache_mib, max_video_bytes=video_limit)
         deadline = time.monotonic() + VIDEO_BATCH_SECONDS
         # Deliver photos first; a slow video must not hold up image previews.
         for item in sorted(result["items"], key=lambda row: row["mime"].startswith("video/")):

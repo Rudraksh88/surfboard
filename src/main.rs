@@ -840,11 +840,13 @@ fn build_dock(app: &Application) {
         let pins = pins.clone();
         let last_tasks = last_tasks.clone();
         let last_json = last_json.clone();
+        let config = config.clone();
         glib::spawn_future_local(async move {
             while let Ok(request) = control_rx.recv().await {
                 let result = {
                     let mut current = pins.borrow_mut();
-                    pinning::pin_targets(&request.targets, &mut current, None)
+                    let view = config.borrow().stacks.new_pins.view;
+                    pinning::pin_targets(&request.targets, &mut current, None, view)
                 };
                 if result.as_ref().is_ok_and(pinning::PinBatch::changed) {
                     send_pin_state(
@@ -1177,6 +1179,7 @@ fn build_dock(app: &Application) {
                     send_dock_mode(&webview, config.borrow().dock_mode);
                     push_recent_files_config(&webview, &config.borrow().recent_files);
                     push_menu_settings(&webview, &config.borrow().menus);
+                    push_stack_defaults(&webview, &config.borrow().stacks.new_pins);
                     push_thumbs_config(&webview, &config.borrow());
                     push_surface_settings(&webview, &config.borrow().surfaces);
                     push_layout_settings(&webview, &config.borrow().layout);
@@ -1663,7 +1666,8 @@ fn build_dock(app: &Application) {
                 bridge::Command::PinDrop { uris, at } => {
                     let result = {
                         let mut p = pins.borrow_mut();
-                        pinning::pin_targets(uris, &mut p, *at)
+                        let view = config.borrow().stacks.new_pins.view;
+                        pinning::pin_targets(uris, &mut p, *at, view)
                     };
                     match result {
                         Ok(result) => {
@@ -2056,6 +2060,17 @@ fn push_menu_settings(webview: &WebView, settings: &config::MenuSettings) {
     let json = serde_json::to_string(settings).unwrap_or_else(|_| "{}".into());
     let script = format!(
         "window.__dock && window.__dock.setMenuSettings && window.__dock.setMenuSettings({json});"
+    );
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+/// Settings → Stacks → New folders: what a folder pin's "Default" item count
+/// means in its menu.
+fn push_stack_defaults(webview: &WebView, defaults: &config::stacks::PinDefaults) {
+    let json =
+        serde_json::json!({"fan_limit": defaults.fan_limit, "grid_limit": defaults.grid_limit});
+    let script = format!(
+        "window.__dock && window.__dock.setStackDefaults && window.__dock.setStackDefaults({json});"
     );
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
@@ -2840,17 +2855,18 @@ fn open_settings(
                 // Stack settings reach the helper with its next opening; a
                 // stack cannot be open while Settings has keyboard focus.
                 bridge::SettingsCommand::StacksPreview { patch } => {
-                    apply_stack_settings(&patch, &config, &slot, &revision);
+                    apply_stack_settings(&patch, &config, &dock_webview, &slot, &revision);
                     stacks_dirty.set(true);
                 }
                 bridge::SettingsCommand::StacksCommit { patch } => {
-                    apply_stack_settings(&patch, &config, &slot, &revision);
+                    apply_stack_settings(&patch, &config, &dock_webview, &slot, &revision);
                     config::save(&config.borrow());
                     stacks_dirty.set(false);
                 }
                 bridge::SettingsCommand::ResetStacks { target } => {
                     let baseline = baseline_of(&config, &preset_store).stacks;
                     config.borrow_mut().stacks.reset(target, &baseline);
+                    push_stack_defaults(&dock_webview, &config.borrow().stacks.new_pins);
                     config::save(&config.borrow());
                     settings_changed(&slot, &revision, &config.borrow());
                     stacks_dirty.set(false);
@@ -3573,6 +3589,7 @@ fn apply_complete_dock_settings(
     push_thumbs_config(dock_webview, &current);
     push_recent_files_config(dock_webview, &current.recent_files);
     push_menu_settings(dock_webview, &current.menus);
+    push_stack_defaults(dock_webview, &current.stacks.new_pins);
     send_dock_mode(dock_webview, current.dock_mode);
     visibility_manager.apply_settings();
     config::save(&current);
@@ -3669,6 +3686,7 @@ fn apply_window_preview_settings(
 fn apply_stack_settings(
     patch: &config::stacks::StackSettingsPatch,
     config: &Rc<RefCell<config::Config>>,
+    dock_webview: &WebView,
     settings_slot: &SettingsSlot,
     revision: &Cell<u64>,
 ) {
@@ -3677,6 +3695,7 @@ fn apply_stack_settings(
         let plate = config.surfaces.plate.clone();
         config.stacks.apply_patch(patch, &plate);
     }
+    push_stack_defaults(dock_webview, &config.borrow().stacks.new_pins);
     settings_changed(settings_slot, revision, &config.borrow());
 }
 

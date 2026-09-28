@@ -81,6 +81,8 @@ Scope {
         if (style.grid) GridStyle.settings = style.grid;
         if (style.thumbnails) ThumbnailStyle.settings = style.thumbnails;
         if (style.video) ThumbnailStyle.video = style.video;
+        if (style.fan) FanStyle.settings = style.fan;
+        if (style.cache) ThumbnailStyle.cache = style.cache;
     }
     function receive(message) {
         if (hostGone) return;
@@ -224,9 +226,10 @@ Scope {
         incremental: app.grid
         videoPreviews: ThumbnailStyle.videoPreviews
         videoLimit: ThumbnailStyle.videoLimit
+        cacheMib: ThumbnailStyle.cacheMib
         folder: Quickshell.env("SURFBOARD_STACK_FOLDER")
         limit: app.grid ? Math.min(50, app.requestedLimit)
-            : FanLayout.itemLimit(panel.screen.height-app.bottomMargin-24, app.requestedLimit)
+            : FanLayout.itemLimit(panel.screen.height-app.bottomMargin-24, app.requestedLimit, FanStyle.bend)
         onSelectionReady: {
             if (!app.gridSized) {
                 app.gridRows = Math.ceil(model.count / gridView.columnsFor(panel.implicitWidth));
@@ -276,13 +279,13 @@ Scope {
         // keyboard interaction without normal-window outlines/close effects.
         WlrLayershell.namespace: "utility"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
-        implicitWidth: app.grid ? Math.min(gridView.implicitWidth, screen.width-16) : Math.min(FanLayout.windowWidth, screen.width-16)
+        implicitWidth: app.grid ? Math.min(gridView.implicitWidth, screen.width-16) : Math.min(FanLayout.windowWidth(FanStyle.bend), screen.width-16)
         implicitHeight: app.grid ? Math.min(gridView.implicitHeight, screen.height-app.bottomMargin-24)
             : Math.min(FanLayout.heightForSlots(source.selected
                 ? Math.max(1, source.model.count + (source.matches > source.model.count ? 1 : 0))
-                : source.limit+1), screen.height-app.bottomMargin-24)
+                : source.limit+1, FanStyle.bend), screen.height-app.bottomMargin-24)
         readonly property real pinX: app.requestedX < 0 ? screen.width*0.75 : app.requestedX
-        readonly property real originX: app.grid ? width/2 : FanLayout.originX(width)
+        readonly property real originX: app.grid ? width/2 : FanLayout.originX(width, FanStyle.bend)
         margins.bottom: app.bottomMargin
         margins.left: Math.round(Math.max(8, Math.min(screen.width-width-8, pinX-originX)))
         // Fan gaps remain local dismissal targets. Outside input reaches its

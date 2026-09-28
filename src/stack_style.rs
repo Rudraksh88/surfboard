@@ -12,7 +12,8 @@ const FALLBACK_ACCENT: &str = "#3DAEE9";
 /// The dock tooltip's shape and glass (Fan pills, the Grid's arrow), the Grid
 /// panel's glass (the dock plate's unless the Grid has its own), the fill
 /// behind selected Grid labels resolved to a colour and opacity, thumbnail
-/// frames and shadow, and what the folder adapter may preview of videos.
+/// frames and shadow, what the folder adapter may preview of videos, the
+/// Fan's curve and the preview cache's budget.
 pub fn style(config: &crate::config::Config) -> Value {
     json!({
         "tooltip": &config.surfaces.tooltip,
@@ -20,6 +21,8 @@ pub fn style(config: &crate::config::Config) -> Value {
         "grid": selection(&config.stacks.grid, system_accent),
         "thumbnails": &config.stacks.thumbnails,
         "video": video(&config.stacks.video),
+        "fan": &config.stacks.fan,
+        "cache": &config.stacks.cache,
     })
 }
 
@@ -151,6 +154,8 @@ mod tests {
             style(&config)["video"]["max_source_bytes"],
             100_000_000_000u64
         );
+        assert_eq!(defaults["fan"]["bend"], 75.0);
+        assert_eq!(defaults["cache"]["preview_mib"], 64);
     }
 
     #[test]

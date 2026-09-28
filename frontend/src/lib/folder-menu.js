@@ -6,8 +6,10 @@ export function sameFolderState(a, b) {
     && (a.stack?.limit ?? null) === (b.stack?.limit ?? null);
 }
 
-export function folderMenuItems(g) {
+// `defaults`: Settings → Stacks → New folders, what "Default" means per view.
+export function folderMenuItems(g, defaults = {}) {
   const view = g.stack?.view === 'grid' ? 'grid' : 'fan';
+  const defaultLimit = view === 'grid' ? (defaults.grid_limit ?? 50) : (defaults.fan_limit ?? 8);
   const limit = g.stack?.limit ?? null;
   const counts = [...new Set([...LIMITS, ...(Number.isInteger(limit) && limit >= 1 && limit <= 50 ? [limit] : [])])]
     .sort((a, b) => a - b);
@@ -20,7 +22,7 @@ export function folderMenuItems(g) {
     { id: 'folder:view:fan', label: 'Fan', radio: 'folder-view', checked: view === 'fan' },
     { id: 'folder:view:grid', label: 'Grid', radio: 'folder-view', checked: view === 'grid' },
     { label: 'Maximum items', items: [
-      { id: 'folder:limit:default', label: `Default (${view === 'grid' ? 50 : 8})`, radio: 'folder-limit', checked: limit === null },
+      { id: 'folder:limit:default', label: `Default (${defaultLimit})`, radio: 'folder-limit', checked: limit === null },
       { type: 'sep' },
       ...counts.map(n => ({ id: `folder:limit:${n}`, label: String(n), radio: 'folder-limit', checked: limit === n })),
     ] },

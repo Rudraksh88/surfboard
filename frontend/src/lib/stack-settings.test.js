@@ -8,6 +8,10 @@ import {
   videoLimitKey,
   videoLimitValue,
   videoLimitOptions,
+  VIEW_OPTIONS,
+  formatMebibytes,
+  cacheSizeOptions,
+  cachedPreviews,
 } from './stack-settings.js';
 
 test('the Grid glass baseline is its own copy, else the plate it matched', () => {
@@ -41,4 +45,12 @@ test('video size limits round-trip through the pop-up, null meaning none', () =>
   const custom = videoLimitOptions(750).map((o) => o.value);
   assert.deepEqual(custom.slice(0, 4), [100, 250, 500, 750]);
   assert.equal(videoLimitOptions(null).length, 8);
+});
+
+test('cache sizes read in binary units and keep a hand-set size', () => {
+  assert.deepEqual([32, 64, 1024, 1536, 4096].map(formatMebibytes), ['32 MiB', '64 MiB', '1 GiB', '1.5 GiB', '4 GiB']);
+  assert.equal(cacheSizeOptions(64).length, 8);
+  assert.deepEqual(cacheSizeOptions(100).map((o) => o.value).slice(0, 4), [32, 64, 100, 128]);
+  assert.equal(cachedPreviews(64), 1024);
+  assert.deepEqual(VIEW_OPTIONS.map((o) => o.value), ['fan', 'grid']);
 });

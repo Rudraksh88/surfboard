@@ -25,6 +25,12 @@ test('View as is a native section with exclusive choices and view-aware defaults
   assert.deepEqual(limits(grid).filter(item => item.checked).map(item => item.label), ['12']);
 });
 
+test('Default names the configured count for the view', () => {
+  const defaults = { fan_limit: 12, grid_limit: 30 };
+  assert.equal(limits(folderMenuItems(pin, defaults))[0].label, 'Default (12)');
+  assert.equal(limits(folderMenuItems({ ...pin, stack: { view: 'grid', limit: null } }, defaults))[0].label, 'Default (30)');
+});
+
 test('preference dispatch requires a live folder id and rejects invalid menu values', () => {
   assert.deepEqual(folderPreferenceCommand('folder:view:grid', pin), {
     type: 'stacksettings', id: pin.id, change: { setting: 'view', value: 'grid' },

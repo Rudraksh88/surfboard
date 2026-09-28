@@ -39,11 +39,13 @@ impl<'de> Deserialize<'de> for Settings {
 }
 
 impl Settings {
-    pub fn effective_limit(self) -> u8 {
+    /// No stored limit follows Settings → Stacks → New folders' default for
+    /// the view (8 for Fan, 50 for Grid unless changed).
+    pub fn effective_limit(self, defaults: &crate::config::stacks::PinDefaults) -> u8 {
         self.limit
             .unwrap_or(match self.view {
-                View::Fan => 8,
-                View::Grid => 50,
+                View::Fan => defaults.fan_limit,
+                View::Grid => defaults.grid_limit,
             })
             .clamp(1, 50)
     }
@@ -96,7 +98,7 @@ mod tests {
         let pin: Pin =
             serde_json::from_str(r#"{"id":"old","kind":"folder","source":{"path":"/tmp"}}"#)
                 .unwrap();
-        assert_eq!(pin.stack.unwrap_or_default().effective_limit(), 8);
+        assert_eq!(pin.stack.unwrap_or_default().effective_limit(&Default::default()), 8);
         for (json, view, limit) in [
             (r#"{"view":"grid"}"#, View::Grid, 50),
             (r#"{"view":"grid","limit":20}"#, View::Grid, 20),
@@ -109,8 +111,23 @@ mod tests {
         ] {
             let settings: Settings = serde_json::from_str(json).unwrap();
             assert_eq!(settings.view, view);
-            assert_eq!(settings.effective_limit(), limit);
+            assert_eq!(settings.effective_limit(&Default::default()), limit);
         }
+    }
+
+    #[test]
+    fn the_default_limit_follows_the_settings() {
+        let defaults = crate::config::stacks::PinDefaults {
+            fan_limit: 12,
+            grid_limit: 30,
+            ..Default::default()
+        };
+        let fan = Settings::default();
+        let grid = Settings { view: View::Grid, limit: None };
+        assert_eq!(fan.effective_limit(&defaults), 12);
+        assert_eq!(grid.effective_limit(&defaults), 30);
+        let explicit = Settings { view: View::Grid, limit: Some(5) };
+        assert_eq!(explicit.effective_limit(&defaults), 5);
     }
 
     #[test]
@@ -128,7 +145,7 @@ mod tests {
             std::fs::write(&path, serde_json::to_vec(pins).unwrap()).map_err(|e| e.to_string())
         };
         update_with(&mut pins, &id, &Change::View(View::Grid), save).unwrap();
-        assert_eq!(pins[0].stack.unwrap().effective_limit(), 50);
+        assert_eq!(pins[0].stack.unwrap().effective_limit(&Default::default()), 50);
         update_with(&mut pins, &id, &Change::Limit(Some(20)), save).unwrap();
         let mut loaded: Vec<Pin> = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(loaded[0].id, id);
@@ -141,7 +158,7 @@ mod tests {
         );
         assert!(loaded[1].stack.is_none());
         update_with(&mut loaded, &id, &Change::View(View::Fan), save).unwrap();
-        assert_eq!(loaded[0].stack.unwrap().effective_limit(), 20);
+        assert_eq!(loaded[0].stack.unwrap().effective_limit(&Default::default()), 20);
         let before = serde_json::to_string(&loaded).unwrap();
         assert!(
             update_with(&mut loaded, &id, &Change::Limit(Some(5)), |_| Err(
@@ -166,7 +183,7 @@ mod tests {
         )
         .is_err());
         update_with(&mut loaded, &id, &Change::Limit(None), save).unwrap();
-        assert_eq!(loaded[0].stack.unwrap().effective_limit(), 8);
+        assert_eq!(loaded[0].stack.unwrap().effective_limit(&Default::default()), 8);
         std::fs::remove_file(path).unwrap();
     }
 }

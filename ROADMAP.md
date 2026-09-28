@@ -39,12 +39,12 @@ commit when you do.
   default 8) with image/video previews, native file actions and drag-out. Dock
   integration, pre-packaging hardening, packaging on the system Quickshell and
   the [Grid visual revamp](docs/stacks-grid-revamp.md) are done, user-verified
-  on one output (master builds package release 29). Multiple outputs and
+  on one output (master builds package release 34). Multiple outputs and
   hot-unplug pass in the headless rig (2026-09-28). Pending: a real second
-  monitor for that; the [settings stage](docs/stacks-settings.md) (a Stacks
-  section: Grid glass and selection colour, thumbnails, video previews, Fan
-  bend, new-pin defaults, cache size; slices 1 to 3 done); Fan's tilted
-  thin-line beading. PDF
+  monitor for that; Fan's tilted thin-line beading. The
+  [settings stage](docs/stacks-settings.md) is done (2026-09-29): Settings →
+  Stacks sets Grid glass and selection colour, thumbnails, video previews, the
+  Fan's curve, new-folder defaults and the preview cache size. PDF
   previews are deprioritized (last, or skipped).
   [Current state, scope and chronology](docs/stacks-plan.md); detail in
   [teardown](docs/stacks-blur-teardown.md), [thumbnails](docs/stacks-thumbnail-coverage.md)

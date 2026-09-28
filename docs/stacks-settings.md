@@ -6,11 +6,10 @@ resident helper kept the tooltip and plate settings it started with. This stage
 gives the stacks their own settings group and a Stacks section in Settings. The
 [product contract](stacks-plan.md#product-contract) is unchanged.
 
-Status: slice 1 (plumbing) done, user-verified on package release 30
-(2026-09-28). Slice 2 (the Stacks section and its Grid group) done,
-user-verified on package release 32 with its review fix. Slice 3 (thumbnails
-and video previews) done, user-verified on package release 33. Slice 4 (Fan
-bend, new-pin defaults, cache size) is next.
+Status: done (2026-09-29). All four slices are user-verified: the plumbing on
+package release 30, the Stacks section and its Grid group on 32 (with its
+review fix), thumbnails and video previews on 33, and the Fan curve, new-folder
+defaults and preview cache size on 34.
 
 ## Decisions (user, 2026-09-28)
 
@@ -56,10 +55,10 @@ reject unknown fields, as elsewhere in the config.
 | `thumbnails.shadow` | on | | slice 3 |
 | `video.enabled` | on | | slice 3 |
 | `video.max_source_mb` | 500 | 1–100000 MB, `null` for no limit | slice 3 |
-| `fan.bend` | 75 | 0–150 (provisional until slice 4's layout tests) | slice 4 |
+| `fan.bend` | 75 | 0–150 (layout-tested across the range) | slice 4 |
 | `new_pins.view` | `fan` | `fan`, `grid` | slice 4 |
 | `new_pins.fan_limit` / `grid_limit` | 8 / 50 | 1–50 | slice 4 |
-| `cache.preview_mib` | 64 | 16–4096 MiB (provisional) | slice 4 |
+| `cache.preview_mib` | 64 | 16–4096 MiB, about 16 previews per MiB | slice 4 |
 
 Leaving Match dock plate copies the plate into `grid.glass` in the same patch,
 so nothing changes until a value is edited; returning to it drops the copy. The
@@ -101,8 +100,11 @@ values. So the style rides on the next `open`:
 The style also carries `thumbnails` (frame width, colour, opacity, radius,
 shadow) for `ThumbnailStyle`, and `video` (`enabled`, `max_source_bytes`, null
 for no limit), which the helper hands to the folder adapter on each request
-(`--no-video-previews`, `--video-limit` in bytes, 0 for none). Slice 4 adds the
-Fan's bend and the cache size the same way.
+(`--no-video-previews`, `--video-limit` in bytes, 0 for none), `fan` (`bend`)
+for `FanStyle`, and `cache` (`preview_mib`), which reaches the adapter as
+`--cache-mib`. New-pin defaults stay in the host: the view is stored on a pin
+when it is created, and the counts are what an opening's "Default" limit
+resolves to, pushed to the dock page for the folder menu's "Default (n)".
 
 ### Selection colour
 
@@ -135,7 +137,7 @@ Each stops for the user's live review and ships as a package.
 4. Fan bend (layout tests across the range, window width included), new-pin
    defaults and the cache size.
 
-## Notes for later slices
+## Findings that shaped the slices
 
 - **Cache.** The live cache holds 64 entries in 4.0 MB (mean preview 63 KB,
   largest 113 KB), so the 64-entry cap binds long before the 32 MiB budget.
@@ -143,13 +145,13 @@ Each stops for the user's live review and ships as a package.
   the entry cap derived from it (about 64 KB per preview) fits the data.
   `PreviewCache.prune` stats every cached file, about 8 µs each (0.4 ms at
   64 files, 4.2 at 512, 18 at 2,048, 79 at 8,192; medians of 15 on a warm
-  directory), and runs after every generated preview as well as at the end
-  of each run. With a larger cache it should run once per run.
+  directory), and ran after every generated preview as well as at the end
+  of each run; since slice 4 it runs once per run.
 - **Frame colour.** `StackItem.frameColor` is white at 0.7; `ThumbnailSurface`'s
   own 0.3 default is always overridden.
-- **Fan bend.** `FanLayout.js` derives the window width and inset from `bend`
-  as plain script variables; they need to become bindable before a setting
-  can drive them.
+- **Fan bend.** `FanLayout.js` derived the window width and inset from `bend`
+  as plain script variables, which bindings cannot follow; since slice 4 its
+  functions take the bend.
 
 ## Progress
 
@@ -311,3 +313,46 @@ of symlinks into Downloads (four images, three videos of 0.17, 0.83 and
 views with filmstrips unchanged; video previews off delivers only the four
 images; a 1 MB limit keeps the 97.5 MB video on its icon though its preview is
 cached. Rig run `st34-thumbs`.
+
+### Slice 4: Fan curve, new folders and the preview cache — 2026-09-28
+
+- **Fan curve** (0–150 px, 75 by default): `FanLayout.js`'s functions take the
+  bend (`offset`, `angle`, `originX`, `maximumLabelWidth`, `windowWidth`,
+  `heightForSlots`, `itemLimit`), fed by the new `FanStyle`. The window keeps
+  its label room at every curve, and the layout test caught the one geometry
+  problem the old fixed padding had: past about bend 85 the top row's longest
+  filename rose above the window (12 px at 100, 50 px at 150). The top padding
+  now grows with the curve, `max(64, ⌈(46 + label) sin θ + 16 cos θ − 30⌉)`
+  with θ the top row's tilt, so up to about 85 the Fan is exactly as before
+  (the accepted 75 included) and stronger curves get a taller window, which
+  can show one row fewer on a short screen.
+- **New folders:** the view a folder pinned from now on opens as (stored on
+  the pin when it is Grid; a pin without settings already opens as Fan), and
+  what "Default" means for Fan and Grid (8 and 50 unless changed), which the
+  host resolves on each opening and the dock page shows in the folder menu as
+  "Default (n)". A folder's own View as and Maximum items still win.
+- **Preview cache:** a size in MiB (32 MiB to 4 GiB in the pop-up, 64 by
+  default), about 16 previews per MiB: the default keeps about 1,024 previews
+  against 64 before, and its bytes budget doubles to 64 MiB.
+  `PreviewCache.with_budget`, `folder.py --cache-mib`. Pruning now runs once
+  per adapter run, after its previews; before, every generated preview pruned.
+  A cold Grid that generates 50 previews used to prune 50 times at about
+  0.4 ms (64 files); it now prunes once, about 9 ms at 1,024 files, off screen
+  and after the previews are out. The footnote says larger caches tidy longer.
+
+Validation: Rust 162 + 10 + 10 (new: the default view stored on new folder
+pins and only on them, "Default" following the configured counts, the
+payload's fan and cache), frontend 167 (the folder menu's configured
+"Default", cache sizes) and the production build, Python 39 (four opt-in
+skips; new: a MiB budget bounds count and bytes, the adapter prunes once with
+its budget; the eviction tests now prune as the adapter does), Node 40 (Fan
+clipping across 0–150 at every width and through motion, rows normal to the
+curve at every bend, the default curve unchanged, constant label room),
+CTest 6/6, `SourceTest` offscreen. Headless Settings: the curve stepper, the
+Opens as pop-up, a Fan items stepper and the cache pop-up send their patches
+through real clicks, and the three restores send `resetstacks` `fan`,
+`new_pins` and `cache`. Headless KWin: `ShellStyleTest` (the curve and the
+cache budget arrive and persist), all four hosted tests with two outputs,
+`InteractionTest` in both variants, and real Fans on a disposable folder of
+symlinks at bends 0, 75 and 150 (bottom row on the same anchor, the top
+filename inside the window at 150; rig run `st38-bend`).

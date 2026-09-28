@@ -117,6 +117,8 @@
   // whose menu is opening; no global recents payload lives in frontend state.
   let recentFilesConfig = $state({ enabled: true, limit: 10, app_overrides: {} });
   let menuSettings = $state({ arrows: false, media_controls: true, places_and_devices: true });
+  // Settings → Stacks → New folders: what a folder pin's "Default" count means.
+  let stackDefaults = $state({ fan_limit: 8, grid_limit: 50 });
   // One geometry contract for the native Cairo paths and Better Blur's SDFs.
   // updateSurfaceSettings is the runtime API used by the eventual settings UI.
   let surfaceSettings = $state({
@@ -556,6 +558,11 @@
       };
     },
     getMenuSettings: () => JSON.parse(JSON.stringify(menuSettings)),
+    setStackDefaults: (defaults) => {
+      if (!defaults || typeof defaults !== 'object') return;
+      const count = (value, fallback) => (Number.isInteger(value) && value >= 1 && value <= 50 ? value : fallback);
+      stackDefaults = { fan_limit: count(defaults.fan_limit, 8), grid_limit: count(defaults.grid_limit, 50) };
+    },
     updateMenuSettings: (patch = {}) => {
       const next = { ...menuSettings, ...patch };
       toRust({ type: 'setmenusettings', settings: next });
@@ -3304,7 +3311,7 @@
         tooltipBottom: TOOLTIP_ANCHOR_BOTTOM,
         arrowOffsetX: thumbVisualCenterOffsets.get(key) ?? menuAnchor(currentIdx).offsetX,
         name: currentGroup.name,
-        items: appMenuItems(currentGroup, { desktops, players, places, recents, menuSettings }), // composed in lib/menu-spec.js
+        items: appMenuItems(currentGroup, { desktops, players, places, recents, menuSettings, stackDefaults }), // composed in lib/menu-spec.js
       },
     });
   }

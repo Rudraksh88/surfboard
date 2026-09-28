@@ -181,6 +181,7 @@ impl Stacks {
             offset_x,
             bottom,
             crate::stack_style::style(config),
+            &config.stacks.new_pins,
         );
     }
 
@@ -194,6 +195,7 @@ impl Stacks {
         anchor: f64,
         bottom: i32,
         style: Value,
+        defaults: &crate::config::stacks::PinDefaults,
     ) {
         let x = center + anchor;
         let Some(folder) = pin.folder_path() else {
@@ -214,7 +216,7 @@ impl Stacks {
         let token = self.0.requests.borrow_mut().open(&pin.id, center, anchor);
         let mut open = json!({"op":"open", "token":token, "folder":folder,
             "screen":screen, "x":x, "bottom":bottom,
-            "view":settings.view, "limit":settings.effective_limit()});
+            "view":settings.view, "limit":settings.effective_limit(defaults)});
         if let Some(style) = self.0.style.borrow_mut().changed(style) {
             open["style"] = style;
         }

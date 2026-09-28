@@ -34,10 +34,13 @@ impl PinBatch {
 /// Validate all external targets, remove aliases/repeats within the request,
 /// insert any missing app/folder pins, and persist once. Validation is atomic: an
 /// invalid target leaves the pin list untouched.
+/// `view` is Settings → Stacks → New folders: what a newly pinned folder
+/// opens as. Fan is what a pin without stored settings opens as anyway.
 pub fn pin_targets(
     targets: &[String],
     current: &mut Vec<Pin>,
     at: Option<usize>,
+    view: crate::stack_settings::View,
 ) -> Result<PinBatch, String> {
     if targets.is_empty() {
         return Err("No folders or desktop files were provided".to_string());
@@ -46,8 +49,11 @@ pub fn pin_targets(
     let mut seen = HashSet::new();
     let mut candidates = Vec::new();
     for target in targets {
-        let pin = pin_from_target(target)
-            .map_err(|error| format!("{}: {error}", quoted_target(target)))?;
+        let pin = with_default_view(
+            pin_from_target(target)
+                .map_err(|error| format!("{}: {error}", quoted_target(target)))?,
+            view,
+        );
         let key = (
             pin.kind.clone(),
             pin.folder_path().or(pin.app_id()).unwrap().to_string(),
@@ -63,6 +69,13 @@ pub fn pin_targets(
         *current = next;
     }
     Ok(result)
+}
+
+fn with_default_view(mut pin: Pin, view: crate::stack_settings::View) -> Pin {
+    if pin.kind == "folder" && view != crate::stack_settings::View::Fan {
+        pin.stack = Some(crate::stack_settings::Settings { view, limit: None });
+    }
+    pin
 }
 
 fn insert_pins(candidates: Vec<Pin>, current: &mut Vec<Pin>, at: Option<usize>) -> PinBatch {
@@ -310,6 +323,18 @@ mod tests {
     }
 
     #[test]
+    fn new_folder_pins_open_as_the_default_view() {
+        use crate::stack_settings::View;
+        let folder = pins::folder_pin("/tmp");
+        assert!(with_default_view(folder.clone(), View::Fan).stack.is_none());
+        let grid = with_default_view(folder, View::Grid).stack.unwrap();
+        assert_eq!((grid.view, grid.limit), (View::Grid, None));
+        assert!(with_default_view(pins::app_pin("org.kde.dolphin"), View::Grid)
+            .stack
+            .is_none());
+    }
+
+    #[test]
     fn folder_paths_uris_and_symlinks_deduplicate_without_becoming_apps() {
         let root =
             std::env::temp_dir().join(format!("surfboard-folder-pins-{}", std::process::id()));
@@ -341,7 +366,8 @@ mod tests {
         assert!(pin_targets(
             &[uri, root.join("missing").to_string_lossy().into_owned()],
             &mut current,
-            None
+            None,
+            crate::stack_settings::View::Fan,
         )
         .is_err());
         assert_eq!(serde_json::to_string(&current).unwrap(), before);

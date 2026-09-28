@@ -13,6 +13,9 @@
     videoLimitKey,
     videoLimitValue,
     videoLimitOptions,
+    VIEW_OPTIONS,
+    cacheSizeOptions,
+    cachedPreviews,
   } from '../stack-settings.js';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 
@@ -31,6 +34,13 @@
   const video = $derived(stacks.video);
   const baselineVideo = $derived(baseline.video);
   const videoChanged = $derived(!settingsEqual(video, baselineVideo));
+  const fan = $derived(stacks.fan);
+  const baselineFan = $derived(baseline.fan);
+  const newPins = $derived(stacks.new_pins);
+  const baselineNewPins = $derived(baseline.new_pins);
+  const newPinsChanged = $derived(!settingsEqual(newPins, baselineNewPins));
+  const cache = $derived(stacks.cache);
+  const baselineCache = $derived(baseline.cache);
 </script>
 
 <div class="section-column">
@@ -86,5 +96,46 @@
       {/if}
     </section>
     <p class="group-footnote">Video frames need FFmpeg. With video previews off, videos show their file icon.</p>
+  </div>
+
+  <div class="group-block">
+    <header class="group-head">
+      <div class="group-title"><h2>Fan</h2></div>
+      <button class="ghost-button" disabled={fan.bend === baselineFan.bend} onclick={() => channel.reset({ target: 'fan' })} use:tip={fan.bend !== baselineFan.bend ? 'Restore Fan baseline' : 'Fan matches the preset baseline'} aria-label="Restore Fan baseline">
+        <RotateCcw aria-hidden="true" />
+      </button>
+    </header>
+    <section class="group" aria-label="Fan">
+      <SliderRow label="Curve" hint="How far the top of the Fan leans right" value={fan.bend} min={0} max={150} step={1} unit="px" changed={fan.bend !== baselineFan.bend} baseline={baselineFan.bend} onpreview={(v) => channel.preview('fan', 'bend', v)} oncommit={(v) => channel.commit('fan', 'bend', v)} />
+    </section>
+    <p class="group-footnote">A stronger curve tilts the upper rows more and makes the Fan a little wider and taller.</p>
+  </div>
+
+  <div class="group-block">
+    <header class="group-head">
+      <div class="group-title"><h2>New folders</h2></div>
+      <button class="ghost-button" disabled={!newPinsChanged} onclick={() => channel.reset({ target: 'new_pins' })} use:tip={newPinsChanged ? 'Restore new folder baseline' : 'New folders match the preset baseline'} aria-label="Restore new folder baseline">
+        <RotateCcw aria-hidden="true" />
+      </button>
+    </header>
+    <section class="group" aria-label="New folders">
+      <PopupRow label="Opens as" hint="View for folders you pin from now on" value={newPins.view} options={VIEW_OPTIONS} changed={newPins.view !== baselineNewPins.view} baseline={baselineNewPins.view} onchange={(v) => channel.commit('new_pins', 'view', v)} />
+      <SliderRow label="Fan items" hint="What Default means for a Fan" value={newPins.fan_limit} min={1} max={50} step={1} changed={newPins.fan_limit !== baselineNewPins.fan_limit} baseline={baselineNewPins.fan_limit} onpreview={(v) => channel.preview('new_pins', 'fan_limit', v)} oncommit={(v) => channel.commit('new_pins', 'fan_limit', v)} />
+      <SliderRow label="Grid items" hint="What Default means for a Grid" value={newPins.grid_limit} min={1} max={50} step={1} changed={newPins.grid_limit !== baselineNewPins.grid_limit} baseline={baselineNewPins.grid_limit} onpreview={(v) => channel.preview('new_pins', 'grid_limit', v)} oncommit={(v) => channel.commit('new_pins', 'grid_limit', v)} />
+    </section>
+    <p class="group-footnote">A folder's own View as and Maximum items, in its menu, take precedence. A Fan also shows no more items than fit on screen.</p>
+  </div>
+
+  <div class="group-block">
+    <header class="group-head">
+      <div class="group-title"><h2>Preview cache</h2></div>
+      <button class="ghost-button" disabled={cache.preview_mib === baselineCache.preview_mib} onclick={() => channel.reset({ target: 'cache' })} use:tip={cache.preview_mib !== baselineCache.preview_mib ? 'Restore preview cache baseline' : 'Preview cache matches the preset baseline'} aria-label="Restore preview cache baseline">
+        <RotateCcw aria-hidden="true" />
+      </button>
+    </header>
+    <section class="group" aria-label="Preview cache">
+      <PopupRow label="Cache size" hint={`Keeps about ${cachedPreviews(cache.preview_mib).toLocaleString('en-US')} previews across folders`} value={cache.preview_mib} options={cacheSizeOptions(cache.preview_mib)} changed={cache.preview_mib !== baselineCache.preview_mib} baseline={baselineCache.preview_mib} onchange={(v) => channel.commit('cache', 'preview_mib', v)} />
+    </section>
+    <p class="group-footnote">A larger cache reopens more folders without making previews again, but takes longer to tidy after each opening, off screen: about 9 ms per 1,000 previews kept.</p>
   </div>
 </div>

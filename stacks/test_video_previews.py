@@ -275,10 +275,12 @@ class VideoCacheTests(unittest.TestCase):
                     file.truncate(MAX_VIDEO_BYTES + 1)
                 self.assertEqual(cache.preview(source, kind='video'), (None, False))
                 self.assertEqual(extract.call_count, 2)
-                # Reusing a cache across folders/media must retain its global bound.
+                # Reusing a cache across folders/media must retain its global
+                # bound once the run prunes (the adapter prunes after its previews).
                 photo = second / 'photo.png'
                 Image.new('RGB', (32, 32), 'red').save(photo)
                 cache.preview(photo)
+                cache.prune()
                 self.assertEqual(len(list(cache.root.glob('*.png'))), 2)
 
     def test_replaced_source_and_failed_extraction_never_publish(self):

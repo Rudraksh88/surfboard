@@ -42,7 +42,8 @@ Scope {
         const c = surface.frameColor;
         return frame && !frame.layer.enabled && surface.frameWidth === 4 && surface.cornerRadius === 6
             && near(c.r, 1) && near(c.g, 0) && near(c.a, 0.5)
-            && command.includes("--no-video-previews") && command[command.indexOf("--video-limit") + 1] === "0";
+            && command.includes("--no-video-previews") && command[command.indexOf("--video-limit") + 1] === "0"
+            && command[command.indexOf("--cache-mib") + 1] === "256" && FanStyle.bend === 120;
     }
     function blueSelection() {
         const c = GridStyle.selectionColor;
@@ -58,7 +59,7 @@ Scope {
         open("grid", {tooltip: {background_opacity: 0.61}, plate: {background_opacity: 0.55, radius: 30},
             grid: {selection_color: "#067CE2", selection_opacity: 0.9},
             thumbnails: {frame_width: 4, frame_color: "#FF0000", frame_opacity: 0.5, corner_radius: 6, shadow: false},
-            video: {enabled: false, max_source_bytes: null}});
+            video: {enabled: false, max_source_bytes: null}, fan: {bend: 120}, cache: {preview_mib: 256}});
     }
     Timer {
         interval: 700; running: true; repeat: true

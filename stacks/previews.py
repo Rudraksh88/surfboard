@@ -23,7 +23,23 @@ def signature(path):
     return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size)
 
 
+# A cached preview averages about 63 KB (the user's cache: 64 files, 4.0 MB,
+# the largest 113 KB), so a budget in MiB allows about 16 previews per MiB.
+PREVIEWS_PER_MIB = 16
+
+
 class PreviewCache:
+    """Previews across folders, bounded by count and bytes. Callers prune once
+    per run (the folder adapter, after its previews): pruning stats every
+    cached file, about 8 µs each, so doing it per generated preview would cost
+    a large cache that much for every file."""
+
+    @classmethod
+    def with_budget(cls, root, mib, **options):
+        """Settings → Stacks → Preview cache: `mib` MiB and 16 previews per MiB."""
+        mib = max(1, int(mib))
+        return cls(root, entries=mib * PREVIEWS_PER_MIB, byte_limit=mib * 1024 * 1024, **options)
+
     def __init__(self, root, entries=64, byte_limit=32 * 1024 * 1024, edge=256, markers=256,
                  max_video_bytes=MAX_VIDEO_BYTES):
         self.root = Path(root).expanduser().absolute()
@@ -84,7 +100,6 @@ class PreviewCache:
                     # problems cannot permanently suppress an unchanged file.
                     if timeout >= VIDEO_TIMEOUT and signature(source) == before:
                         failure.touch()
-                        self.prune()
                     return None, False
                 with Image.open(temporary if kind == "video" else source) as original:
                     original.draft("RGB", (self.edge, self.edge))
@@ -97,7 +112,6 @@ class PreviewCache:
             if signature(source) != before:
                 return None, False
             temporary.replace(destination)
-            self.prune()
             return destination, False
         except (OSError, ValueError, SyntaxError, UnidentifiedImageError,
                 Image.DecompressionBombError, Image.DecompressionBombWarning):

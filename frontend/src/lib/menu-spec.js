@@ -289,9 +289,9 @@ function bulkSection(g) {
 // where sections overlap: windows, media, launch, places, recents,
 // pin management, window controls, bulk actions.
 // `ctx` carries provider-fed data from App.svelte:
-// { desktops, players, places, recents, menuSettings }.
+// { desktops, players, places, recents, menuSettings, stackDefaults }.
 export function appMenuItems(g, ctx = {}) {
-  if (g.kind === 'folder') return folderMenuItems(g);
+  if (g.kind === 'folder') return folderMenuItems(g, ctx.stackDefaults);
   const sections = [
     windowsSection(g),
     mediaSection(g, ctx),

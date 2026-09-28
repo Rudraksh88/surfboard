@@ -133,6 +133,9 @@ class PreviewTests(unittest.TestCase):
                 source = root / f"{i}.png"
                 Image.new("RGB", (50, 50), (i, 0, 0)).save(source)
                 cache.preview(source)
+            # Generating does not prune; the adapter prunes once per run.
+            self.assertEqual(len(list(cache.root.glob("*.png"))), 5)
+            cache.prune()
             self.assertEqual(len(list(cache.root.glob("*.png"))), 2)
             broken = root / "broken.png"
             broken.write_bytes(b"not an image")
@@ -140,6 +143,29 @@ class PreviewTests(unittest.TestCase):
             cache.byte_limit = 1
             cache.prune()
             self.assertEqual(list(cache.root.glob("*.png")), [])
+
+    def test_budget_in_mib_bounds_count_and_bytes(self):
+        cache = PreviewCache.with_budget("/nonexistent", 64)
+        self.assertEqual((cache.entries, cache.byte_limit), (1024, 64 * 1024 * 1024))
+        self.assertEqual(PreviewCache.with_budget("/x", 4096).entries, 65536)
+
+    def test_adapter_prunes_once_per_run_with_its_budget(self):
+        import contextlib, io, sys
+        from unittest.mock import patch
+        import folder
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for i in range(4):
+                Image.new("RGB", (40, 40), (i, 0, 0)).save(root / f"{i}.png")
+            with patch.object(sys, "argv", ["folder.py", str(root), "--cache", str(root / "cache"),
+                                            "--cache-mib", "128"]), \
+                 patch("previews.PreviewCache.prune") as prune, \
+                 patch("folder.signal.signal"), contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(folder.main(), 0)
+            self.assertEqual(prune.call_count, 1)
+            done = [line for line in output.getvalue().splitlines() if '"done"' in line]
+            self.assertIn('"generated": 4', done[0])
+            self.assertEqual(len(list((root / "cache").glob("*.png"))), 4)
 
 
 if __name__ == "__main__":

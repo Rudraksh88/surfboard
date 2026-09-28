@@ -8,7 +8,8 @@ Item {
     property real progress: 0
     property bool nativeFade: false
     readonly property int iconSize: Layout.iconSize
-    readonly property real originX: Layout.originX(width)
+    readonly property real bend: FanStyle.bend
+    readonly property real originX: Layout.originX(width, bend)
     signal activated(string uri)
     signal menuRequested(var anchor, string uri, point position)
     signal dragRequested(string uri, string icon, string preview)
@@ -40,14 +41,14 @@ Item {
             // Tilted rows resample anyway; the untilted row renders directly,
             // snapped to the device grid so its textures map 1:1 (1.5x scale
             // puts odd logical coordinates on half device pixels).
-            readonly property bool tilted: Layout.angle(index, root.count) > 0
+            readonly property bool tilted: Layout.angle(index, root.count, root.bend) > 0
             // The window's ratio, not the output's integer one (1.5, not 2).
             readonly property real dpr: Window.window ? Window.window.devicePixelRatio : Screen.devicePixelRatio
             function snap(v) { return Math.round(v * dpr) / dpr; }
-            x: snap(root.originX - width/2 + Layout.offset(index, root.count) * pose)
+            x: snap(root.originX - width/2 + Layout.offset(index, root.count, root.bend) * pose)
             y: snap(root.height - Layout.bottomPadding - height - index * Layout.step * pose)
             width: root.iconSize; height: root.iconSize
-            rotation: Layout.angle(index, root.count) * pose
+            rotation: Layout.angle(index, root.count, root.bend) * pose
             // Preserve the stagger without applying the whole-window fade twice.
             opacity: root.nativeFade ? (root.progress > 0 ? pose/root.progress : 0) : pose
             scale: 0.8 + 0.2 * pose
@@ -58,7 +59,7 @@ Item {
                 anchors.rightMargin: Layout.labelGap
                 anchors.verticalCenter: parent.verticalCenter
                 text: pair.more ? (root.source.matches-root.source.model.count) + " More in Dolphin" : pair.record.name
-                maximumWidth: Layout.maximumLabelWidth(root.width)
+                maximumWidth: Layout.maximumLabelWidth(root.width, root.bend)
                 elide: pair.more ? Text.ElideRight : Text.ElideMiddle
                 hovered: pair.hovered
                 // Tilted rows resample one 2x texture with bilinear 2:1

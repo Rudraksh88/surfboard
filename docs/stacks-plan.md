@@ -7,7 +7,7 @@ completion. The first acceptance folder is the user's Downloads (8,500+ entries)
 
 ## Current state — 2026-09-27
 
-**Works** from packages built from master (package release 29, on the system
+**Works** from packages built from master (package release 34, on the system
 `quickshell` 0.3.0) and from a checkout, user-verified on a single
 output: folder pins from drops or `surfboard --pin`; per-pin Fan (default 8) or
 Grid (at most 50, type-to-filter) with View as / Maximum items menus; cached
@@ -47,14 +47,13 @@ cosmetic values are in `GridStyle`. Fan keeps its accepted look.
   screen can. Options when it matters: mirror the Fan near the left edge
   (labels on the right, curving the other way), or let the window's transparent
   padding leave the screen (right edge only; untested whether KWin allows it).
-- Settings stage ([decisions, settings group and progress](stacks-settings.md),
-  started 2026-09-28): a Stacks section with the Grid's glass (Match dock plate
-  or its own) and selection colour, thumbnail frame, radius and shadow, video
-  previews and their size limit, a Fan bend slider, new-pin defaults and the
-  preview cache size. Slice 1 (the `stacks` config group, presets, and a style
-  that rides on the next opening instead of a helper restart) is done, as is
-  slice 2 (the Stacks section with the Grid's glass and selection colour);
-  slice 3 (thumbnails and video previews) is done too.
+- Settings stage: done and user-verified (2026-09-28 to 2026-09-29, package
+  releases 30 to 34; [decisions, settings group and progress](stacks-settings.md)).
+  Settings → Stacks sets the Grid's glass (Match dock plate or its own) and
+  selection colour, thumbnail frames, radius and shadow, video previews and
+  their size limit, the Fan's curve, new-folder defaults and the preview cache
+  size. Stacks pick up changes on their next opening, without a helper
+  restart.
 - Fan tilted thin-line beading: open, see the
   [resume note](#resume-note--2026-09-22-tilted-thin-line-beading); the user
   leans towards a custom resampling shader. Since the device pixel ratio fix
@@ -124,6 +123,8 @@ directory entry and no more than 50 preview candidates per request.
 
 - Use a small Surfboard-owned disk cache, initially 64 entries / 32 MiB across
   folders, 256px previews. Limits apply across openings, not just one popup.
+  Since 2026-09-28 its size is a setting (64 MiB by default, about 1,024
+  previews), pruned once per run: [stacks settings](stacks-settings.md).
 - Key by source identity/path, modification time, size and preview dimensions.
   A changed file is a miss even at the same path. Validate the source again after
   decoding; do not publish a preview of a replaced file as current.

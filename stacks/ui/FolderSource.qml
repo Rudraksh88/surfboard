@@ -19,6 +19,8 @@ Item {
     // sends one that is now off or over the limit.
     property bool videoPreviews: true
     property real videoLimit: 500000000 // bytes; 0 has no limit
+    // Settings → Stacks → Preview cache, per request (--cache-mib).
+    property int cacheMib: 64
     onVideoPreviewsChanged: dropVideoPreviews()
     onVideoLimitChanged: dropVideoPreviews()
     property bool pending: false
@@ -59,7 +61,8 @@ Item {
     function command() {
         let command = ["python3", Quickshell.env("SURFBOARD_STACK_BACKEND"), folder,
             "--limit", String(limit), "--query", query, "--generation", String(generation),
-            "--video-limit", String(Math.max(0, Math.round(videoLimit)))];
+            "--video-limit", String(Math.max(0, Math.round(videoLimit))),
+            "--cache-mib", String(Math.max(1, cacheMib))];
         if (!videoPreviews) command.push("--no-video-previews");
         if (Quickshell.env("SURFBOARD_STACK_CACHE"))
             command = command.concat(["--cache", Quickshell.env("SURFBOARD_STACK_CACHE")]);

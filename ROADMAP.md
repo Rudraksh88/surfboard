@@ -92,6 +92,14 @@ commit when you do.
 
 ## Done (recent)
 
+- **Tooltips beside an open context menu** (2026-09-29, user-verified live,
+  package release 36): while an icon or dock menu is open, dock tooltips show only
+  where the menu leaves room, as beside an open Fan or Grid. The menu helper
+  reports the spans its root and open submenus cover in the tooltip band; the
+  dock hides every tooltip from the right-click until that first report.
+  Verified against compositor placement in the headless rig
+  ([docs/context-menu.md](docs/context-menu.md), "Tooltips beside an open menu").
+
 - **Larger, zooming, configurable counter badges** (2026-09-05): badges now
   default to a 22px pill with 12px type, and their complete presentation and
   corner offset scale with the icon off the existing per-frame magnification

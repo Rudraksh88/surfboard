@@ -4036,7 +4036,9 @@ fn unlock_high_refresh(settings: &webkit6::Settings) {
 /// window.__dock.menuResult(id, token); the frontend's token guard drops
 /// reports from superseded menus, and a report whose token matches the menu
 /// currently on screen clears `menu_open` (the visibility manager's
-/// keep-revealed signal).
+/// keep-revealed signal). While a menu is open, {"token","zone"} lines go to
+/// window.__dock.menuZone(zone, token) instead: the spans it covers in the
+/// tooltip band.
 fn ensure_menu_helper(
     webview: &WebView,
     menu_helper: &Rc<RefCell<Option<std::process::Child>>>,
@@ -4101,6 +4103,12 @@ fn ensure_menu_helper(
                     eprintln!("[menu] unparseable helper report: {line}");
                     continue;
                 };
+                // Not a result: the menu is still open, covering these spans.
+                if let Some(js) = menu_zone_script(&report) {
+                    hover_debug(&format!("menu zone {line}"));
+                    webview.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+                    continue;
+                }
                 let id = report.get("id").and_then(|v| v.as_str()).unwrap_or_default();
                 let token = report
                     .get("token")
@@ -5168,12 +5176,14 @@ fn thumbs_spec_with_tooltip_geometry(
 
 /// The host owns the runtime switch. Native menus keep their original anchor;
 /// pointed root menus share the tooltip's shape and screen-edge placement.
+/// Either way the dock's menus learn where the tooltip band ends (`tooltipTop`),
+/// so the helper reports only the menu surfaces that reach into it.
 fn menu_spec_with_tooltip_geometry(
     spec: &serde_json::Value,
     config: &config::Config,
 ) -> serde_json::Value {
     let kind = spec.get("kind").and_then(serde_json::Value::as_str);
-    if !config.menus.arrows || !matches!(kind, Some("icon" | "dock")) {
+    if !matches!(kind, Some("icon" | "dock")) {
         return spec.clone();
     }
     let Some(bottom) = spec
@@ -5184,15 +5194,59 @@ fn menu_spec_with_tooltip_geometry(
         return spec.clone();
     };
     let mut spec = spec.clone();
+    if let Some(height) = spec
+        .get("tooltipHeight")
+        .and_then(serde_json::Value::as_f64)
+        .filter(|height| height.is_finite() && *height > 0.0)
+    {
+        spec["tooltipTop"] = serde_json::json!(tooltip_band_top(bottom, height, config));
+    }
+    if !config.menus.arrows {
+        return spec;
+    }
     spec["bottom"] = serde_json::json!(bottom);
     thumbs_spec_with_tooltip_geometry(&spec, config)
+}
+
+/// Top edge of the tooltip band as a margin from the true screen edge: the
+/// arrow tip, then the arrow and the label body the frontend measured, as
+/// surfboard-tooltip sizes its surface.
+fn tooltip_band_top(frontend_bottom: f64, body_height: f64, config: &config::Config) -> i32 {
+    let tip = tooltip_screen_bottom(
+        frontend_bottom,
+        config.layout.floating_margin,
+        config.layout.max_zoom,
+        config.behavior.tooltip_offset_px,
+    );
+    let arrow = config.surfaces.tooltip.arrow_height;
+    let arrow = if arrow.is_finite() {
+        arrow.clamp(0.0, 32.0).ceil() as i32
+    } else {
+        0
+    };
+    tip + arrow + body_height.ceil() as i32
+}
+
+/// A helper line carrying the spans an open menu covers in the tooltip band,
+/// as the script handing them to the dock; `None` for result lines.
+fn menu_zone_script(report: &serde_json::Value) -> Option<String> {
+    let zone = report.get("zone")?;
+    let token = report
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    let zone_json = serde_json::to_string(zone).ok()?;
+    let token_json = serde_json::to_string(token).ok()?;
+    Some(format!(
+        "window.__dock && window.__dock.menuZone && window.__dock.menuZone({zone_json}, {token_json});"
+    ))
 }
 
 #[cfg(test)]
 mod tooltip_anchor_tests {
     use super::{
-        menu_spec_with_tooltip_geometry, thumbs_spec_with_tooltip_geometry, tooltip_screen_bottom,
-        tooltip_zone,
+        menu_spec_with_tooltip_geometry, menu_zone_script, thumbs_spec_with_tooltip_geometry,
+        tooltip_screen_bottom, tooltip_zone,
     };
 
     #[test]
@@ -5218,6 +5272,53 @@ mod tooltip_anchor_tests {
         config.menus.arrows = true;
         let legacy = serde_json::json!({"kind": "icon", "bottom": 140, "items": []});
         assert_eq!(menu_spec_with_tooltip_geometry(&legacy, &config), legacy);
+    }
+
+    #[test]
+    fn dock_menus_learn_the_tooltip_band_top_in_both_frame_modes() {
+        let mut config = crate::config::Config::default();
+        config.layout.floating_margin = 8.0;
+        config.layout.max_zoom = 1.8;
+        config.behavior.tooltip_offset_px = 0;
+        config.surfaces.tooltip.arrow_height = 7.5;
+        for arrows in [false, true] {
+            config.menus.arrows = arrows;
+            for kind in ["icon", "dock"] {
+                let spec = serde_json::json!({
+                    "kind": kind, "bottom": 140, "tooltipBottom": 120, "tooltipHeight": 31.5,
+                    "offsetX": 0, "token": "current", "items": [],
+                });
+                let result = menu_spec_with_tooltip_geometry(&spec, &config);
+                // Tip at 133 (see below), an 8px arrow, a 32px label body.
+                assert_eq!(result["tooltipTop"], 173, "arrows {arrows}, {kind}");
+                assert_eq!(result["bottom"], if arrows { 133 } else { 140 });
+            }
+        }
+        for height in [serde_json::json!(0), serde_json::json!(-4), serde_json::json!("tall")] {
+            let spec = serde_json::json!({
+                "kind": "icon", "tooltipBottom": 120, "tooltipHeight": height, "items": [],
+            });
+            assert!(menu_spec_with_tooltip_geometry(&spec, &config)
+                .get("tooltipTop")
+                .is_none());
+        }
+        let settings = serde_json::json!({
+            "kind": "settings", "tooltipBottom": 120, "tooltipHeight": 30, "items": [],
+        });
+        assert_eq!(menu_spec_with_tooltip_geometry(&settings, &config), settings);
+    }
+
+    #[test]
+    fn menu_zone_lines_reach_the_dock_and_results_do_not() {
+        let zone = serde_json::json!({"token": "s:4", "zone": [[-130, 130], [118.5, 213]]});
+        assert_eq!(
+            menu_zone_script(&zone).as_deref(),
+            Some(
+                r#"window.__dock && window.__dock.menuZone && window.__dock.menuZone([[-130,130],[118.5,213]], "s:4");"#
+            )
+        );
+        assert!(menu_zone_script(&serde_json::json!({"token": "s:4", "id": ""})).is_none());
+        assert!(menu_zone_script(&serde_json::json!({"token": "s:4", "id": "pin"})).is_none());
     }
 
     #[test]

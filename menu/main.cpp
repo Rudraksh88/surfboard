@@ -50,6 +50,7 @@
 #include <QJsonObject>
 #include <QJsonArray>
 
+#include "menuzone.h"
 #include "pointedmenu.h"
 #include <KWindowEffects>
 #include <QWindow>
@@ -66,6 +67,7 @@
 #include <cmath>
 #include <utility>
 #include <iostream>
+#include <limits>
 #include <string>
 
 // Test hook: SURFBOARD_MENU_NO_FOCUS_DISMISS=1 keeps the menu up when it loses focus (so a
@@ -478,7 +480,14 @@ public:
     PointedMenu::Arrow arrow;
     qreal arrowCenter = 0;
     int screenLeft = 0;
+    int screenTop = 0;
     int screenWidth = 0;
+    int screenHeight = 0;
+
+    // Tooltip obstruction (menuzone.h): the session token the zone reports
+    // carry, and the tooltip band's top as a distance from the screen bottom.
+    QString token;
+    double tooltipTop = std::numeric_limits<double>::infinity();
 
     void setArrowAnchor(double offset)
     {
@@ -486,6 +495,50 @@ public:
             return;
         arrowCenter = screenWidth / 2.0 + offset - screenLeft;
         update();
+    }
+
+    // Coalesce every show, hide, move and resize of this menu's surfaces into
+    // one zone check once events settle.
+    void queueZone()
+    {
+        if (m_zoneQueued)
+            return;
+        m_zoneQueued = true;
+        QTimer::singleShot(0, this, [this]() {
+            m_zoneQueued = false;
+            reportZone();
+        });
+    }
+
+    // One {"token","zone":[[left,right],...]} line whenever the covered spans
+    // change. A closed root reports nothing more: its result line follows.
+    void reportZone()
+    {
+        if (!isVisible())
+            return;
+        // Qt does not know where a layer surface sits on screen, so its root
+        // is at `screenLeft/Top` here. Popups sit at their parent's Qt
+        // position plus the offset the compositor configured, flips and
+        // slides included, so their offset from the root carries over.
+        const QPoint origin(screenLeft, screenTop);
+        QList<QRect> bodies{QRect(origin, size()).marginsRemoved(
+            PointedMenu::Style::pointed(this) ? QMargins() : MenuZone::shadow(this))};
+        for (const QMenu *sub : findChildren<QMenu *>()) {
+            if (sub->isVisible()) {
+                const QPoint offset = sub->geometry().topLeft() - geometry().topLeft();
+                bodies << QRect(origin + offset, sub->size()).marginsRemoved(MenuZone::shadow(sub));
+            }
+        }
+        const QJsonObject out{
+            {QStringLiteral("token"), token},
+            {QStringLiteral("zone"),
+             MenuZone::spans(bodies, QSize(screenWidth, screenHeight), tooltipTop)}};
+        const QByteArray line = QJsonDocument(out).toJson(QJsonDocument::Compact);
+        if (line == m_reportedZone)
+            return;
+        m_reportedZone = line;
+        std::cout << line.toStdString() << std::endl;
+        hoverDebug(QStringLiteral("zone %1").arg(QString::fromUtf8(line)));
     }
 
     void paintPointedFrame()
@@ -600,6 +653,26 @@ protected:
         }
         return DetailMenu::event(e);
     }
+    // Installed on every submenu (buildItems): they are separate popup
+    // surfaces, placed by the compositor after they show.
+    bool eventFilter(QObject *watched, QEvent *e) override
+    {
+        switch (e->type()) {
+        case QEvent::Show:
+        case QEvent::Hide:
+        case QEvent::Move:
+        case QEvent::Resize:
+            queueZone();
+            break;
+        default:
+            break;
+        }
+        return DetailMenu::eventFilter(watched, e);
+    }
+
+private:
+    bool m_zoneQueued = false;
+    QByteArray m_reportedZone;
 };
 
 // Shared state for the recursive item builder.
@@ -645,6 +718,7 @@ static void buildItems(QMenu *menu, const QJsonArray &items, MenuBuild &b)
             auto *sub = new DetailMenu(menu);
             menu->addMenu(sub);
             DockMenu *root = b.root;
+            sub->installEventFilter(root);
             setElidedActionText(sub->menuAction(), label);
             // Same translucent + Kvantum treatment as the root; the popup is a
             // child surface of the layer window, KWin blurs it like any menu.
@@ -799,8 +873,15 @@ static void showMenu(const QJsonObject &spec)
                                   std::max(4, sr.height() - sz.height() - 4));
 
     menu.screenLeft = left;
+    menu.screenTop = sr.height() - bottomMargin - sz.height();
     menu.screenWidth = sr.width();
+    menu.screenHeight = sr.height();
     menu.setArrowAnchor(spec.value(QStringLiteral("arrowOffsetX")).toDouble(offsetX));
+    menu.token = s->token;
+    // Without the band (direct helper clients), every surface counts.
+    const double tooltipTop = spec.value(QStringLiteral("tooltipTop")).toDouble(-1);
+    if (std::isfinite(tooltipTop) && tooltipTop >= 0)
+        menu.tooltipTop = tooltipTop;
 
     menu.winId(); // realise the platform window so LayerShellQt can wrap it
     if (auto *ls = LayerShellQt::Window::get(menu.windowHandle())) {
@@ -826,6 +907,7 @@ static void showMenu(const QJsonObject &spec)
                      [s]() { QTimer::singleShot(0, qApp, [s]() { reportAndDestroy(s); }); });
 
     menu.show(); // blur is kicked from DockMenu::paintEvent (first real frame)
+    menu.reportZone(); // the dock hides every tooltip until this first report
 }
 
 static void handleRequest(const QByteArray &line)

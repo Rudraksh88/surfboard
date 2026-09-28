@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createStackAnchor, createStackControl, tooltipOverlapsStack } from './stack-control.js';
+import { createStackAnchor, createStackControl } from './stack-control.js';
 
 test('the arrow follows the open folder through replacement, closing and failure', () => {
   const control = createStackControl();
@@ -69,16 +69,4 @@ test('the stack pointer follows its folder tile in quarter-pixel steps', () => {
   assert.equal(anchor.next(offsets), null, 'closing');
   anchor.follow('b');
   assert.equal(anchor.next(offsets), 3, 'a reopening starts fresh');
-});
-
-test('tooltips hide only where they would overlap the stack zone', () => {
-  const zone = [-150, 32]; // Fan bottom row: pill to the left of the folder, icon over it
-  assert.equal(tooltipOverlapsStack(0, 80, zone), true, 'the folder itself');
-  assert.equal(tooltipOverlapsStack(-120, 80, zone), true, 'a neighbour under the pill');
-  assert.equal(tooltipOverlapsStack(-300, 80, zone), false, 'far left clears the pill');
-  assert.equal(tooltipOverlapsStack(120, 80, zone), false, 'right of the icon, beyond the gap');
-  assert.equal(tooltipOverlapsStack(75, 80, zone), true, 'inside the clearance gap');
-  assert.equal(tooltipOverlapsStack(75, 80, zone, 0), false);
-  assert.equal(tooltipOverlapsStack(0, 80, null), false, 'no stack, no suppression');
-  assert.equal(tooltipOverlapsStack(0, 80, 'wide'), false);
 });

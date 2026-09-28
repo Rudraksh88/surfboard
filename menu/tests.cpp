@@ -4,6 +4,7 @@
 #undef main
 
 #include <cstdlib>
+#include <sstream>
 
 static void check(bool condition, const char *message)
 {
@@ -76,6 +77,72 @@ static void checkSubmenuAnchors()
         }
     }
     baseStyle->setProperty("menu_shadow", previousShadow);
+}
+
+static void checkZoneSpans()
+{
+    // A root centred on its icon 110px above the screen bottom, one submenu
+    // slid down to the screen edge beside it and one that ends above the band.
+    const QSize screen(1920, 1200);
+    const QList<QRect> bodies{QRect(830, 834, 260, 256), QRect(1078, 850, 95, 340),
+                              QRect(1078, 889, 86, 98)};
+    check(MenuZone::spans(bodies, screen, 152)
+              == QJsonArray({QJsonArray{-130, 130}, QJsonArray{118, 213}}),
+          "Only surfaces reaching into the tooltip band may hide tooltips");
+    check(MenuZone::spans(bodies, screen, 110) == QJsonArray({QJsonArray{118, 213}}),
+          "A body ending exactly at the band's top clears it");
+    check(MenuZone::spans(bodies, screen, std::numeric_limits<double>::infinity()).size() == 3,
+          "Without a band every surface counts");
+}
+
+// Every stdout line the helper prints while `run` executes.
+template <typename Run>
+static QStringList printed(Run run)
+{
+    std::ostringstream capture;
+    std::streambuf *previous = std::cout.rdbuf(capture.rdbuf());
+    run();
+    std::cout.rdbuf(previous);
+    return QString::fromStdString(capture.str()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+}
+
+static void checkZoneReports()
+{
+    const auto open = [](const char *token, double tooltipTop) {
+        const QJsonObject spec{{"token", token}, {"kind", "icon"}, {"offsetX", 0}, {"bottom", 110},
+                               {"tooltipTop", tooltipTop},
+                               {"items", QJsonArray{QJsonObject{{"id", "a"}, {"label", "Open"}}}}};
+        handleRequest(QJsonDocument(spec).toJson(QJsonDocument::Compact));
+    };
+    const QStringList first = printed([&]() { open("zone-1", 152); });
+    DockMenu *root = g_session->menu;
+    const double centre = root->screenWidth / 2.0;
+    const QMargins shadow = MenuZone::shadow(root);
+    const QJsonArray span{root->screenLeft + shadow.left() - centre,
+                          root->screenLeft + root->width() - shadow.right() - centre};
+    const QJsonObject expected{{"token", "zone-1"}, {"zone", QJsonArray{span}}};
+    check(first == QStringList{QString::fromUtf8(QJsonDocument(expected).toJson(QJsonDocument::Compact))},
+          "Opening a menu must report the root's painted span at once");
+    check(printed([&]() {
+              root->reportZone();
+              QApplication::processEvents();
+          }).isEmpty(),
+          "Unchanged spans must not be reported again");
+    const QStringList superseded = printed([&]() {
+        open("zone-2", 0);
+        QApplication::processEvents();
+    });
+    check(superseded.contains(QStringLiteral(R"({"token":"zone-2","zone":[]})"))
+              && superseded.contains(QStringLiteral(R"({"id":"","token":"zone-1"})")),
+          "A menu clear of the band reports no spans; the superseded menu still reports its result");
+    root = g_session->menu;
+    check(printed([&]() {
+              handleRequest(R"({"op":"dismiss"})");
+              QApplication::processEvents();
+              root->reportZone();
+          }) == QStringList{QStringLiteral(R"({"id":"","token":"zone-2"})")},
+          "A closed menu reports its result and no further spans");
+    QApplication::processEvents();
 }
 
 int main(int argc, char **argv)
@@ -179,6 +246,8 @@ int main(int argc, char **argv)
     handleRequest(R"({"op":"anchor","token":"old","arrowOffsetX":30})");
     check(g_session == nullptr, "An anchor must not open a closed menu");
     checkSubmenuAnchors();
-    std::cout << "Menu geometry, scope, rendering and anchor checks passed\n";
+    checkZoneSpans();
+    checkZoneReports();
+    std::cout << "Menu geometry, scope, rendering, anchor and zone checks passed\n";
     return 0;
 }

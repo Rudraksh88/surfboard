@@ -1,6 +1,7 @@
 <script>
   import stackCloseIconUrl from './assets/stack-close.svg';
-  import { createStackAnchor, createStackControl, tooltipOverlapsStack } from './lib/stack-control.js';
+  import { createStackAnchor, createStackControl } from './lib/stack-control.js';
+  import { WHOLE_BAND, parseMenuZone, tooltipObstructed, tooltipOverlapsSpan } from './lib/tooltip-zones.js';
   import { folderPreferenceCommand, sameFolderState } from './lib/folder-menu.js';
   import { flushSync, tick, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
@@ -98,6 +99,9 @@
   // Span the open stack occupies above the dock (screen-centre coordinates);
   // tooltips overlapping it stay hidden, all others keep working.
   let stackZone = $state(null);
+  // Spans the open context menu covers in the tooltip band, one per menu surface
+  // reaching it; the whole band until the helper's first report.
+  let menuZone = $state(null);
   let pins = $state([]); // [{ id, kind, app_id, name, icon }] (see docs/pin-model.md)
   // app_id -> { name, icon }. The fat base64 icons live here, shipped once per
   // app_id (setAppMeta), so the per-window task stream stays light and a launch
@@ -518,6 +522,11 @@
     presentationResult: (result) => finishPresentationSave(result),
     // the native context menu closed: `id` = chosen action ('' if dismissed)
     menuResult: (id, token) => runMenuAction(id, token),
+    // the open native menu's surfaces in the tooltip band (lib/tooltip-zones.js)
+    menuZone: (zone, token) => {
+      const spans = parseMenuZone(zone);
+      if (spans && isCurrentMenuResult(menu, token)) menuZone = spans;
+    },
     // host restores the persisted dock float mode at startup (ZPR-9)
     setMode: (m) => applyDockMode(m),
     // virtual-desktop list (rare pushes; applied immediately like setAppMeta)
@@ -2780,7 +2789,7 @@
     const w = Math.min(TOOLTIP_MAX_W, Math.max(1, Math.ceil(tooltipEl.offsetWidth + TOOLTIP_WIDTH_FUDGE)));
     const h = Math.max(1, Math.ceil(tooltipEl.offsetHeight));
     const bottom = TOOLTIP_ANCHOR_BOTTOM;
-    if (tooltipOverlapsStack(cx, w, stackZone)) {
+    if (tooltipOverlapsSpan(cx, w, stackZone) || tooltipObstructed(cx, w, menuZone)) {
       sendTooltipPlateHidden();
       return;
     }
@@ -2815,6 +2824,7 @@
     tooltipName;
     tooltipX;
     stackZone;
+    menuZone;
     surfaceSettings.tooltip.padding_x;
     surfaceSettings.tooltip.padding_y;
     scheduleTooltipPlate();
@@ -3253,8 +3263,9 @@
   // --- right-click context menu (native Qt/Kvantum via the surfboard-menu
   // helper). A DOM menu clips at the plate boundary, so we hand a spec to the
   // host, which pops a real QMenu and reports back the chosen action id.
-  // The dock keeps handling hover/tooltip/magnification while the menu is open;
-  // clicks back into the dock surface dismiss the native menu first. ---
+  // The dock keeps handling hover/tooltip/magnification while the menu is open,
+  // showing only the tooltips beside it (menuZone); clicks back into the dock
+  // surface dismiss the native menu first. ---
   function menuAnchor(index) {
     return {
       // icon centre as px offset from the (screen-centred) icon window centre
@@ -3277,6 +3288,7 @@
     const generation = ++menuOpenGeneration;
     recentRequests.cancelAll();
     menu = { g, key, token, pending: true };
+    menuZone = [WHOLE_BAND];
     lastMenuArrowOffsetX = null;
     hlog(`menu open ${key} token=${token} — ${hoverState()}`);
 
@@ -3309,11 +3321,18 @@
         ...menuAnchor(currentIdx),
         kind: 'icon',
         tooltipBottom: TOOLTIP_ANCHOR_BOTTOM,
+        tooltipHeight: tooltipBodyHeight(),
         arrowOffsetX: thumbVisualCenterOffsets.get(key) ?? menuAnchor(currentIdx).offsetX,
         name: currentGroup.name,
         items: appMenuItems(currentGroup, { desktops, players, places, recents, menuSettings, stackDefaults }), // composed in lib/menu-spec.js
       },
     });
+  }
+
+  // The label body sendTooltipPlate() measures; the host adds the arrow and
+  // tells the menu helper where the tooltip band ends.
+  function tooltipBodyHeight() {
+    return Math.max(1, Math.ceil(tooltipEl?.offsetHeight || TOOLTIP_H));
   }
 
   function closeMenu() {
@@ -3322,6 +3341,7 @@
     menuOpenGeneration++;
     recentRequests.cancelAll();
     menu = null;
+    menuZone = null;
     lastMenuArrowOffsetX = null;
     // don't force a zoom reset: if the cursor is still on an icon (e.g. Escape),
     // leave it magnified; the normal hover/leave handlers keep the dock in sync.
@@ -3586,6 +3606,7 @@
     const sepId = separator?.id ?? null;
     const token = nextMenuToken();
     menu = { dock: true, at: dropIndex(e.clientX), sepId, token }; // add at cursor; remove the clicked separator
+    menuZone = [WHOLE_BAND];
     toRust({
       type: 'menu',
       spec: {
@@ -3594,6 +3615,7 @@
         bottom: bottomFill + ENVELOPE_H + 8,
         kind: 'dock',
         tooltipBottom: TOOLTIP_ANCHOR_BOTTOM,
+        tooltipHeight: tooltipBodyHeight(),
         items: dockMenuItems({
           dockMode,
           debug,

@@ -107,13 +107,75 @@ last-row clearance, arrow pixels, extreme geometry, stale tokens and stable
 layout during anchor updates. Live acceptance additionally checks blur and
 pointer travel from a zoomed icon into the root and its native submenus.
 
+## Tooltips beside an open menu
+
+While an icon or dock-background menu is open, dock tooltips show only where
+nothing covers them, as they do beside an open Fan or Grid
+([stacks-plan.md](stacks-plan.md), "Dock stays live over an open stack") and
+unlike the thumbnail popup, which hides all of them. Before this change the
+dock's tooltips kept appearing behind the menu.
+
+The helper sizes and places the menu, so it reports what the menu covers. The
+frontend adds `tooltipHeight`, the label body it measures, to icon and dock
+specs; the host turns it into `tooltipTop`, the top of the tooltip band as a
+margin from the true screen edge (tooltip arrow tip from the shared anchor
+conversion, plus the arrow height and that body), in both frame modes. The
+helper then prints `{"token","zone":[[left,right],...]}` on stdout: one span in
+px from the screen centre for each visible menu surface whose painted body ends
+below `tooltipTop`. That is the root, measured without Kvantum's shadow padding
+when it is not pointed, and every open submenu, without its shadow. A report
+goes out when the root shows and again whenever a submenu shows, hides, moves
+or resizes, deduplicated and coalesced to one per event-loop turn. A closed menu
+reports nothing more; its result line still follows. Direct helper clients that
+send no `tooltipTop` get every surface counted.
+
+The host forwards zone lines to `window.__dock.menuZone(zone, token)` and never
+treats them as results. The frontend (`lib/tooltip-zones.js`) keeps the spans
+only for the menu `menu.token` names. From the right-click until the first
+report the menu counts as covering the whole band, so the clicked icon's
+tooltip hides at once instead of lingering under the translucent menu. A
+tooltip within 8 px of any span, or of an open stack's zone, stays hidden. Closing
+the menu clears the spans.
+
+Submenu positions rely on Qt tracking the compositor: Qt places the root layer
+surface at its own (0, 0) and each `xdg_popup` at its parent's Qt position plus
+the offset from `xdg_popup.configure`, flips and slides included, so a
+submenu's offset from the root is its offset on screen. Verified in the
+headless rig (`~/dev/surfboard-grid-rig`, runs `mz-probe3`, `mz-probe4`,
+`mzd-1`; 2026-09-29) at 1920x1200 logical, scale 1.5, Kvantum Rancho:
+
+- A 12-row submenu from a low row was slid up by KWin from Qt's requested
+  y 122 to 6 (spontaneous move after the configure); the reported span
+  1078 to 1173 matched the painted pixels (1078.0 to 1173.3). Near the right
+  screen edge the submenu slid left over the root: reported 1815 to 1910,
+  painted 1815.3 to 1910.7. A submenu of the top row ended 213 px above the
+  screen bottom, above the band top of 152, and was left out.
+- A native (arrows off) root reported 840 to 1080; its body painted 840 to
+  1080 and its soft shadow reached 836.7 to 1083.3.
+- The real debug dock with twelve folder pins and the user's config: a
+  right-click on the third tile sent a hidden tooltip 7 ms later and the zone
+  [-361, -101] after 124 ms. The five tiles under or within 8 px of it kept
+  their tooltips hidden, the seven beyond showed theirs, and all returned
+  after the dismissal. A background menu right of the row hid only the last
+  tile's tooltip. Screenshots show the far tooltip beside the menu and nothing
+  behind it.
+
+The rig has no input devices, so KWin refuses a grabbing popup there
+(`popup_done` at once); the probe opened submenus as tooltip-type popups,
+which take the same positioner path without the grab. The user verified
+grabbing submenus and pointer travel live on package release 36
+(2026-09-29). If the helper
+dies with a menu open, the frontend keeps that menu's state, as before, and
+its tooltips stay hidden until the next press on the dock.
+
 ## Already shipped (for orientation)
 
 - Native Qt/Kvantum menu helper (`menu/`, RESIDENT since the pre-release pass:
   spawned once at dock startup so a right-click skips the ~600ms Qt/Kvantum
   init; NDJSON specs on stdin — a spec opens/supersedes, `{"op":"dismiss"}`
   closes — one `{"token","id"}` report line per closed menu on stdout →
-  `window.__dock.menuResult(id, token)`; empty id = dismissed; stdin EOF ends
+  `window.__dock.menuResult(id, token)`; empty id = dismissed; `{"token","zone"}`
+  lines while a menu is open (see "Tooltips beside an open menu"); stdin EOF ends
   it with the dock; the host respawns it on demand and keeps a `menu_open`
   token so the visibility manager holds the dock revealed only while a menu is
   actually on screen).

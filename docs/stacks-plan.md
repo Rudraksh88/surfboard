@@ -52,7 +52,8 @@ cosmetic values are in `GridStyle`. Fan keeps its accepted look.
   or its own) and selection colour, thumbnail frame, radius and shadow, video
   previews and their size limit, a Fan bend slider, new-pin defaults and the
   preview cache size. Slice 1 (the `stacks` config group, presets, and a style
-  that rides on the next opening instead of a helper restart) is done.
+  that rides on the next opening instead of a helper restart) is done, as is
+  slice 2 (the Stacks section with the Grid's glass and selection colour).
 - Fan tilted thin-line beading: open, see the
   [resume note](#resume-note--2026-09-22-tilted-thin-line-beading); the user
   leans towards a custom resampling shader. Since the device pixel ratio fix

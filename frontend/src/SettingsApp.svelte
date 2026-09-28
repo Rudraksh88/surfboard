@@ -4,6 +4,7 @@
   import Rocket from '@lucide/svelte/icons/rocket';
   import GalleryHorizontalEnd from '@lucide/svelte/icons/gallery-horizontal-end';
   import Menu from '@lucide/svelte/icons/menu';
+  import Folders from '@lucide/svelte/icons/folders';
   import Wrench from '@lucide/svelte/icons/wrench';
   import Bookmark from '@lucide/svelte/icons/bookmark';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
@@ -18,6 +19,7 @@
   import BehaviorSection from './lib/settings/BehaviorSection.svelte';
   import PreviewsSection from './lib/settings/PreviewsSection.svelte';
   import FilesSection from './lib/settings/FilesSection.svelte';
+  import StacksSection from './lib/settings/StacksSection.svelte';
   import AdvancedSection from './lib/settings/AdvancedSection.svelte';
   import PresetsSection from './lib/settings/PresetsSection.svelte';
   import UpdatesSection from './lib/settings/UpdatesSection.svelte';
@@ -54,6 +56,7 @@
     behavior: 'Behavior',
     previews: 'Window previews',
     files: 'Files and menus',
+    stacks: 'Stacks',
     advanced: 'Advanced',
     presets: 'Presets',
     updates: 'Updates',
@@ -83,6 +86,11 @@
     previewType: 'filesmenupreview',
     commitType: 'filesmenucommit',
     resetType: 'resetfilesmenu',
+  });
+  const stacksChannel = createPatchChannel(send, {
+    previewType: 'stackspreview',
+    commitType: 'stackscommit',
+    resetType: 'resetstacks',
   });
 
   const hostApi = {
@@ -137,6 +145,7 @@
     { id: 'behavior', label: 'Behavior', icon: Rocket },
     { id: 'previews', label: 'Window previews', icon: GalleryHorizontalEnd },
     { id: 'files', label: 'Files and menus', icon: Menu },
+    { id: 'stacks', label: 'Stacks', icon: Folders },
     { id: 'presets', label: 'Presets', icon: Bookmark },
     { id: 'advanced', label: 'Advanced', icon: Wrench },
     { id: 'updates', label: 'Updates', icon: RefreshCw },
@@ -286,6 +295,13 @@
         {applicationCatalog}
         onrecentoverride={setRecentOverride}
         channel={filesMenuChannel}
+      />
+    {:else if selectedSection === 'stacks'}
+      <StacksSection
+        stacks={config.stacks}
+        baseline={baseline.stacks}
+        baselinePlate={baseline.surfaces.plate}
+        channel={stacksChannel}
       />
     {:else if selectedSection === 'advanced'}
       <AdvancedSection

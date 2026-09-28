@@ -5,9 +5,12 @@ import Surfboard.Stacks.Native
 // tooltip's arrow: the same cairo painter and arrow equations as the tooltip
 // helper, fed the plate's fill, radius and glass values. The plate's deep glow
 // would show the helper's pointer cut-out as a darker column, so the panel's
-// light continues into the pointer instead.
+// light continues into the pointer instead. Where the plate helper's rules
+// differ from the tooltip's (Dual corners, the dark ring's side stop), the
+// panel follows the plate's, so every Dock plate row applies to it.
 TooltipSurface {
     continuousArrowLight: true
+    plateRules: true
     radius: PlateStyle.radius
     cornerRatio: PlateStyle.cornerRatio
     arrowHeight: TooltipStyle.arrowHeight

@@ -163,10 +163,59 @@ private slots:
         tooltip::render(right, 400, 160, 1.5, panelShape(), paint, 80.0, 0, split);
         QCOMPARE(left, right);
     }
+    // The Grid panel follows the dock plate's rules, so every Dock plate row
+    // applies to it; tooltip pills keep the tooltip's.
+    static int differing(const QImage &a, const QImage &b, const QRect &area) {
+        int count = 0;
+        for (int y = area.top(); y <= area.bottom(); ++y)
+            for (int x = area.left(); x <= area.right(); ++x) count += a.pixel(x, y) != b.pixel(x, y);
+        return count;
+    }
+    void plateRulesGiveDualCornersTheSquircle() {
+        auto round = panelShape(), square = panelShape();
+        round.k = 0.5523; square.k = 0.95;
+        tooltip::Paint dual; // Dual, as the dock plate's other style
+        dual.continuousArrowLight = true;
+        // The tooltip draws Dual corners as circles whatever k is.
+        QCOMPARE(render(400, 160, 1.5, round, dual), render(400, 160, 1.5, square, dual));
+        dual.plateRules = true;
+        const auto a = render(400, 160, 1.5, round, dual), b = render(400, 160, 1.5, square, dual);
+        const QRect corner(0, 0, 60, 60), middle(250, 60, 100, 100);
+        QVERIFY(differing(a, b, corner) > 50);
+        QCOMPARE(differing(a, b, middle), 0);
+    }
+    void plateRulesLetCornerReachShapeTheRing() {
+        // At the Grid's width the tooltip's 0.05 side stop swallows every reach.
+        auto near = plateGlass(true), far = plateGlass(true);
+        near.glass.outerCornerReach = 0.0; far.glass.outerCornerReach = 1.0;
+        const auto shape = panelShape();
+        QCOMPARE(render(1040, 400, 1.5, shape, near), render(1040, 400, 1.5, shape, far));
+        near.plateRules = far.plateRules = true;
+        const auto a = render(1040, 400, 1.5, shape, near), b = render(1040, 400, 1.5, shape, far);
+        // Reaching further darkens the ring further round the corner arc (at
+        // most one corner radius, 48 device px), and nothing in the middle.
+        const QRect corner(0, 0, 60, 60), centre(500, 200, 560, 200);
+        QVERIFY(differing(a, b, corner) > 20);
+        QCOMPARE(differing(a, b, centre), 0);
+        int darker = 0;
+        for (int y = 0; y < 60; ++y)
+            for (int x = 0; x < 60; ++x) darker += qAlpha(b.pixel(x, y)) > qAlpha(a.pixel(x, y));
+        QVERIFY(darker > 20);
+    }
+    void plateRulesLeaveTheGlassPanelElsewhereUnchanged() {
+        // Glass already takes k; the default reach sits under the old clamp
+        // only near the corners, so the two differ only along the ring there.
+        auto tooltipRules = plateGlass(true), plate = plateGlass(true);
+        plate.plateRules = true;
+        const auto a = render(400, 160, 1.5, panelShape(), tooltipRules);
+        const auto b = render(400, 160, 1.5, panelShape(), plate);
+        QCOMPARE(differing(a, b, QRect(20, 20, 560, 180)), 0);
+    }
     void itemDefaultsToPillAndTracksProperties() {
         TooltipSurface surface;
         QCOMPARE(surface.arrowHeight(), 0.0);
         QCOMPARE(surface.outlineStyle(), QStringLiteral("dual"));
+        QCOMPARE(surface.plateRules(), false);
         surface.setOutlineStyle(QStringLiteral("glass"));
         surface.setFillColor(QColor::fromRgbF(0x32 / 255.0, 0x32 / 255.0, 0x32 / 255.0, 0.32));
         surface.setRadius(16);

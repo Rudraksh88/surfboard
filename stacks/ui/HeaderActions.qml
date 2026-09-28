@@ -208,7 +208,7 @@ Item {
             clip: true
             color: Qt.rgba(1, 1, 1, 0.92)
             selectionColor: GridStyle.selectionColor
-            selectedTextColor: "white"
+            selectedTextColor: GridStyle.selectedTextColor
             selectByMouse: true
             font.family: GridStyle.fontFamily
             font.pixelSize: 14

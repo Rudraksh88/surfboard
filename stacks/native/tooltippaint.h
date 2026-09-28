@@ -5,9 +5,10 @@ class QImage;
 
 // Port of the dock tooltip renderer (src/bin/surfboard-tooltip.rs and
 // src/bin/surfboard_tooltip/paint.rs). Keep the two in step: any tuning change
-// to the helper's geometry or glass equations must land here as well. The one
-// deliberate extension is `Paint::continuousArrowLight`, which the helper does
-// not have (the user keeps the dock tooltip as it is).
+// to the helper's geometry or glass equations must land here as well. The
+// deliberate extensions are `Paint::continuousArrowLight` and
+// `Paint::plateRules`, which the helper does not have (the user keeps the dock
+// tooltip as it is).
 //
 // Values, clamps and defaults mirror the helper's `TooltipShape`, `TooltipFill`,
 // `TooltipOutline` and `GlassPaint` so a QML surface fed the dock's live
@@ -52,6 +53,13 @@ struct Paint {
     // darker column; this mode runs the glow straight across the pointer's
     // mouth and down into the pointer, and bends the rim around the outline.
     bool continuousArrowLight = false;
+    // Stacks-only, for the Grid panel, which wears the dock plate's glass:
+    // paint by the plate helper's rules (src/bin/surfboard-plate.rs) where they
+    // differ from the tooltip's. Dual corners take the squircle's k (the
+    // tooltip draws Dual as circles), and the plus-darker ring's side stop
+    // clamps at 0.005 of the width (the tooltip's 0.05 swallows corner reach
+    // on a wide panel).
+    bool plateRules = false;
     Paint normalized() const;
     double cubicK(const Shape &shape) const;
 };

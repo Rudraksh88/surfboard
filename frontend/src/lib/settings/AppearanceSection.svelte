@@ -4,6 +4,7 @@
   import PopupRow from './PopupRow.svelte';
   import ColorRow from './ColorRow.svelte';
   import OutlineStyleRow from './OutlineStyleRow.svelte';
+  import PlateRows from './PlateRows.svelte';
   import { tip } from './tooltip.js';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 
@@ -56,28 +57,7 @@
       </button>
     </header>
     <section class="group" aria-label="Dock plate surface">
-      <ColorRow label="Background color" hint="Tint of the frosted plate" value={plate.background_color} changed={plate.background_color !== baselinePlate.background_color} baseline={baselinePlate.background_color} onpreview={(v) => channel.preview('plate', 'background_color', v)} oncommit={(v) => channel.commit('plate', 'background_color', v)} />
-      <SliderRow label="Background opacity" hint="Strength of the plate tint" value={plate.background_opacity} min={0} max={1} step={0.01} changed={plate.background_opacity !== baselinePlate.background_opacity} baseline={baselinePlate.background_opacity} onpreview={(v) => channel.preview('plate', 'background_opacity', v)} oncommit={(v) => channel.commit('plate', 'background_opacity', v)} />
-      <OutlineStyleRow value={plate.outline_style} changed={plate.outline_style !== baselinePlate.outline_style} baseline={baselinePlate.outline_style} onchange={(v) => channel.commit('plate', 'outline_style', v)} />
-      {#if plate.outline_style === 'dual'}
-        <ColorRow label="Outer outline" hint="Dark edge around the plate" value={plate.outer_outline_color} changed={plate.outer_outline_color !== baselinePlate.outer_outline_color} baseline={baselinePlate.outer_outline_color} onpreview={(v) => channel.preview('plate', 'outer_outline_color', v)} oncommit={(v) => channel.commit('plate', 'outer_outline_color', v)} />
-        <ColorRow label="Inner outline" hint="Light inset edge inside the plate" value={plate.inner_outline_color} changed={plate.inner_outline_color !== baselinePlate.inner_outline_color} baseline={baselinePlate.inner_outline_color} onpreview={(v) => channel.preview('plate', 'inner_outline_color', v)} oncommit={(v) => channel.commit('plate', 'inner_outline_color', v)} />
-      {:else}
-        <SliderRow label="Soft glow reach" hint="How far the broad highlight extends inward" value={plate.glass_deep_depth} min={0} max={64} step={0.1} unit="px" changed={plate.glass_deep_depth !== baselinePlate.glass_deep_depth} baseline={baselinePlate.glass_deep_depth} onpreview={(v) => channel.preview('plate', 'glass_deep_depth', v)} oncommit={(v) => channel.commit('plate', 'glass_deep_depth', v)} />
-        <SliderRow label="Soft glow intensity" hint="Brightness of the broad highlight" value={plate.glass_deep_light} min={0} max={1} step={0.001} changed={plate.glass_deep_light !== baselinePlate.glass_deep_light} baseline={baselinePlate.glass_deep_light} onpreview={(v) => channel.preview('plate', 'glass_deep_light', v)} oncommit={(v) => channel.commit('plate', 'glass_deep_light', v)} />
-        <SliderRow label="Sharp rim reach" hint="How far the crisp highlight extends inward" value={plate.glass_rim_depth} min={0} max={12} step={0.1} unit="px" changed={plate.glass_rim_depth !== baselinePlate.glass_rim_depth} baseline={baselinePlate.glass_rim_depth} onpreview={(v) => channel.preview('plate', 'glass_rim_depth', v)} oncommit={(v) => channel.commit('plate', 'glass_rim_depth', v)} />
-        <SliderRow label="Sharp rim intensity" hint="Brightness of the crisp highlight" value={plate.glass_rim_light} min={0} max={1} step={0.001} changed={plate.glass_rim_light !== baselinePlate.glass_rim_light} baseline={baselinePlate.glass_rim_light} onpreview={(v) => channel.preview('plate', 'glass_rim_light', v)} oncommit={(v) => channel.commit('plate', 'glass_rim_light', v)} />
-        <SliderRow label="Outer edge width" hint="Thickness of the dark boundary ring" value={plate.glass_outer_width} min={0.25} max={3} step={0.05} unit="px" changed={plate.glass_outer_width !== baselinePlate.glass_outer_width} baseline={baselinePlate.glass_outer_width} onpreview={(v) => channel.preview('plate', 'glass_outer_width', v)} oncommit={(v) => channel.commit('plate', 'glass_outer_width', v)} />
-        <SliderRow label="Outer edge opacity" hint="Strength of the dark boundary ring" value={plate.glass_outer_opacity} min={0} max={1} step={0.01} changed={plate.glass_outer_opacity !== baselinePlate.glass_outer_opacity} baseline={baselinePlate.glass_outer_opacity} onpreview={(v) => channel.preview('plate', 'glass_outer_opacity', v)} oncommit={(v) => channel.commit('plate', 'glass_outer_opacity', v)} />
-        <ToggleRow label="Side emphasis" hint="Darker sides, softer top and bottom" checked={plate.glass_outer_plus_darker} changed={plate.glass_outer_plus_darker !== baselinePlate.glass_outer_plus_darker} baseline={baselinePlate.glass_outer_plus_darker} onchange={(v) => channel.commit('plate', 'glass_outer_plus_darker', v)} />
-        {#if plate.glass_outer_plus_darker}
-          <SliderRow label="Top & bottom" hint="Strength relative to the sides" value={plate.glass_outer_center_strength} min={0} max={1} step={0.01} changed={plate.glass_outer_center_strength !== baselinePlate.glass_outer_center_strength} baseline={baselinePlate.glass_outer_center_strength} onpreview={(v) => channel.preview('plate', 'glass_outer_center_strength', v)} oncommit={(v) => channel.commit('plate', 'glass_outer_center_strength', v)} />
-          <SliderRow label="Corner reach" hint="How far the darker sides wrap" value={plate.glass_outer_corner_reach} min={0} max={1} step={0.01} changed={plate.glass_outer_corner_reach !== baselinePlate.glass_outer_corner_reach} baseline={baselinePlate.glass_outer_corner_reach} onpreview={(v) => channel.preview('plate', 'glass_outer_corner_reach', v)} oncommit={(v) => channel.commit('plate', 'glass_outer_corner_reach', v)} />
-        {/if}
-      {/if}
-      <SliderRow label="Corner radius" hint="Rounding of the plate" value={plate.radius} min={1} max={64} step={0.5} unit="px" changed={plate.radius !== baselinePlate.radius} baseline={baselinePlate.radius} onpreview={(v) => channel.preview('plate', 'radius', v)} oncommit={(v) => channel.commit('plate', 'radius', v)} />
-      <SliderRow label="Blur radius" hint="Compositor edge compensation" value={plate.blur_radius} min={1} max={64} step={0.5} unit="px" changed={plate.blur_radius !== baselinePlate.blur_radius} baseline={baselinePlate.blur_radius} onpreview={(v) => channel.preview('plate', 'blur_radius', v)} oncommit={(v) => channel.commit('plate', 'blur_radius', v)} />
-      <SliderRow label="Squircle character" hint="Cubic corner handle K" value={plate.k} min={0.5523} max={0.95} step={0.005} changed={plate.k !== baselinePlate.k} baseline={baselinePlate.k} onpreview={(v) => channel.preview('plate', 'k', v)} oncommit={(v) => channel.commit('plate', 'k', v)} />
+      <PlateRows {plate} baseline={baselinePlate} onpreview={(field, v) => channel.preview('plate', field, v)} oncommit={(field, v) => channel.commit('plate', field, v)} />
     </section>
     <p class="group-footnote">The squircle glass behind the icon row. Changes preview on the real dock immediately and save automatically.</p>
   </div>

@@ -66,10 +66,10 @@ struct GlassGeometry {
 using PathFn = std::function<void(cairo_t *, double)>;
 
 void paintPlusDarkerOuterRing(cairo_t *cr, double width, double bodyRadius, const GlassPaint &glass,
-                              const PathFn &appendPath) {
+                              double minSideStop, const PathFn &appendPath) {
     if (width <= 0.0 || glass.outerOpacity <= 0.0) return;
     const double sideStop =
-        std::clamp((bodyRadius * glass.outerCornerReach + glass.outerWidth) / width, 0.05, 0.25);
+        std::clamp((bodyRadius * glass.outerCornerReach + glass.outerWidth) / width, minSideStop, 0.25);
     const double centerOpacity = glass.outerOpacity * glass.outerCenterStrength;
     cairo_pattern_t *darken = cairo_pattern_create_linear(0.0, 0.0, width, 0.0);
     cairo_pattern_add_color_stop_rgba(darken, 0.0, 0.0, 0.0, 0.0, glass.outerOpacity);
@@ -352,7 +352,8 @@ void paintContinuousArrowLight(cairo_t *cr, double width, double height, double 
 }
 
 void drawGlassOutline(cairo_t *cr, double width, double height, double bodyRadius,
-                      const GlassGeometry &geometry, const GlassPaint &glass, const PathFn &appendPath,
+                      const GlassGeometry &geometry, const GlassPaint &glass, double minSideStop,
+                      const PathFn &appendPath,
                       const PathFn &appendBodyPath, const PathFn *appendRimPath, double glowLine,
                       int rowTop, int rowCount) {
     const double innerEdge = glassInnerEffectEdge(glass.outerWidth);
@@ -364,7 +365,7 @@ void drawGlassOutline(cairo_t *cr, double width, double height, double bodyRadiu
     else
         paintPlusLighterPairs(cr, width, height, bodyRadius, geometry, innerEdge, pairs, appendPath,
                               appendBodyPath);
-    if (glass.outerPlusDarker) paintPlusDarkerOuterRing(cr, width, bodyRadius, glass, appendPath);
+    if (glass.outerPlusDarker) paintPlusDarkerOuterRing(cr, width, bodyRadius, glass, minSideStop, appendPath);
     else paintLegacyOuterRing(cr, glass, appendPath);
 }
 
@@ -408,7 +409,7 @@ Paint Paint::normalized() const {
 }
 
 double Paint::cubicK(const Shape &shape) const {
-    return outline == OutlineStyle::Dual ? kDualCubicK : shape.k;
+    return outline == OutlineStyle::Dual && !plateRules ? kDualCubicK : shape.k;
 }
 
 void appendPath(cairo_t *cr, double width, double height, double inset, const Shape &shape,
@@ -551,7 +552,7 @@ void paint(cairo_t *cr, double width, double height, const Shape &rawShape, cons
     // The helper passes the requested radius (not the clamped body radius) to
     // its glass painter; keep that so small pills fade identically.
     drawGlassOutline(
-        cr, width, height, shape.radius, geometry, style.glass,
+        cr, width, height, shape.radius, geometry, style.glass, style.plateRules ? 0.005 : 0.05,
         [&](cairo_t *c, double inset) {
             appendPath(c, width, height, std::max(inset, shape.inset), shape, cubicK, arrowOffset);
         },

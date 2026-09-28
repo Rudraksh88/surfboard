@@ -44,11 +44,24 @@ QtObject {
     readonly property real detailRowHeight: Math.round(rowHeight * detailFontPixelSize / fontPixelSize)
     readonly property color nameColor: Qt.rgba(1, 1, 1, 0.85)
     readonly property color detailColor: Qt.rgba(1, 1, 1, 0.5)
-    readonly property color selectedTextColor: "white"
-    // Labels (and the search field's text) select on white instead of the
-    // mockup's blue #067CE2 (user, 2026-09-27); the KDE accent here is grey.
-    // An accent setting comes later.
-    readonly property color selectionColor: Qt.rgba(1, 1, 1, 0.2)
+    // The fill behind selected labels (and the search field's selected text),
+    // resolved by the host from Settings → Stacks → Selection color (White,
+    // System accent or Custom) and sent with an opening when it changed
+    // (shell.qml `applyStyle`). White at 0.2 until then (user, 2026-09-27).
+    property var settings: ({})
+    readonly property color selectionColor: {
+        const color = Qt.color(settings.selection_color || "#FFFFFF");
+        const opacity = typeof settings.selection_opacity === "number" ? settings.selection_opacity : 0.2;
+        return Qt.rgba(color.r, color.g, color.b, Math.max(0, Math.min(1, opacity)));
+    }
+    // Selected text stays white unless the fill is light enough to wash it
+    // out: relative luminance times coverage over the dark glass.
+    readonly property color selectedTextColor: {
+        const linear = c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        const c = selectionColor;
+        const luminance = 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b);
+        return luminance * c.a > 0.45 ? Qt.rgba(0, 0, 0, 0.85) : "white";
+    }
     // Label rows: padding round each text row and the shoulder radius, as in
     // the user's Dolphin fork (7 / 2 / 5).
     readonly property real labelPaddingX: 7

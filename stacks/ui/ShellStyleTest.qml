@@ -30,12 +30,18 @@ Scope {
     }
     function close() { stack.receive({op: "close", token: stack.token}); }
     function blurThreshold() { return result.findChild(stack, "stackBlurShape").threshold; }
+    function blueSelection() {
+        const c = GridStyle.selectionColor;
+        return near(c.r, 6 / 255) && near(c.g, 124 / 255) && near(c.b, 226 / 255) && near(c.a, 0.9)
+            && Qt.colorEqual(GridStyle.selectedTextColor, "white");
+    }
     Component.onCompleted: {
         const component = Qt.createComponent("shell.qml");
         if (!verify(component.status === Component.Ready, component.errorString())) return;
         stack = component.createObject(test);
         panel = result.findChild(stack, "stackWindow");
-        open("grid", {tooltip: {background_opacity: 0.61}, plate: {background_opacity: 0.55, radius: 30}});
+        open("grid", {tooltip: {background_opacity: 0.61}, plate: {background_opacity: 0.55, radius: 30},
+            grid: {selection_color: "#067CE2", selection_opacity: 0.9}});
     }
     Timer {
         interval: 700; running: true; repeat: true
@@ -45,21 +51,29 @@ Scope {
                 const plate = result.findChild(test.stack, "stackGridPlate");
                 if (!test.verify(test.panel.visible && test.near(PlateStyle.fillColor.a, 0.55)
                         && PlateStyle.radius === 30 && test.near(plate.fillColor.a, 0.55)
-                        && test.near(test.blurThreshold(), 0.55) && test.near(TooltipStyle.fillColor.a, 0.61),
-                    "an opening's style reaches the Grid plate, its blur threshold and the tooltip")) return;
+                        && test.near(test.blurThreshold(), 0.55) && test.near(TooltipStyle.fillColor.a, 0.61)
+                        && test.blueSelection(),
+                    "an opening's style reaches the Grid plate, its blur threshold, the tooltip and the selection")) return;
+                // A light selection fill turns selected text dark.
+                test.stack.applyStyle({grid: {selection_color: "#FFFFFF", selection_opacity: 1}});
+                if (!test.verify(Qt.colorEqual(GridStyle.selectedTextColor, Qt.rgba(0, 0, 0, 0.85)),
+                    "selected text turns dark on a light fill")) return;
+                test.stack.applyStyle({grid: {selection_color: "#067CE2", selection_opacity: 0.9}});
                 test.open("grid");
                 break;
             }
             case 1:
                 if (!test.verify(test.panel.visible && test.near(TooltipStyle.fillColor.a, 0.61)
-                        && test.near(PlateStyle.fillColor.a, 0.55) && test.near(test.blurThreshold(), 0.55),
+                        && test.near(PlateStyle.fillColor.a, 0.55) && test.near(test.blurThreshold(), 0.55)
+                        && test.blueSelection(),
                     "an opening without a style keeps the last one")) return;
                 // This opening waits for the Grid to unmap; its style applies
                 // at once, so an opening replacing it cannot drop it. Each
                 // part is sent whole: the plate's radius returns to its default.
                 test.open("fan", {plate: {background_opacity: 0.35}});
                 test.verify(test.stack.pendingOpen !== null && test.near(PlateStyle.fillColor.a, 0.35)
-                        && PlateStyle.radius === 28 && test.near(TooltipStyle.fillColor.a, 0.61),
+                        && PlateStyle.radius === 28 && test.near(TooltipStyle.fillColor.a, 0.61)
+                        && test.blueSelection(),
                     "a waiting opening's style applies on receipt, replacing only its own parts");
                 break;
             case 2:

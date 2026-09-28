@@ -8,6 +8,7 @@ mod mpris;
 mod pinning;
 mod stacks;
 mod stack_settings;
+mod stack_style;
 mod pins;
 mod places;
 mod portal;

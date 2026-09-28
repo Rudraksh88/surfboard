@@ -5,6 +5,8 @@
 
   let {
     value = 'dual',
+    hint = 'Outline drawn around the dock plate',
+    group = 'Dock plate',
     changed = false,
     baseline = undefined,
     onchange = () => {},
@@ -36,10 +38,10 @@
       <span class="row-label">Outline style</span>
       <ChangedDot {changed} from={baseline} to={value} format={(v) => OPTIONS.find((o) => o.value === v)?.label ?? String(v)} onrestore={baseline === undefined ? null : (v) => onchange(v)} />
     </span>
-    <small>Outline drawn around the dock plate</small>
+    <small>{hint}</small>
   </div>
 
-  <div class="outline-options" role="radiogroup" aria-label="Dock plate outline style">
+  <div class="outline-options" role="radiogroup" aria-label="{group} outline style">
     {#each OPTIONS as option, index}
       <button
         type="button"

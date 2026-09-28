@@ -78,6 +78,7 @@ Scope {
     function applyStyle(style) {
         if (style.tooltip) TooltipStyle.settings = style.tooltip;
         if (style.plate) PlateStyle.settings = style.plate;
+        if (style.grid) GridStyle.settings = style.grid;
     }
     function receive(message) {
         if (hostGone) return;

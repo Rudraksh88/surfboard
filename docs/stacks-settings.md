@@ -7,7 +7,9 @@ gives the stacks their own settings group and a Stacks section in Settings. The
 [product contract](stacks-plan.md#product-contract) is unchanged.
 
 Status: slice 1 (plumbing) done, user-verified on package release 30
-(2026-09-28). Slice 2 (the Stacks section and its Grid group) is next.
+(2026-09-28). Slice 2 (the Stacks section and its Grid group) done,
+user-verified on package release 32 with its review fix. Slice 3 (thumbnails
+and video previews) is next.
 
 ## Decisions (user, 2026-09-28)
 
@@ -77,26 +79,44 @@ focus, and losing focus closes the stack. Restyling an open stack in place is
 therefore never visible; what matters is that the next opening wears the new
 values. So the style rides on the next `open`:
 
-- The host builds the style from the config (`stacks::style`): the tooltip's
-  `surfaces.tooltip` and the Grid panel's glass, `stacks.grid.glass` or else
-  `surfaces.plate`. It remembers the style the running helper has
-  (`SentStyle`) and adds `"style": {...}` to an `open` only when it differs.
+- The host builds the style from the config (`stack_style::style`): the
+  tooltip's `surfaces.tooltip`, the Grid panel's glass (`stacks.grid.glass` or
+  else `surfaces.plate`) and the Grid's selection fill resolved to a colour and
+  opacity (`grid`, see [Selection colour](#selection-colour)). It remembers
+  the style the running helper has (`SentStyle`) and adds `"style": {...}`
+  to an `open` only when it differs.
   A new helper starts with none, so its first opening always carries one.
   Unchanged openings send nothing extra.
 - The helper applies `message.style` on receipt (`shell.qml` `applyStyle`),
   before an opening can wait for the previous surface or be replaced by a newer
-  one, so no style is lost. It sets `TooltipStyle.settings` and
-  `PlateStyle.settings`, which every style property is bound to. Each part
-  is sent whole.
+  one, so no style is lost. It sets `TooltipStyle.settings`,
+  `PlateStyle.settings` and `GridStyle.settings`, which every style property is
+  bound to. Each part is sent whole.
 - The hosted helper no longer takes `SURFBOARD_STACK_TOOLTIP` and
   `SURFBOARD_STACK_PLATE` from its environment. A standalone
   `launch.py` (no `--host`) still reads both from `config.json`, resolving the
   Grid's glass the same way.
 
-Later slices add their groups to the same payload as they get consumers:
-selection colour and thumbnails to the helper's style, video and cache limits
-as arguments to the folder adapter on each request, the Fan's bend to its
-layout.
+Later slices add their groups as they get consumers: thumbnails to the
+helper's style, video and cache limits as arguments to the folder adapter on
+each request, the Fan's bend to its layout.
+
+### Selection colour
+
+The host resolves the choice before sending it: White is white at 0.2, Custom
+is the chosen colour and opacity, and System accent is Plasma's
+`[General] AccentColor` from `kdeglobals`, opaque, falling back to the colour
+scheme's `[Colors:Selection] BackgroundNormal` and then Breeze's `#3DAEE9`.
+It reads `kdeglobals` for every opening while System accent is chosen (about
+6 µs), so a new accent reaches the next opening. The helper cannot ask Qt: its
+palette is not KDE's (in the rig, window `#3d3d3e` and highlight `#737373`
+against the scheme's `24,24,24`). On this machine the accent is `#686B6F`
+(104,107,111), while the colour scheme's selection, which Dolphin paints with,
+is 80,82,84.
+
+Selected label text (and the search field's selected text) stays white unless
+the fill is light: relative luminance times opacity above 0.45 turns it black
+at 0.85, so a Custom white or yellow selection stays readable.
 
 ## Slices
 
@@ -184,3 +204,67 @@ display session: with the user's session locked, the rig started on the lock
 screen, so test clients got no keyboard focus and stacks never finished
 closing (an export of unchanged `4baa4e9` failed the same way). The rig's
 `run.sh` now starts KWin with `--no-lockscreen`.
+
+### Slice 2: the Stacks section and its Grid group — 2026-09-28
+
+- Settings → **Stacks** (after Files and menus, `Folders` icon) with a Grid
+  group: **Selection color** (White, System accent, Custom; Custom adds a
+  colour and an opacity row), **Match dock plate**, and, when that is off, the
+  Grid panel's glass rows. One restore button returns the group to the preset's
+  baseline. The glass rows are Appearance → Dock plate's, moved into
+  `PlateRows.svelte` and shared; the Grid's copy leaves out blur radius and
+  speaks of the Grid panel. Its changed dots compare against the baseline's own
+  glass, or the plate it matched (`lib/stack-settings.js`).
+- The host resolves the selection colour (`src/stack_style.rs`, which now also
+  holds the style and change tracking from `stacks.rs`); `GridStyle` takes it
+  and the contrast rule above; the search field's selected text follows.
+
+Validation: Rust 159 + 10 + 10 (new: selection resolution, `kdeglobals`
+parsing, KConfig colours), frontend 164 (new `stack-settings` cases) and the
+production build (its three accessibility warnings predate this), Python 34
+(four opt-in skips), Node 39, CTest 6/6. Headless Settings: Appearance renders
+pixel-identical before and after the row extraction (1000 × 3400 capture of
+the whole section); real pointer clicks in the Stacks section send
+`stackscommit` `{"grid":{"selection":"custom"}}` from the pop-up and
+`{"grid":{"match_plate":false}}` from the switch, a glass stepper previews and
+commits `{"grid":{"glass":{"radius":36.5}}}`, and the restore sends
+`resetstacks` `grid`. Headless KWin: `ShellStyleTest` now also checks the
+selection colour's delivery and persistence and the dark text on a light fill;
+all four hosted tests with two outputs; `InteractionTest` in both variants. A
+production Grid on Downloads opened with the style the host would send,
+two items selected by real arrow keys: its own glass (tint `#0A2A4A` at 0.55,
+radius 40) with the mockup blue publishes a 0.55 blur threshold; the plate's
+glass with the system accent publishes 0.30. Captures in the rig's
+`st24-styleshot` run.
+
+**Review fix (package release 32).** Live on release 31, the user found that
+Squircle character did nothing with the Dual outline and that Side emphasis,
+Top & bottom and Corner reach seemed to do nothing with Glass. The Grid panel
+is painted by the port of the *tooltip's* painter (`tooltippaint.cpp`), which
+differs from the dock plate's (`src/bin/surfboard-plate.rs`) in two places:
+it draws Dual corners as circles whatever `k` is (the tooltip only uses `k`
+for Glass), and it clamps the dark ring's side stop,
+`(radius × reach + width) / panel width`, to at least 0.05 where the plate
+clamps to 0.005. At the Grid's 1040 px every reach lands under 0.05 (at most
+0.031), so reach changed nothing. Measured at render level before the fix:
+Dual `k` 0.55 against 0.95 and reach 0 against 1 each differed by 0 levels.
+
+`tooltip::Paint::plateRules` (`TooltipSurface.plateRules`, set by
+`PlatePanel`) follows the plate's rules in both places; pills keep the
+tooltip's, pixel for pixel (the existing pill tests pass unchanged, and new
+cases pin that without the flag both renders stay identical). With it, in the
+headless KWin on the user's live plate values, Dual corners follow `k`
+(680 pixels in the corner differ between 0.55 and 0.95, none along the edge)
+and reach changes about 2,000 ring pixels round the corners.
+
+Side emphasis and Top & bottom did apply on release 31: they only act on the
+0.64 px dark ring along the top and bottom edges, which the composited Grid
+shows changing by 25 to 32 levels on average (up to 70 to 90) against the
+user's values. The left and right edges keep the full ring either way (they
+are the emphasised sides), so on a large panel the change is a hairline.
+
+Validation: CTest 6/6 (`tooltipsurface` 13 cases, three new: Dual corners
+follow `k` only under plate rules, reach shapes the ring at the Grid's width
+only under plate rules, and the Glass panel elsewhere is unchanged),
+`InteractionTest` and `GlassBlobTest` in both variants (0.424 / 0.899), all
+four hosted tests with two outputs. Rig runs `st27-ring` and `st28-dual`.

@@ -111,32 +111,6 @@ impl Requests {
     }
 }
 
-/// What stack surfaces wear: the dock tooltip's shape and glass (Fan pills,
-/// the Grid's arrow) and the Grid panel's glass, the dock plate's unless the
-/// Grid has its own. Settings change only while no stack is open (Settings has
-/// keyboard focus, and losing it closes a stack), so it rides on the next open.
-pub fn style(config: &crate::config::Config) -> Value {
-    json!({
-        "tooltip": &config.surfaces.tooltip,
-        "plate": config.stacks.grid_glass(&config.surfaces.plate),
-    })
-}
-
-/// The style the running helper has, so an opening carries one only when it
-/// changed: unchanged openings send and restyle nothing.
-#[derive(Default)]
-struct SentStyle(Option<String>);
-
-impl SentStyle {
-    fn changed(&mut self, style: Value) -> Option<Value> {
-        let text = style.to_string();
-        (self.0.as_deref() != Some(text.as_str())).then(|| {
-            self.0 = Some(text);
-            style
-        })
-    }
-}
-
 #[derive(Clone)]
 pub struct Stacks(Rc<Inner>);
 
@@ -145,7 +119,7 @@ struct Inner {
     process_generation: Cell<u64>,
     ready: Cell<bool>,
     requests: RefCell<Requests>,
-    style: RefCell<SentStyle>,
+    style: RefCell<crate::stack_style::SentStyle>,
     held: Rc<Cell<bool>>,
     webview: WebView,
 }
@@ -174,7 +148,7 @@ impl Stacks {
             process_generation: Cell::new(0),
             ready: Cell::new(false),
             requests: RefCell::new(Requests::default()),
-            style: RefCell::new(SentStyle::default()),
+            style: RefCell::new(Default::default()),
             held,
             webview: webview.clone(),
         }))
@@ -206,7 +180,7 @@ impl Stacks {
             monitor.geometry().width() as f64 / 2.0,
             offset_x,
             bottom,
-            style(config),
+            crate::stack_style::style(config),
         );
     }
 
@@ -374,7 +348,7 @@ impl Stacks {
         }
         let launcher = crate::paths::stack_launcher()?;
         // A new helper has no style yet; its first opening carries one.
-        *self.0.style.borrow_mut() = SentStyle::default();
+        *self.0.style.borrow_mut() = Default::default();
         let mut child = Command::new("python3")
             .arg(launcher)
             .arg("--host")
@@ -465,40 +439,6 @@ impl Stacks {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn style_wears_the_plate_until_the_grid_has_its_own_glass() {
-        let mut config = crate::config::Config::default();
-        config.surfaces.plate.background_opacity = 0.42;
-        config.surfaces.tooltip.background_opacity = 0.61;
-        let matching = style(&config);
-        assert_eq!(matching["plate"]["background_opacity"], 0.42);
-        assert_eq!(matching["tooltip"]["background_opacity"], 0.61);
-        let patch = serde_json::from_str(
-            r#"{"grid":{"match_plate":false,"glass":{"background_opacity":0.55}}}"#,
-        )
-        .unwrap();
-        let plate = config.surfaces.plate.clone();
-        config.stacks.apply_patch(&patch, &plate);
-        let own = style(&config);
-        assert_eq!(own["plate"]["background_opacity"], 0.55);
-        assert_eq!(own["plate"]["radius"], matching["plate"]["radius"]);
-        assert_eq!(config.surfaces.plate.background_opacity, 0.42);
-    }
-
-    #[test]
-    fn an_opening_carries_the_style_only_when_it_changed() {
-        let mut sent = SentStyle::default();
-        let first = json!({"tooltip":{"radius":5}, "plate":{"radius":28}});
-        assert_eq!(sent.changed(first.clone()), Some(first.clone()));
-        assert_eq!(sent.changed(first.clone()), None);
-        let second = json!({"tooltip":{"radius":6}, "plate":{"radius":28}});
-        assert_eq!(sent.changed(second.clone()), Some(second));
-        assert_eq!(sent.changed(first.clone()), Some(first.clone()));
-        // A respawned helper starts without one.
-        sent = SentStyle::default();
-        assert_eq!(sent.changed(first.clone()), Some(first));
-    }
 
     #[test]
     fn shown_completes_only_the_current_open_deadline() {

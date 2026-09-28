@@ -43,7 +43,7 @@ commit when you do.
   hot-unplug pass in the headless rig (2026-09-28). Pending: a real second
   monitor for that; the [settings stage](docs/stacks-settings.md) (a Stacks
   section: Grid glass and selection colour, thumbnails, video previews, Fan
-  bend, new-pin defaults, cache size; slice 1 plumbing done); Fan's tilted
+  bend, new-pin defaults, cache size; slices 1 and 2 done); Fan's tilted
   thin-line beading. PDF
   previews are deprioritized (last, or skipped).
   [Current state, scope and chronology](docs/stacks-plan.md); detail in

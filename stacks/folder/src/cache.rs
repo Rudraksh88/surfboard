@@ -1,13 +1,14 @@
 //! Previews across folders, bounded by count and bytes, in the same files the
 //! Python adapter wrote: `<sha256>.png` keyed by the source's path and
 //! identity, `<sha256>.skip` for sources that failed recently (a video FFmpeg
-//! could not read, an image whose decoder never finished). Callers prune once
-//! per run: pruning stats every cached file.
+//! could not read, an image whose decoder never finished). Private to the
+//! user, as the freedesktop standard asks of thumbnails: the folder is 700,
+//! its files 600. Callers prune once per run: pruning stats every cached file.
 
 use std::collections::HashMap;
 use std::fs::{self, File, FileTimes};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -17,7 +18,7 @@ use image::RgbaImage;
 use sha2::{Digest, Sha256};
 
 use crate::compat::Json;
-use crate::{thumbnail, video};
+use crate::{shared, thumbnail, video};
 
 /// Inspect the header before enforcing the *decoded* working-set limit; JPEGs
 /// decode at reduced size, so large photos pass without a full raster.
@@ -35,8 +36,13 @@ const STALE_TEMPORARY: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
+    /// Decoded here; another program's thumbnail if that fails.
     Image,
+    /// A frame from FFmpeg; never another program's thumbnail (the stack
+    /// frames video previews itself, and they follow the video settings).
     Video,
+    /// Anything else (PDF, fonts...): only another program's thumbnail.
+    Other,
 }
 
 /// Extract one video frame to a PNG: source, destination, edge, timeout, byte limit.
@@ -68,7 +74,11 @@ pub struct Cache {
     pub extract: Extractor,
     pub make: Maker,
     pub tools: fn() -> bool,
+    /// The freedesktop thumbnail cache to borrow from (`shared`); None for
+    /// none.
+    pub shared: Option<PathBuf>,
     tools_available: OnceLock<bool>,
+    private: OnceLock<()>,
     temporaries: Mutex<Temporaries>,
 }
 
@@ -109,7 +119,9 @@ impl Cache {
             extract: video::extract_frame,
             make: thumbnail::make,
             tools: video::tools_available,
+            shared: None,
             tools_available: OnceLock::new(),
+            private: OnceLock::new(),
             temporaries: Mutex::new(HashMap::new()),
         }
     }
@@ -125,7 +137,7 @@ impl Cache {
     pub fn key(&self, source: &Path, signature: Signature, kind: Kind) -> String {
         let (dev, ino, mtime, size) = signature;
         let version = match kind {
-            Kind::Image => Json::Int(1),
+            Kind::Image | Kind::Other => Json::Int(1),
             Kind::Video => Json::str("video-1"),
         };
         let text = Json::Arr(vec![
@@ -159,7 +171,7 @@ impl Cache {
             return Ok(None);
         }
         let key = self.key(source, before, kind);
-        fs::create_dir_all(&self.root)?;
+        self.make_private_root()?;
         let destination = self.root.join(format!("{key}.png"));
         if destination.is_file() {
             if intact_png(&destination) {
@@ -184,9 +196,17 @@ impl Cache {
         if kind == Kind::Video && (!*self.tools_available.get_or_init(self.tools) || timeout.is_zero()) {
             return Ok(None);
         }
+        // Looked up before any temporary: most such files have none.
+        let borrowed = match kind {
+            Kind::Other => match self.shared_thumbnail(source, before) {
+                None => return Ok(None),
+                found => found,
+            },
+            _ => None,
+        };
         let extraction = if kind == Kind::Video { timeout } else { Duration::ZERO };
         let temporary = self.temporary(&failure, Instant::now() + extraction + self.decode_limit)?;
-        let published = match self.generate(source, &temporary.path, kind, timeout, before, &failure) {
+        let published = match self.generate(source, &temporary.path, kind, timeout, before, &failure, borrowed) {
             Some(()) if signature(source).ok() == Some(before) => {
                 fs::rename(&temporary.path, &destination).ok().map(|_| (destination, false))
             }
@@ -195,23 +215,70 @@ impl Cache {
         Ok(published)
     }
 
-    fn generate(&self, source: &Path, temporary: &Path, kind: Kind, timeout: Duration, before: Signature, failure: &Path) -> Option<()> {
-        let decoded_from = if kind == Kind::Video {
-            if !(self.extract)(source, temporary, self.edge, timeout, self.max_video_bytes) {
-                // A shortened end-of-batch attempt is retried next opening.
-                // Full-budget failures expire too, so transient problems
-                // cannot suppress an unchanged file for good.
-                if timeout >= video::VIDEO_TIMEOUT && signature(source).ok() == Some(before) {
-                    let _ = File::create(failure);
+    /// The preview in `temporary`: decoded from the source (an image), a video
+    /// frame, or another program's thumbnail (`borrowed`, or for an image this
+    /// adapter cannot decode). All of them go through `make`: the same size,
+    /// filters and PNG as any preview.
+    #[allow(clippy::too_many_arguments)]
+    fn generate(
+        &self,
+        source: &Path,
+        temporary: &Path,
+        kind: Kind,
+        timeout: Duration,
+        before: Signature,
+        failure: &Path,
+        borrowed: Option<PathBuf>,
+    ) -> Option<()> {
+        let make = |path: &Path| (self.make)(path, self.edge, self.max_decode_pixels);
+        let preview = match (kind, borrowed) {
+            (_, Some(thumbnail)) => make(&thumbnail),
+            (Kind::Video, None) => {
+                if !(self.extract)(source, temporary, self.edge, timeout, self.max_video_bytes) {
+                    // A shortened end-of-batch attempt is retried next opening.
+                    // Full-budget failures expire too, so transient problems
+                    // cannot suppress an unchanged file for good.
+                    if timeout >= video::VIDEO_TIMEOUT && signature(source).ok() == Some(before) {
+                        mark(failure);
+                    }
+                    return None;
                 }
-                return None;
+                make(temporary)
             }
-            temporary
-        } else {
-            source
+            (_, None) => make(source).or_else(|error| match self.shared_thumbnail(source, before) {
+                Some(thumbnail) => make(&thumbnail),
+                None => Err(error),
+            }),
         };
-        let preview = (self.make)(decoded_from, self.edge, self.max_decode_pixels).ok()?;
-        thumbnail::save_png(&preview, temporary).ok()
+        thumbnail::save_png(&preview.ok()?, temporary).ok()
+    }
+
+    /// Another program's valid thumbnail of `source`, if borrowing is on.
+    fn shared_thumbnail(&self, source: &Path, before: Signature) -> Option<PathBuf> {
+        let seconds = i64::try_from(before.2.div_euclid(1_000_000_000)).ok()?;
+        shared::find(self.shared.as_ref()?, source, seconds, before.3)
+    }
+
+    /// The cache folder, created 700 and narrowed to it if it was wider: its
+    /// previews are small copies of what the files show.
+    fn make_private_root(&self) -> std::io::Result<()> {
+        if self.private.get().is_some() {
+            return Ok(());
+        }
+        if let Some(parent) = self.root.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        match fs::DirBuilder::new().mode(0o700).create(&self.root) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let mode = fs::metadata(&self.root)?.permissions().mode();
+                if mode & 0o077 != 0 {
+                    let _ = fs::set_permissions(&self.root, fs::Permissions::from_mode(mode & 0o7700));
+                }
+            }
+            other => other?,
+        }
+        let _ = self.private.set(());
+        Ok(())
     }
 
     fn temporaries(&self) -> MutexGuard<'_, Temporaries> {
@@ -226,7 +293,8 @@ impl Cache {
             let n = COUNTER.fetch_add(1, Ordering::Relaxed);
             let path = self.root.join(format!(".preview-{}-{n}.tmp", std::process::id()));
             let mut temporaries = self.temporaries();
-            match File::options().write(true).create_new(true).open(&path) {
+            // 600, and the published preview with it (it is renamed).
+            match File::options().write(true).create_new(true).mode(0o600).open(&path) {
                 Ok(_) => {
                     temporaries.insert(path.clone(), InFlight { deadline, failure: failure.to_path_buf() });
                     return Ok(Temporary { cache: self, path });
@@ -259,7 +327,7 @@ impl Cache {
         let temporaries = self.temporaries();
         for (path, job) in temporaries.iter() {
             if job.deadline <= now {
-                let _ = File::create(&job.failure);
+                mark(&job.failure);
             }
             let _ = fs::remove_file(path);
         }
@@ -334,6 +402,11 @@ fn intact_png(path: &Path) -> bool {
         rest = &rest[12 + length..];
     }
     false
+}
+
+/// A failure marker: an empty file (600) whose age is what counts.
+fn mark(path: &Path) {
+    let _ = File::options().write(true).create(true).truncate(true).mode(0o600).open(path);
 }
 
 /// Most recently used first when pruning.
@@ -494,6 +567,79 @@ mod tests {
         }
         cache.prune().unwrap();
         assert!(!old.exists() && fresh.exists() && other.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_cache_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let root = temp("private");
+        let source = root.join("photo.png");
+        png(&source, 64, 64, [0, 0, 255, 255]);
+        let cache = Cache::new(root.join("fresh"));
+        let (made, _) = preview(&cache, &source).unwrap();
+        assert_eq!((mode(&cache.root), mode(&made)), (0o700, 0o600));
+        // A folder an older adapter made (755) is narrowed.
+        let old = root.join("old");
+        fs::create_dir(&old).unwrap();
+        fs::set_permissions(&old, fs::Permissions::from_mode(0o755)).unwrap();
+        preview(&Cache::new(old.clone()), &source).unwrap();
+        assert_eq!(mode(&old), 0o700);
+        // Failure markers too.
+        fn failing(_: &Path, _: &Path, _: u32, _: Duration, _: Option<u64>) -> bool {
+            false
+        }
+        let clip = root.join("clip.mp4");
+        File::create(&clip).unwrap();
+        let cache = with_tools(Cache::new(root.join("fresh")), failing);
+        assert_eq!(video(&cache, &clip), None);
+        assert_eq!(glob(&cache.root, "skip").iter().map(|m| mode(m)).collect::<Vec<_>>(), [0o600]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn other_programs_thumbnails_fill_in_what_the_adapter_cannot_read() {
+        use crate::shared::tests::kio_thumbnail;
+        let root = temp("shared");
+        let (files, thumbnails) = (root.join("files"), root.join("thumbnails"));
+        fs::create_dir_all(&files).unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let path = files.join(name);
+            fs::write(&path, bytes).unwrap();
+            path
+        };
+        let (pdf, bare, heic, clip) = (file("report (1).pdf", b"%PDF"), file("notes.pdf", b"%PDF"),
+                                       file("photo.heic", b"\0\0\0\x18ftypheic"), file("clip.mp4", b"video"));
+        kio_thumbnail(&thumbnails, "large", &pdf, 181, 256);
+        kio_thumbnail(&thumbnails, "x-large", &heic, 512, 340);
+        kio_thumbnail(&thumbnails, "large", &clip, 256, 144);
+        fn failing(_: &Path, _: &Path, _: u32, _: Duration, _: Option<u64>) -> bool {
+            false
+        }
+        let mut cache = with_tools(Cache::new(root.join("cache")), failing);
+        cache.shared = Some(thumbnails.clone());
+        let other = |cache: &Cache, source: &Path| cache.preview(source, None, Kind::Other, Duration::ZERO).unwrap();
+        // A PDF: the thumbnail, made a preview of our own, then a cache hit.
+        let (made, hit) = other(&cache, &pdf).unwrap();
+        assert!(!hit);
+        assert_eq!(image::image_dimensions(&made).unwrap(), (181, 256));
+        assert_eq!(other(&cache, &pdf), Some((made, true)));
+        // None to borrow: nothing made, not even a temporary.
+        assert_eq!(other(&cache, &bare), None);
+        assert!(glob(&cache.root, "tmp").is_empty());
+        // An image the adapter cannot decode: scaled down to our edge.
+        let (made, _) = preview(&cache, &heic).unwrap();
+        assert_eq!(image::image_dimensions(&made).unwrap(), (256, 170));
+        // Videos are ours or nothing.
+        assert_eq!(video(&cache, &clip), None);
+        // A thumbnail older than its file no longer counts.
+        std::thread::sleep(Duration::from_millis(1100));
+        fs::write(&pdf, b"%PDF changed").unwrap();
+        assert_eq!(other(&cache, &pdf), None);
+        // Borrowing off: only what the adapter makes itself.
+        cache.shared = None;
+        assert_eq!(other(&cache, &files.join("report (1).pdf")), None);
         fs::remove_dir_all(root).unwrap();
     }
 

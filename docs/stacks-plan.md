@@ -1223,7 +1223,10 @@ longer holds an opening (a watchdog gives up and marks the file), SIGTERM ends
 a scan at once, large images take turns from decode to reduce (8 × 36 MP
 PNGs: 141 MB peak instead of 652 MB), AVIF size and rotation come from the
 container, cached previews are checked chunk by chunk, truncated JPEGs keep
-their icon, ICNS files get previews, TGA and QOI none.
+their icon, ICNS files get previews, TGA and QOI none. The user verified the fixes live on package
+release 43. Since 2026-09-30 files the adapter cannot decode (HEIC, PDF, SVG,
+fonts) show the thumbnails Dolphin made, read-only, and the preview cache is
+private (same file).
 
 ### Fan pill styling — 2026-09-22
 

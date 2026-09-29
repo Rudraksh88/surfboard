@@ -1,6 +1,6 @@
-//! Which preview to make next: photos before videos, and no video started
-//! once the opening's video budget is spent or when videos are off or above
-//! the size limit. Shared by the workers; the clock is passed in.
+//! Which preview to make next: photos and other files before videos, and no
+//! video started once the opening's video budget is spent or when videos are
+//! off or above the size limit. Shared by the workers; the clock is passed in.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -18,16 +18,20 @@ pub struct Schedule {
 }
 
 impl Schedule {
-    /// The selection's images and videos; other items have no preview.
+    /// Every file of the selection but TGA and QOI files, which keep their
+    /// icons (user, 2026-09-29); folders have no preview.
     pub fn new(items: Vec<Item>, deadline: Instant, videos: bool, video_limit: Option<u64>) -> Self {
-        let kind = |item: &Item| match item.mime.split('/').next() {
-            _ if item.directory => None,
-            Some("image") => Some(Kind::Image),
-            Some("video") => Some(Kind::Video),
-            _ => None,
+        let kind = |item: &Item| {
+            let name = item.name.to_ascii_lowercase();
+            match item.mime.split('/').next() {
+                _ if item.directory || name.ends_with(b".tga") || name.ends_with(b".qoi") => None,
+                Some("image") => Some(Kind::Image),
+                Some("video") => Some(Kind::Video),
+                _ => Some(Kind::Other),
+            }
         };
         let mut jobs: Vec<(Item, Kind)> = items.into_iter().filter_map(|item| kind(&item).map(|k| (item, k))).collect();
-        // Stable: photos keep their order ahead of videos.
+        // Stable: the rest keeps its order ahead of videos.
         jobs.sort_by_key(|(_, kind)| *kind == Kind::Video);
         Schedule { jobs, next: Mutex::new(0), deadline, videos, video_limit }
     }
@@ -84,8 +88,8 @@ mod tests {
         let start = Instant::now();
         let schedule = Schedule::new(items.clone(), start + video::VIDEO_BATCH, true, None);
         // The first video exhausts the budget: the second is never started.
-        let taken = names(&schedule, &[start, start, start + Duration::from_secs(21), start]);
-        assert_eq!(taken, ["photo.png", "1.mp4"]);
+        let taken = names(&schedule, &[start, start, start, start + Duration::from_secs(21), start]);
+        assert_eq!(taken, ["photo.png", "notes.txt", "1.mp4"]);
         let (_, _, timeout) = Schedule::new(items, start + Duration::from_secs(1), true, None).take(start).unwrap();
         assert_eq!(timeout, Duration::from_secs(1), "a short budget shortens the timeout");
     }
@@ -95,6 +99,7 @@ mod tests {
         let mut items = vec![item("photo.png", "image/png", 1), item("small.mp4", "video/mp4", 10),
                              item("large.mp4", "video/mp4", 2000)];
         items.push(Item { directory: true, ..item("folder.png", "inode/directory", 0) });
+        items.extend([item("art.TGA", "image/x-targa", 1), item("art.qoi", "application/octet-stream", 1)]);
         let now = Instant::now();
         let run = |videos, limit| {
             let schedule = Schedule::new(items.clone(), now + video::VIDEO_BATCH, videos, limit);

@@ -151,6 +151,8 @@ Release build unless noted; medians with ranges.
   expected, the hang ends after 10.0 s with the three other previews and the
   next opening takes 0.0 s, large/ peaks at 139 MB, a SIGTERM during the
   100,000-entry listing ends it in 0.2 ms with nothing sent.
+- 2026-09-29: the user verified every testbed check live on package release
+  43 (commit 70ee17e): "Everything right as expected".
 
 ## Remaining limitations
 
@@ -165,6 +167,73 @@ Release build unless noted; medians with ranges.
   was not measured.
 - JP2, PCX, SGI, XBM (and now TGA, QOI) keep their icons; dav1d still starts
   a thread per core for each AVIF.
-- Not yet verified live on Wayland. The protocol is unchanged (same messages
-  and fields), so the QML needs no change; the testbed below lists the live
-  checks.
+
+## Follow-up: shared thumbnails and a private cache — 2026-09-30
+
+After the review the user asked about the freedesktop [Thumbnail Managing
+Standard](https://specifications.freedesktop.org/thumbnail/latest-single/)
+(0.9.0). Decision (user): keep making our own previews, read other programs'
+thumbnails read-only for files the adapter cannot preview, never write to
+that cache, and make our cache private as the standard asks.
+
+Why not adopt it outright: the standard checks freshness by modification
+second and size (our key has the nanosecond, device and inode), has no size
+bound (the user's `~/.cache/thumbnails` held about 118,000 files, 5.2 GB),
+and KDE's video thumbnails carry their own film strip, where the stack frames
+videos itself. Its value is what Dolphin already made: before this change,
+5,473 of 9,352 Downloads files had a valid KDE thumbnail, including types the
+adapter shows as icons (HEIC, PDF, SVG, fonts, PSD).
+
+- `shared.rs` looks in `$XDG_CACHE_HOME/thumbnails` (else
+  `~/.cache/thumbnails`), `large`, then `x-large`, then `xx-large` (`normal`
+  would be scaled up). Programs hash different URIs: KIO and GLib escape as
+  `QUrl::url()` does (unreserved characters, sub-delims, `:@/` kept; the rest
+  `%XX`), Gwenview hashes the raw path. For the 1,110 Downloads names with
+  sub-delims, KDE's files matched the QUrl form for 540, Python's form for 10,
+  the raw path for 43. Both QUrl and raw forms are tried. A thumbnail counts only if
+  `Thumb::URI` names the file, `Thumb::MTime` is its modification second and
+  `Thumb::Size`, if present, its size. KIO writes `Thumb::URI` compressed
+  (`zTXt`); a first version read only `tEXt` and found 1 of 37 HEIC files.
+- Used for files that are not images, videos or folders (PDF, fonts...,
+  looked up before any temporary is made), and for images the adapter fails
+  on (HEIC, SVG, PSD, JP2, too large, truncated). Videos never: their preview
+  follows the video settings and the stack's film strip. TGA and QOI stay
+  icons (by name, in the schedule). The thumbnail goes through `make` into our
+  cache like any preview: the same edge, filters, PNG and pruning.
+- Private cache: the preview folder is created 700 (an existing wider one is
+  narrowed on the next opening), temporaries and so the published previews
+  600, failure markers 600.
+
+Evidence (release build, Downloads read-only, against the installed release
+43):
+
+- Newest 50 per type, previews: HEIC 27 of 27, PDF 50 of 50, SVG 50 of 50,
+  TTF 46 of 47, OTF 37 of 37, PSD 6 of 7 (all 0 before); exactly the files an
+  independent Python check with the same rules finds.
+- All 450 JPG, JPEG, PNG, WebP, GIF, AVIF, MP4 and ICNS previews
+  pixel-identical to release 43; the default opening shows 48 previews
+  instead of 40.
+- Warm openings (n=11): default 16.9 ms (IQR 16.1–17.6) against 15.6 ms
+  (14.6–16.1), the difference being the eight new hits; 50 ZIP files, whose
+  lookups find nothing, 12.3 ms against 12.6 ms.
+- A new cache is 700, its previews 600.
+- Tests: the QUrl form against PyQt6's output, the checks (stale, wrong size,
+  another URI, x-large standing in, Gwenview's raw form, compressed URI), a
+  borrowed PDF made then hit, no temporary when there is nothing to borrow, a
+  HEIC scaled to our edge, videos never borrowing, a changed file refused,
+  borrowing off, the private modes, TGA and QOI unscheduled. `cargo test`:
+  177, 10 + 10, 49 and 5 pass; adapter clippy clean. `md-5` is the one new
+  crate (`png` was already built for `image`).
+- Testbed: `borrowed/` (a PDF, an SVG, a font, a HEIC) shows icons until
+  Dolphin has shown the folder, then the previews; README sections 6 and 7.
+
+Decided with the user afterwards: an image the adapter refuses on purpose
+also falls back. Over 40 MP that is a gain; a truncated JPEG shows the
+thumbnail Dolphin made of it, if a valid one exists, instead of the icon the
+review chose ("still better than a meaningless icon", user, 2026-09-30).
+The user tested the fallback live and found it working ("flawlessly").
+
+Limitations: a file no program has thumbnailed stays an icon (the adapter
+never runs KDE's thumbnailers); the standard's shared repositories
+(`.sh_thumbnails`, for removable media) are not read; `normal` (128 px)
+thumbnails are not used.

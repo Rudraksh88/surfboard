@@ -17,6 +17,10 @@ image = { version = "0.25.10", default-features = false, features = [
     "avif-native", "bmp", "gif", "ico", "jpeg", "png", "pnm", "tiff", "webp",
 ] }
 libc = "0.2"
+# The freedesktop thumbnail cache names thumbnails by the MD5 of the URI.
+md-5 = "0.10"
+# Their text chunks (KIO compresses Thumb::URI); the version `image` uses.
+png = "0.18"
 serde_json = "1.0.150"
 sha2 = "0.10"
 # The system libjpeg-turbo, for its reduced-size (DCT-scaled) decode.

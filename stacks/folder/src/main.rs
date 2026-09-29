@@ -10,6 +10,7 @@ mod mime;
 mod mime_defaults;
 mod schedule;
 mod select;
+mod shared;
 mod thumbnail;
 mod video;
 mod workers;
@@ -178,6 +179,7 @@ fn previews(args: &Args, items: Vec<select::Item>) -> (i128, i128) {
     unsafe { libc::signal(libc::SIGTERM, on_term as *const () as libc::sighandler_t) };
     let mut cache = Cache::with_budget(args.cache.clone(), args.cache_mib);
     cache.max_video_bytes = args.video_limit;
+    cache.shared = shared::root();
     let cache = Arc::new(cache);
     let schedule = Schedule::new(items, Instant::now() + video::VIDEO_BATCH, args.video_previews, args.video_limit);
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(MAX_WORKERS);

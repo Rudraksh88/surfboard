@@ -10,34 +10,51 @@ when ready to switch builds. This remains a local-tree package, not an AUR relea
 
 `/usr/lib/surfboard/stacks/` contains:
 
-- `launch.py`, `runtime.py`, the bounded folder adapter and preview modules;
 - production `ui/` QML/JavaScript and its singleton `qmldir`;
 - `qml/Surfboard/Stacks/Native/`: module metadata, native library and plugin;
 - `qt-versions.json`, the Qt versions the native module was compiled against.
+
+The folder adapter, `surfboard-stack-folder` (Rust, `stacks/folder/`), sits
+with the other helpers in `/usr/lib/surfboard/`. There is no Python in the
+runtime: the dock resolves and starts the stacks runtime itself
+(`src/stack_runtime.rs`) since 2026-09-29.
 
 Quickshell is `/usr/bin/quickshell` from pacman, found on `PATH`. The thumbnail
 shader is embedded in the native library's Qt resources. Tests, source shaders,
 headers, development probes and build trees are not installed. The native
 libraries use `$ORIGIN` RPATH to find each other in their installed directory.
 
-Rust resolves `stacks/launch.py` relative to the executable's installation prefix,
-not the checkout used to compile it. A binary under a checkout's `target/` uses
-that checkout's stacks files. The launcher then selects one complete set of
-stacks files, the installed siblings or the checkout's, and runs them with the
-system Quickshell. Missing files or a missing Quickshell produce an actionable
-startup failure; they never silently select a different installed runtime.
+The dock resolves the stacks files relative to its own executable's
+installation prefix, not the checkout used to compile it. A binary under a
+checkout's `target/` uses that checkout's stacks files and its sibling adapter.
+It selects one complete set, the installed files or the checkout's, and runs
+them with the system Quickshell. Missing files or a missing Quickshell produce
+an actionable startup failure; they never silently select a different
+installed runtime.
 
-`/usr/lib/surfboard/stacks/launch.py --check` validates required files and prints
-their paths without opening a window. It does not prove Qt ABI compatibility or
-native interaction behavior. The hidden `surfboard-stacks.desktop` registers the
-app ID the launcher passes to Quickshell (`QS_APP_ID`); it does not grant
-restricted protocols.
+`surfboard --stacks --check` validates required files and prints their paths
+without opening a window. It does not prove Qt ABI compatibility or native
+interaction behavior. `surfboard --stacks` takes the options the old
+`launch.py` did (`--folder`, `--view`, `--limit`, `--pin-x`, `--bottom`,
+`--cache`, `--capture`, `--timeout`, `--host`) and opens a standalone stack, or
+with `--host` runs the resident helper protocol on stdin and stdout, as the
+dock does. The hidden `surfboard-stacks.desktop` registers the app ID passed to
+Quickshell (`QS_APP_ID`); it does not grant restricted protocols, and its `Exec`
+is `true`. KWin takes `X-KDE-Wayland-Interfaces` from the first application
+entry whose `Exec` resolves to a client's executable
+(`fetchProcessServiceField`, KWin 6.7), so a second entry on `/usr/bin/surfboard`
+shadows `surfboard.desktop`: package release 41 pointed this entry at
+`/usr/bin/surfboard --stacks` and the dock lost window management
+(`surfboard --check-wm`: "the requested global was not found in the
+registry"). A test (`paths::tests`) keeps packaged application entries on
+distinct executables.
 
 ## Dependencies and rebuilds
 
-`quickshell>=0.3.0`, Python and Pillow are hard dependencies. FFmpeg (including
-ffprobe) stays optional: uncached videos retain their MIME icons when it is
-absent. Existing video size, work-budget, signature and cache bounds remain
+`quickshell>=0.3.0` is a hard dependency, and the adapter links the system
+`dav1d` (AVIF) and `libjpeg-turbo`. Python and Pillow are no longer needed.
+FFmpeg (including ffprobe) stays optional: uncached videos retain their MIME
+icons when it is absent. Existing video size, work-budget, signature and cache bounds remain
 unchanged.
 
 Quickshell uses private Qt APIs, and Arch rebuilds it whenever Qt changes. That
@@ -57,7 +74,7 @@ The Surfboard native module also uses private Qt APIs, which hold only for the Q
 it was built with. The Qt dependencies stay unversioned, so a Qt update never
 blocks `pacman -Syu`. Instead the package records the upstream versions of
 Qt6Core, Qt6Quick and Qt6WaylandClient in `qt-versions.json`. Before starting
-Quickshell, the launcher compares them with the installed libraries (the version
+Quickshell, the dock compares them with the installed libraries (the version
 suffix of each `lib<name>.so.6` under `LD_LIBRARY_PATH`, then `/usr/lib`). On a
 mismatch it does not start, and the dock shows "Folder stacks need a rebuild:
 surfboard was built with Qt X, and Qt Y is now installed." The dock itself keeps
@@ -74,11 +91,11 @@ scripts/stacks-run.sh --check
 scripts/stacks-run.sh --folder ~/Downloads --view fan
 ```
 
-`stacks-run.sh` builds the native module when needed. Cargo alone still builds
-only the dock and its existing companions; packaging explicitly builds stacks.
-`SURFBOARD_QUICKSHELL` overrides the Quickshell command or path; its Qt
-compatibility is the caller's responsibility. `SURFBOARD_STACK_TEST_LAUNCHER`
-remains a host test hook.
+`stacks-run.sh` builds the native module when needed, then the dock and the
+adapter (`cargo build`), and runs `target/debug/surfboard --stacks` with its
+arguments. `SURFBOARD_QUICKSHELL` overrides the Quickshell command or path; its
+Qt compatibility is the caller's responsibility. `SURFBOARD_STACK_BACKEND`
+names another folder adapter.
 
 When `bun` comes from `~/.bun` rather than pacman, build with `--nodeps`, which
 also skips installing the other makedepends and dependencies: install new ones,
@@ -94,12 +111,14 @@ Update the file name when `pkgver` or `pkgrel` changes.
 
 ## Validation
 
-`makepkg` runs Rust, frontend, Python, Fan layout and native CTest suites.
-`scripts/release-check.sh` also checks the development runtime. The opt-in hosted
-lifecycle test accepts `STACKS_TEST_LAUNCHER` for installed/staged launchers:
+`makepkg` runs the Rust (dock and adapter), frontend, Fan layout and native
+CTest suites. `scripts/release-check.sh` also checks the development runtime.
+The opt-in hosted Wayland tests (`stacks/test_hosted.py`, Python as a dev tool
+only) start the helper through `surfboard --stacks --host`;
+`STACKS_TEST_SURFBOARD` selects an installed or staged binary:
 
 ```sh
-STACKS_TEST_OUTPUT=eDP-1 STACKS_TEST_LAUNCHER=/usr/lib/surfboard/stacks/launch.py \
+STACKS_TEST_OUTPUT=eDP-1 STACKS_TEST_SURFBOARD=/usr/bin/surfboard \
   PYTHONPATH=stacks python3 -m unittest \
   test_hosted.HostedTests.test_reuse_reversal_transfer_cancellation_and_host_exit
 ```

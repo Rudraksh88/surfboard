@@ -1186,6 +1186,29 @@ the package's, or a checkout's `target/debug` then `target/release`.
 - The user verified it live on package release 40 ("the speed boost is
   immediately noticeable").
 
+**The launcher is Rust too** (`src/stack_runtime.rs`): the dock resolves the
+runtime (the same rules and messages as `runtime.py`: one complete set from the
+running binary, required files, executability, the Qt record) and starts
+Quickshell directly with `launch.py`'s environment, so no Python runs between
+the dock and a stack. `surfboard --stacks` replaces `launch.py` for tools and
+tests with the same options (`--check`, `--host`, standalone `--folder`...);
+`scripts/stacks-run.sh`, `test_hosted.py` and the rig use it. `launch.py`,
+`runtime.py` and their tests are gone (the runtime tests are ported), and the
+package no longer depends on Python; `test_hosted.py` stays a dev-only Python
+harness for the rig. `SURFBOARD_STACK_TEST_LAUNCHER` is gone:
+`SURFBOARD_QUICKSHELL` and `SURFBOARD_STACK_BACKEND` substitute parts, and
+`STACKS_TEST_SURFBOARD` picks the binary the hosted tests run. In the rig the
+real dock started the helper after its startup, kept it with one of two folder
+pins, stopped it with none and restarted it on a re-pin; the hosted tests
+pass. A cold helper start (first click without prewarm) measured 196 to 317 ms
+against 251 to 285 ms through Python, within the noise: Quickshell's own
+startup dominates, and prewarm hides it anyway. Package release 41 pointed
+the hidden `surfboard-stacks.desktop` at `/usr/bin/surfboard --stacks`, which
+cost the dock its window-management grant (KWin reads grants from the first
+application entry on an executable; [details](stacks-packaging.md)); release 42
+sets its `Exec` to `true` and a test keeps packaged entries on distinct
+executables. The user verified it live on package release 42.
+
 Rig tools: `openprof/` and `grid-rig/session-openprof.sh` (runs
 `grid-rig/op-*`, `op-rust1` for the A/B).
 

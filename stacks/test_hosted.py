@@ -2,7 +2,9 @@
 
 STACKS_TEST_OUTPUT=eDP-1 python3 -m unittest discover -s stacks -p test_hosted.py
 All folder/cache state is disposable. The helper briefly maps real Fan windows.
-STACKS_TEST_LAUNCHER selects a staged/installed launcher for the lifecycle test.
+The helper starts as the dock starts it, through `surfboard --stacks --host`;
+STACKS_TEST_SURFBOARD selects a staged/installed surfboard binary (default: the
+checkout's debug build).
 STACKS_TEST_UNPLUG_OUTPUT names a second output that the outputs test disables
 and re-enables with kscreen-doctor: set it only in a disposable compositor
 (the headless KWin rig), never in a desktop session.
@@ -17,20 +19,28 @@ import threading
 import time
 import unittest
 
-from runtime import resolve
+
+def surfboard():
+    return Path(os.environ.get("STACKS_TEST_SURFBOARD")
+                or Path(__file__).resolve().parents[1] / "target/debug/surfboard")
+
+
+def runtime():
+    """The runtime surfboard resolves: quickshell `binary`, `backend`, `ui`."""
+    return json.loads(subprocess.run([str(surfboard()), "--stacks", "--check"], check=True,
+                                     capture_output=True, text=True).stdout)
 
 
 class Helper:
-    """A resident helper (launch.py --host) on disposable state in `root`, with
+    """A resident helper (surfboard --stacks --host) on disposable state in `root`, with
     its event stream. Use as a context manager; `finish` checks a clean exit."""
 
     def __init__(self, test, root):
         self.test = test
-        launcher = Path(os.environ.get("STACKS_TEST_LAUNCHER") or Path(__file__).resolve().parent / "launch.py")
         env = dict(os.environ, SURFBOARD_STACK_TOOLTIP="{}", SURFBOARD_STACK_PLATE="{}",
                    SURFBOARD_STACK_STATE=str(root / "state.json"))
         self.errors = (root / "stderr").open("w+")
-        self.process = subprocess.Popen(["python3", str(launcher), "--host", "--cache", str(root / "cache")],
+        self.process = subprocess.Popen([str(surfboard()), "--stacks", "--host", "--cache", str(root / "cache")],
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors,
                                         text=True, env=env)
         self.messages = queue.Queue()
@@ -110,10 +120,10 @@ class HostedTests(unittest.TestCase):
                    SURFBOARD_STACK_HOST="1", SURFBOARD_STACK_VIEW="fan",
                    SURFBOARD_STACK_FOLDER=str(root), SURFBOARD_STACK_TOOLTIP="{}",
                    SURFBOARD_STACK_PLATE="{}", SURFBOARD_STACK_CACHE=str(root / "cache"),
-                   SURFBOARD_STACK_BACKEND=str(resolve(repo / "stacks", os.environ)["backend"]), **extra)
+                   SURFBOARD_STACK_BACKEND=runtime()["backend"], **extra)
         with tempfile.TemporaryFile(mode="w+") as output:
             process = subprocess.Popen([
-                str(resolve(repo / "stacks", os.environ)["binary"]), "--path",
+                runtime()["binary"], "--path",
                 str(repo / "stacks/ui" / qml)],
                 stdin=subprocess.PIPE, stdout=output, stderr=output, env=env)
             try:

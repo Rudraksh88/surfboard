@@ -37,8 +37,6 @@ install(FILES
     "${CMAKE_BINARY_DIR}/Surfboard/Stacks/Native/qmldir"
     "${CMAKE_BINARY_DIR}/Surfboard/Stacks/Native/stacks-native.qmltypes"
     DESTINATION "${stack_module_dir}")
-install(PROGRAMS ../launch.py DESTINATION "${STACKS_INSTALL_DIR}")
-install(FILES ../runtime.py DESTINATION "${STACKS_INSTALL_DIR}")
 install(DIRECTORY ../ui/ DESTINATION "${STACKS_INSTALL_DIR}/ui"
     FILES_MATCHING PATTERN "*.qml" PATTERN "*.js" PATTERN "qmldir"
     PATTERN "*Test.qml" EXCLUDE PATTERN "tests" EXCLUDE)

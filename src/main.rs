@@ -7,6 +7,7 @@ mod monitor_shim;
 mod mpris;
 mod pinning;
 mod stacks;
+mod stack_runtime;
 mod stack_settings;
 mod stack_style;
 mod pins;
@@ -316,6 +317,11 @@ fn build_marker() -> String {
 }
 
 fn main() -> glib::ExitCode {
+    // Folder stacks' runtime for tools and tests (the dock starts it itself).
+    // Before the UTF-8 argument list: stack folders may have any name.
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--stacks") {
+        return glib::ExitCode::from(stack_runtime::cli(std::env::args_os().skip(2)));
+    }
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--build") {
         println!("surfboard {}", build_marker());

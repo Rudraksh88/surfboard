@@ -1,0 +1,580 @@
+//! The folder stacks runtime: which Quickshell, QML, native module and folder
+//! adapter run a stack, checked before anything starts, and how they start.
+//! The dock runs it resident (hosted); `surfboard --stacks` runs it for tools
+//! and tests, standalone or hosted. One complete set is chosen from the
+//! running binary, never from the checkout used to compile it: a development
+//! binary fails locally instead of opening an installed UI.
+
+use std::ffi::{OsStr, OsString};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[derive(Debug, PartialEq)]
+pub struct Runtime {
+    pub quickshell: PathBuf,
+    pub imports: PathBuf,
+    pub backend: PathBuf,
+    pub ui: PathBuf,
+}
+
+/// The stacks files for the binary at `executable`: its checkout's `stacks/`
+/// when it runs from that checkout's `target/`, else `lib/surfboard/stacks`
+/// under its installation prefix (DESTDIR staging trees included). True for
+/// a checkout.
+pub fn root_for(executable: &Path) -> (PathBuf, bool) {
+    for ancestor in executable.ancestors().skip(1) {
+        if ancestor.file_name().is_some_and(|name| name == "target") {
+            if let Some(repo) = ancestor.parent().filter(|repo| repo.join("Cargo.toml").is_file()) {
+                return (repo.join("stacks"), true);
+            }
+        }
+    }
+    let prefix = executable.parent().and_then(Path::parent).unwrap_or(Path::new("/usr"));
+    (prefix.join("lib/surfboard/stacks"), false)
+}
+
+fn executable(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// `shutil.which`: a command with a slash as given, else the first
+/// executable of that name on `path`.
+fn which(command: &OsStr, path: Option<&OsStr>) -> Option<PathBuf> {
+    if command.as_encoded_bytes().contains(&b'/') {
+        let candidate = PathBuf::from(command);
+        return executable(&candidate).then_some(candidate);
+    }
+    let path = path.unwrap_or(OsStr::new("/usr/local/bin:/usr/bin:/bin"));
+    std::env::split_paths(path).map(|dir| dir.join(command)).find(|candidate| executable(candidate))
+}
+
+fn absolute(path: PathBuf) -> PathBuf {
+    if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir().map(|cwd| cwd.join(&path)).unwrap_or(path)
+    }
+}
+
+/// Resolve one complete runtime for the binary at `executable`, reading the
+/// environment through `env`. `SURFBOARD_QUICKSHELL` names another
+/// Quickshell (its Qt compatibility is the caller's), `SURFBOARD_STACK_BACKEND`
+/// another folder adapter.
+pub fn resolve(executable_path: &Path, env: &dyn Fn(&str) -> Option<OsString>) -> Result<Runtime, String> {
+    let (root, development) = root_for(executable_path);
+    let imports = if development { root.parent().unwrap_or(&root).join("build/stacks-native") } else { root.join("qml") };
+    let command = env("SURFBOARD_QUICKSHELL").filter(|c| !c.is_empty()).unwrap_or_else(|| "quickshell".into());
+    let quickshell = match which(&command, env("PATH").as_deref()) {
+        Some(found) => absolute(found),
+        None if !command.as_encoded_bytes().contains(&b'/') => {
+            return Err("Quickshell is not installed; install the quickshell package".into());
+        }
+        None => absolute(PathBuf::from(&command)),
+    };
+    // The adapter is a sibling helper: next to a checkout's binary, in the
+    // libexec directory of a package.
+    let backend = match env("SURFBOARD_STACK_BACKEND").filter(|b| !b.is_empty()) {
+        Some(backend) => PathBuf::from(backend),
+        None if development => executable_path.with_file_name("surfboard-stack-folder"),
+        None => root.parent().unwrap_or(&root).join("surfboard-stack-folder"),
+    };
+    let module = imports.join("Surfboard/Stacks/Native");
+    let native = if development { imports.join("libstacks-native.so") } else { module.join("libstacks-native.so") };
+    let runtime = Runtime { quickshell, imports, backend, ui: root.join("ui/shell.qml") };
+    let required = [
+        &runtime.quickshell,
+        &runtime.backend,
+        &runtime.ui,
+        &module.join("qmldir"),
+        &module.join("libstacks-nativeplugin.so"),
+        &native,
+    ];
+    if let Some(missing) = required.iter().find(|path| !path.is_file()) {
+        return Err(format!("Stacks runtime is incomplete: missing {}", missing.display()));
+    }
+    for program in [&runtime.quickshell, &runtime.backend] {
+        if !executable(program) {
+            return Err(format!("Stacks runtime is not executable: {}", program.display()));
+        }
+    }
+    if !development {
+        let mut library_dirs: Vec<PathBuf> = env("LD_LIBRARY_PATH")
+            .map(|dirs| std::env::split_paths(&dirs).filter(|d| !d.as_os_str().is_empty()).collect())
+            .unwrap_or_default();
+        library_dirs.push(PathBuf::from("/usr/lib"));
+        check_qt(&root.join("qt-versions.json"), &library_dirs)?;
+    }
+    Ok(runtime)
+}
+
+/// The native module uses private Qt APIs, which only hold for the Qt it was
+/// built with; the package records those versions in `qt-versions.json`.
+pub fn check_qt(manifest: &Path, library_dirs: &[PathBuf]) -> Result<(), String> {
+    let Ok(text) = std::fs::read_to_string(manifest) else {
+        return Ok(());
+    };
+    let name = manifest.file_name().unwrap_or_default().to_string_lossy();
+    let built: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&text)
+        .map_err(|error| format!("Stacks runtime has an unreadable {name}: {error}"))?;
+    for (library, version) in built {
+        let version = match version {
+            serde_json::Value::String(text) => text,
+            other => other.to_string(),
+        };
+        if let Some(found) = installed_qt(&library, library_dirs) {
+            if found != version {
+                return Err(format!(
+                    "Folder stacks need a rebuild: surfboard was built with Qt {version}, and Qt {found} is now installed."
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The version suffix of the file the loader would pick for `library`, e.g.
+/// `libQt6Core.so.6.11.1`; None when it is missing or unversioned.
+pub fn installed_qt(library: &str, library_dirs: &[PathBuf]) -> Option<String> {
+    let path = library_dirs.iter().map(|dir| dir.join(format!("lib{library}.so.6"))).find(|p| p.exists())?;
+    let name = std::fs::canonicalize(&path).ok()?.file_name()?.to_string_lossy().into_owned();
+    let version = name.strip_prefix(&format!("lib{library}.so."))?;
+    (version.matches('.').count() >= 2).then(|| version.to_string())
+}
+
+/// Where the stacks UI keeps small state across runs (the Grid subtitle mode).
+/// Empty when the directory cannot be created: nothing is saved.
+fn state_file() -> OsString {
+    let base = std::env::var_os("XDG_STATE_HOME")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".local/state"))
+        .join("surfboard");
+    match std::fs::create_dir_all(&base) {
+        Ok(()) => base.join("stacks.json").into_os_string(),
+        Err(_) => OsString::new(),
+    }
+}
+
+fn home() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| "/".into()))
+}
+
+/// One launch: hosted (the dock's resident helper, driven over stdin) or a
+/// standalone stack on one folder.
+#[derive(Debug, PartialEq)]
+pub struct Launch {
+    pub host: bool,
+    pub folder: PathBuf,
+    pub grid: bool,
+    pub limit: Option<u32>,
+    pub pin_x: f64,
+    pub bottom: u32,
+    pub cache: Option<PathBuf>,
+    pub capture: Option<PathBuf>,
+    pub timeout: u32,
+}
+
+impl Launch {
+    pub fn host() -> Self {
+        Launch {
+            host: true,
+            folder: home().join("Downloads"),
+            grid: false,
+            limit: None,
+            pin_x: -1.0,
+            bottom: 90,
+            cache: None,
+            capture: None,
+            timeout: 0,
+        }
+    }
+}
+
+/// Quickshell on the stacks UI with this launch's environment. A standalone
+/// launch wears the dock's saved style; hosted, the dock sends it with the
+/// first opening.
+pub fn command(runtime: &Runtime, launch: &Launch) -> Command {
+    let mut command = Command::new(&runtime.quickshell);
+    command.arg("--path").arg(&runtime.ui);
+    if launch.host {
+        command.env("SURFBOARD_STACK_HOST", "1");
+    }
+    let mut imports = runtime.imports.clone().into_os_string();
+    if let Some(existing) = std::env::var_os("QML_IMPORT_PATH").filter(|p| !p.is_empty()) {
+        imports.push(":");
+        imports.push(existing);
+    }
+    command.env("QML_IMPORT_PATH", imports).env("QS_APP_ID", "surfboard-stacks");
+    if std::env::var_os("SURFBOARD_STACK_STATE").is_none_or(|s| s.is_empty()) {
+        command.env("SURFBOARD_STACK_STATE", state_file());
+    }
+    if !launch.host {
+        let style = crate::stack_style::style(&crate::config::load());
+        for (name, key) in [("tooltip", "SURFBOARD_STACK_TOOLTIP"), ("plate", "SURFBOARD_STACK_PLATE")] {
+            if std::env::var_os(key).is_none_or(|s| s.is_empty()) {
+                command.env(key, style[name].to_string());
+            }
+        }
+    }
+    let path = |p: &Option<PathBuf>| p.clone().map(|p| absolute(p).into_os_string()).unwrap_or_default();
+    let limit = launch.limit.unwrap_or(if launch.grid { 50 } else { 8 });
+    command
+        .env("SURFBOARD_STACK_FOLDER", absolute(launch.folder.clone()))
+        .env("SURFBOARD_STACK_VIEW", if launch.grid { "grid" } else { "fan" })
+        .env("SURFBOARD_STACK_X", format_float(launch.pin_x))
+        .env("SURFBOARD_STACK_BOTTOM", launch.bottom.to_string())
+        .env("SURFBOARD_STACK_TIMEOUT", launch.timeout.to_string())
+        .env("SURFBOARD_STACK_LIMIT", limit.to_string())
+        .env("SURFBOARD_STACK_BACKEND", &runtime.backend)
+        .env("SURFBOARD_STACK_CACHE", path(&launch.cache))
+        .env("SURFBOARD_STACK_CAPTURE", path(&launch.capture));
+    command
+}
+
+fn format_float(value: f64) -> String {
+    if value.fract() == 0.0 { format!("{value:.1}") } else { format!("{value}") }
+}
+
+const USAGE: &str = "usage: surfboard --stacks [--folder PATH] [--view fan|grid] [--limit N] \
+[--pin-x X] [--bottom PX] [--cache DIR] [--capture PNG] [--timeout MS] [--host] [--check]";
+
+/// `surfboard --stacks ...`: `--check` prints the resolved runtime, `--host`
+/// runs the resident helper protocol on stdin/stdout, otherwise a standalone
+/// stack opens on `--folder` (default ~/Downloads).
+pub fn cli(args: impl Iterator<Item = OsString>) -> i32 {
+    let (launch, check) = match parse(args) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("{USAGE}\nsurfboard --stacks: error: {error}");
+            return 2;
+        }
+    };
+    let executable = std::env::current_exe().unwrap_or_default();
+    let runtime = match resolve(&executable, &|key| std::env::var_os(key)) {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            if launch.host {
+                // The dock shows this reason instead of a generic startup failure.
+                println!("{}", serde_json::json!({"event": "failed", "error": error}));
+            }
+            eprintln!("surfboard --stacks: error: {error}");
+            return 2;
+        }
+    };
+    if check {
+        println!(
+            "{}",
+            serde_json::json!({
+                "binary": runtime.quickshell, "imports": runtime.imports,
+                "backend": runtime.backend, "ui": runtime.ui,
+            })
+        );
+        return 0;
+    }
+    use std::os::unix::process::CommandExt;
+    let error = command(&runtime, &launch).exec();
+    eprintln!("surfboard --stacks: could not start {}: {error}", runtime.quickshell.display());
+    1
+}
+
+fn parse(mut args: impl Iterator<Item = OsString>) -> Result<(Launch, bool), String> {
+    let mut launch = Launch { host: false, ..Launch::host() };
+    let mut check = false;
+    while let Some(arg) = args.next() {
+        let text = arg.to_string_lossy().into_owned();
+        let (name, inline) = match text.split_once('=') {
+            Some((name, value)) => (name.to_string(), Some(OsString::from(value))),
+            None => (text.clone(), None),
+        };
+        let mut value = || inline.clone().or_else(|| args.next()).ok_or(format!("{name} expects a value"));
+        let number = |v: OsString| v.to_string_lossy().parse::<f64>().map_err(|_| format!("{name}: not a number"));
+        match name.as_str() {
+            "--host" => launch.host = true,
+            "--check" => check = true,
+            "--folder" => launch.folder = PathBuf::from(value()?),
+            "--view" => {
+                launch.grid = match value()?.to_str() {
+                    Some("grid") => true,
+                    Some("fan") => false,
+                    _ => return Err("--view must be fan or grid".into()),
+                }
+            }
+            "--limit" => {
+                let limit = number(value()?)?;
+                if !(1.0..=50.0).contains(&limit) || limit.fract() != 0.0 {
+                    return Err("--limit must be between 1 and 50".into());
+                }
+                launch.limit = Some(limit as u32);
+            }
+            "--pin-x" => {
+                launch.pin_x = number(value()?)?;
+                if !launch.pin_x.is_finite() {
+                    return Err("--pin-x must be finite".into());
+                }
+            }
+            "--bottom" | "--timeout" => {
+                let amount = number(value()?)?;
+                if amount < 0.0 || amount.fract() != 0.0 {
+                    return Err("--bottom and --timeout must be nonnegative".into());
+                }
+                if name == "--bottom" { launch.bottom = amount as u32 } else { launch.timeout = amount as u32 }
+            }
+            "--cache" => launch.cache = Some(PathBuf::from(value()?)),
+            "--capture" => launch.capture = Some(PathBuf::from(value()?)),
+            _ => return Err(format!("unrecognized argument: {text}")),
+        }
+    }
+    Ok((launch, check))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::fs;
+
+    struct Fixture {
+        root: PathBuf,
+        env: HashMap<String, OsString>,
+    }
+
+    fn touch(path: &Path, mode: u32) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    impl Fixture {
+        fn new(name: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("surfboard runtime {name} {}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            // The system Quickshell, found on PATH.
+            touch(&root.join("bin/quickshell"), 0o755);
+            let env = HashMap::from([("PATH".to_string(), root.join("bin").into_os_string())]);
+            Fixture { root, env }
+        }
+
+        /// A complete bundle and the binary that selects it.
+        fn bundle(&self, development: bool) -> (PathBuf, PathBuf, PathBuf) {
+            let (stacks, imports, executable, adapter) = if development {
+                touch(&self.root.join("Cargo.toml"), 0o644);
+                let stacks = self.root.join("stacks");
+                let target = self.root.join("target/debug");
+                (stacks, self.root.join("build/stacks-native"), target.join("surfboard"), target.join("surfboard-stack-folder"))
+            } else {
+                let stacks = self.root.join("usr/lib/surfboard/stacks");
+                let adapter = self.root.join("usr/lib/surfboard/surfboard-stack-folder");
+                (stacks.clone(), stacks.join("qml"), self.root.join("usr/bin/surfboard"), adapter)
+            };
+            let module = imports.join("Surfboard/Stacks/Native");
+            for file in [stacks.join("ui/shell.qml"), module.join("qmldir"), module.join("libstacks-nativeplugin.so"),
+                         if development { imports.join("libstacks-native.so") } else { module.join("libstacks-native.so") }] {
+                touch(&file, 0o644);
+            }
+            touch(&adapter, 0o755);
+            touch(&executable, 0o755);
+            (stacks, imports, executable)
+        }
+
+        fn resolve(&self, executable: &Path, extra: &[(&str, OsString)]) -> Result<Runtime, String> {
+            let mut env = self.env.clone();
+            env.extend(extra.iter().map(|(k, v)| (k.to_string(), v.clone())));
+            resolve(executable, &|key| env.get(key).cloned())
+        }
+
+        /// Fake installed Qt libraries and the bundle's record of its build Qt.
+        fn qt(&self, installed: &str, manifest: &str) -> (PathBuf, OsString) {
+            let (stacks, _, executable) = self.bundle(false);
+            let libraries = self.root.join("lib");
+            fs::create_dir_all(&libraries).unwrap();
+            for library in ["Qt6Core", "Qt6Quick", "Qt6WaylandClient"] {
+                touch(&libraries.join(format!("lib{library}.so.{installed}")), 0o644);
+                let link = libraries.join(format!("lib{library}.so.6"));
+                let _ = fs::remove_file(&link);
+                std::os::unix::fs::symlink(format!("lib{library}.so.{installed}"), &link).unwrap();
+            }
+            fs::write(
+                stacks.join("qt-versions.json"),
+                serde_json::json!({"Qt6Core": manifest, "Qt6Quick": manifest, "Qt6WaylandClient": manifest}).to_string(),
+            )
+            .unwrap();
+            (executable, libraries.into_os_string())
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn installed_bundle_is_relocatable_even_inside_a_checkout() {
+        let fixture = Fixture::new("installed");
+        touch(&fixture.root.join("Cargo.toml"), 0o644);
+        let (stacks, imports, executable) = fixture.bundle(false);
+        let runtime = fixture.resolve(&executable, &[]).unwrap();
+        assert_eq!(runtime.quickshell, fixture.root.join("bin/quickshell"));
+        assert_eq!(runtime.imports, imports);
+        assert_eq!(runtime.backend, fixture.root.join("usr/lib/surfboard/surfboard-stack-folder"));
+        assert_eq!(runtime.ui, stacks.join("ui/shell.qml"));
+    }
+
+    #[test]
+    fn development_uses_checkout_files_with_the_system_quickshell() {
+        let fixture = Fixture::new("development");
+        let (stacks, imports, executable) = fixture.bundle(true);
+        let runtime = fixture.resolve(&executable, &[]).unwrap();
+        assert_eq!(runtime.quickshell, fixture.root.join("bin/quickshell"));
+        assert_eq!(runtime.imports, imports);
+        assert_eq!(runtime.backend, fixture.root.join("target/debug/surfboard-stack-folder"));
+        assert_eq!(runtime.ui, stacks.join("ui/shell.qml"));
+    }
+
+    #[test]
+    fn missing_quickshell_asks_for_the_package() {
+        for development in [false, true] {
+            let fixture = Fixture::new(&format!("no quickshell {development}"));
+            let (_, _, executable) = fixture.bundle(development);
+            let error = fixture.resolve(&executable, &[("PATH", fixture.root.join("empty").into_os_string())]).unwrap_err();
+            assert!(error.contains("install the quickshell package"), "{error}");
+        }
+    }
+
+    #[test]
+    fn missing_native_module_and_nonexecutable_override_are_actionable() {
+        let fixture = Fixture::new("actionable");
+        let (_, imports, executable) = fixture.bundle(false);
+        let custom = fixture.root.join("custom quickshell");
+        touch(&custom, 0o644);
+        let error = fixture.resolve(&executable, &[("SURFBOARD_QUICKSHELL", custom.into_os_string())]).unwrap_err();
+        assert!(error.contains("not executable"), "{error}");
+        let absent = fixture.root.join("absent").into_os_string();
+        let error = fixture.resolve(&executable, &[("SURFBOARD_QUICKSHELL", absent)]).unwrap_err();
+        assert!(error.contains("missing") && error.ends_with("absent"), "{error}");
+        fs::remove_file(imports.join("Surfboard/Stacks/Native/libstacks-native.so")).unwrap();
+        let error = fixture.resolve(&executable, &[]).unwrap_err();
+        assert!(error.contains("missing") && error.ends_with("libstacks-native.so"), "{error}");
+    }
+
+    #[test]
+    fn the_folder_adapter_is_a_sibling_helper_unless_named() {
+        let fixture = Fixture::new("adapter");
+        let (_, _, executable) = fixture.bundle(true);
+        let named = fixture.root.join("elsewhere/surfboard-stack-folder");
+        touch(&named, 0o755);
+        let runtime = fixture.resolve(&executable, &[("SURFBOARD_STACK_BACKEND", named.clone().into_os_string())]).unwrap();
+        assert_eq!(runtime.backend, named);
+        fs::set_permissions(&named, fs::Permissions::from_mode(0o644)).unwrap();
+        let error = fixture.resolve(&executable, &[("SURFBOARD_STACK_BACKEND", named.into_os_string())]).unwrap_err();
+        assert!(error.contains("not executable") && error.ends_with("surfboard-stack-folder"), "{error}");
+        fs::remove_file(fixture.root.join("target/debug/surfboard-stack-folder")).unwrap();
+        let error = fixture.resolve(&executable, &[]).unwrap_err();
+        assert!(error.contains("missing") && error.ends_with("target/debug/surfboard-stack-folder"), "{error}");
+    }
+
+    #[test]
+    fn qt_update_since_the_build_asks_for_a_rebuild() {
+        let fixture = Fixture::new("qt update");
+        let (executable, libraries) = fixture.qt("6.11.1", "6.11.1");
+        fixture.resolve(&executable, &[("LD_LIBRARY_PATH", libraries.clone())]).unwrap();
+        let (executable, libraries) = fixture.qt("6.11.2", "6.11.1");
+        let error = fixture.resolve(&executable, &[("LD_LIBRARY_PATH", libraries.clone())]).unwrap_err();
+        assert_eq!(error, "Folder stacks need a rebuild: surfboard was built with Qt 6.11.1, and Qt 6.11.2 is now installed.");
+        let manifest = fixture.root.join("usr/lib/surfboard/stacks/qt-versions.json");
+        fs::write(&manifest, "[").unwrap();
+        let error = fixture.resolve(&executable, &[("LD_LIBRARY_PATH", libraries.clone())]).unwrap_err();
+        assert!(error.contains("unreadable qt-versions.json"), "{error}");
+        fs::remove_file(&manifest).unwrap();
+        fixture.resolve(&executable, &[("LD_LIBRARY_PATH", libraries)]).unwrap();
+    }
+
+    #[test]
+    fn unknown_installed_qt_is_not_reported_as_a_mismatch() {
+        let fixture = Fixture::new("qt unknown");
+        fixture.qt("6.11.1", "6.11.1");
+        let empty = fixture.root.join("empty");
+        fs::create_dir_all(&empty).unwrap();
+        assert_eq!(installed_qt("Qt6Core", std::slice::from_ref(&empty)), None);
+        touch(&empty.join("libQt6Core.so.6"), 0o644); // unversioned file name
+        assert_eq!(installed_qt("Qt6Core", std::slice::from_ref(&empty)), None);
+        check_qt(&fixture.root.join("usr/lib/surfboard/stacks/qt-versions.json"), &[empty]).unwrap();
+    }
+
+    #[test]
+    fn explicit_binary_override_preserves_bundle_resources() {
+        let fixture = Fixture::new("override");
+        let (_, imports, executable) = fixture.bundle(false);
+        let custom = fixture.root.join("custom quickshell");
+        touch(&custom, 0o755);
+        let runtime = fixture.resolve(&executable, &[("SURFBOARD_QUICKSHELL", custom.clone().into_os_string())]).unwrap();
+        assert_eq!((runtime.quickshell, runtime.imports), (custom, imports));
+    }
+
+    #[test]
+    fn installed_stacks_follow_the_binary_prefix() {
+        assert_eq!(root_for(Path::new("/usr/bin/surfboard")), (PathBuf::from("/usr/lib/surfboard/stacks"), false));
+        assert_eq!(
+            root_for(Path::new("/tmp/stage/usr/bin/surfboard")),
+            (PathBuf::from("/tmp/stage/usr/lib/surfboard/stacks"), false)
+        );
+    }
+
+    #[test]
+    fn development_binaries_use_their_own_checkout() {
+        let fixture = Fixture::new("checkout");
+        touch(&fixture.root.join("Cargo.toml"), 0o644);
+        for binary in ["target/debug/surfboard", "target/release/surfboard", "target/x86_64-unknown-linux-gnu/release/surfboard"] {
+            assert_eq!(root_for(&fixture.root.join(binary)), (fixture.root.join("stacks"), true));
+        }
+        // A staged package inside the checkout still selects its own bundle.
+        assert_eq!(
+            root_for(&fixture.root.join("packaging/pkg/usr/bin/surfboard")),
+            (fixture.root.join("packaging/pkg/usr/lib/surfboard/stacks"), false)
+        );
+    }
+
+    fn args(list: &[&str]) -> impl Iterator<Item = OsString> {
+        list.iter().map(OsString::from).collect::<Vec<_>>().into_iter()
+    }
+
+    #[test]
+    fn options_match_the_old_launcher() {
+        let (launch, check) = parse(args(&[])).unwrap();
+        assert_eq!((launch.host, launch.grid, launch.limit, launch.bottom, check), (false, false, None, 90, false));
+        assert_eq!(launch.folder, home().join("Downloads"));
+        let (launch, check) = parse(args(&["--host", "--view", "grid", "--limit=20", "--pin-x", "1300.5", "--bottom",
+                                           "0", "--timeout", "14000", "--cache", "c", "--capture", "p.png", "--check"]))
+            .unwrap();
+        assert!(launch.host && launch.grid && check);
+        assert_eq!((launch.limit, launch.pin_x, launch.bottom, launch.timeout), (Some(20), 1300.5, 0, 14000));
+        assert_eq!((launch.cache, launch.capture), (Some(PathBuf::from("c")), Some(PathBuf::from("p.png"))));
+        for bad in [&["--limit", "51"][..], &["--limit", "0"], &["--bottom", "-1"], &["--pin-x", "inf"],
+                    &["--view", "list"], &["--folder"], &["--nope"]] {
+            assert!(parse(args(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_hosted_launch_gets_the_helper_environment() {
+        let fixture = Fixture::new("environment");
+        let (_, imports, executable) = fixture.bundle(true);
+        let runtime = fixture.resolve(&executable, &[]).unwrap();
+        let command = command(&runtime, &Launch::host());
+        let env: HashMap<_, _> = command
+            .get_envs()
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned())))
+            .collect();
+        let get = |key: &str| env.get(key).cloned().flatten().unwrap_or_default();
+        assert_eq!(command.get_program(), fixture.root.join("bin/quickshell"));
+        assert_eq!(command.get_args().collect::<Vec<_>>(), [OsStr::new("--path"), runtime.ui.as_os_str()]);
+        assert_eq!(get("SURFBOARD_STACK_HOST"), "1");
+        assert_eq!(get("QS_APP_ID"), "surfboard-stacks");
+        assert!(get("QML_IMPORT_PATH").starts_with(&*imports.to_string_lossy()));
+        assert_eq!(get("SURFBOARD_STACK_BACKEND"), runtime.backend.to_string_lossy());
+        assert_eq!((get("SURFBOARD_STACK_VIEW"), get("SURFBOARD_STACK_LIMIT")), ("fan".into(), "8".into()));
+        assert_eq!((get("SURFBOARD_STACK_X"), get("SURFBOARD_STACK_BOTTOM")), ("-1.0".into(), "90".into()));
+        assert!(!env.contains_key("SURFBOARD_STACK_TOOLTIP"), "hosted style comes with the first opening");
+    }
+}

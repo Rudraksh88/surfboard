@@ -6,14 +6,14 @@
 # git source array when publishing to the AUR.
 pkgname=surfboard
 pkgver=0.1.0
-pkgrel=40
+pkgrel=42
 pkgdesc="Dock for KDE Plasma (Wayland): Rust + GTK4 layer-shell host, Svelte UI, KIO launching"
 arch=(x86_64)
 url="https://example.invalid/surfboard" # TODO: repository URL when published
 license=(custom) # TODO: add a LICENSE file and set this properly
 depends=(gtk4 gtk4-layer-shell webkitgtk-6.0 qt6-base qt6-declarative
          qt6-wayland qt6-svg kio kservice kwindowsystem layer-shell-qt kpipewire
-         'quickshell>=0.3.0' python cairo wayland dav1d libjpeg-turbo)
+         'quickshell>=0.3.0' cairo wayland dav1d libjpeg-turbo)
 makedepends=(rust cmake bun nodejs imagemagick qt6-shadertools wayland-protocols pkgconf)
 optdepends=('ffmpeg: video thumbnails in folder stacks (includes ffprobe)')
 options=(!lto) # cargo profile owns codegen
@@ -31,7 +31,6 @@ check() {
   cd "$startdir/.."
   cargo test --release
   (cd frontend && bun run test)
-  python3 -m unittest discover -s stacks -p 'test_*.py'
   node --test stacks/fan-layout.test.cjs stacks/label-shape.test.cjs stacks/split-motion.test.cjs stacks/scroll-motion.test.cjs
   ctest --test-dir "$srcdir/stacks-native-build" --output-on-failure
 }
@@ -50,7 +49,7 @@ package() {
   # Stacks runtime files; Quickshell itself is the system package.
   DESTDIR="$pkgdir" cmake --install "$srcdir/stacks-native-build"
   # The native module uses private Qt APIs. Qt deps stay unversioned so upgrades
-  # never block; launch.py compares this record with the installed Qt and asks
+  # never block; the dock compares this record with the installed Qt and asks
   # for a rebuild.
   printf '{"Qt6Core": "%s", "Qt6Quick": "%s", "Qt6WaylandClient": "%s"}\n' \
     "$(pkg-config --modversion Qt6Core)" "$(pkg-config --modversion Qt6Quick)" \

@@ -16,4 +16,6 @@ if (( stack_needs_build )); then
     cmake --build build/stacks-native --parallel 2 > build/stacks-native-build.log
     touch "$stack_native_stamp"
 fi
-exec python3 stacks/launch.py "$@"
+# The runtime and its launcher are part of the dock binary (surfboard --stacks).
+cargo build --quiet
+exec target/debug/surfboard --stacks "$@"

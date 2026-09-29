@@ -1,7 +1,7 @@
 //! Dock-owned lifetime and request identity for the bounded stacks helper.
 use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::rc::Rc;
 
 use gtk4::prelude::*;
@@ -373,17 +373,11 @@ impl Stacks {
         {
             return Ok(());
         }
-        let launcher = crate::paths::stack_launcher()?;
+        let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+        let runtime = crate::stack_runtime::resolve(&executable, &|key| std::env::var_os(key))?;
         // A new helper has no style yet; its first opening carries one.
         *self.0.style.borrow_mut() = Default::default();
-        let mut command = Command::new("python3");
-        // The folder adapter is a sibling of this binary, as the other helpers.
-        if let Some(adapter) = crate::paths::helper("surfboard-stack-folder") {
-            command.env("SURFBOARD_STACK_BACKEND", adapter);
-        }
-        let mut child = command
-            .arg(launcher)
-            .arg("--host")
+        let mut child = crate::stack_runtime::command(&runtime, &crate::stack_runtime::Launch::host())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

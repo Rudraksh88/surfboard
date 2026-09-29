@@ -57,7 +57,7 @@ cat <<'EOF'
   9. Settings window opens; per-setting restore dots intact (config migrated).
  10. Build packaging/PKGBUILD; test with the checkout inaccessible and no
      SURFBOARD_QUICKSHELL / QML_IMPORT_PATH development overrides.
-     /usr/lib/surfboard/stacks/launch.py --check resolves only packaged paths.
+     /usr/bin/surfboard --stacks --check resolves only packaged paths.
  11. Folder pins: Fan/Grid open, image/video previews, Escape/close tile,
      native menus and drag-out. Reopen reuses the helper; missing FFmpeg keeps
      video icons. Repeat on a second output and after hot-unplug when available.

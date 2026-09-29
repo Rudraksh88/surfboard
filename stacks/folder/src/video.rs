@@ -44,10 +44,16 @@ pub fn run<S: AsRef<OsStr>>(command: &[S], deadline: Instant, capture: bool) -> 
         .stdin(Stdio::null())
         .stdout(if capture { Stdio::piped() } else { Stdio::null() })
         .stderr(Stdio::null());
-    // SAFETY: prctl is async-signal-safe and touches no memory of ours.
+    // An adapter that died between the fork and prctl would leave the child
+    // an orphan with nothing to kill it: it then goes before exec.
+    let parent = std::process::id() as libc::pid_t;
+    // SAFETY: prctl and getppid are async-signal-safe and touch no memory of ours.
     unsafe {
-        builder.pre_exec(|| {
+        builder.pre_exec(move || {
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            if libc::getppid() != parent {
+                return Err(std::io::Error::from_raw_os_error(libc::ESRCH));
+            }
             Ok(())
         });
     }

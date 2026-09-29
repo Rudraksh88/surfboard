@@ -9,31 +9,12 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-/// The code points Python's `os.fsdecode` gives for `bytes`.
+/// The code points Python's `os.fsdecode` gives for `bytes`: each byte of an
+/// invalid sequence escaped on its own.
 pub fn py_chars(bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {
-    let mut rest = bytes;
-    std::iter::from_fn(move || {
-        if rest.is_empty() {
-            return None;
-        }
-        match std::str::from_utf8(rest) {
-            Ok(text) => {
-                let c = text.chars().next()?;
-                rest = &rest[c.len_utf8()..];
-                Some(c as u32)
-            }
-            Err(error) if error.valid_up_to() > 0 => {
-                let text = std::str::from_utf8(&rest[..error.valid_up_to()]).ok()?;
-                let c = text.chars().next()?;
-                rest = &rest[c.len_utf8()..];
-                Some(c as u32)
-            }
-            Err(_) => {
-                let byte = rest[0];
-                rest = &rest[1..];
-                Some(0xDC00 + byte as u32)
-            }
-        }
+    bytes.utf8_chunks().flat_map(|chunk| {
+        let valid = chunk.valid().chars().map(|c| c as u32);
+        valid.chain(chunk.invalid().iter().map(|&byte| 0xDC00 + byte as u32))
     })
 }
 
@@ -243,6 +224,10 @@ mod tests {
         // U+DCE9 (an escaped byte) sorts before U+E000 and after U+D7FF.
         assert_eq!(py_cmp(b"\xe9", "\u{e000}".as_bytes()), Ordering::Less);
         assert_eq!(py_cmp(b"\xe9", "\u{d7ff}".as_bytes()), Ordering::Greater);
+        // Truncated and overlong sequences and encoded surrogates: every byte
+        // escaped, as surrogateescape does.
+        let chars: Vec<u32> = py_chars(b"a\xe6\x97b\xf0\x9f\xc0\xaf\xed\xa0\x80\xe6\x97\xa5").collect();
+        assert_eq!(chars, [0x61, 0xDCE6, 0xDC97, 0x62, 0xDCF0, 0xDC9F, 0xDCC0, 0xDCAF, 0xDCED, 0xDCA0, 0xDC80, 0x65E5]);
         assert_eq!(casefold("Straße"), "strasse");
     }
 }

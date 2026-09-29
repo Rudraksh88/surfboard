@@ -6,6 +6,7 @@
 //! binary fails locally instead of opening an installed UI.
 
 use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -210,7 +211,9 @@ pub fn command(runtime: &Runtime, launch: &Launch) -> Command {
         command.env("SURFBOARD_STACK_STATE", state_file());
     }
     if !launch.host {
-        let style = crate::stack_style::style(&crate::config::load());
+        // Read-only, as launch.py was: a tool must not migrate or rewrite the
+        // dock's settings.
+        let style = crate::stack_style::style(&crate::config::read());
         for (name, key) in [("tooltip", "SURFBOARD_STACK_TOOLTIP"), ("plate", "SURFBOARD_STACK_PLATE")] {
             if std::env::var_os(key).is_none_or(|s| s.is_empty()) {
                 command.env(key, style[name].to_string());
@@ -263,18 +266,26 @@ pub fn cli(args: impl Iterator<Item = OsString>) -> i32 {
         }
     };
     if check {
-        println!(
-            "{}",
-            serde_json::json!({
-                "binary": runtime.quickshell, "imports": runtime.imports,
-                "backend": runtime.backend, "ui": runtime.ui,
-            })
-        );
+        println!("{}", check_json(&runtime));
         return 0;
     }
+    start(command(&runtime, &launch), &runtime.quickshell)
+}
+
+/// `--check`'s report of the resolved runtime.
+fn check_json(runtime: &Runtime) -> serde_json::Value {
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    serde_json::json!({
+        "binary": text(&runtime.quickshell), "imports": text(&runtime.imports),
+        "backend": text(&runtime.backend), "ui": text(&runtime.ui),
+    })
+}
+
+/// Become Quickshell; only a failure returns.
+fn start(mut command: Command, quickshell: &Path) -> i32 {
     use std::os::unix::process::CommandExt;
-    let error = command(&runtime, &launch).exec();
-    eprintln!("surfboard --stacks: could not start {}: {error}", runtime.quickshell.display());
+    let error = command.exec();
+    eprintln!("surfboard --stacks: could not start {}: {error}", quickshell.display());
     1
 }
 
@@ -283,8 +294,13 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<(Launch, bool), Str
     let mut check = false;
     while let Some(arg) = args.next() {
         let text = arg.to_string_lossy().into_owned();
-        let (name, inline) = match text.split_once('=') {
-            Some((name, value)) => (name.to_string(), Some(OsString::from(value))),
+        // `--name=value` split on bytes: a folder need not be UTF-8.
+        let bytes = arg.as_bytes();
+        let (name, inline) = match bytes.iter().position(|&b| b == b'=') {
+            Some(at) => (
+                String::from_utf8_lossy(&bytes[..at]).into_owned(),
+                Some(OsString::from_vec(bytes[at + 1..].to_vec())),
+            ),
             None => (text.clone(), None),
         };
         let mut value = || inline.clone().or_else(|| args.next()).ok_or(format!("{name} expects a value"));
@@ -554,6 +570,26 @@ mod tests {
                     &["--view", "list"], &["--folder"], &["--nope"]] {
             assert!(parse(args(bad)).is_err(), "{bad:?}");
         }
+        // Folder names are bytes, in either form.
+        let name = OsStr::from_bytes(b"/tmp/caf\xe9=x");
+        let mut inline = OsString::from("--folder=");
+        inline.push(name);
+        for list in [vec![inline], vec!["--folder".into(), name.to_os_string()]] {
+            assert_eq!(parse(list.into_iter()).unwrap().0.folder, Path::new(name));
+        }
+    }
+
+    #[test]
+    fn check_reports_and_a_failed_start_explains_itself() {
+        let fixture = Fixture::new("check");
+        let (_, _, executable) = fixture.bundle(false);
+        let runtime = fixture.resolve(&executable, &[]).unwrap();
+        let report = check_json(&runtime);
+        assert_eq!(report["backend"], runtime.backend.to_string_lossy().as_ref());
+        assert_eq!(report["binary"], runtime.quickshell.to_string_lossy().as_ref());
+        // exec of a missing program returns instead of replacing this process.
+        let missing = fixture.root.join("missing quickshell");
+        assert_eq!(start(Command::new(&missing), &missing), 1);
     }
 
     #[test]

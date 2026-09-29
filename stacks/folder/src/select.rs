@@ -10,6 +10,7 @@ use std::path::{Component, PathBuf};
 use crate::compat::{self, Json};
 use crate::mime::{self, Types};
 
+#[derive(Clone)]
 pub struct Item {
     pub name: Vec<u8>,
     pub path: PathBuf,
@@ -354,7 +355,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let locked = root.join("locked");
             fs::create_dir(&locked).unwrap();
-            fs::set_permissions(&locked, fs::Permissions::from_mode(0)).unwrap();
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
             let message = reason(&locked);
             fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
             assert_eq!(message.unwrap(), "You don't have permission to open this folder.");

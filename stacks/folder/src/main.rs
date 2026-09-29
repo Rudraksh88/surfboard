@@ -5,25 +5,28 @@
 
 mod cache;
 mod compat;
+mod headers;
 mod mime;
 mod mime_defaults;
 mod schedule;
 mod select;
 mod thumbnail;
 mod video;
+mod workers;
 
 use std::ffi::OsString;
 use std::io::Write;
-use std::os::unix::ffi::OsStringExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Instant;
 
 use cache::Cache;
 use compat::Json;
 use schedule::Schedule;
+use workers::Outcome;
 
 /// Parallel preview work; a few cores are plenty for 50 small images.
 const MAX_WORKERS: usize = 4;
@@ -68,8 +71,13 @@ fn parse(mut raw: impl Iterator<Item = OsString>) -> Result<Args, String> {
     let mut folder = None;
     while let Some(arg) = raw.next() {
         let text = arg.to_string_lossy().into_owned();
-        let (name, inline) = match text.split_once('=') {
-            Some((name, value)) if name.starts_with("--") => (name.to_string(), Some(OsString::from(value))),
+        // `--name=value` split on bytes: a value need not be UTF-8.
+        let bytes = arg.as_bytes();
+        let (name, inline) = match bytes.iter().position(|&b| b == b'=') {
+            Some(at) if bytes.starts_with(b"--") => (
+                String::from_utf8_lossy(&bytes[..at]).into_owned(),
+                Some(OsString::from_vec(bytes[at + 1..].to_vec())),
+            ),
             _ => (text.clone(), None),
         };
         let mut value = || inline.clone().or_else(|| raw.next()).ok_or(format!("{name} expects a value"));
@@ -101,6 +109,8 @@ fn parse(mut raw: impl Iterator<Item = OsString>) -> Result<Args, String> {
         }
     }
     args.folder = folder.ok_or("a folder is required")?;
+    // Preview URIs are absolute, as pathlib's `expanduser().absolute()` made them.
+    args.cache = compat::absolute(args.cache.as_os_str());
     Ok(args)
 }
 
@@ -117,8 +127,6 @@ fn elapsed(started: Instant) -> Json {
 }
 
 fn main() -> ExitCode {
-    // SAFETY: the handler only stores to an atomic.
-    unsafe { libc::signal(libc::SIGTERM, on_term as *const () as libc::sighandler_t) };
     let args = match parse(std::env::args_os().skip(1)) {
         Ok(args) => args,
         Err(error) => {
@@ -152,7 +160,7 @@ fn main() -> ExitCode {
         ("bytes", Json::Int(totals.bytes as i128)),
         ("elapsed_ms", elapsed(started)),
     ]);
-    let (hits, generated) = if args.previews { previews(&args, &selection) } else { (0, 0) };
+    let (hits, generated) = if args.previews { previews(&args, selection.items) } else { (0, 0) };
     emit(args.generation, "done", vec![
         ("hits", Json::Int(hits)),
         ("generated", Json::Int(generated)),
@@ -161,51 +169,36 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Previews for the selection, photos first so a slow video never holds them
-/// up, on a few worker threads; each one is reported as it is ready.
-fn previews(args: &Args, selection: &select::Selection) -> (i128, i128) {
+/// Previews for the selection (see `workers`), then the cache's prune. A
+/// cancel ends the process here, without `done`.
+fn previews(args: &Args, items: Vec<select::Item>) -> (i128, i128) {
+    // Only from here does a cancel need cleaning up (temporaries in the
+    // cache); until now SIGTERM's default action ends the scan at once.
+    // SAFETY: the handler only stores to an atomic.
+    unsafe { libc::signal(libc::SIGTERM, on_term as *const () as libc::sighandler_t) };
     let mut cache = Cache::with_budget(args.cache.clone(), args.cache_mib);
     cache.max_video_bytes = args.video_limit;
-    let schedule = Schedule::new(&selection.items, Instant::now() + video::VIDEO_BATCH, args.video_previews, args.video_limit);
+    let cache = Arc::new(cache);
+    let schedule = Schedule::new(items, Instant::now() + video::VIDEO_BATCH, args.video_previews, args.video_limit);
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(MAX_WORKERS);
     let (mut hits, mut generated) = (0, 0);
-    std::thread::scope(|scope| {
-        let (sender, results) = mpsc::channel();
-        for _ in 0..workers {
-            let (sender, cache, schedule) = (sender.clone(), &cache, &schedule);
-            scope.spawn(move || {
-                while let Some((item, kind, timeout)) = schedule.take(Instant::now()) {
-                    if TERMINATED.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    let expected = item.mtime_ns.to_string();
-                    if let Ok(Some((path, hit))) = cache.preview(&item.path, Some((&expected, item.size)), kind, timeout) {
-                        let _ = sender.send((item, path, hit));
-                    }
-                }
-            });
-        }
-        drop(sender);
-        loop {
-            match results.recv_timeout(Duration::from_millis(20)) {
-                Ok((item, path, hit)) => {
-                    if hit { hits += 1 } else { generated += 1 }
-                    emit(args.generation, "preview", vec![
-                        ("id", Json::str(&item.uri)),
-                        ("uri", Json::str(compat::file_uri(&path))),
-                    ]);
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            }
-            if TERMINATED.load(Ordering::SeqCst) {
-                // Superseded: drop half-written previews and go. FFmpeg
-                // children die with the process (PR_SET_PDEATHSIG).
-                let _held = cache.abandon();
-                std::process::exit(0);
-            }
-        }
+    let outcome = workers::run(cache.clone(), Arc::new(schedule), workers, &TERMINATED, |preview| {
+        if preview.hit { hits += 1 } else { generated += 1 }
+        emit(args.generation, "preview", vec![
+            ("id", Json::str(&preview.id)),
+            ("uri", Json::str(compat::file_uri(&preview.path))),
+        ]);
     });
+    // A cancel after the last result, too, goes without pruning.
+    if outcome == Outcome::Cancelled || TERMINATED.load(Ordering::SeqCst) {
+        // Superseded: drop half-written previews and go; held until exit,
+        // so no temporary is made after these are removed. FFmpeg children
+        // die with the process (PR_SET_PDEATHSIG).
+        let _held = cache.abandon();
+        std::process::exit(0);
+    }
+    // Stuck decoders keep running until the process ends, after `done`.
+    let _held = (outcome == Outcome::GaveUp).then(|| cache.give_up(Instant::now()));
     let _ = cache.prune();
     (hits, generated)
 }

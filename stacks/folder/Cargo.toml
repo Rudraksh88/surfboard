@@ -7,11 +7,14 @@ description = "Folder stacks adapter: one bounded selection and its previews per
 [dependencies]
 # Full Unicode case folding for the Grid's filter, as Python's str.casefold().
 caseless = "0.2"
+# Chunk checksums of cached previews before one is shown again.
+crc32fast = "1.5"
 icns = "0.5"
 # Pure-Rust decoders for everything but JPEG; AVIF through the system dav1d.
-# `jpeg` stays for EXIF orientation and as a fallback decoder.
+# `jpeg` stays as the fallback for what libjpeg-turbo will not convert (CMYK).
+# No TGA or QOI previews (user, 2026-09-29).
 image = { version = "0.25.10", default-features = false, features = [
-    "avif-native", "bmp", "gif", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp",
+    "avif-native", "bmp", "gif", "ico", "jpeg", "png", "pnm", "tiff", "webp",
 ] }
 libc = "0.2"
 serde_json = "1.0.150"

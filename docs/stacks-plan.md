@@ -1158,6 +1158,10 @@ the package's, or a checkout's `target/debug` then `target/release`.
   EXIF orientation last. On sampled Downloads files (all 145 AVIF, 90 ICNS,
   428 WebP, 135 GIF; 250 each of JPG, JPEG and PNG) it decoded everything
   Pillow did and two ICNS files Pillow did not; HEIC stays an icon in both.
+  (Corrected by the [adapter review](stacks-adapter-review.md): that was a
+  decoder test. Through the adapter ICNS files had no image type and never
+  reached a decoder, and on synthetic samples TGA, ICO with RGB PNG images,
+  JP2, PCX, SGI, XBM and AVIF rotation differed from Pillow.)
   Fresh previews of the 40 newest previewable files: same files, same sizes,
   median pixel difference 0.12 of 255. The largest (6 of 255) is a GIF, which
   Pillow resizes with nearest neighbour (palette images) and Rust filters.
@@ -1166,7 +1170,8 @@ the package's, or a checkout's `target/debug` then `target/release`.
   files and leaves no extractor behind.
 - Parallel. Up to four workers make previews, photos first, reported as each
   is ready; the 20 s video budget and 4 s per-video timeout are unchanged.
-  Decodes above 8 megapixels run one at a time to bound memory. Fresh
+  Decodes above 8 megapixels run one at a time to bound memory (only the
+  decode did; the review found 652 MB peaks and fixed it). Fresh
   generation of those 40 previews took 1.3 s against Python's 4.6 s; a run
   with 40 cache hits took 23 ms against 140 ms. No GPU: the heavy part of a
   preview is entropy decoding, which is serial CPU work, JPEGs already decode
@@ -1211,6 +1216,14 @@ executables. The user verified it live on package release 42.
 
 Rig tools: `openprof/` and `grid-rig/session-openprof.sh` (runs
 `grid-rig/op-*`, `op-rust1` for the A/B).
+
+**Review of both steps** (same day): [stacks-adapter-review.md](stacks-adapter-review.md)
+lists the findings, the fixes and their measurements: a decoder hang no
+longer holds an opening (a watchdog gives up and marks the file), SIGTERM ends
+a scan at once, large images take turns from decode to reduce (8 × 36 MP
+PNGs: 141 MB peak instead of 652 MB), AVIF size and rotation come from the
+container, cached previews are checked chunk by chunk, truncated JPEGs keep
+their icon, ICNS files get previews, TGA and QOI none.
 
 ### Fan pill styling — 2026-09-22
 
@@ -1543,7 +1556,9 @@ bash scripts/stacks-run.sh --folder ~/Downloads --view fan
 bash scripts/stacks-run.sh --folder ~/Downloads --view grid
 # Output-local logical placement and bounded content:
 bash scripts/stacks-run.sh --folder ~/Pictures --view fan --limit 6 --pin-x 900 --bottom 90
-python3 -m unittest discover -s stacks -p 'test_*.py'
+cargo test   # the dock, its runtime and the folder adapter
+# Hosted Wayland tests, in the rig (see stacks-packaging.md):
+STACKS_TEST_OUTPUT=eDP-1 python3 -m unittest discover -s stacks -p test_hosted.py
 ```
 
 Escape closes the standalone view (Grid clears its filter first). Open in Dolphin

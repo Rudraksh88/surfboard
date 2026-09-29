@@ -38,6 +38,8 @@ zbus = "5.17.0"
 # times slower. Only these crates are optimised in dev builds.
 [profile.dev.package]
 surfboard-stack-folder = { opt-level = 3 }
+# The Grid's filter folds every name in the folder.
+caseless = { opt-level = 3 }
 image = { opt-level = 3 }
 zune-jpeg = { opt-level = 3 }
 image-webp = { opt-level = 3 }

@@ -2114,13 +2114,20 @@ pub fn migrate_legacy_config_dir() {
     });
 }
 
-pub fn load() -> Config {
-    migrate_legacy_config_dir();
+/// The saved settings as they are, for a reader that must not change them
+/// (a standalone stack): no migration, nothing written.
+pub fn read() -> Config {
     let mut config: Config = std::fs::read_to_string(path())
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
     config.normalize();
+    config
+}
+
+pub fn load() -> Config {
+    migrate_legacy_config_dir();
+    let mut config = read();
     // Split any inline presets into the store, then drop them from the file.
     // Done here rather than at first store access so every entry point — dock,
     // probes, snapshot dumps — leaves one consistent shape behind.

@@ -127,6 +127,32 @@ fn cancel_kills_the_extractor_and_cleans_its_temporary() {
 }
 
 #[test]
+fn cancel_during_the_scan_ends_it_at_once() {
+    // Superseded while listing a large folder: nothing to clean up yet, so
+    // SIGTERM's default action ends the scan instead of letting it finish.
+    let root = temp("scan");
+    let folder = root.join("large");
+    fs::create_dir_all(&folder).unwrap();
+    for i in 0..30_000 {
+        fs::File::create(folder.join(format!("entry-{i:05}.txt"))).unwrap();
+    }
+    let mut child = adapter().arg(&folder).stdout(Stdio::piped()).spawn().unwrap();
+    let fds = PathBuf::from(format!("/proc/{}/fd", child.id()));
+    let listing = || {
+        fs::read_dir(&fds).into_iter().flatten().flatten().any(|fd| fs::read_link(fd.path()).is_ok_and(|p| p == folder))
+    };
+    while !listing() {
+        assert!(child.try_wait().unwrap().is_none(), "the scan ended before it was seen");
+    }
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    let output = child.wait_with_output().unwrap();
+    use std::os::unix::process::ExitStatusExt;
+    assert_eq!(output.status.signal(), Some(libc::SIGTERM), "{:?}", output.status);
+    assert!(output.stdout.is_empty(), "a superseded selection was sent");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn unavailable_folders_and_bad_limits_explain_themselves() {
     let output = adapter().arg("/nonexistent-surfboard-folder").output().unwrap();
     assert_eq!(output.status.code(), Some(1));

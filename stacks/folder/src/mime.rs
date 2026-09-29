@@ -1,8 +1,9 @@
 //! Python's `mimetypes.guess_type(name)`, which the adapter used to classify
-//! files: Python's built-in table (`mime_defaults.rs`) overridden by the
-//! system's `mime.types` files, then its suffix, encoding and case rules. Only
-//! the major type steers anything (previews for image and video, the video
-//! frame, the fallback icon); names and icons come from shared-mime-info.
+//! files: Python's built-in table (`mime_defaults.rs`) and the adapter's own
+//! additions, overridden by the system's `mime.types` files, then its suffix,
+//! encoding and case rules. Only the major type steers anything (previews for
+//! image and video, the video frame, the fallback icon); names and icons come
+//! from shared-mime-info.
 
 use std::collections::HashMap;
 
@@ -21,6 +22,10 @@ const KNOWN_FILES: &[&str] = &[
     "/usr/local/etc/mime.types",
 ];
 
+/// Types Python's table lacks, so these files get previews (user,
+/// 2026-09-29), with shared-mime-info's names.
+const ADDED: &[(&str, &str)] = &[(".icns", "image/x-icns")];
+
 /// `urllib.parse.uses_params`: schemes whose paths lose a `;params` suffix.
 const USES_PARAMS: &[&str] = &[
     "", "ftp", "hdl", "prospero", "http", "imap", "https", "shttp", "rtsp", "rtsps", "rtspu", "sip",
@@ -35,6 +40,7 @@ impl Types {
     /// The built-in table overridden by whichever system files exist.
     pub fn system() -> Self {
         let mut types = Self::builtin();
+        types.add_own();
         for file in KNOWN_FILES {
             if let Ok(text) = std::fs::read(file) {
                 types.read(&String::from_utf8_lossy(&text));
@@ -46,6 +52,10 @@ impl Types {
     pub fn builtin() -> Self {
         let types = TYPES.iter().map(|(ext, t)| (ext.to_string(), t.to_string())).collect();
         Types { types }
+    }
+
+    fn add_own(&mut self) {
+        self.types.extend(ADDED.iter().map(|(ext, t)| (ext.to_string(), t.to_string())));
     }
 
     /// `MimeTypes.readfp`: `type ext ext ...`, `#` starting a comment word.
@@ -195,6 +205,12 @@ mod tests {
         assert_eq!(types.guess("clip.ts").as_deref(), Some("video/mp2t"));
         // Keys keep the file's case; lookups are lowercased, so this never matches.
         assert_eq!(types.guess("a.CUS"), None);
+        // The adapter's own types; a system file may still override them.
+        assert_eq!(types.guess("App.icns"), None);
+        types.add_own();
+        assert_eq!(types.guess("App.ICNS").as_deref(), Some("image/x-icns"));
+        types.read("image/icns icns\n");
+        assert_eq!(types.guess("App.icns").as_deref(), Some("image/icns"));
         assert_eq!(icon(false, "application/pdf"), "application-pdf");
         assert_eq!(icon(true, "inode/directory"), "folder");
         assert_eq!(icon(false, "font/ttf"), "application-x-generic");

@@ -1,18 +1,19 @@
 //! Previews across folders, bounded by count and bytes, in the same files the
 //! Python adapter wrote: `<sha256>.png` keyed by the source's path and
-//! identity, `<sha256>.skip` for videos that failed recently. Callers prune
-//! once per run: pruning stats every cached file.
+//! identity, `<sha256>.skip` for sources that failed recently (a video FFmpeg
+//! could not read, an image whose decoder never finished). Callers prune once
+//! per run: pruning stats every cached file.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs::{self, File, FileTimes};
-use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
+use image::RgbaImage;
 use sha2::{Digest, Sha256};
 
 use crate::compat::Json;
@@ -24,6 +25,13 @@ pub const MAX_DECODE_PIXELS: u64 = 40_000_000;
 pub const VIDEO_FAILURE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 /// A cached preview averages about 63 KB, so a MiB holds about 16.
 pub const PREVIEWS_PER_MIB: u64 = 16;
+/// How long one image may decode before the run gives up on it (on top of a
+/// video's extraction timeout). The slowest real decode measured is well under
+/// a second; this only catches a decoder that never returns.
+pub const DECODE_LIMIT: Duration = Duration::from_secs(10);
+/// A temporary this old belongs to no live run (runs end within the stack's
+/// 30 s timeout): one killed or crashed left it.
+const STALE_TEMPORARY: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -33,6 +41,20 @@ pub enum Kind {
 
 /// Extract one video frame to a PNG: source, destination, edge, timeout, byte limit.
 pub type Extractor = fn(&Path, &Path, u32, Duration, Option<u64>) -> bool;
+/// Decode one image into its preview: source, edge, pixel limit.
+pub type Maker = fn(&Path, u32, u64) -> Result<RgbaImage, String>;
+
+/// A preview being made: when the run may give up on it, and the marker that
+/// then keeps its source from being tried again for a while.
+struct InFlight {
+    deadline: Instant,
+    failure: PathBuf,
+}
+
+type Temporaries = HashMap<PathBuf, InFlight>;
+
+/// The cache's temporaries, locked: while held, no preview can be started.
+pub struct Held<'a>(#[allow(dead_code)] MutexGuard<'a, Temporaries>);
 
 pub struct Cache {
     pub root: PathBuf,
@@ -42,10 +64,12 @@ pub struct Cache {
     pub markers: usize,
     pub max_video_bytes: Option<u64>,
     pub max_decode_pixels: u64,
+    pub decode_limit: Duration,
     pub extract: Extractor,
+    pub make: Maker,
     pub tools: fn() -> bool,
     tools_available: OnceLock<bool>,
-    temporaries: Mutex<HashSet<PathBuf>>,
+    temporaries: Mutex<Temporaries>,
 }
 
 /// The source's identity: device, inode, modification time (ns) and size.
@@ -54,6 +78,21 @@ type Signature = (u64, u64, i128, u64);
 fn signature(path: &Path) -> std::io::Result<Signature> {
     let meta = fs::metadata(path)?;
     Ok((meta.dev(), meta.ino(), crate::select::mtime_ns(&meta), meta.size()))
+}
+
+/// A `.preview-*.tmp` in the cache while its preview is made. Dropping it
+/// removes the file and forgets it, also when a decoder panics.
+struct Temporary<'a> {
+    cache: &'a Cache,
+    path: PathBuf,
+}
+
+impl Drop for Temporary<'_> {
+    fn drop(&mut self) {
+        let mut temporaries = self.cache.temporaries();
+        let _ = fs::remove_file(&self.path);
+        temporaries.remove(&self.path);
+    }
 }
 
 impl Cache {
@@ -66,10 +105,12 @@ impl Cache {
             markers: 256,
             max_video_bytes: Some(video::MAX_VIDEO_BYTES),
             max_decode_pixels: MAX_DECODE_PIXELS,
+            decode_limit: DECODE_LIMIT,
             extract: video::extract_frame,
+            make: thumbnail::make,
             tools: video::tools_available,
             tools_available: OnceLock::new(),
-            temporaries: Mutex::new(HashSet::new()),
+            temporaries: Mutex::new(HashMap::new()),
         }
     }
 
@@ -99,7 +140,7 @@ impl Cache {
 
     /// The preview for `source` and whether it was cached. None when the file
     /// changed since the selection (`expected` mtime and size), cannot be
-    /// previewed, or the preview failed; errors mean the same.
+    /// previewed, failed recently or the preview failed; errors mean the same.
     pub fn preview(
         &self,
         source: &Path,
@@ -121,7 +162,7 @@ impl Cache {
         fs::create_dir_all(&self.root)?;
         let destination = self.root.join(format!("{key}.png"));
         if destination.is_file() {
-            if complete_png(&destination) {
+            if intact_png(&destination) {
                 if signature(source)? != before {
                     return Ok(None);
                 }
@@ -131,29 +172,26 @@ impl Cache {
             let _ = fs::remove_file(&destination);
         }
         let failure = self.root.join(format!("{key}.skip"));
-        if kind == Kind::Video {
-            if let Ok(meta) = fs::metadata(&failure) {
-                let age = meta.modified().ok().and_then(|m| SystemTime::now().duration_since(m).ok());
-                if age.is_some_and(|age| age < VIDEO_FAILURE_TTL) {
-                    return Ok(None);
-                }
-                let _ = fs::remove_file(&failure);
-            }
-            // Resolved once per run, not per video. Missing tools are not a
-            // media failure: installing them must work on the next opening.
-            if !*self.tools_available.get_or_init(self.tools) || timeout.is_zero() {
+        if let Ok(meta) = fs::metadata(&failure) {
+            let age = meta.modified().ok().and_then(|m| SystemTime::now().duration_since(m).ok());
+            if age.is_some_and(|age| age < VIDEO_FAILURE_TTL) {
                 return Ok(None);
             }
+            let _ = fs::remove_file(&failure);
         }
-        let temporary = self.temporary()?;
-        let result = self.generate(source, &temporary, kind, timeout, before, &failure);
-        let published = match result {
+        // Resolved once per run, not per video. Missing tools are not a
+        // media failure: installing them must work on the next opening.
+        if kind == Kind::Video && (!*self.tools_available.get_or_init(self.tools) || timeout.is_zero()) {
+            return Ok(None);
+        }
+        let extraction = if kind == Kind::Video { timeout } else { Duration::ZERO };
+        let temporary = self.temporary(&failure, Instant::now() + extraction + self.decode_limit)?;
+        let published = match self.generate(source, &temporary.path, kind, timeout, before, &failure) {
             Some(()) if signature(source).ok() == Some(before) => {
-                fs::rename(&temporary, &destination).ok().map(|_| (destination, false))
+                fs::rename(&temporary.path, &destination).ok().map(|_| (destination, false))
             }
             _ => None,
         };
-        self.release(&temporary);
         Ok(published)
     }
 
@@ -172,22 +210,26 @@ impl Cache {
         } else {
             source
         };
-        let preview = thumbnail::make(decoded_from, self.edge, self.max_decode_pixels).ok()?;
+        let preview = (self.make)(decoded_from, self.edge, self.max_decode_pixels).ok()?;
         thumbnail::save_png(&preview, temporary).ok()
     }
 
-    /// A fresh `.preview-*.tmp` in the cache, tracked until released so a
-    /// cancelled run can remove it.
-    fn temporary(&self) -> std::io::Result<PathBuf> {
+    fn temporaries(&self) -> MutexGuard<'_, Temporaries> {
+        self.temporaries.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A fresh `.preview-*.tmp` in the cache, tracked until dropped so a
+    /// cancelled or abandoned run can remove it.
+    fn temporary(&self, failure: &Path, deadline: Instant) -> std::io::Result<Temporary<'_>> {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         loop {
             let n = COUNTER.fetch_add(1, Ordering::Relaxed);
             let path = self.root.join(format!(".preview-{}-{n}.tmp", std::process::id()));
-            let mut temporaries = self.temporaries.lock().unwrap_or_else(|e| e.into_inner());
+            let mut temporaries = self.temporaries();
             match File::options().write(true).create_new(true).open(&path) {
                 Ok(_) => {
-                    temporaries.insert(path.clone());
-                    return Ok(path);
+                    temporaries.insert(path.clone(), InFlight { deadline, failure: failure.to_path_buf() });
+                    return Ok(Temporary { cache: self, path });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),
@@ -195,31 +237,53 @@ impl Cache {
         }
     }
 
-    fn release(&self, path: &Path) {
-        let mut temporaries = self.temporaries.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = fs::remove_file(path);
-        temporaries.remove(path);
+    /// How many previews in the making are past their deadline.
+    pub fn overdue(&self, now: Instant) -> usize {
+        self.temporaries().values().filter(|job| job.deadline <= now).count()
     }
 
     /// Remove every temporary still in flight and keep new ones from being
     /// made: the run is ending on a cancel. Returns the guard to hold until exit.
-    pub fn abandon(&self) -> std::sync::MutexGuard<'_, HashSet<PathBuf>> {
-        let temporaries = self.temporaries.lock().unwrap_or_else(|e| e.into_inner());
-        for path in temporaries.iter() {
+    pub fn abandon(&self) -> Held<'_> {
+        let temporaries = self.temporaries();
+        for path in temporaries.keys() {
             let _ = fs::remove_file(path);
         }
-        temporaries
+        Held(temporaries)
+    }
+
+    /// End a run whose remaining previews never finish: their sources are
+    /// marked failed (not tried again until the marker expires), and every
+    /// temporary goes as in `abandon`.
+    pub fn give_up(&self, now: Instant) -> Held<'_> {
+        let temporaries = self.temporaries();
+        for (path, job) in temporaries.iter() {
+            if job.deadline <= now {
+                let _ = File::create(&job.failure);
+            }
+            let _ = fs::remove_file(path);
+        }
+        Held(temporaries)
     }
 
     /// Keep the newest `entries` previews within `byte_limit`, and the newest
     /// `markers` failure markers apart from them: failed media must never
-    /// displace usable previews. Only our own hashed files are touched.
+    /// displace usable previews. Only our own files are touched: hashed
+    /// previews and markers, and temporaries a killed run left behind.
     pub fn prune(&self) -> std::io::Result<()> {
         let mut files = Vec::new();
         let mut markers = Vec::new();
         for entry in fs::read_dir(&self.root)? {
             let Ok(entry) = entry else { continue };
             let path = entry.path();
+            let name = entry.file_name();
+            if name.as_bytes().starts_with(b".preview-") && name.as_bytes().ends_with(b".tmp") {
+                let modified = fs::symlink_metadata(&path).and_then(|m| m.modified());
+                if modified.is_ok_and(|m| m.elapsed().is_ok_and(|age| age > STALE_TEMPORARY)) {
+                    let _ = fs::remove_file(&path);
+                }
+                continue;
+            }
             let (Some(stem), Some(ext)) = (path.file_stem(), path.extension()) else { continue };
             let stem = stem.as_bytes();
             if stem.len() != 64 || !stem.iter().all(|b| b"0123456789abcdef".contains(b)) {
@@ -249,19 +313,27 @@ impl Cache {
     }
 }
 
-/// A whole PNG: its signature and a final IEND chunk. Previews are published
-/// by rename, so anything else is damage from outside.
-fn complete_png(path: &Path) -> bool {
+/// A whole, undamaged PNG: its signature, then chunks whose checksums hold,
+/// up to IEND. Previews are published by rename, so anything else is damage
+/// from outside, and Qt would show it as nothing (as Pillow's `verify()`).
+fn intact_png(path: &Path) -> bool {
     const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
-    const IEND: &[u8] = b"\0\0\0\0IEND\xaeB`\x82";
-    let Ok(mut file) = File::open(path) else { return false };
-    let mut head = [0u8; 8];
-    let mut tail = [0u8; 12];
-    file.read_exact(&mut head).is_ok()
-        && head == SIGNATURE
-        && file.seek(SeekFrom::End(-12)).is_ok()
-        && file.read_exact(&mut tail).is_ok()
-        && tail == IEND
+    let Ok(bytes) = fs::read(path) else { return false };
+    let Some(mut rest) = bytes.strip_prefix(SIGNATURE) else { return false };
+    while rest.len() >= 12 {
+        let length = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
+        let (Some(chunk), Some(crc)) = (rest.get(4..8 + length), rest.get(8 + length..12 + length)) else {
+            return false;
+        };
+        if crc32fast::hash(chunk) != u32::from_be_bytes([crc[0], crc[1], crc[2], crc[3]]) {
+            return false;
+        }
+        if chunk.starts_with(b"IEND") {
+            return true;
+        }
+        rest = &rest[12 + length..];
+    }
+    false
 }
 
 /// Most recently used first when pruning.
@@ -275,7 +347,8 @@ fn touch(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::{Rgb, RgbImage, Rgba, RgbaImage};
+    use image::{Rgb, RgbImage, Rgba};
+    use std::collections::HashSet;
     use std::ffi::OsStr;
     use std::sync::atomic::AtomicUsize;
 
@@ -364,6 +437,14 @@ mod tests {
         assert_eq!(preview(&cache, &source), Some((path.clone(), true)));
         fs::write(&path, b"broken").unwrap();
         assert_eq!(preview(&cache, &source), Some((path.clone(), false)));
+        // Damage inside the file, with its signature and IEND intact: Qt
+        // would show nothing, so it is made again (Pillow's verify() did).
+        let mut bytes = fs::read(&path).unwrap();
+        let middle = bytes.len() / 2;
+        bytes[middle] ^= 0xFF;
+        fs::write(&path, &bytes).unwrap();
+        assert_eq!(preview(&cache, &source), Some((path.clone(), false)));
+        assert_eq!(preview(&cache, &source), Some((path.clone(), true)));
         let old = fs::metadata(&source).unwrap();
         std::thread::sleep(Duration::from_millis(10));
         RgbImage::from_pixel(100, 200, Rgb([0, 0, 255])).save(&source).unwrap();
@@ -394,6 +475,25 @@ mod tests {
         cache.prune().unwrap();
         assert!(pngs(&cache).is_empty());
         assert!(glob(&cache.root, "tmp").is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn prune_removes_temporaries_only_a_killed_run_left() {
+        let root = temp("stale");
+        let cache = Cache::new(root.join("cache"));
+        fs::create_dir_all(&cache.root).unwrap();
+        let (old, fresh) = (cache.root.join(".preview-1-0.tmp"), cache.root.join(".preview-2-0.tmp"));
+        let other = cache.root.join(".other.tmp");
+        for path in [&old, &fresh, &other] {
+            fs::write(path, b"partial").unwrap();
+        }
+        let hour_ago = SystemTime::now() - Duration::from_secs(3600);
+        for path in [&old, &other] {
+            File::options().write(true).open(path).unwrap().set_times(FileTimes::new().set_modified(hour_ago)).unwrap();
+        }
+        cache.prune().unwrap();
+        assert!(!old.exists() && fresh.exists() && other.exists());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -630,6 +730,7 @@ mod tests {
 #[cfg(test)]
 mod ffmpeg_tests {
     use super::*;
+    use std::collections::HashSet;
 
     fn ffmpeg(args: &[&str]) {
         let status = std::process::Command::new("ffmpeg").args(["-v", "error"]).args(args).status().unwrap();

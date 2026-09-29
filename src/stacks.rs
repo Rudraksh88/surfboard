@@ -412,16 +412,6 @@ impl Stacks {
                 if inner.process_generation.get() != process_generation {
                     return;
                 }
-                // The launcher's preflight explains why it cannot start, e.g. a
-                // Qt update since the package was built.
-                if message["event"] == "failed" && !inner.ready.get() {
-                    let error = message["error"]
-                        .as_str()
-                        .unwrap_or("Stacks helper could not start.")
-                        .to_owned();
-                    Stacks(inner).shutdown_with_error(Some(&error));
-                    return;
-                }
                 if message["event"] == "ready" {
                     inner.ready.set(true);
                 }

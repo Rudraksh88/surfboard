@@ -180,6 +180,7 @@ impl Stacks {
             monitor.geometry().width() as f64 / 2.0,
             offset_x,
             bottom,
+            surface.scale(),
             crate::stack_style::style(config),
             &config.stacks.new_pins,
         );
@@ -187,6 +188,9 @@ impl Stacks {
 
     /// `center` is the output's logical centre and `anchor` the folder tile's
     /// resting centre relative to it; the helper places the stack at their sum.
+    /// `scale` is the output's fractional scale, which a new stack window only
+    /// learns a moment after it maps.
+    #[allow(clippy::too_many_arguments)]
     pub fn toggle(
         &self,
         pin: &crate::pins::Pin,
@@ -194,6 +198,7 @@ impl Stacks {
         center: f64,
         anchor: f64,
         bottom: i32,
+        scale: f64,
         style: Value,
         defaults: &crate::config::stacks::PinDefaults,
     ) {
@@ -217,6 +222,9 @@ impl Stacks {
         let mut open = json!({"op":"open", "token":token, "folder":folder,
             "screen":screen, "x":x, "bottom":bottom,
             "view":settings.view, "limit":settings.effective_limit(defaults)});
+        if scale.is_finite() && scale > 0.0 {
+            open["scale"] = json!(scale);
+        }
         if let Some(style) = self.0.style.borrow_mut().changed(style) {
             open["style"] = style;
         }

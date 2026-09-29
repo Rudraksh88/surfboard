@@ -135,6 +135,7 @@ Scope {
         requestedX = Math.max(0, Math.min(screen.width, Number(message.x)));
         arrowAnchor = typeof message.arrow === "number" ? message.arrow : -1;
         bottomMargin = Math.max(0, Math.min(screen.height - 80, Number(message.bottom)));
+        outputScale = Number(message.scale) > 0 ? Number(message.scale) : 0;
         finalFrame.cancel();
         closing = false;
         actionError = "";
@@ -182,6 +183,8 @@ Scope {
         }
     }
     property int bottomMargin: Number(Quickshell.env("SURFBOARD_STACK_BOTTOM") || "90")
+    // The output's fractional scale from the dock (0: unknown, standalone).
+    property real outputScale: 0
     property real requestedX: Number(Quickshell.env("SURFBOARD_STACK_X") || "-1")
     // Where the Grid's pointer aims, in screen x: the folder tile's live
     // centre while the dock magnifies, else (-1) the resting anchor.
@@ -383,6 +386,7 @@ Scope {
                 focus: app.grid
                 source: source
                 rows: app.gridRows
+                previewScale: app.outputScale
                 subtitleMode: savedState.gridSubtitle
                 onSubtitleModeChosen: mode => savedState.gridSubtitle = mode
                 arrowX: (app.arrowAnchor < 0 ? panel.pinX

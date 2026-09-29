@@ -1061,6 +1061,65 @@ disabled the new test fails ("No closed/3"). Python 33 (three opt-in skips).
 Rig drivers and captures: `multi-drive.py`, `multi-dpr.py`, `multi-small.py`,
 `session-hosted-multi.sh`, runs `grid-rig/mo-*`.
 
+### Opening latency — 2026-09-29
+
+The user noticed a delay before the Grid opens and a smaller one for the Fan.
+Profiled in the headless rig on Downloads (9,480 visible entries, read-only)
+with a resident helper driven through its host protocol and a probed copy of
+`stacks/ui` logging timestamps. Medians of 10 to 20 warm openings per case:
+
+| Open to first frame | Fan, 8 | Grid, 8 | Grid, 50 |
+|---|---|---|---|
+| ms | 139 | 139 | 203 |
+
+The Grid view costs nothing by itself; the number of items does. Where the
+time goes:
+
+- **The folder adapter, about 80 ms, in both views.** Every opening starts
+  `folder.py`, and the window maps only once its selection arrives:
+  interpreter 14 ms, `argparse` and the `_colorize` module it imports on
+  Python 3.14 about 13 ms, `urllib.request` (imported by the first
+  `Path.as_uri()` on Python 3.14) about 24 ms, and the scan itself (`scandir`
+  and `stat` of every entry) about 20 ms. Previews follow the selection in the
+  same process and never delay the window.
+- **The window is rebuilt at every opening.** Quickshell 0.3.0's layer-shell
+  `PanelWindow` returns `deleteOnInvisible() = true` (its comment: a Qt
+  protocol error when geometry and visibility change in one frame), so hiding
+  deletes the `QQuickWindow` and showing builds a new one. Every opening
+  reattaches every item, rebuilds its scene-graph nodes, uploads its textures
+  again and compiles shader pipelines again (Mesa's compiler threads used about
+  65 ms of CPU per opening). This part scales with items: setting
+  `panel.visible` took 50 ms for 50 items and 10 ms for 8, and the first
+  frame's sync 25 ms. Keeping the surface mapped while invisible would avoid
+  it but reopens the blur and focus teardown work, so it stays.
+- **The Grid's previews decoded twice per opening.** Their decode size
+  followed the window's own ratio, and a new window starts at the integer
+  scale (2) before the fractional one (1.5) arrives, so all previews decoded
+  again on every opening; closing, with no window, decoded them once more at
+  `Screen.devicePixelRatio`. Each decode showed the file's icon, then faded the
+  preview in over 220 ms, so the Grid appeared before its content. The Fan
+  decodes at a fixed 192 px and never did this.
+- **First opening after the dock starts:** the helper is spawned then, 250 to
+  410 ms before it is ready.
+
+Fixed: the dock sends the output's fractional scale (its own surface's) with
+each opening (`scale`), and the Grid decodes previews at that scale
+(`GridView.previewScale`); pixel snapping still follows the window. A/B in one
+build, the same code opened with and without `scale`, 15 warm Grid-50 openings
+per helper, two helpers each: decodes per opening 40 → 0 and per close 40 → 0.
+Only rows that the Fan had rebuilt decode, once instead of twice. With no
+decode, a preview stays framed from the first frame. First-frame times in
+that run were too noisy to compare (the machine was busier; the adapter's
+median was 128 ms against 80 before), so no gain there is claimed. Standalone
+launches send no scale and follow the window as before. The user verified it
+live on package release 38.
+
+Open, for the user to decide: the adapter's startup (a trimmed Python module,
+or a native scan in the stacks module) and starting the helper with the dock
+(a resident helper holds about 145 MiB RSS idle, 265 MiB after a few
+openings, much of it shared libraries). Rig tools: `openprof/` and
+`grid-rig/session-openprof.sh` (runs `grid-rig/op-*`).
+
 ### Fan pill styling — 2026-09-22
 
 User direction: Fan labels are the dock icon tooltip with arrow height zero,

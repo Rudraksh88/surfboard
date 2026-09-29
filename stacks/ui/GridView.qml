@@ -40,6 +40,13 @@ Item {
     // Cells land on the device grid so labels, frames and previews stay crisp
     // at fractional scales (166 px columns are 207.5 device px at 1.25).
     function snap(v) { return Math.round(v * dpr) / dpr; }
+    // Previews decode at the output's scale, sent by the dock with each
+    // opening, rather than at the window's own ratio: the stack's window is
+    // rebuilt at every opening and starts at the integer scale (2) before the
+    // fractional one arrives, so following it re-decoded every preview twice
+    // per opening and showed its icon meanwhile. 0 (standalone) follows dpr.
+    property real previewScale: 0
+    readonly property real previewDpr: previewScale > 0 ? previewScale : dpr
     implicitWidth: sidePadding * 2 + maxColumns * cellWidth
     implicitHeight: Math.min(maxBodyHeight, headerHeight + Math.max(1, rows) * cellHeight + bottomPadding)
         + arrowHeight
@@ -190,7 +197,7 @@ Item {
                         directory: cell.directory
                         interactive: false
                         hoverHighlight: false
-                        previewDecodeSize: Math.min(256, Math.ceil(width * root.dpr))
+                        previewDecodeSize: Math.min(256, Math.ceil(width * root.previewDpr))
                     }
                 }
                 GridLabel {

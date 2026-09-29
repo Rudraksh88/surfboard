@@ -1,0 +1,673 @@
+//! Previews across folders, bounded by count and bytes, in the same files the
+//! Python adapter wrote: `<sha256>.png` keyed by the source's path and
+//! identity, `<sha256>.skip` for videos that failed recently. Callers prune
+//! once per run: pruning stats every cached file.
+
+use std::collections::HashSet;
+use std::fs::{self, File, FileTimes};
+use std::io::{Read, Seek, SeekFrom};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
+
+use sha2::{Digest, Sha256};
+
+use crate::compat::Json;
+use crate::{thumbnail, video};
+
+/// Inspect the header before enforcing the *decoded* working-set limit; JPEGs
+/// decode at reduced size, so large photos pass without a full raster.
+pub const MAX_DECODE_PIXELS: u64 = 40_000_000;
+pub const VIDEO_FAILURE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+/// A cached preview averages about 63 KB, so a MiB holds about 16.
+pub const PREVIEWS_PER_MIB: u64 = 16;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    Image,
+    Video,
+}
+
+/// Extract one video frame to a PNG: source, destination, edge, timeout, byte limit.
+pub type Extractor = fn(&Path, &Path, u32, Duration, Option<u64>) -> bool;
+
+pub struct Cache {
+    pub root: PathBuf,
+    pub entries: u64,
+    pub byte_limit: u64,
+    pub edge: u32,
+    pub markers: usize,
+    pub max_video_bytes: Option<u64>,
+    pub max_decode_pixels: u64,
+    pub extract: Extractor,
+    pub tools: fn() -> bool,
+    tools_available: OnceLock<bool>,
+    temporaries: Mutex<HashSet<PathBuf>>,
+}
+
+/// The source's identity: device, inode, modification time (ns) and size.
+type Signature = (u64, u64, i128, u64);
+
+fn signature(path: &Path) -> std::io::Result<Signature> {
+    let meta = fs::metadata(path)?;
+    Ok((meta.dev(), meta.ino(), crate::select::mtime_ns(&meta), meta.size()))
+}
+
+impl Cache {
+    pub fn new(root: PathBuf) -> Self {
+        Cache {
+            root,
+            entries: 64,
+            byte_limit: 32 * 1024 * 1024,
+            edge: 256,
+            markers: 256,
+            max_video_bytes: Some(video::MAX_VIDEO_BYTES),
+            max_decode_pixels: MAX_DECODE_PIXELS,
+            extract: video::extract_frame,
+            tools: video::tools_available,
+            tools_available: OnceLock::new(),
+            temporaries: Mutex::new(HashSet::new()),
+        }
+    }
+
+    /// Settings → Stacks → Preview cache: `mib` MiB and 16 previews per MiB.
+    pub fn with_budget(root: PathBuf, mib: u64) -> Self {
+        let mib = mib.max(1);
+        Cache { entries: mib * PREVIEWS_PER_MIB, byte_limit: mib * 1024 * 1024, ..Cache::new(root) }
+    }
+
+    /// The same name the Python adapter used, so its cache stays valid:
+    /// sha256 of `json.dumps([str(source), signature, edge, version])`.
+    pub fn key(&self, source: &Path, signature: Signature, kind: Kind) -> String {
+        let (dev, ino, mtime, size) = signature;
+        let version = match kind {
+            Kind::Image => Json::Int(1),
+            Kind::Video => Json::str("video-1"),
+        };
+        let text = Json::Arr(vec![
+            Json::str(source.as_os_str().as_bytes()),
+            Json::Arr(vec![Json::Int(dev as i128), Json::Int(ino as i128), Json::Int(mtime), Json::Int(size as i128)]),
+            Json::Int(self.edge as i128),
+            version,
+        ])
+        .dump();
+        Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// The preview for `source` and whether it was cached. None when the file
+    /// changed since the selection (`expected` mtime and size), cannot be
+    /// previewed, or the preview failed; errors mean the same.
+    pub fn preview(
+        &self,
+        source: &Path,
+        expected: Option<(&str, u64)>,
+        kind: Kind,
+        timeout: Duration,
+    ) -> std::io::Result<Option<(PathBuf, bool)>> {
+        let before = signature(source)?;
+        if let Some((mtime, size)) = expected {
+            if before.2.to_string() != mtime || before.3 != size {
+                return Ok(None);
+            }
+        }
+        // Refused before even looking for an old cached video preview.
+        if kind == Kind::Video && !video::within_limit(before.3, self.max_video_bytes) {
+            return Ok(None);
+        }
+        let key = self.key(source, before, kind);
+        fs::create_dir_all(&self.root)?;
+        let destination = self.root.join(format!("{key}.png"));
+        if destination.is_file() {
+            if complete_png(&destination) {
+                if signature(source)? != before {
+                    return Ok(None);
+                }
+                touch(&destination);
+                return Ok(Some((destination, true)));
+            }
+            let _ = fs::remove_file(&destination);
+        }
+        let failure = self.root.join(format!("{key}.skip"));
+        if kind == Kind::Video {
+            if let Ok(meta) = fs::metadata(&failure) {
+                let age = meta.modified().ok().and_then(|m| SystemTime::now().duration_since(m).ok());
+                if age.is_some_and(|age| age < VIDEO_FAILURE_TTL) {
+                    return Ok(None);
+                }
+                let _ = fs::remove_file(&failure);
+            }
+            // Resolved once per run, not per video. Missing tools are not a
+            // media failure: installing them must work on the next opening.
+            if !*self.tools_available.get_or_init(self.tools) || timeout.is_zero() {
+                return Ok(None);
+            }
+        }
+        let temporary = self.temporary()?;
+        let result = self.generate(source, &temporary, kind, timeout, before, &failure);
+        let published = match result {
+            Some(()) if signature(source).ok() == Some(before) => {
+                fs::rename(&temporary, &destination).ok().map(|_| (destination, false))
+            }
+            _ => None,
+        };
+        self.release(&temporary);
+        Ok(published)
+    }
+
+    fn generate(&self, source: &Path, temporary: &Path, kind: Kind, timeout: Duration, before: Signature, failure: &Path) -> Option<()> {
+        let decoded_from = if kind == Kind::Video {
+            if !(self.extract)(source, temporary, self.edge, timeout, self.max_video_bytes) {
+                // A shortened end-of-batch attempt is retried next opening.
+                // Full-budget failures expire too, so transient problems
+                // cannot suppress an unchanged file for good.
+                if timeout >= video::VIDEO_TIMEOUT && signature(source).ok() == Some(before) {
+                    let _ = File::create(failure);
+                }
+                return None;
+            }
+            temporary
+        } else {
+            source
+        };
+        let preview = thumbnail::make(decoded_from, self.edge, self.max_decode_pixels).ok()?;
+        thumbnail::save_png(&preview, temporary).ok()
+    }
+
+    /// A fresh `.preview-*.tmp` in the cache, tracked until released so a
+    /// cancelled run can remove it.
+    fn temporary(&self) -> std::io::Result<PathBuf> {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        loop {
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = self.root.join(format!(".preview-{}-{n}.tmp", std::process::id()));
+            let mut temporaries = self.temporaries.lock().unwrap_or_else(|e| e.into_inner());
+            match File::options().write(true).create_new(true).open(&path) {
+                Ok(_) => {
+                    temporaries.insert(path.clone());
+                    return Ok(path);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    fn release(&self, path: &Path) {
+        let mut temporaries = self.temporaries.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = fs::remove_file(path);
+        temporaries.remove(path);
+    }
+
+    /// Remove every temporary still in flight and keep new ones from being
+    /// made: the run is ending on a cancel. Returns the guard to hold until exit.
+    pub fn abandon(&self) -> std::sync::MutexGuard<'_, HashSet<PathBuf>> {
+        let temporaries = self.temporaries.lock().unwrap_or_else(|e| e.into_inner());
+        for path in temporaries.iter() {
+            let _ = fs::remove_file(path);
+        }
+        temporaries
+    }
+
+    /// Keep the newest `entries` previews within `byte_limit`, and the newest
+    /// `markers` failure markers apart from them: failed media must never
+    /// displace usable previews. Only our own hashed files are touched.
+    pub fn prune(&self) -> std::io::Result<()> {
+        let mut files = Vec::new();
+        let mut markers = Vec::new();
+        for entry in fs::read_dir(&self.root)? {
+            let Ok(entry) = entry else { continue };
+            let path = entry.path();
+            let (Some(stem), Some(ext)) = (path.file_stem(), path.extension()) else { continue };
+            let stem = stem.as_bytes();
+            if stem.len() != 64 || !stem.iter().all(|b| b"0123456789abcdef".contains(b)) {
+                continue;
+            }
+            let Ok(meta) = fs::metadata(&path) else { continue };
+            let mtime = crate::select::mtime_ns(&meta);
+            match ext.as_bytes() {
+                b"png" => files.push((mtime, path, meta.len())),
+                b"skip" => markers.push((mtime, path)),
+                _ => {}
+            }
+        }
+        files.sort_by(|a, b| b.cmp(a));
+        let mut used = 0;
+        for (index, (_, path, size)) in files.iter().enumerate() {
+            used += size;
+            if index as u64 >= self.entries || used > self.byte_limit {
+                let _ = fs::remove_file(path);
+            }
+        }
+        markers.sort_by(|a, b| b.cmp(a));
+        for (_, path) in markers.iter().skip(self.markers) {
+            let _ = fs::remove_file(path);
+        }
+        Ok(())
+    }
+}
+
+/// A whole PNG: its signature and a final IEND chunk. Previews are published
+/// by rename, so anything else is damage from outside.
+fn complete_png(path: &Path) -> bool {
+    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+    const IEND: &[u8] = b"\0\0\0\0IEND\xaeB`\x82";
+    let Ok(mut file) = File::open(path) else { return false };
+    let mut head = [0u8; 8];
+    let mut tail = [0u8; 12];
+    file.read_exact(&mut head).is_ok()
+        && head == SIGNATURE
+        && file.seek(SeekFrom::End(-12)).is_ok()
+        && file.read_exact(&mut tail).is_ok()
+        && tail == IEND
+}
+
+/// Most recently used first when pruning.
+fn touch(path: &Path) {
+    let now = SystemTime::now();
+    if let Ok(file) = File::options().write(true).open(path) {
+        let _ = file.set_times(FileTimes::new().set_accessed(now).set_modified(now));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{Rgb, RgbImage, Rgba, RgbaImage};
+    use std::ffi::OsStr;
+    use std::sync::atomic::AtomicUsize;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("surfboard-cache-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn png(path: &Path, width: u32, height: u32, colour: [u8; 4]) {
+        RgbaImage::from_pixel(width, height, Rgba(colour)).save(path).unwrap();
+    }
+
+    fn pngs(cache: &Cache) -> HashSet<PathBuf> {
+        glob(&cache.root, "png")
+    }
+
+    fn glob(dir: &Path, ext: &str) -> HashSet<PathBuf> {
+        fs::read_dir(dir)
+            .map(|entries| {
+                entries.flatten().map(|e| e.path()).filter(|p| p.extension() == Some(OsStr::new(ext))).collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn stamp(path: &Path, seconds: u64) {
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+        File::options().write(true).open(path).unwrap().set_times(FileTimes::new().set_modified(time)).unwrap();
+    }
+
+    fn fake_frame(_: &Path, destination: &Path, edge: u32, _: Duration, _: Option<u64>) -> bool {
+        RgbImage::from_pixel(edge, edge / 2, Rgb([0, 0, 255])).save_with_format(destination, image::ImageFormat::Png).is_ok()
+    }
+
+    fn preview(cache: &Cache, source: &Path) -> Option<(PathBuf, bool)> {
+        cache.preview(source, None, Kind::Image, video::VIDEO_TIMEOUT).unwrap()
+    }
+
+    fn video(cache: &Cache, source: &Path) -> Option<(PathBuf, bool)> {
+        cache.preview(source, None, Kind::Video, video::VIDEO_TIMEOUT).unwrap()
+    }
+
+    fn with_tools(mut cache: Cache, extract: Extractor) -> Cache {
+        cache.tools = || true;
+        cache.extract = extract;
+        cache
+    }
+
+    #[test]
+    fn keys_match_the_python_cache() {
+        // Expected values from Python: sha256(json.dumps([...]).encode()).
+        let cache = Cache::new(PathBuf::from("/x"));
+        let source = PathBuf::from(OsStr::from_bytes(b"/tmp/f/caf\xe9.jpg"));
+        assert_eq!(cache.key(&source, (1, 2, 3, 4), Kind::Image), "af33cf890e6cfb6af964207757bc46b0bd62e88a455a1645c4f4347e15239e9c");
+        assert_eq!(
+            cache.key(Path::new("/home/rtx/Downloads/a b.png"), (2049, 1234567, 1790000000123456789, 4242), Kind::Video),
+            "1e8ac249a9197757e40306e50748580bc1a3c73a871daf7f3a1752aad60637fe"
+        );
+    }
+
+    #[test]
+    fn jpeg_downsamples_before_the_working_set_limit() {
+        let root = temp("jpeg");
+        let image = RgbImage::from_pixel(2048, 1024, Rgb([0, 128, 0]));
+        image.save(root.join("photo.jpg")).unwrap();
+        image.save(root.join("photo.png")).unwrap();
+        let mut cache = Cache::new(root.join("cache"));
+        cache.max_decode_pixels = 1_000_000;
+        assert!(preview(&cache, &root.join("photo.jpg")).is_some());
+        assert_eq!(preview(&cache, &root.join("photo.png")), None);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn hit_replacement_and_corrupt_cache() {
+        let root = temp("hit");
+        let source = root.join("image.png");
+        png(&source, 900, 450, [255, 0, 0, 128]);
+        let cache = Cache::new(root.join("cache"));
+        let (path, hit) = preview(&cache, &source).unwrap();
+        assert!(!hit);
+        let made = image::open(&path).unwrap().into_rgba8();
+        assert_eq!(made.dimensions(), (256, 128));
+        assert_eq!(made.get_pixel(0, 0).0[3], 128);
+        assert_eq!(preview(&cache, &source), Some((path.clone(), true)));
+        fs::write(&path, b"broken").unwrap();
+        assert_eq!(preview(&cache, &source), Some((path.clone(), false)));
+        let old = fs::metadata(&source).unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+        RgbImage::from_pixel(100, 200, Rgb([0, 0, 255])).save(&source).unwrap();
+        let expected = crate::select::mtime_ns(&old).to_string();
+        assert_eq!(cache.preview(&source, Some((&expected, old.len())), Kind::Image, video::VIDEO_TIMEOUT).unwrap(), None);
+        assert_ne!(preview(&cache, &source).unwrap().0, path);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn eviction_is_bounded_across_files_and_bad_images_fall_back() {
+        let root = temp("evict");
+        let mut cache = Cache::new(root.join("cache"));
+        cache.entries = 2;
+        for i in 0..5u8 {
+            let source = root.join(format!("{i}.png"));
+            png(&source, 50, 50, [i, 0, 0, 255]);
+            preview(&cache, &source).unwrap();
+        }
+        // Generating does not prune; the adapter prunes once per run.
+        assert_eq!(pngs(&cache).len(), 5);
+        cache.prune().unwrap();
+        assert_eq!(pngs(&cache).len(), 2);
+        let broken = root.join("broken.png");
+        fs::write(&broken, b"not an image").unwrap();
+        assert_eq!(preview(&cache, &broken), None);
+        cache.byte_limit = 1;
+        cache.prune().unwrap();
+        assert!(pngs(&cache).is_empty());
+        assert!(glob(&cache.root, "tmp").is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn budget_in_mib_bounds_count_and_bytes() {
+        let cache = Cache::with_budget(PathBuf::from("/nonexistent"), 64);
+        assert_eq!((cache.entries, cache.byte_limit), (1024, 64 * 1024 * 1024));
+        assert_eq!(Cache::with_budget(PathBuf::from("/x"), 4096).entries, 65536);
+    }
+
+    #[test]
+    fn failed_video_is_remembered_but_change_and_expiry_retry() {
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        fn failing(_: &Path, _: &Path, _: u32, _: Duration, _: Option<u64>) -> bool {
+            CALLS.fetch_add(1, Ordering::SeqCst);
+            false
+        }
+        let root = temp("remember");
+        let source = root.join("source.ts");
+        fs::write(&source, "export const value = 1;").unwrap();
+        for _ in 0..2 {
+            assert_eq!(video(&with_tools(Cache::new(root.join("cache")), failing), &source), None);
+        }
+        assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+        let marker = glob(&root.join("cache"), "skip").into_iter().next().unwrap();
+        let old = SystemTime::now() - VIDEO_FAILURE_TTL - Duration::from_secs(1);
+        File::options().write(true).open(&marker).unwrap().set_times(FileTimes::new().set_modified(old)).unwrap();
+        video(&with_tools(Cache::new(root.join("cache")), failing), &source);
+        assert_eq!(CALLS.load(Ordering::SeqCst), 2);
+        std::thread::sleep(Duration::from_millis(10));
+        fs::write(&source, "export const value = \"changed\";").unwrap();
+        video(&with_tools(Cache::new(root.join("cache")), failing), &source);
+        assert_eq!(CALLS.load(Ordering::SeqCst), 3);
+        assert!(glob(&root.join("cache"), "tmp").is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn short_budget_failure_does_not_suppress_the_next_full_attempt() {
+        fn failing(_: &Path, _: &Path, _: u32, _: Duration, _: Option<u64>) -> bool {
+            false
+        }
+        let root = temp("short");
+        let source = root.join("clip.mp4");
+        File::create(&source).unwrap();
+        let cache = with_tools(Cache::new(root.join("cache")), failing);
+        assert_eq!(cache.preview(&source, None, Kind::Video, Duration::from_millis(10)).unwrap(), None);
+        assert!(fs::read_dir(&cache.root).unwrap().next().is_none());
+        let cache = with_tools(Cache::new(root.join("cache")), fake_frame);
+        assert!(video(&cache, &source).is_some());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failure_markers_do_not_evict_image_previews() {
+        fn failing(_: &Path, _: &Path, _: u32, _: Duration, _: Option<u64>) -> bool {
+            false
+        }
+        let root = temp("markers");
+        let (photos, project) = (root.join("photos"), root.join("project"));
+        fs::create_dir_all(&photos).unwrap();
+        fs::create_dir_all(&project).unwrap();
+        let mut cache = with_tools(Cache::new(root.join("cache")), failing);
+        cache.entries = 3;
+        let mut made = Vec::new();
+        for i in 0..2 {
+            let source = photos.join(format!("{i}.png"));
+            png(&source, 32, 32, [255, 0, 0, 255]);
+            let (path, _) = preview(&cache, &source).unwrap();
+            stamp(&path, 100 + i);
+            made.push((source, path));
+        }
+        for i in 0..6 {
+            // More failures than the preview entry limit.
+            let source = project.join(format!("{i}.ts"));
+            File::create(&source).unwrap();
+            video(&cache, &source);
+        }
+        let photo = photos.join("fresh.png");
+        png(&photo, 32, 32, [255, 0, 0, 255]);
+        let (fresh, _) = preview(&cache, &photo).unwrap();
+        made.push((photo, fresh));
+        assert_eq!(glob(&cache.root, "skip").len(), 6);
+        assert_eq!(pngs(&cache), made.iter().map(|(_, p)| p.clone()).collect());
+        for (source, path) in &made {
+            assert_eq!(preview(&cache, source), Some((path.clone(), true)));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn marker_cap_prunes_oldest_without_counting_previews_or_bytes() {
+        let root = temp("markercap");
+        let mut cache = Cache::new(root.join("cache"));
+        (cache.entries, cache.markers) = (2, 2);
+        let mut made = Vec::new();
+        for i in 0..2 {
+            let source = root.join(format!("{i}.png"));
+            png(&source, 32, 32, [0, 0, 255, 255]);
+            let (path, _) = preview(&cache, &source).unwrap();
+            stamp(&path, 10 + i);
+            made.push(path);
+        }
+        let before: Vec<_> = made.iter().map(|p| (fs::read(p).unwrap(), fs::metadata(p).unwrap().modified().unwrap())).collect();
+        cache.byte_limit = made.iter().map(|p| fs::metadata(p).unwrap().len()).sum();
+        let mut markers = Vec::new();
+        for (i, modified) in [300, 100, 400, 200].into_iter().enumerate() {
+            let marker = cache.root.join(format!("{i:064x}.skip"));
+            // Even a nonempty marker must not consume the preview byte budget.
+            fs::write(&marker, b"marker payload").unwrap();
+            stamp(&marker, modified);
+            markers.push(marker);
+        }
+        cache.prune().unwrap();
+        assert_eq!(glob(&cache.root, "skip"), [markers[0].clone(), markers[2].clone()].into_iter().collect());
+        assert_eq!(pngs(&cache), made.iter().cloned().collect());
+        let after: Vec<_> = made.iter().map(|p| (fs::read(p).unwrap(), fs::metadata(p).unwrap().modified().unwrap())).collect();
+        assert_eq!(before, after);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn missing_tools_are_checked_once_and_never_leave_markers() {
+        static CHECKS: AtomicUsize = AtomicUsize::new(0);
+        fn missing() -> bool {
+            CHECKS.fetch_add(1, Ordering::SeqCst);
+            false
+        }
+        fn never(_: &Path, _: &Path, _: u32, _: Duration, _: Option<u64>) -> bool {
+            panic!("missing tools spawned extraction")
+        }
+        let root = temp("tools");
+        let mut cache = Cache::new(root.join("cache"));
+        (cache.tools, cache.extract) = (missing, never);
+        for name in ["clip.mp4", "other.webm"] {
+            File::create(root.join(name)).unwrap();
+            assert_eq!(video(&cache, &root.join(name)), None);
+        }
+        assert_eq!(CHECKS.load(Ordering::SeqCst), 1);
+        assert!(glob(&cache.root, "skip").is_empty());
+        // Installing the tools works on the next opening.
+        assert!(video(&with_tools(Cache::new(root.join("cache")), fake_frame), &root.join("clip.mp4")).is_some());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn size_boundaries_and_the_setting_decide_before_cache_or_extractor() {
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        fn counting(source: &Path, destination: &Path, edge: u32, timeout: Duration, max: Option<u64>) -> bool {
+            CALLS.fetch_add(1, Ordering::SeqCst);
+            fake_frame(source, destination, edge, timeout, max)
+        }
+        let root = temp("sizes");
+        let max = video::MAX_VIDEO_BYTES;
+        for size in [max - 1, max, max + 1] {
+            let source = root.join(format!("{size}.mp4"));
+            File::create(&source).unwrap().set_len(size).unwrap();
+            let cache = with_tools(Cache::new(root.join(format!("cache-{size}"))), counting);
+            let before = CALLS.load(Ordering::SeqCst);
+            let made = video(&cache, &source);
+            assert_eq!(made.is_some(), size <= max);
+            assert_eq!(CALLS.load(Ordering::SeqCst) - before, (size <= max) as usize);
+            if size > max {
+                assert!(!cache.root.exists());
+            }
+        }
+        // The limit follows the setting (None: no limit), and a preview made
+        // under a larger limit is not shown under a smaller one.
+        let limit = 100_000_000;
+        let source = root.join("over.mp4");
+        File::create(&source).unwrap().set_len(limit + 1).unwrap();
+        let mut unlimited = with_tools(Cache::new(root.join("shared")), counting);
+        unlimited.max_video_bytes = None;
+        assert!(video(&unlimited, &source).is_some());
+        let mut limited = with_tools(Cache::new(root.join("shared")), counting);
+        limited.max_video_bytes = Some(limit);
+        assert_eq!(video(&limited, &source), None);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn video_hits_growth_replacement_and_shared_eviction() {
+        let root = temp("videohits");
+        let (first, second) = (root.join("first"), root.join("second"));
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir_all(&second).unwrap();
+        let source = first.join("video.mp4");
+        fs::write(&source, b"video").unwrap();
+        let mut cache = with_tools(Cache::new(root.join("cache")), fake_frame);
+        cache.entries = 2;
+        let (path, _) = video(&cache, &source).unwrap();
+        assert_eq!(video(&cache, &source), Some((path.clone(), true)));
+        let before = fs::metadata(&source).unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+        fs::write(&source, b"replaced video").unwrap();
+        let expected = crate::select::mtime_ns(&before).to_string();
+        assert_eq!(cache.preview(&source, Some((&expected, before.len())), Kind::Video, video::VIDEO_TIMEOUT).unwrap(), None);
+        let (replacement, _) = video(&cache, &source).unwrap();
+        assert_ne!(path, replacement);
+        File::options().write(true).open(&source).unwrap().set_len(video::MAX_VIDEO_BYTES + 1).unwrap();
+        assert_eq!(video(&cache, &source), None);
+        // A cache shared across folders keeps its bound once the run prunes.
+        let photo = second.join("photo.png");
+        png(&photo, 32, 32, [255, 0, 0, 255]);
+        preview(&cache, &photo);
+        cache.prune().unwrap();
+        assert_eq!(pngs(&cache).len(), 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn replaced_source_and_failed_extraction_never_publish() {
+        fn replacing(source: &Path, destination: &Path, edge: u32, timeout: Duration, max: Option<u64>) -> bool {
+            fake_frame(source, destination, edge, timeout, max);
+            std::thread::sleep(Duration::from_millis(10));
+            fs::write(source, b"replacement").is_ok()
+        }
+        fn failing(_: &Path, _: &Path, _: u32, _: Duration, _: Option<u64>) -> bool {
+            false
+        }
+        let root = temp("replaced");
+        let source = root.join("video.mp4");
+        fs::write(&source, b"video").unwrap();
+        assert_eq!(video(&with_tools(Cache::new(root.join("cache")), replacing), &source), None);
+        assert!(fs::read_dir(root.join("cache")).unwrap().next().is_none());
+        assert_eq!(video(&with_tools(Cache::new(root.join("cache")), failing), &source), None);
+        assert_eq!(glob(&root.join("cache"), "skip").len(), 1);
+        assert!(pngs(&Cache::new(root.join("cache"))).is_empty());
+        assert!(glob(&root.join("cache"), "tmp").is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod ffmpeg_tests {
+    use super::*;
+
+    fn ffmpeg(args: &[&str]) {
+        let status = std::process::Command::new("ffmpeg").args(["-v", "error"]).args(args).status().unwrap();
+        assert!(status.success());
+    }
+
+    /// Real FFmpeg, when installed: a frame, its cache hit, display rotation,
+    /// and a corrupt file falling back to its icon.
+    #[test]
+    fn real_frames_rotation_cache_and_corrupt_fallback() {
+        if !video::tools_available() {
+            eprintln!("FFmpeg tools not installed; skipped");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("surfboard-ffmpeg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("video ' $ spaces.mp4");
+        ffmpeg(&["-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10", "-t", "0.3", "-c:v", "mpeg4", "-threads", "1",
+                 source.to_str().unwrap()]);
+        let cache = Cache::new(root.join("cache"));
+        let (path, hit) = cache.preview(&source, None, Kind::Video, video::VIDEO_TIMEOUT).unwrap().unwrap();
+        assert!(!hit);
+        let frame = image::open(&path).unwrap().into_rgba8();
+        assert_eq!(frame.dimensions(), (256, 144));
+        let colours: HashSet<_> = frame.pixels().map(|p| p.0).collect();
+        assert!(colours.len() > 10);
+        assert_eq!(cache.preview(&source, None, Kind::Video, video::VIDEO_TIMEOUT).unwrap(), Some((path, true)));
+        let rotated = root.join("portrait.mp4");
+        ffmpeg(&["-display_rotation", "90", "-i", source.to_str().unwrap(), "-c", "copy", rotated.to_str().unwrap()]);
+        let (portrait, _) = cache.preview(&rotated, None, Kind::Video, video::VIDEO_TIMEOUT).unwrap().unwrap();
+        assert_eq!(image::image_dimensions(&portrait).unwrap(), (144, 256));
+        let corrupt = root.join("bad.mp4");
+        fs::write(&corrupt, b"not a video").unwrap();
+        assert_eq!(cache.preview(&corrupt, None, Kind::Video, video::VIDEO_TIMEOUT).unwrap(), None);
+        let temporaries = fs::read_dir(&cache.root).unwrap().flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".preview-")).count();
+        assert_eq!(temporaries, 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+}

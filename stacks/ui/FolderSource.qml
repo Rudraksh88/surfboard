@@ -59,7 +59,7 @@ Item {
         timeout.stop();
     }
     function command() {
-        let command = ["python3", Quickshell.env("SURFBOARD_STACK_BACKEND"), folder,
+        let command = [Quickshell.env("SURFBOARD_STACK_BACKEND"), folder,
             "--limit", String(limit), "--query", query, "--generation", String(generation),
             "--video-limit", String(Math.max(0, Math.round(videoLimit))),
             "--cache-mib", String(Math.max(1, cacheMib))];

@@ -6,6 +6,17 @@ from pathlib import Path
 import shutil
 
 
+def backend(root, development, environ):
+    """The folder adapter binary: the one the dock names (its own sibling),
+    else the package's, else a checkout's build (debug first)."""
+    if environ.get("SURFBOARD_STACK_BACKEND"):
+        return Path(environ["SURFBOARD_STACK_BACKEND"])
+    if not development:
+        return root.parent / "surfboard-stack-folder"
+    builds = [root.parent / "target" / profile / "surfboard-stack-folder" for profile in ("debug", "release")]
+    return next((build for build in builds if build.is_file()), builds[0])
+
+
 def resolve(root, environ):
     root = Path(root).resolve()
     development = root.name == "stacks" and (root.parent / "Cargo.toml").is_file()
@@ -15,16 +26,18 @@ def resolve(root, environ):
     if not found and os.sep not in command:
         raise ValueError("Quickshell is not installed; install the quickshell package")
     binary = Path(found or command).absolute()
-    paths = {"binary": binary, "imports": native, "backend": root / "folder.py", "ui": root / "ui/shell.qml"}
-    required = [binary, paths["backend"], paths["ui"], root / "previews.py", root / "video_previews.py",
+    paths = {"binary": binary, "imports": native, "backend": backend(root, development, environ),
+             "ui": root / "ui/shell.qml"}
+    required = [binary, paths["backend"], paths["ui"],
                 native / "Surfboard/Stacks/Native/qmldir", native / "Surfboard/Stacks/Native/libstacks-nativeplugin.so",
                 (root.parent / "build/stacks-native/libstacks-native.so") if development
                 else native / "Surfboard/Stacks/Native/libstacks-native.so"]
     for path in required:
         if not path.is_file():
             raise ValueError(f"Stacks runtime is incomplete: missing {path}")
-    if not os.access(binary, os.X_OK):
-        raise ValueError(f"Stacks runtime is not executable: {binary}")
+    for program in (binary, paths["backend"]):
+        if not os.access(program, os.X_OK):
+            raise ValueError(f"Stacks runtime is not executable: {program}")
     if not development:
         library_dirs = [d for d in environ.get("LD_LIBRARY_PATH", "").split(os.pathsep) if d] + ["/usr/lib"]
         check_qt(root / "qt-versions.json", library_dirs)

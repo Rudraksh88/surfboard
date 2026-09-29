@@ -28,8 +28,10 @@ class RuntimeTests(unittest.TestCase):
             (self.root / "Cargo.toml").touch()
         imports = self.root / "build/stacks-native" if development else root / "qml"
         module = imports / "Surfboard/Stacks/Native"
-        files = [root / "folder.py", root / "previews.py", root / "video_previews.py",
-                 root / "ui/shell.qml", module / "qmldir",
+        adapter = (self.root / "target/debug" if development else root.parent) / "surfboard-stack-folder"
+        adapter.parent.mkdir(parents=True, exist_ok=True)
+        adapter.touch(mode=0o755)
+        files = [root / "ui/shell.qml", module / "qmldir",
                  module / "libstacks-nativeplugin.so",
                  (imports if development else module) / "libstacks-native.so"]
         for file in files:
@@ -43,7 +45,7 @@ class RuntimeTests(unittest.TestCase):
         paths = resolve(root, self.environ)
         self.assertEqual(paths["binary"], self.binary)
         self.assertEqual(paths["imports"], imports)
-        self.assertEqual(paths["backend"], root / "folder.py")
+        self.assertEqual(paths["backend"], root.parent / "surfboard-stack-folder")
 
     def test_development_uses_checkout_files_with_the_system_quickshell(self):
         root, imports = self.bundle(development=True)
@@ -51,6 +53,27 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(paths["binary"], self.binary)
         self.assertEqual(paths["imports"], imports)
         self.assertEqual(paths["ui"], root / "ui/shell.qml")
+
+    def test_the_folder_adapter_is_the_docks_sibling_or_the_build(self):
+        root, _ = self.bundle(development=True)
+        debug = self.root / "target/debug/surfboard-stack-folder"
+        self.assertEqual(resolve(root, self.environ)["backend"], debug)
+        release = self.root / "target/release/surfboard-stack-folder"
+        release.parent.mkdir(parents=True)
+        release.touch(mode=0o755)
+        debug.unlink()
+        self.assertEqual(resolve(root, self.environ)["backend"], release)
+        # The dock names its own sibling, whichever build it is.
+        named = self.root / "elsewhere/surfboard-stack-folder"
+        named.parent.mkdir()
+        named.touch(mode=0o755)
+        self.assertEqual(resolve(root, dict(self.environ, SURFBOARD_STACK_BACKEND=os.fspath(named)))["backend"], named)
+        named.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "not executable: .*surfboard-stack-folder"):
+            resolve(root, dict(self.environ, SURFBOARD_STACK_BACKEND=os.fspath(named)))
+        release.unlink()
+        with self.assertRaisesRegex(ValueError, "missing .*target/debug/surfboard-stack-folder"):
+            resolve(root, self.environ)
 
     def test_missing_quickshell_asks_for_the_package(self):
         for development in (False, True):

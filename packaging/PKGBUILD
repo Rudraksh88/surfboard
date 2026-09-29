@@ -6,14 +6,14 @@
 # git source array when publishing to the AUR.
 pkgname=surfboard
 pkgver=0.1.0
-pkgrel=39
+pkgrel=40
 pkgdesc="Dock for KDE Plasma (Wayland): Rust + GTK4 layer-shell host, Svelte UI, KIO launching"
 arch=(x86_64)
 url="https://example.invalid/surfboard" # TODO: repository URL when published
 license=(custom) # TODO: add a LICENSE file and set this properly
 depends=(gtk4 gtk4-layer-shell webkitgtk-6.0 qt6-base qt6-declarative
          qt6-wayland qt6-svg kio kservice kwindowsystem layer-shell-qt kpipewire
-         'quickshell>=0.3.0' python python-pillow cairo wayland)
+         'quickshell>=0.3.0' python cairo wayland dav1d libjpeg-turbo)
 makedepends=(rust cmake bun nodejs imagemagick qt6-shadertools wayland-protocols pkgconf)
 optdepends=('ffmpeg: video thumbnails in folder stacks (includes ffprobe)')
 options=(!lto) # cargo profile owns codegen
@@ -38,11 +38,11 @@ check() {
 
 package() {
   cd "$startdir/.."
-  # One public binary; the six companions live in libexec (src/paths.rs
+  # One public binary; the seven companions live in libexec (src/paths.rs
   # resolves siblings first for dev trees, then /usr/lib/surfboard).
   install -Dm755 target/release/surfboard "$pkgdir/usr/bin/surfboard"
   local helper
-  for helper in plate tooltip menu thumbnailer klauncher dialog; do
+  for helper in plate tooltip menu thumbnailer klauncher dialog stack-folder; do
     install -Dm755 "target/release/surfboard-$helper" \
       "$pkgdir/usr/lib/surfboard/surfboard-$helper"
   done

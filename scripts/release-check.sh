@@ -20,7 +20,8 @@ cargo build --release
 
 echo "== artifacts"
 for bin in surfboard surfboard-plate surfboard-tooltip surfboard-menu \
-           surfboard-thumbnailer surfboard-klauncher surfboard-dialog; do
+           surfboard-thumbnailer surfboard-klauncher surfboard-dialog \
+           surfboard-stack-folder; do
   if [[ -x "target/release/$bin" ]]; then
     echo "  ok $bin"
   else

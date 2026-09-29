@@ -376,7 +376,12 @@ impl Stacks {
         let launcher = crate::paths::stack_launcher()?;
         // A new helper has no style yet; its first opening carries one.
         *self.0.style.borrow_mut() = Default::default();
-        let mut child = Command::new("python3")
+        let mut command = Command::new("python3");
+        // The folder adapter is a sibling of this binary, as the other helpers.
+        if let Some(adapter) = crate::paths::helper("surfboard-stack-folder") {
+            command.env("SURFBOARD_STACK_BACKEND", adapter);
+        }
+        let mut child = command
             .arg(launcher)
             .arg("--host")
             .stdin(Stdio::piped())

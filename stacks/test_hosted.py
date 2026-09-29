@@ -110,7 +110,7 @@ class HostedTests(unittest.TestCase):
                    SURFBOARD_STACK_HOST="1", SURFBOARD_STACK_VIEW="fan",
                    SURFBOARD_STACK_FOLDER=str(root), SURFBOARD_STACK_TOOLTIP="{}",
                    SURFBOARD_STACK_PLATE="{}", SURFBOARD_STACK_CACHE=str(root / "cache"),
-                   SURFBOARD_STACK_BACKEND=str(repo / "stacks/folder.py"), **extra)
+                   SURFBOARD_STACK_BACKEND=str(resolve(repo / "stacks", os.environ)["backend"]), **extra)
         with tempfile.TemporaryFile(mode="w+") as output:
             process = subprocess.Popen([
                 str(resolve(repo / "stacks", os.environ)["binary"]), "--path",

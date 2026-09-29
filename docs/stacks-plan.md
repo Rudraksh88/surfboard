@@ -165,9 +165,11 @@ folder-pin wiring follows once the real-folder view is accepted.
 Suggested focused files (keep responsibilities, not arbitrary abstraction):
 
 ```
-stacks/folder.py                 bounded selection and streaming protocol
-stacks/previews.py               cache validation, image preview generation
-stacks/video_previews.py         bounded local video keyframe extraction
+stacks/folder/                   Rust adapter (surfboard-stack-folder, since
+                                 2026-09-29; it replaced folder.py, previews.py
+                                 and video_previews.py): selection and
+                                 streaming protocol, preview cache, image
+                                 previews, video keyframes
 stacks/ui/shell.qml              Quickshell window/session composition
 stacks/ui/FolderSource.qml       async process, generations, timeout
 stacks/ui/FocusDismissal.qml     dismiss after established window focus is lost
@@ -408,7 +410,7 @@ pointer parked where the stack maps (its popup needs an input serial):
 ```sh
 QML_IMPORT_PATH="$PWD/build/stacks-native" \
 SURFBOARD_STACK_FOLDER="$PWD/build/stack-native-fixture" \
-SURFBOARD_STACK_BACKEND="$PWD/stacks/folder.py" \
+SURFBOARD_STACK_BACKEND="$PWD/target/debug/surfboard-stack-folder" \
 SURFBOARD_STACK_VIEW=fan SURFBOARD_STACK_TEST_BOTTOM=1 \
 quickshell --path stacks/ui/NativeMenuTest.qml
 # Repeat with SURFBOARD_STACK_VIEW=grid.
@@ -1129,8 +1131,63 @@ last stopped it, and `surfboard --pin` on a folder started it again; a dock
 with no folder pins never started it. The user verified it live on package
 release 39.
 
-Open: replacing the Python adapter and launcher with Rust. Rig tools:
-`openprof/` and `grid-rig/session-openprof.sh` (runs `grid-rig/op-*`).
+**The folder adapter is Rust now** (`stacks/folder/`, binary
+`surfboard-stack-folder`, a workspace member built with the dock and
+installed beside the other helpers). It replaces `folder.py`, `previews.py`
+and `video_previews.py` and speaks the same protocol, so the QML side only
+runs it directly instead of through `python3`. The host passes its sibling
+binary to the helper (`SURFBOARD_STACK_BACKEND`); `runtime.py` falls back to
+the package's, or a checkout's `target/debug` then `target/release`.
+
+- Same output. It keeps Python's behaviour where anything depends on it:
+  pathlib's path text, `Path.as_uri()` escaping, `json.dumps` strings
+  (surrogate escapes for names that are not UTF-8), `str.casefold()` for the
+  filter, `mimetypes` (its built-in table, generated into
+  `mime_defaults.rs`, overridden by `/etc/mime.types` as Python does), and the
+  preview cache's file names (sha256 of the same JSON), so an existing cache
+  stays valid. Against the Python adapter on Downloads: the selection message
+  was identical (all but its timing) for seven limit/query/hidden cases; type,
+  icon and URI agreed for 1,712 files across the 80 most common extensions;
+  with two copies of the user's cache both found the same 40 previews in the
+  same files and generated none.
+- Previews. JPEG decodes through the system libjpeg-turbo at Pillow's draft
+  scale (the largest DCT scale that keeps both sides at 256 or more), other
+  formats through the `image` crate (AVIF through the system dav1d) and ICNS
+  through the `icns` crate, recognised by content; then Pillow's thumbnail
+  size, its integer box reduce and bicubic resize on premultiplied alpha,
+  EXIF orientation last. On sampled Downloads files (all 145 AVIF, 90 ICNS,
+  428 WebP, 135 GIF; 250 each of JPG, JPEG and PNG) it decoded everything
+  Pillow did and two ICNS files Pillow did not; HEIC stays an icon in both.
+  Fresh previews of the 40 newest previewable files: same files, same sizes,
+  median pixel difference 0.12 of 255. The largest (6 of 255) is a GIF, which
+  Pillow resizes with nearest neighbour (palette images) and Rust filters.
+  Video frames come from the same `ffprobe`/`ffmpeg` commands; each child
+  gets `PR_SET_PDEATHSIG`, so a cancelled run (SIGTERM) removes its temporary
+  files and leaves no extractor behind.
+- Parallel. Up to four workers make previews, photos first, reported as each
+  is ready; the 20 s video budget and 4 s per-video timeout are unchanged.
+  Decodes above 8 megapixels run one at a time to bound memory. Fresh
+  generation of those 40 previews took 1.3 s against Python's 4.6 s; a run
+  with 40 cache hits took 23 ms against 140 ms. No GPU: the heavy part of a
+  preview is entropy decoding, which is serial CPU work, JPEGs already decode
+  at an eighth of their size, and a GPU context per short-lived process would
+  cost more than the work.
+- Opening latency, A/B in one build in the rig (same probes, alternating
+  helpers, 24 warm openings each): adapter start to selection 94.5 → 26 ms
+  (Grid) and 86.5 → 21 ms (Fan); open to first frame 242 → 156 ms for a
+  50-item Grid and 146 → 77 ms for the Fan.
+- Tests: the Python tests are ported (34 unit and 4 process tests, including
+  a real FFmpeg frame with display rotation and a cancel during extraction);
+  `cargo test` runs them. Dev builds optimise the adapter and its decoders
+  (`[profile.dev.package]`), which were five times slower unoptimised.
+- Packaging: `python-pillow` is no longer needed; `dav1d` and
+  `libjpeg-turbo` are listed. Python itself stays for `launch.py` until the
+  launcher moves into the host (next step).
+- The user verified it live on package release 40 ("the speed boost is
+  immediately noticeable").
+
+Rig tools: `openprof/` and `grid-rig/session-openprof.sh` (runs
+`grid-rig/op-*`, `op-rust1` for the A/B).
 
 ### Fan pill styling — 2026-09-22
 

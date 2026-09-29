@@ -1429,6 +1429,8 @@ fn build_dock(app: &Application) {
                 }
                 bridge::Command::StackAnchor { id, offset_x } => stacks.anchor(id, *offset_x),
                 bridge::Command::CloseStack => stacks.close(),
+                bridge::Command::StackHelper { warm: true } => stacks.prewarm(),
+                bridge::Command::StackHelper { warm: false } => stacks.retire(),
                 bridge::Command::StackSettings { id, change } => {
                     let result = stack_settings::update(&mut pins.borrow_mut(), id, change);
                     if result.is_ok() {

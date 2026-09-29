@@ -148,6 +148,9 @@ pub enum Command {
     /// Move only the open stack's pointer to its folder tile's live centre.
     StackAnchor { id: String, offset_x: f64 },
     CloseStack,
+    /// Keep the stacks helper running (`warm`) or stop it: sent while any
+    /// folder is pinned, and when the last one goes.
+    StackHelper { warm: bool },
     StackSettings { id: String, change: crate::stack_settings::Change },
     OpenFolder { id: String },
     /// Open the WebKit web inspector on the icon webview (Dev menu, ZPR-11).
@@ -635,6 +638,14 @@ mod tests {
         assert!(matches!(
             parse(r#"{"type":"stackanchor","id":"pin-1","offset_x":212.25}"#),
             Some(Command::StackAnchor { id, offset_x }) if id == "pin-1" && offset_x == 212.25
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"stackhelper","warm":true}"#),
+            Some(Command::StackHelper { warm: true })
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"stackhelper","warm":false}"#),
+            Some(Command::StackHelper { warm: false })
         ));
     }
 

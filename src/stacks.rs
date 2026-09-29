@@ -295,6 +295,23 @@ impl Stacks {
         self.shutdown_with_error(None);
     }
 
+    /// Start the helper before the first opening, which then skips its
+    /// startup (250 to 400 ms). The dock asks while a folder is pinned.
+    pub fn prewarm(&self) {
+        if let Err(error) = self.ensure() {
+            // The next opening tries again and shows the reason.
+            eprintln!("[stacks] could not start the helper ahead of use: {error}");
+        }
+    }
+
+    /// Stop the helper once no folder is pinned. Without its stdin it closes
+    /// an open stack and exits after any drag or file job it still runs.
+    pub fn retire(&self) {
+        if self.0.child.borrow().is_some() {
+            self.shutdown();
+        }
+    }
+
     fn shutdown_with_error(&self, error: Option<&str>) {
         if let Some(error) = error {
             eprintln!("[stacks] {error}");

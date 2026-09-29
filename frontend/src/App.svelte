@@ -3472,6 +3472,19 @@
     if (offsetX !== null) toRust({ type: 'stackanchor', id: stackAnchor.key, offset_x: offsetX });
   }
 
+  // The stacks helper runs only while a folder is pinned: started once the
+  // startup choreography is over (or when the first folder is pinned), so a
+  // first opening skips the helper's startup, and stopped when the last folder
+  // pin goes. Every pin change, from any source, arrives here through setPins.
+  let stackHelperWarm = null;
+  $effect(() => {
+    if (!startupDone) return;
+    const warm = pins.some((pin) => pin.kind === 'folder');
+    if (warm === stackHelperWarm) return;
+    stackHelperWarm = warm;
+    toRust({ type: 'stackhelper', warm });
+  });
+
   function syncMenuArrowAnchor() {
     if (!menuSettings.arrows || !menu || menu.pending || menu.dock) return;
     const raw = thumbVisualCenterOffsets.get(menu.key);

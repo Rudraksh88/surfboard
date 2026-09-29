@@ -1114,11 +1114,23 @@ median was 128 ms against 80 before), so no gain there is claimed. Standalone
 launches send no scale and follow the window as before. The user verified it
 live on package release 38.
 
-Open, for the user to decide: the adapter's startup (a trimmed Python module,
-or a native scan in the stacks module) and starting the helper with the dock
-(a resident helper holds about 145 MiB RSS idle, 265 MiB after a few
-openings, much of it shared libraries). Rig tools: `openprof/` and
-`grid-rig/session-openprof.sh` (runs `grid-rig/op-*`).
+The helper now runs only while a folder is pinned. Once the startup
+choreography is over, the dock starts it if any folder is pinned, starts it
+when the first folder is pinned (from the dock, a drop, `surfboard --pin` or
+an import: every pin change reaches the page through `setPins`), and stops it
+when the last folder pin goes, by closing its stdin, so an open stack closes
+and a drag or file job finishes first. A crashed helper still restarts on the
+next opening. It costs about 145 MiB RSS idle, 265 MiB after a few openings,
+much of it shared libraries. In the rig, isolated docks with disposable pins
+(`grid-rig/prewarm-dock.py`, run `pw-2`): the first click reached the helper
+in 3 to 6 ms, against 251 to 285 ms when the page's request was dropped (the
+old behaviour); removing one of two folder pins kept the helper, removing the
+last stopped it, and `surfboard --pin` on a folder started it again; a dock
+with no folder pins never started it. The user verified it live on package
+release 39.
+
+Open: replacing the Python adapter and launcher with Rust. Rig tools:
+`openprof/` and `grid-rig/session-openprof.sh` (runs `grid-rig/op-*`).
 
 ### Fan pill styling — 2026-09-22
 

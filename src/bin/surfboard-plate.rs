@@ -185,13 +185,6 @@ impl PlateOutline {
         );
         self
     }
-
-    fn blur_mask_inset(&self) -> f64 {
-        match self.style {
-            PlateOutlineStyle::Dual => 0.0,
-            PlateOutlineStyle::Glass => self.glass_outer_width / 2.0,
-        }
-    }
 }
 
 fn finite_clamped(value: f64, fallback: f64, min: f64, max: f64) -> f64 {
@@ -226,16 +219,20 @@ impl PlateMask {
         })
     }
 
-    fn apply(&self, width: i32, height: i32, shape: &shape::Shape, blur_inset: f64) {
-        let input_spans = shape::region_spans(width, height, shape);
-        let rectangles: Vec<_> = input_spans
+    fn apply(&self, width: i32, height: i32, shape: &shape::Shape) {
+        let spans = shape::region_spans(width, height, shape);
+        let rectangles: Vec<_> = spans
             .iter()
             .map(|r| gtk4::cairo::RectangleInt::new(r.x, r.y, r.width, r.height))
             .collect();
         self.gdk_surface
             .set_input_region(&gtk4::cairo::Region::create_rectangles(&rectangles));
-        self.effect
-            .apply(&shape::region_spans_inset(width, height, shape, blur_inset));
+        // The blur region only bounds the effect's work: Better Blur shapes
+        // the plate by its own alpha (the host publishes "alpha-threshold"),
+        // which carves the exact edge but blurs nothing outside the region's
+        // bounding box, so the region must reach the outermost painted
+        // pixel. The squircle fallback ignores the region altogether.
+        self.effect.apply(&spans);
     }
 }
 
@@ -661,7 +658,6 @@ fn build(app: &Application) {
         let plate_canvas = plate_canvas.clone();
         let plate_mask = plate_mask.clone();
         let plate_shape = plate_shape.clone();
-        let plate_outline = plate_outline.clone();
         let rate = Cell::new((0i64, 0u32)); // (window start us, size applications)
         Rc::new(move |next: (i32, i32)| {
             // Requested size applications per second. This covers snapped magnification
@@ -689,7 +685,6 @@ fn build(app: &Application) {
                     next.0 + EDGE_BLEED * 2,
                     next.1,
                     &plate_shape.borrow(),
-                    plate_outline.borrow().blur_mask_inset(),
                 );
             }
         })
@@ -1169,14 +1164,12 @@ fn build(app: &Application) {
                         // surface first — otherwise the re-raise could race us.
                         let plate_mask = plate_mask.clone();
                         let initial_shape = *plate_shape.borrow();
-                        let initial_blur_inset = plate_outline.borrow().blur_mask_inset();
                         window.add_tick_callback(move |window, _| {
                             if let Some(mask) = PlateMask::new(window) {
                                 mask.apply(
                                     next.0 + EDGE_BLEED * 2,
                                     next.1,
                                     &initial_shape,
-                                    initial_blur_inset,
                                 );
                                 *plate_mask.borrow_mut() = Some(mask);
                                 // ext_background_effect_v1 applies on the next
@@ -1254,7 +1247,6 @@ fn build(app: &Application) {
                                 s.applied.0 + EDGE_BLEED * 2,
                                 s.applied.1,
                                 &plate_shape.borrow(),
-                                plate_outline.borrow().blur_mask_inset(),
                             );
                         }
                     }
@@ -1361,7 +1353,6 @@ fn build(app: &Application) {
                                 s.applied.0 + EDGE_BLEED * 2,
                                 s.applied.1,
                                 &plate_shape.borrow(),
-                                plate_outline.borrow().blur_mask_inset(),
                             );
                         }
                     }
@@ -1373,17 +1364,6 @@ fn build(app: &Application) {
                 }
                 Msg::Outline(next_outline) => {
                     *plate_outline.borrow_mut() = next_outline;
-                    if plate_presented {
-                        let s = size.borrow();
-                        if let Some(mask) = plate_mask.borrow().as_ref() {
-                            mask.apply(
-                                s.applied.0 + EDGE_BLEED * 2,
-                                s.applied.1,
-                                &plate_shape.borrow(),
-                                next_outline.blur_mask_inset(),
-                            );
-                        }
-                    }
                     plate_canvas.queue_draw();
                 }
                 Msg::Slide(p, travel) => {
@@ -1536,7 +1516,6 @@ mod layout_tests {
             outline.glass_outer_corner_reach,
             DEFAULT_GLASS_OUTER_CORNER_REACH
         );
-        assert_eq!(outline.blur_mask_inset(), 0.0);
     }
 
     #[test]
@@ -1544,15 +1523,5 @@ mod layout_tests {
         assert_eq!(glass_inner_effect_edge(1.0), 1.5);
         assert_eq!(glass_inner_effect_edge(2.0), 3.0);
         assert_eq!(glass_inner_effect_edge(0.25), 0.5);
-    }
-
-    #[test]
-    fn glass_blur_mask_tracks_the_outermost_stroke_edge() {
-        let mut outline = PlateOutline::default();
-        assert_eq!(outline.blur_mask_inset(), 0.0);
-        outline.style = PlateOutlineStyle::Glass;
-        assert_eq!(outline.blur_mask_inset(), 0.5);
-        outline.glass_outer_width = 0.5;
-        assert_eq!(outline.blur_mask_inset(), 0.25);
     }
 }

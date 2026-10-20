@@ -99,6 +99,11 @@ compositor blur mask is flat.
 - KWin's compositor blur region
 - legacy KWin background contrast when that protocol is available
 
+Both regions use the plate's full silhouette. The blur region no longer insets
+to the Glass outline: Better Blur's alpha pass (below) blurs only inside the
+region's bounding box, so it has to reach the outermost painted pixel, and the
+squircle fallback discards the client region anyway.
+
 The Wayland objects target GTK's actual `wl_surface`. They therefore wrap GTK's
 existing `wl_display` in wayland-client guest mode; creating a second Wayland
 connection would make the surface object unusable on that connection.
@@ -118,7 +123,56 @@ mask still work. Only compositor frost degrades. Empty regions are never sent
 to the legacy protocol because an empty legacy blur region may mean the whole
 surface.
 
-### Better Blur DX squircle pass
+### Better Blur DX alpha pass (2026-10-21)
+
+When the loaded effect reports `alpha-threshold-rim` and its alpha mask is on,
+the host (`src/plate_blur.rs`) publishes `surfboard-plate` over D-Bus as kind
+`alpha-threshold` with `T` = the plate's fill opacity and `inset` = where its
+paint starts inside the surface (`blur_mask_inset()`: half the Glass ring's
+width, 0 for Dual). The effect then shapes the plate's blur by the plate's own
+pixels: `alpha / T` inside, the share of each antialiased edge pixel the
+painted outline covers on the rim, capped on straight edges by each pixel's
+overlap with the surface rect inset by `inset` (`alpha-threshold-inset`; the
+side flush with the screen edge, a docked plate's bottom, is not capped).
+Drawn plate and blur can no longer disagree at the corners, whatever the
+radius, corner handle or dock mode, and the plate shapes its blur the same way
+the stacks' Fan and Grid do. The host republishes on every surface-settings
+snapshot (`T` and `inset` follow the settings) and on the effect's
+`surfaceShapesReset`, which it emits on every load, so an effect reload or
+KWin restart picks the shape up again.
+
+Why: the squircle pass below draws its own superellipse, matched to the
+plate's cubic corner only at 45°. Everywhere else on the arc it lies outside
+the cubic, by up to 0.28 device px about 23° from each edge (radius 32, scale
+1.5); its radius ignores the Glass ring's half-width, and its 1.5 px feather
+reaches past cairo's antialiasing. The inset cap is needed because the Glass
+ring (0.64 logical px) is thinner than a device pixel: on a straight edge no
+pixel shows its full alpha, so the alpha alone over-covered the outermost
+pixel (0.79 blur where the paint covers 0.50 on the darker sides); along a
+curve the ring crosses pixels at every phase and the alpha is exact.
+
+Measured in the headless rig over a noise wallpaper, against the plate's own
+path rasterised 8×8 supersampled, edge pixels the paint half covers (0.50):
+
+| | corners: blurred px outside | vertical sides | top / bottom |
+| --- | --- | --- | --- |
+| squircle pass | 164 (up to 0.39) | 0.51 | 0.51 |
+| own alpha | 0 | 0.79 | 0.58 |
+| own alpha + inset cap | 0 | 0.51 | 0.51 |
+
+The same holds for the real dock end to end, at an odd plate size, and docked
+(where the screen-edge row keeps 0.99). Live, the corners are clean and the
+sides much improved, but a very faint vertical line along the sides is still
+visible on close inspection. The rig does not show it, and it was left there:
+chasing it would mean teaching the effect more of the plate's geometry.
+
+The squircle pass stays the fallback, selected by clearing the published
+shape: an effect without `alpha-threshold-rim`, its alpha mask switched off,
+or a fill below 0.05 opacity, whose alpha is too faint to carry the shape (a
+fully clear plate would get no blur at all on the alpha pass). The kwinrc
+override below is always written, so the fallback needs no further setup.
+
+### Better Blur DX squircle pass (fallback)
 
 Wayland blur regions are unions of integer rectangles and cannot encode
 fractional edge coverage. The client-provided mask therefore preserves the
@@ -315,4 +369,8 @@ also confirm:
 - changing the GTK theme cannot add a second radius to the client-color layer
 - Floating ↔ Docked preserves the effective work-area and helper-surface shelf
 - no layer-shell or "blur mask unavailable" warnings appear
+- `qdbus6 org.kde.KWin /org/kde/KWin/Effects/BetterBlurDX surfaceShapes` lists
+  `surfboard-plate alpha-threshold <fill opacity>`, and the dock log says
+  `plate blur follows its own alpha`; no blur shows outside the plate's dark
+  ring at any corner
 - resizing does not introduce visible stalls or stale blur rectangles

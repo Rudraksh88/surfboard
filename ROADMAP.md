@@ -92,6 +92,19 @@ commit when you do.
 
 ## Done (recent)
 
+- **Blur no longer peeks past the stacks and the dock plate** (2026-10-21,
+  user-verified live, package release 45; Better Blur DX fork 6a59d53,
+  1749b08 and 4c5fa70): what the handoff called beading was the
+  compositor blur showing a pixel beyond the Fan labels, the Grid panel and
+  the plate. The fork's alpha mask now sits where KWin draws the surface,
+  gives antialiased edges their real coverage, and caps straight edges at
+  the published paint inset. The plate publishes its own alpha
+  (`src/plate_blur.rs`) instead of relying on the superellipse, which only
+  approximated its cubic corners. A very faint line on the plate's vertical
+  sides remains on close inspection, left by choice
+  ([docs/squircle-surfaces.md](docs/squircle-surfaces.md), "Better Blur DX
+  alpha pass"; fork `docs/surfboard-integration.md`).
+
 - **Tooltips beside an open context menu** (2026-09-29, user-verified live,
   package release 36): while an icon or dock menu is open, dock tooltips show only
   where the menu leaves room, as beside an open Fan or Grid. The menu helper

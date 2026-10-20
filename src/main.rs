@@ -12,6 +12,7 @@ mod stack_settings;
 mod stack_style;
 mod pins;
 mod places;
+mod plate_blur;
 mod portal;
 mod presets;
 mod preset_file;
@@ -706,8 +707,9 @@ fn build_dock(app: &Application) {
         async_channel::unbounded::<config::SurfaceSettings>();
     {
         let surface_status_tx = surface_status_tx.clone();
+        let plate_blur = plate_blur::PlateBlur::spawn();
         std::thread::spawn(move || {
-            run_better_blur_preview_worker(surface_preview_rx, surface_status_tx)
+            run_better_blur_preview_worker(surface_preview_rx, surface_status_tx, plate_blur)
         });
     }
     let _ = surface_sync_tx.try_send(SurfaceSyncRequest::from_config(&config.borrow()));
@@ -7922,6 +7924,7 @@ fn sync_better_blur_settings(
 fn run_better_blur_preview_worker(
     receiver: async_channel::Receiver<config::SurfaceSettings>,
     status_tx: async_channel::Sender<SurfaceStatusEvent>,
+    plate_blur: plate_blur::PlateBlur,
 ) {
     use zbus::blocking::{Connection, Proxy};
 
@@ -7935,6 +7938,12 @@ fn run_better_blur_preview_worker(
         while let Ok(newer) = receiver.try_recv() {
             settings = newer;
         }
+        // Every surface snapshot passes here; the plate's alpha-shaped blur
+        // saturates at its fill and clips to its paint, so it follows each change.
+        plate_blur.paint(plate_blur::PlatePaint {
+            fill: settings.plate.background_opacity,
+            inset: settings.plate.blur_mask_inset(),
+        });
         if connection.is_none() {
             connection = Connection::session().ok();
         }

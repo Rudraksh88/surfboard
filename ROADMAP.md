@@ -94,14 +94,15 @@ commit when you do.
 
 - **Blur no longer peeks past the stacks and the dock plate** (2026-10-21,
   user-verified live, package release 45; Better Blur DX fork 6a59d53,
-  1749b08 and 4c5fa70): what the handoff called beading was the
+  1749b08, 4c5fa70 and 9f7501d): what the handoff called beading was the
   compositor blur showing a pixel beyond the Fan labels, the Grid panel and
   the plate. The fork's alpha mask now sits where KWin draws the surface,
   gives antialiased edges their real coverage, and caps straight edges at
   the published paint inset. The plate publishes its own alpha
   (`src/plate_blur.rs`) instead of relying on the superellipse, which only
-  approximated its cubic corners. A very faint line on the plate's vertical
-  sides remains on close inspection, left by choice
+  approximated its cubic corners. The last faint line on the plate's sides
+  was the edge pixel's blur share: geometric coverage over-blurs a
+  translucent outline's edge, and the fork now composites it exactly
   ([docs/squircle-surfaces.md](docs/squircle-surfaces.md), "Better Blur DX
   alpha pass"; fork `docs/surfboard-integration.md`).
 

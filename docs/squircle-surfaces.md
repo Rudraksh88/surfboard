@@ -161,10 +161,20 @@ path rasterised 8×8 supersampled, edge pixels the paint half covers (0.50):
 | own alpha + inset cap | 0 | 0.51 | 0.51 |
 
 The same holds for the real dock end to end, at an odd plate size, and docked
-(where the screen-edge row keeps 0.99). Live, the corners are clean and the
-sides much improved, but a very faint vertical line along the sides is still
-visible on close inspection. The rig does not show it, and it was left there:
-chasing it would mean teaching the effect more of the plate's geometry.
+(where the screen-edge row keeps 0.99).
+
+That left a very faint vertical line along the sides live, with every coverage
+number above exact; the squircle pass had it too. Geometric coverage was the
+wrong target. A pixel the outline covers by share f with paint of alpha α has
+alpha a = f·α and should show `f·(paint + (1 − α)·blur) + (1 − f)·sharp`; the
+compositor lays the paint over `c·blur + (1 − c)·sharp`, so the blur it needs
+is `c = (f − a) / (1 − a)`. On the sides (f 0.50, a 0.40) that is 0.17, not
+0.5: three times too much blur made the edge pixel darker than the bright
+backdrop beside it, most where the ring is darkest. The effect now composites
+rim pixels this way (fork `docs/surfboard-integration.md`, "The last faint
+line"). Against that ideal composite the plate's edge pixels went from +0.36
+(sides), +0.17 (top/bottom) and +0.11 (corners) to +0.04, +0.03 and −0.02,
+and the line is gone live.
 
 The squircle pass stays the fallback, selected by clearing the published
 shape: an effect without `alpha-threshold-rim`, its alpha mask switched off,

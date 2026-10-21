@@ -910,6 +910,11 @@ fn build_dock(app: &Application) {
     // re-mapped to re-raise it above the plate (a re-map drops the region — ZPR-25).
     let icon_size: Rc<Cell<(i32, i32)>> = Rc::new(Cell::new((0, 0)));
     let last_input: Rc<Cell<(i32, i32)>> = Rc::new(Cell::new((0, 0)));
+    // Set once the icon window sits above the plate (the re-raise below, or no
+    // plate to wait for). The page holds its startup icon reveal until then, so
+    // the re-raise's brief unmap can only ever happen while the icons are
+    // invisible.
+    let icons_stacked = Rc::new(Cell::new(false));
     // The settings page is a lazy related WebView. Keeping only this slot means
     // close drops the page/DOM/window buffers instead of parking them resident.
     let settings_session: SettingsSlot = Rc::new(RefCell::new(None));
@@ -1128,6 +1133,7 @@ fn build_dock(app: &Application) {
         let last_places_json = last_places_json.clone();
         let recent_request_tx = recent_request_tx.clone();
         let visibility_manager = visibility_manager.clone();
+        let icons_stacked = icons_stacked.clone();
         ucm.connect_script_message_received(Some("dock"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(cmd) = bridge::parse(&raw) else {
@@ -1193,6 +1199,9 @@ fn build_dock(app: &Application) {
                     push_layout_settings(&webview, &config.borrow().layout);
                     push_behavior_settings(&webview, &config.borrow().behavior);
                     push_output_scale(&webview, &win);
+                    if icons_stacked.get() {
+                        push_icons_stacked(&webview);
+                    }
                     visibility_manager.sync_frontend();
                     if hover_debug_enabled() {
                         webview.evaluate_javascript(
@@ -1931,8 +1940,13 @@ fn build_dock(app: &Application) {
         let icon_size = icon_size.clone();
         let last_input = last_input.clone();
         let visibility_manager = visibility_manager.clone();
+        let icons_stacked = icons_stacked.clone();
+        let webview = webview.clone();
         glib::spawn_future_local(async move {
             if mrx.recv().await.is_err() {
+                // The plate exited without mapping: nothing to wait for.
+                icons_stacked.set(true);
+                push_icons_stacked(&webview);
                 return;
             }
             // Unmap now; re-map on the next main-loop idle so GTK processes a real
@@ -1944,6 +1958,10 @@ fn build_dock(app: &Application) {
             window.set_visible(false);
             glib::idle_add_local_once(move || {
                 window.present();
+                // Every frame the page draws from here on lands on the
+                // re-mapped surface, above the plate.
+                icons_stacked.set(true);
+                push_icons_stacked(&webview);
                 // The re-mapped surface starts with no input region. Restore it from
                 // the window's first frame tick, when the surface is guaranteed
                 // realised — a fixed timer could fire before it exists and silently
@@ -1962,6 +1980,8 @@ fn build_dock(app: &Application) {
                 });
             });
         });
+    } else {
+        icons_stacked.set(true);
     }
 }
 
@@ -2114,6 +2134,17 @@ fn push_layout_settings(webview: &WebView, settings: &config::LayoutSettings) {
         "window.__dock && window.__dock.setLayoutSettings && window.__dock.setLayoutSettings({json});"
     );
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+/// The icon window is above the plate: the page may reveal its icons.
+fn push_icons_stacked(webview: &WebView) {
+    webview.evaluate_javascript(
+        "window.__dock && window.__dock.setIconsStacked && window.__dock.setIconsStacked();",
+        None,
+        None,
+        None::<&gio::Cancellable>,
+        |_| {},
+    );
 }
 
 /// Push the output's fractional scale (1.5 on a 150% display). The page cannot

@@ -548,6 +548,8 @@
       const v = Number(s);
       outputScale = Number.isFinite(v) && v > 0 ? v : null;
     },
+    // the icon window is above the plate (the host's startup re-raise is done)
+    setIconsStacked: () => markIconsStacked(),
     setRecentFilesConfig: (config) => {
       const limit = Math.max(1, Math.min(10, Number(config?.limit) || 10));
       recentFilesConfig = {
@@ -1024,6 +1026,27 @@
     if (!point || !hostPointerInside) return;
     requestAnimationFrame(() => {
       if (startupDone && hostPointerInside) magnify(point);
+    });
+  }
+  // The plate maps after the icon window, so the host hides the icon window
+  // and maps it again on top once the plate is up (ZPR-25). The icon reveal
+  // waits for that, so the re-raise can only ever happen while the icons are
+  // still invisible. Without a host there is nothing to wait for, and a plate
+  // that never comes up must not hold the icons forever.
+  const STARTUP_STACK_TIMEOUT_MS = 2000;
+  let iconsStacked = typeof window === 'undefined' || !window.webkit?.messageHandlers?.dock;
+  let iconsStackedWaiters = [];
+  function markIconsStacked() {
+    if (iconsStacked) return;
+    iconsStacked = true;
+    for (const resolve of iconsStackedWaiters) resolve();
+    iconsStackedWaiters = [];
+  }
+  function whenIconsStacked() {
+    if (iconsStacked) return Promise.resolve();
+    return new Promise((resolve) => {
+      iconsStackedWaiters.push(resolve);
+      window.setTimeout(resolve, STARTUP_STACK_TIMEOUT_MS);
     });
   }
   let startupPlateShown = false;
@@ -1660,7 +1683,10 @@
         return;
       }
       showStartupPlate();
-      window.setTimeout(() => {
+      Promise.all([
+        new Promise((resolve) => window.setTimeout(resolve, STARTUP_PLATE_LEAD_MS)),
+        whenIconsStacked(),
+      ]).then(() => {
         if (startupDone || startupReveal || dockHidden) {
           startupRevealPending = false;
           return;
@@ -1721,7 +1747,7 @@
             }, STARTUP_ICON_MS + lastDelay + STARTUP_SETTLE_MS);
           });
         });
-      }, STARTUP_PLATE_LEAD_MS);
+      });
     });
   }
   const recenterRow = () => {

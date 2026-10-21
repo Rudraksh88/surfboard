@@ -92,6 +92,14 @@ commit when you do.
 
 ## Done (recent)
 
+- **Icons always end above the plate at startup** (2026-10-21, user-verified
+  live, package releases 47 and 48): the plate announced PLATE_MAPPED from a
+  GTK tick, before its first frame was painted, so a slow first paint could
+  let the icon window's one-off re-raise (ZPR-25) land under the plate for
+  good. It now announces once KWin has stacked it, and the startup icon
+  reveal waits for the re-raise, so the re-raise's brief unmap is never
+  visible. Reproduced and verified in the headless rig
+  (`grid-rig/stack-order.py`).
 - **Sort by for folder stacks** (2026-10-21, user-verified live, package
   release 46): a pinned folder's menu offers Name, Date Added, Date Modified,
   Date Created and Kind, per pin, for Fan and Grid; Settings → Stacks → New

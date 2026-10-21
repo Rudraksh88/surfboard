@@ -568,6 +568,8 @@ fn build(app: &Application) {
     window.set_namespace(Some("dock"));
 
     let plate_canvas = gtk4::DrawingArea::new();
+    // Set by the canvas's first paint; see the PLATE_MAPPED handshake.
+    let plate_painted = Rc::new(Cell::new(false));
     plate_canvas.set_hexpand(true);
     plate_canvas.set_vexpand(true);
     {
@@ -583,7 +585,9 @@ fn build(app: &Application) {
         // outline is substantial Cairo work, so an over-budget draw is a candidate for
         // a delayed buffer submission.
         let paint_cost: Cell<(f64, f64, u32)> = Cell::new((0.0, 0.0, 0)); // (sum ms, max ms, n)
+        let plate_painted = plate_painted.clone();
         plate_canvas.set_draw_func(move |_, cr, width, height| {
+            plate_painted.set(true);
             let paint_started = vis_debug_enabled().then(std::time::Instant::now);
             if vis_debug_enabled() {
                 let (start, painted) = paint_window.get();
@@ -1159,22 +1163,33 @@ fn build(app: &Application) {
                         window.present();
                         plate_presented = true;
                         // Tell the host our surface is up so it can re-raise
-                        // the icon window above us (ZPR-25). Emit on the first frame
-                        // (not right after present) so KWin has really committed the
-                        // surface first — otherwise the re-raise could race us.
+                        // the icon window above us (ZPR-25), once KWin has
+                        // really stacked it. A tick runs before its frame
+                        // paints, so the first one is too early: a slow first
+                        // paint (a busy login) let the re-raise win and left
+                        // the plate over the icons for good. GTK holds the
+                        // frame after a commit until KWin's frame callback, so
+                        // the first tick after the canvas painted is safe.
                         let plate_mask = plate_mask.clone();
+                        let plate_painted = plate_painted.clone();
                         let initial_shape = *plate_shape.borrow();
+                        let first_tick = Cell::new(true);
                         window.add_tick_callback(move |window, _| {
-                            if let Some(mask) = PlateMask::new(window) {
-                                mask.apply(
-                                    next.0 + EDGE_BLEED * 2,
-                                    next.1,
-                                    &initial_shape,
-                                );
-                                *plate_mask.borrow_mut() = Some(mask);
-                                // ext_background_effect_v1 applies on the next
-                                // wl_surface commit; let GTK own that commit.
-                                window.queue_draw();
+                            if first_tick.replace(false) {
+                                if let Some(mask) = PlateMask::new(window) {
+                                    mask.apply(
+                                        next.0 + EDGE_BLEED * 2,
+                                        next.1,
+                                        &initial_shape,
+                                    );
+                                    *plate_mask.borrow_mut() = Some(mask);
+                                    // ext_background_effect_v1 applies on the next
+                                    // wl_surface commit; let GTK own that commit.
+                                    window.queue_draw();
+                                }
+                            }
+                            if !plate_painted.get() {
+                                return glib::ControlFlow::Continue;
                             }
                             use std::io::Write;
                             let mut out = std::io::stdout().lock();

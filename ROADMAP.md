@@ -92,6 +92,15 @@ commit when you do.
 
 ## Done (recent)
 
+- **Sort by for folder stacks** (2026-10-21, user-verified live, package
+  release 46): a pinned folder's menu offers Name, Date Added, Date Modified,
+  Date Created and Kind, per pin, for Fan and Grid; Settings → Stacks → New
+  folders gains Sorted by. Date Modified stays the default. Date Added is
+  derived from the stat (birth time, or a status change after the last
+  write). Kind sorts by the Grid's own label, matching QMimeDatabase on every
+  Downloads name. A bounded selection makes every sort faster than before
+  (Downloads: 15.1 ms before, 11.9–14.3 ms now).
+  [docs/stacks-sorting.md](docs/stacks-sorting.md).
 - **Blur no longer peeks past the stacks and the dock plate** (2026-10-21,
   user-verified live, package release 45; Better Blur DX fork 6a59d53,
   1749b08, 4c5fa70 and 9f7501d): what the handoff called beading was the

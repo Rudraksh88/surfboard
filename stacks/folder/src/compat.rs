@@ -4,7 +4,6 @@
 //! File names are bytes; Python saw them as `str` with surrogate escapes
 //! (U+DC80 + byte for each byte that is not valid UTF-8).
 
-use std::cmp::Ordering;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -16,11 +15,6 @@ pub fn py_chars(bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {
         let valid = chunk.valid().chars().map(|c| c as u32);
         valid.chain(chunk.invalid().iter().map(|&byte| 0xDC00 + byte as u32))
     })
-}
-
-/// Python's `str` ordering of two file names.
-pub fn py_cmp(a: &[u8], b: &[u8]) -> Ordering {
-    py_chars(a).cmp(py_chars(b))
 }
 
 /// `json.dumps(str)` with Python's defaults (`ensure_ascii=True`).
@@ -218,12 +212,7 @@ mod tests {
     }
 
     #[test]
-    fn names_order_by_code_point_with_surrogate_escapes() {
-        assert_eq!(py_cmp(b"a", b"b"), Ordering::Less);
-        assert_eq!(py_cmp("é".as_bytes(), b"z"), Ordering::Greater);
-        // U+DCE9 (an escaped byte) sorts before U+E000 and after U+D7FF.
-        assert_eq!(py_cmp(b"\xe9", "\u{e000}".as_bytes()), Ordering::Less);
-        assert_eq!(py_cmp(b"\xe9", "\u{d7ff}".as_bytes()), Ordering::Greater);
+    fn names_decode_with_surrogate_escapes() {
         // Truncated and overlong sequences and encoded surrogates: every byte
         // escaped, as surrogateescape does.
         let chars: Vec<u32> = py_chars(b"a\xe6\x97b\xf0\x9f\xc0\xaf\xed\xa0\x80\xe6\x97\xa5").collect();

@@ -48,6 +48,9 @@ export const VIEW_OPTIONS = [
   { value: 'grid', label: 'Grid' },
 ];
 
+// The folder menu's Sort by choices.
+export { SORTS as SORT_OPTIONS } from './folder-menu.js';
+
 // Preview cache budgets in MiB; a size set by hand joins the list.
 const CACHE_SIZES = [32, 64, 128, 256, 512, 1024, 2048, 4096];
 

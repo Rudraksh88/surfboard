@@ -14,6 +14,7 @@
     videoLimitValue,
     videoLimitOptions,
     VIEW_OPTIONS,
+    SORT_OPTIONS,
     cacheSizeOptions,
     cachedPreviews,
   } from '../stack-settings.js';
@@ -120,10 +121,11 @@
     </header>
     <section class="group" aria-label="New folders">
       <PopupRow label="Opens as" hint="View for folders you pin from now on" value={newPins.view} options={VIEW_OPTIONS} changed={newPins.view !== baselineNewPins.view} baseline={baselineNewPins.view} onchange={(v) => channel.commit('new_pins', 'view', v)} />
+      <PopupRow label="Sorted by" hint="Order for folders you pin from now on" value={newPins.sort} options={SORT_OPTIONS} changed={newPins.sort !== baselineNewPins.sort} baseline={baselineNewPins.sort} onchange={(v) => channel.commit('new_pins', 'sort', v)} />
       <SliderRow label="Fan items" hint="What Default means for a Fan" value={newPins.fan_limit} min={1} max={50} step={1} changed={newPins.fan_limit !== baselineNewPins.fan_limit} baseline={baselineNewPins.fan_limit} onpreview={(v) => channel.preview('new_pins', 'fan_limit', v)} oncommit={(v) => channel.commit('new_pins', 'fan_limit', v)} />
       <SliderRow label="Grid items" hint="What Default means for a Grid" value={newPins.grid_limit} min={1} max={50} step={1} changed={newPins.grid_limit !== baselineNewPins.grid_limit} baseline={baselineNewPins.grid_limit} onpreview={(v) => channel.preview('new_pins', 'grid_limit', v)} oncommit={(v) => channel.commit('new_pins', 'grid_limit', v)} />
     </section>
-    <p class="group-footnote">A folder's own View as and Maximum items, in its menu, take precedence. A Fan also shows no more items than fit on screen.</p>
+    <p class="group-footnote">A folder's own Sort by, View as and Maximum items, in its menu, take precedence. A Fan also shows no more items than fit on screen.</p>
   </div>
 
   <div class="group-block">

@@ -116,6 +116,7 @@ Scope {
         }
         const nextGrid = message.view === "grid";
         const nextLimit = Math.max(1, Math.min(50, Math.floor(Number(message.limit) || (nextGrid ? 50 : 8))));
+        const nextSort = sorts.includes(message.sort) ? message.sort : "modified";
         // Transfer output/folder/view only after the old surface's zero-alpha commit.
         // Reopening during a focus-loss dismissal waits for that unmap too: KWin
         // returns keyboard focus to a layer surface only when it maps, and a
@@ -146,6 +147,7 @@ Scope {
         if (!panel.visible) gridSized = false;
         grid = nextGrid;
         requestedLimit = nextLimit;
+        source.sort = nextSort;
         source.folder = message.folder;
         source.query = "";
         source.refresh();
@@ -190,6 +192,7 @@ Scope {
     // centre while the dock magnifies, else (-1) the resting anchor.
     property real arrowAnchor: -1
     property int requestedLimit: Number(Quickshell.env("SURFBOARD_STACK_LIMIT") || (grid ? "50" : "8"))
+    readonly property var sorts: ["name", "added", "modified", "created", "kind"]
 
     // A close requested while a file is being dragged (host close, focus
     // loss) waits for the native source to be released; see dragFinished.
@@ -231,6 +234,7 @@ Scope {
         videoLimit: ThumbnailStyle.videoLimit
         cacheMib: ThumbnailStyle.cacheMib
         folder: Quickshell.env("SURFBOARD_STACK_FOLDER")
+        sort: Quickshell.env("SURFBOARD_STACK_SORT") || "modified"
         limit: app.grid ? Math.min(50, app.requestedLimit)
             : FanLayout.itemLimit(panel.screen.height-app.bottomMargin-24, app.requestedLimit, FanStyle.bend)
         onSelectionReady: {

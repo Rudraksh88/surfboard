@@ -11,6 +11,24 @@ test('saved preferences invalidate a retained tile even when its name and icon s
   assert.equal(sameFolderState(old, { ...old, stack: { view: 'grid', limit: null } }), false);
   assert.equal(sameFolderState(old, { ...old, stack: { view: 'fan', limit: 8 } }), false);
   assert.equal(sameFolderState(old, { ...old, folder_path: '/Documents' }), false);
+  assert.equal(sameFolderState(old, { ...old, stack: { view: 'fan', limit: null, sort: 'modified' } }), true);
+  assert.equal(sameFolderState(old, { ...old, stack: { view: 'fan', limit: null, sort: 'added' } }), false);
+});
+
+test('Sort by comes first, as macOS orders it, with Date Modified for pins without one', () => {
+  const items = folderMenuItems(pin);
+  const sections = items.filter(item => item.type === 'section').map(item => item.label);
+  assert.deepEqual(sections, ['Sort by', 'View as']);
+  const sorts = items.filter(item => item.radio === 'folder-sort');
+  assert.deepEqual(sorts.map(item => item.label), ['Name', 'Date Added', 'Date Modified', 'Date Created', 'Kind']);
+  assert.deepEqual(sorts.filter(item => item.checked).map(item => item.id), ['folder:sort:modified']);
+  // A separator between the two radio groups.
+  const view = items.findIndex(item => item.label === 'View as');
+  assert.equal(items[view - 1].type, 'sep');
+  const kind = folderMenuItems({ ...pin, stack: { view: 'grid', limit: null, sort: 'kind' } });
+  assert.deepEqual(kind.filter(item => item.radio === 'folder-sort' && item.checked).map(item => item.label), ['Kind']);
+  const unknown = folderMenuItems({ ...pin, stack: { view: 'fan', limit: null, sort: 'size' } });
+  assert.deepEqual(unknown.filter(item => item.radio === 'folder-sort' && item.checked).map(item => item.label), ['Date Modified']);
 });
 
 test('View as is a native section with exclusive choices and view-aware defaults', () => {
@@ -37,7 +55,9 @@ test('preference dispatch requires a live folder id and rejects invalid menu val
   });
   assert.deepEqual(folderPreferenceCommand('folder:limit:default', pin).change, { setting: 'limit', value: null });
   assert.equal(folderPreferenceCommand('folder:limit:50', pin).change.value, 50);
-  for (const action of ['folder:limit:0', 'folder:limit:51', 'folder:limit:8x', 'folder:view:other'])
+  for (const sort of ['name', 'added', 'modified', 'created', 'kind'])
+    assert.deepEqual(folderPreferenceCommand(`folder:sort:${sort}`, pin).change, { setting: 'sort', value: sort });
+  for (const action of ['folder:limit:0', 'folder:limit:51', 'folder:limit:8x', 'folder:view:other', 'folder:sort:size', 'folder:sort:'])
     assert.equal(folderPreferenceCommand(action, pin), null);
   assert.equal(folderPreferenceCommand('folder:view:grid', null), null);
   assert.equal(folderPreferenceCommand('folder:view:grid', { ...pin, kind: 'app' }), null);

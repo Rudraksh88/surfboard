@@ -7,6 +7,9 @@ Item {
     property string folder: ""
     property string query: ""
     property int limit: 50
+    // The pin's Sort by (the adapter's --sort): name, added, modified,
+    // created or kind; the first `limit` entries in that order.
+    property string sort: "modified"
     property int generation: 0
     // Grid: keep the current rows until a replacement selection arrives, then
     // update them in place (see applySelection), so a filter typed and cleared
@@ -60,7 +63,7 @@ Item {
     }
     function command() {
         let command = [Quickshell.env("SURFBOARD_STACK_BACKEND"), folder,
-            "--limit", String(limit), "--query", query, "--generation", String(generation),
+            "--limit", String(limit), "--query", query, "--sort", sort, "--generation", String(generation),
             "--video-limit", String(Math.max(0, Math.round(videoLimit))),
             "--cache-mib", String(Math.max(1, cacheMib))];
         if (!videoPreviews) command.push("--no-video-previews");

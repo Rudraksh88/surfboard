@@ -34,13 +34,14 @@ impl PinBatch {
 /// Validate all external targets, remove aliases/repeats within the request,
 /// insert any missing app/folder pins, and persist once. Validation is atomic: an
 /// invalid target leaves the pin list untouched.
-/// `view` is Settings → Stacks → New folders: what a newly pinned folder
-/// opens as. Fan is what a pin without stored settings opens as anyway.
+/// `defaults` is Settings → Stacks → New folders: what a newly pinned folder
+/// opens as and how it sorts. Fan by Date Modified is what a pin without
+/// stored settings shows anyway.
 pub fn pin_targets(
     targets: &[String],
     current: &mut Vec<Pin>,
     at: Option<usize>,
-    view: crate::stack_settings::View,
+    defaults: &crate::config::stacks::PinDefaults,
 ) -> Result<PinBatch, String> {
     if targets.is_empty() {
         return Err("No folders or desktop files were provided".to_string());
@@ -49,10 +50,10 @@ pub fn pin_targets(
     let mut seen = HashSet::new();
     let mut candidates = Vec::new();
     for target in targets {
-        let pin = with_default_view(
+        let pin = with_defaults(
             pin_from_target(target)
                 .map_err(|error| format!("{}: {error}", quoted_target(target)))?,
-            view,
+            defaults,
         );
         let key = (
             pin.kind.clone(),
@@ -71,9 +72,14 @@ pub fn pin_targets(
     Ok(result)
 }
 
-fn with_default_view(mut pin: Pin, view: crate::stack_settings::View) -> Pin {
-    if pin.kind == "folder" && view != crate::stack_settings::View::Fan {
-        pin.stack = Some(crate::stack_settings::Settings { view, limit: None });
+fn with_defaults(mut pin: Pin, defaults: &crate::config::stacks::PinDefaults) -> Pin {
+    let settings = crate::stack_settings::Settings {
+        view: defaults.view,
+        limit: None,
+        sort: defaults.sort,
+    };
+    if pin.kind == "folder" && settings != Default::default() {
+        pin.stack = Some(settings);
     }
     pin
 }
@@ -323,15 +329,40 @@ mod tests {
     }
 
     #[test]
-    fn new_folder_pins_open_as_the_default_view() {
-        use crate::stack_settings::View;
+    fn new_folder_pins_open_as_the_default_view_and_sort() {
+        use crate::config::stacks::PinDefaults;
+        use crate::stack_settings::{Sort, View};
         let folder = pins::folder_pin("/tmp");
-        assert!(with_default_view(folder.clone(), View::Fan).stack.is_none());
-        let grid = with_default_view(folder, View::Grid).stack.unwrap();
-        assert_eq!((grid.view, grid.limit), (View::Grid, None));
-        assert!(with_default_view(pins::app_pin("org.kde.dolphin"), View::Grid)
+        let defaults = |view, sort| PinDefaults {
+            view,
+            sort,
+            ..Default::default()
+        };
+        assert!(
+            with_defaults(folder.clone(), &defaults(View::Fan, Sort::Modified))
+                .stack
+                .is_none()
+        );
+        let grid = with_defaults(folder.clone(), &defaults(View::Grid, Sort::Modified))
             .stack
-            .is_none());
+            .unwrap();
+        assert_eq!(
+            (grid.view, grid.limit, grid.sort),
+            (View::Grid, None, Sort::Modified)
+        );
+        let added = with_defaults(folder, &defaults(View::Fan, Sort::Added))
+            .stack
+            .unwrap();
+        assert_eq!(
+            (added.view, added.limit, added.sort),
+            (View::Fan, None, Sort::Added)
+        );
+        assert!(with_defaults(
+            pins::app_pin("org.kde.dolphin"),
+            &defaults(View::Grid, Sort::Kind)
+        )
+        .stack
+        .is_none());
     }
 
     #[test]
@@ -367,7 +398,7 @@ mod tests {
             &[uri, root.join("missing").to_string_lossy().into_owned()],
             &mut current,
             None,
-            crate::stack_settings::View::Fan,
+            &Default::default(),
         )
         .is_err());
         assert_eq!(serde_json::to_string(&current).unwrap(), before);

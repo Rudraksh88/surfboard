@@ -88,6 +88,10 @@ Scope {
         const command = diff.command();
         check(command.includes("--video-limit") && command[command.indexOf("--video-limit") + 1] === "500000000"
             && !command.includes("--no-video-previews"), "the adapter gets the default video limit");
+        check(command[command.indexOf("--sort") + 1] === "modified", "the adapter sorts by Date Modified by default");
+        diff.sort = "kind";
+        check(diff.command()[diff.command().indexOf("--sort") + 1] === "kind", "the adapter gets the pin's sort");
+        diff.sort = "modified";
         select(["clip.mp4", "photo.png"]);
         preview("clip.mp4");
         preview("photo.png");

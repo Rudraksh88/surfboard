@@ -853,8 +853,8 @@ fn build_dock(app: &Application) {
             while let Ok(request) = control_rx.recv().await {
                 let result = {
                     let mut current = pins.borrow_mut();
-                    let view = config.borrow().stacks.new_pins.view;
-                    pinning::pin_targets(&request.targets, &mut current, None, view)
+                    let defaults = config.borrow().stacks.new_pins.clone();
+                    pinning::pin_targets(&request.targets, &mut current, None, &defaults)
                 };
                 if result.as_ref().is_ok_and(pinning::PinBatch::changed) {
                     send_pin_state(
@@ -1676,8 +1676,8 @@ fn build_dock(app: &Application) {
                 bridge::Command::PinDrop { uris, at } => {
                     let result = {
                         let mut p = pins.borrow_mut();
-                        let view = config.borrow().stacks.new_pins.view;
-                        pinning::pin_targets(uris, &mut p, *at, view)
+                        let defaults = config.borrow().stacks.new_pins.clone();
+                        pinning::pin_targets(uris, &mut p, *at, &defaults)
                     };
                     match result {
                         Ok(result) => {

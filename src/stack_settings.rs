@@ -10,17 +10,51 @@ pub enum View {
     Grid,
 }
 
+/// Sort by, as macOS's Dock offers it: dates newest first, Name and Kind A
+/// to Z (`surfboard-stack-folder --sort`). Date Modified is what folders
+/// have always shown.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Sort {
+    Name,
+    Added,
+    #[default]
+    Modified,
+    Created,
+    Kind,
+}
+
+impl Sort {
+    /// Unknown or missing values (a newer build's sort) read as the default.
+    pub fn lenient(value: &serde_json::Value) -> Self {
+        serde_json::from_value(value.clone()).unwrap_or_default()
+    }
+
+    /// The name the open message and the adapter's `--sort` use.
+    pub fn name(self) -> &'static str {
+        match self {
+            Sort::Name => "name",
+            Sort::Added => "added",
+            Sort::Modified => "modified",
+            Sort::Created => "created",
+            Sort::Kind => "kind",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Serialize, PartialEq, Eq)]
 pub struct Settings {
     pub view: View,
     /// None follows the selected view's default (Fan 8, Grid 50).
     pub limit: Option<u8>,
+    pub sort: Sort,
 }
 
 /// Hand-written and lenient because these settings live inside the pins file:
 /// a derived impl would reject the whole store over one unknown field value,
-/// e.g. a view added by a newer build. Unknown views fall back to Fan, and a
-/// limit outside 1..=50 (zero, negative, non-integer) to the view's default.
+/// e.g. a view added by a newer build. Unknown views fall back to Fan, a
+/// limit outside 1..=50 (zero, negative, non-integer) to the view's default
+/// and an unknown sort to Date Modified.
 impl<'de> Deserialize<'de> for Settings {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = serde_json::Value::deserialize(deserializer)?;
@@ -34,6 +68,7 @@ impl<'de> Deserialize<'de> for Settings {
                 .as_u64()
                 .filter(|n| (1..=50).contains(n))
                 .map(|n| n as u8),
+            sort: Sort::lenient(&value["sort"]),
         })
     }
 }
@@ -56,6 +91,7 @@ impl Settings {
 pub enum Change {
     View(View),
     Limit(Option<u8>),
+    Sort(Sort),
 }
 
 pub fn update(pins: &mut Vec<Pin>, id: &str, change: &Change) -> Result<(), String> {
@@ -82,6 +118,7 @@ fn update_with(
             }
             settings.limit = limit;
         }
+        Change::Sort(sort) => settings.sort = sort,
     }
     pin.stack = Some(settings);
     save(&next)?;
@@ -123,10 +160,10 @@ mod tests {
             ..Default::default()
         };
         let fan = Settings::default();
-        let grid = Settings { view: View::Grid, limit: None };
+        let grid = Settings { view: View::Grid, ..Default::default() };
         assert_eq!(fan.effective_limit(&defaults), 12);
         assert_eq!(grid.effective_limit(&defaults), 30);
-        let explicit = Settings { view: View::Grid, limit: Some(5) };
+        let explicit = Settings { view: View::Grid, limit: Some(5), ..Default::default() };
         assert_eq!(explicit.effective_limit(&defaults), 5);
     }
 
@@ -153,7 +190,8 @@ mod tests {
             loaded[0].stack.unwrap(),
             Settings {
                 view: View::Grid,
-                limit: Some(20)
+                limit: Some(20),
+                sort: Sort::Modified,
             }
         );
         assert!(loaded[1].stack.is_none());
@@ -184,6 +222,40 @@ mod tests {
         .is_err());
         update_with(&mut loaded, &id, &Change::Limit(None), save).unwrap();
         assert_eq!(loaded[0].stack.unwrap().effective_limit(&Default::default()), 8);
+        update_with(&mut loaded, &id, &Change::Sort(Sort::Added), save).unwrap();
+        let saved: Vec<Pin> = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved[0].stack.unwrap().sort, Sort::Added);
+        assert_eq!(saved[0].stack.unwrap().view, View::Fan);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn sorts_read_leniently_and_change_by_name() {
+        for (json, sort) in [
+            (r#"{}"#, Sort::Modified),
+            (r#"{"sort":"name"}"#, Sort::Name),
+            (r#"{"sort":"added"}"#, Sort::Added),
+            (r#"{"sort":"created"}"#, Sort::Created),
+            (r#"{"sort":"kind","view":"grid"}"#, Sort::Kind),
+            (r#"{"sort":"size"}"#, Sort::Modified),
+            (r#"{"sort":3}"#, Sort::Modified),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<Settings>(json).unwrap().sort,
+                sort,
+                "{json}"
+            );
+        }
+        let change: Change = serde_json::from_str(r#"{"setting":"sort","value":"kind"}"#).unwrap();
+        assert!(matches!(change, Change::Sort(Sort::Kind)));
+        assert!(serde_json::from_str::<Change>(r#"{"setting":"sort","value":"size"}"#).is_err());
+        assert_eq!(
+            serde_json::to_value(Settings {
+                sort: Sort::Created,
+                ..Default::default()
+            })
+            .unwrap()["sort"],
+            "created"
+        );
     }
 }

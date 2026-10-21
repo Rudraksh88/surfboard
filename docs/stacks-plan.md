@@ -89,10 +89,13 @@ release. They are not a file-manager replacement.
   subset (initial default 8). More items remain available through Open in Dolphin.
 - Refresh the selection on each opening. No recursive scan, full-folder UI model,
   background indexing daemon, or persistent arrival-history database.
-- Initial recent order matches `ls -t`: modified time descending, with deterministic
-  filename ties. This deliberately replaces the earlier arrival-history policy.
-  Call the setting **Recently modified**, not Date Added. Name/size sorting can
-  follow without redesigning the adapter.
+- Order is per pin, from **Sort by** in the folder menu (2026-10-21,
+  [stacks sorting](stacks-sorting.md)): Name, Date Added, Date Modified, Date
+  Created, Kind. Date Modified stays the default and what pins without a sort
+  show: `ls -t`, modified time descending, ties in name order. Date Added has
+  no Linux timestamp and comes from the `stat` alone (birth time, or the status
+  change after the last write); the earlier arrival-history policy stays
+  replaced.
 - Hidden entries are off by default. Local folders, mounted paths, and symlinked
   folders use the same adapter. Unavailable/denied/empty are explicit states.
 - Grid type-to-filter searches folder entry names before selecting the best 50

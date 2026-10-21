@@ -169,6 +169,7 @@ pub struct Launch {
     pub folder: PathBuf,
     pub grid: bool,
     pub limit: Option<u32>,
+    pub sort: crate::stack_settings::Sort,
     pub pin_x: f64,
     pub bottom: u32,
     pub cache: Option<PathBuf>,
@@ -183,6 +184,7 @@ impl Launch {
             folder: home().join("Downloads"),
             grid: false,
             limit: None,
+            sort: Default::default(),
             pin_x: -1.0,
             bottom: 90,
             cache: None,
@@ -229,6 +231,7 @@ pub fn command(runtime: &Runtime, launch: &Launch) -> Command {
         .env("SURFBOARD_STACK_BOTTOM", launch.bottom.to_string())
         .env("SURFBOARD_STACK_TIMEOUT", launch.timeout.to_string())
         .env("SURFBOARD_STACK_LIMIT", limit.to_string())
+        .env("SURFBOARD_STACK_SORT", launch.sort.name())
         .env("SURFBOARD_STACK_BACKEND", &runtime.backend)
         .env("SURFBOARD_STACK_CACHE", path(&launch.cache))
         .env("SURFBOARD_STACK_CAPTURE", path(&launch.capture));
@@ -240,7 +243,7 @@ fn format_float(value: f64) -> String {
 }
 
 const USAGE: &str = "usage: surfboard --stacks [--folder PATH] [--view fan|grid] [--limit N] \
-[--pin-x X] [--bottom PX] [--cache DIR] [--capture PNG] [--timeout MS] [--host] [--check]";
+[--sort name|added|modified|created|kind] [--pin-x X] [--bottom PX] [--cache DIR] [--capture PNG] [--timeout MS] [--host] [--check]";
 
 /// `surfboard --stacks ...`: `--check` prints the resolved runtime, `--host`
 /// runs the resident helper protocol on stdin/stdout, otherwise a standalone
@@ -322,6 +325,11 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<(Launch, bool), Str
                     return Err("--limit must be between 1 and 50".into());
                 }
                 launch.limit = Some(limit as u32);
+            }
+            "--sort" => {
+                let sort = serde_json::Value::String(value()?.to_string_lossy().into_owned());
+                launch.sort = serde_json::from_value(sort)
+                    .map_err(|_| "--sort must be name, added, modified, created or kind")?;
             }
             "--pin-x" => {
                 launch.pin_x = number(value()?)?;
@@ -561,13 +569,15 @@ mod tests {
         assert_eq!((launch.host, launch.grid, launch.limit, launch.bottom, check), (false, false, None, 90, false));
         assert_eq!(launch.folder, home().join("Downloads"));
         let (launch, check) = parse(args(&["--host", "--view", "grid", "--limit=20", "--pin-x", "1300.5", "--bottom",
-                                           "0", "--timeout", "14000", "--cache", "c", "--capture", "p.png", "--check"]))
+                                           "0", "--timeout", "14000", "--cache", "c", "--capture", "p.png", "--check",
+                                           "--sort", "kind"]))
             .unwrap();
         assert!(launch.host && launch.grid && check);
+        assert_eq!(launch.sort, crate::stack_settings::Sort::Kind);
         assert_eq!((launch.limit, launch.pin_x, launch.bottom, launch.timeout), (Some(20), 1300.5, 0, 14000));
         assert_eq!((launch.cache, launch.capture), (Some(PathBuf::from("c")), Some(PathBuf::from("p.png"))));
         for bad in [&["--limit", "51"][..], &["--limit", "0"], &["--bottom", "-1"], &["--pin-x", "inf"],
-                    &["--view", "list"], &["--folder"], &["--nope"]] {
+                    &["--view", "list"], &["--folder"], &["--nope"], &["--sort", "size"]] {
             assert!(parse(args(bad)).is_err(), "{bad:?}");
         }
         // Folder names are bytes, in either form.
@@ -610,6 +620,7 @@ mod tests {
         assert!(get("QML_IMPORT_PATH").starts_with(&*imports.to_string_lossy()));
         assert_eq!(get("SURFBOARD_STACK_BACKEND"), runtime.backend.to_string_lossy());
         assert_eq!((get("SURFBOARD_STACK_VIEW"), get("SURFBOARD_STACK_LIMIT")), ("fan".into(), "8".into()));
+        assert_eq!(get("SURFBOARD_STACK_SORT"), "modified");
         assert_eq!((get("SURFBOARD_STACK_X"), get("SURFBOARD_STACK_BOTTOM")), ("-1.0".into(), "90".into()));
         assert!(!env.contains_key("SURFBOARD_STACK_TOOLTIP"), "hosted style comes with the first opening");
     }

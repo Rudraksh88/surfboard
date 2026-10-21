@@ -1,9 +1,25 @@
 const LIMITS = [1, 5, 8, 10, 15, 20, 30, 50];
 
+// Sort by, as macOS's Dock offers it; Date Modified is what folders showed
+// before there was a choice, and what an unknown value reads as.
+export const SORTS = [
+  { value: 'name', label: 'Name' },
+  { value: 'added', label: 'Date Added' },
+  { value: 'modified', label: 'Date Modified' },
+  { value: 'created', label: 'Date Created' },
+  { value: 'kind', label: 'Kind' },
+];
+
+export function folderSort(g) {
+  const sort = g.stack?.sort;
+  return SORTS.some(option => option.value === sort) ? sort : 'modified';
+}
+
 export function sameFolderState(a, b) {
   return a.folder_path === b.folder_path
     && (a.stack?.view ?? 'fan') === (b.stack?.view ?? 'fan')
-    && (a.stack?.limit ?? null) === (b.stack?.limit ?? null);
+    && (a.stack?.limit ?? null) === (b.stack?.limit ?? null)
+    && folderSort(a) === folderSort(b);
 }
 
 // `defaults`: Settings → Stacks → New folders, what "Default" means per view.
@@ -13,10 +29,16 @@ export function folderMenuItems(g, defaults = {}) {
   const limit = g.stack?.limit ?? null;
   const counts = [...new Set([...LIMITS, ...(Number.isInteger(limit) && limit >= 1 && limit <= 50 ? [limit] : [])])]
     .sort((a, b) => a - b);
+  const sort = folderSort(g);
   return [
     { type: 'header', label: g.name, icon: g.icon },
     { id: 'folder:stack', label: view === 'grid' ? 'Open Grid' : 'Open Fan' },
     { id: 'folder:open', label: 'Open in File Manager' },
+    { type: 'sep' },
+    { type: 'section', label: 'Sort by' },
+    ...SORTS.map(option => ({
+      id: `folder:sort:${option.value}`, label: option.label, radio: 'folder-sort', checked: sort === option.value,
+    })),
     { type: 'sep' },
     { type: 'section', label: 'View as' },
     { id: 'folder:view:fan', label: 'Fan', radio: 'folder-view', checked: view === 'fan' },
@@ -41,6 +63,8 @@ export function folderPreferenceCommand(action, pin) {
     change = { setting: 'limit', value: null };
   } else if (/^folder:limit:([1-9]|[1-4][0-9]|50)$/.test(action)) {
     change = { setting: 'limit', value: Number(action.slice('folder:limit:'.length)) };
+  } else if (SORTS.some(option => action === `folder:sort:${option.value}`)) {
+    change = { setting: 'sort', value: action.slice('folder:sort:'.length) };
   } else return null;
   return { type: 'stacksettings', id: pin.id, change };
 }

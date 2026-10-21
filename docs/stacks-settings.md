@@ -58,6 +58,7 @@ reject unknown fields, as elsewhere in the config.
 | `fan.bend` | 75 | 0–150 (layout-tested across the range) | slice 4 |
 | `new_pins.view` | `fan` | `fan`, `grid` | slice 4 |
 | `new_pins.fan_limit` / `grid_limit` | 8 / 50 | 1–50 | slice 4 |
+| `new_pins.sort` | `modified` | `name`, `added`, `modified`, `created`, `kind` | [sorting](stacks-sorting.md), 2026-10-21 |
 | `cache.preview_mib` | 64 | 16–4096 MiB, about 16 previews per MiB | slice 4 |
 
 Leaving Match dock plate copies the plate into `grid.glass` in the same patch,
@@ -331,6 +332,8 @@ cached. Rig run `st34-thumbs`.
   what "Default" means for Fan and Grid (8 and 50 unless changed), which the
   host resolves on each opening and the dock page shows in the folder menu as
   "Default (n)". A folder's own View as and Maximum items still win.
+  Since 2026-10-21 also the order (Sorted by, stored on the pin with the
+  view; [stacks sorting](stacks-sorting.md)).
 - **Preview cache:** a size in MiB (32 MiB to 4 GiB in the pop-up, 64 by
   default), about 16 previews per MiB: the default keeps about 1,024 previews
   against 64 before, and its bytes budget doubles to 64 MiB.

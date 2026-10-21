@@ -2,7 +2,7 @@
 //! colour, thumbnails, video previews, the Fan's curve, defaults for new folder
 //! pins and the preview cache. Choices and ranges: docs/stacks-settings.md.
 use super::{default_true, finite_or, normalize_hex_color, PlateShapePatch, PlateShapeSettings};
-use crate::stack_settings::View;
+use crate::stack_settings::{Sort, View};
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, Default, PartialEq)]
 pub struct StackSettings {
@@ -110,6 +110,8 @@ pub struct PinDefaults {
     pub fan_limit: u8,
     #[serde(default = "default_grid_limit")]
     pub grid_limit: u8,
+    #[serde(default, deserialize_with = "lenient_sort")]
+    pub sort: Sort,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
@@ -165,6 +167,7 @@ impl Default for PinDefaults {
             view: View::default(),
             fan_limit: default_fan_limit(),
             grid_limit: default_grid_limit(),
+            sort: Sort::default(),
         }
     }
 }
@@ -221,6 +224,11 @@ fn lenient_view<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vie
     } else {
         View::Fan
     })
+}
+
+fn lenient_sort<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Sort, D::Error> {
+    let value = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;
+    Ok(Sort::lenient(&value))
 }
 
 /// Present-but-null is `Some(None)`: "no limit" rather than "unchanged".
@@ -338,6 +346,9 @@ impl StackSettings {
             if let Some(value) = pins.grid_limit {
                 self.new_pins.grid_limit = value;
             }
+            if let Some(value) = pins.sort {
+                self.new_pins.sort = value;
+            }
         }
         if let Some(value) = patch.cache.as_ref().and_then(|cache| cache.preview_mib) {
             self.cache.preview_mib = value;
@@ -424,6 +435,8 @@ pub struct PinDefaultsPatch {
     pub fan_limit: Option<u8>,
     #[serde(default)]
     pub grid_limit: Option<u8>,
+    #[serde(default)]
+    pub sort: Option<Sort>,
 }
 
 #[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
@@ -485,6 +498,7 @@ mod tests {
             (settings.new_pins.fan_limit, settings.new_pins.grid_limit),
             (8, 50)
         );
+        assert_eq!(settings.new_pins.sort, Sort::Modified);
         let config: super::super::Config = serde_json::from_str("{}").unwrap();
         assert_eq!(config.stacks, StackSettings::default());
     }
@@ -495,7 +509,7 @@ mod tests {
             r##"{"grid":{"selection":"neon","selection_color":"blue","selection_opacity":3},
                 "thumbnails":{"frame_width":2.3,"corner_radius":-4,"frame_color":"#abc"},
                 "video":{"max_source_mb":0},"fan":{"bend":400.4},
-                "new_pins":{"view":"list","fan_limit":0,"grid_limit":200},
+                "new_pins":{"view":"list","fan_limit":0,"grid_limit":200,"sort":"size"},
                 "cache":{"preview_mib":1}}"##,
         )
         .unwrap();
@@ -513,6 +527,7 @@ mod tests {
             (settings.new_pins.fan_limit, settings.new_pins.grid_limit),
             (1, 50)
         );
+        assert_eq!(settings.new_pins.sort, Sort::Modified);
         assert_eq!(settings.cache.preview_mib, PREVIEW_MIB_MIN);
     }
 
@@ -559,7 +574,7 @@ mod tests {
                 r##"{"grid":{"selection":"custom","selection_color":"#ff0000","selection_opacity":0.5},
                     "thumbnails":{"shadow":false,"frame_width":9},
                     "video":{"max_source_mb":null},"fan":{"bend":90},
-                    "new_pins":{"view":"grid","grid_limit":30},"cache":{"preview_mib":256}}"##,
+                    "new_pins":{"view":"grid","grid_limit":30,"sort":"added"},"cache":{"preview_mib":256}}"##,
             ),
             &plate,
         );
@@ -577,6 +592,7 @@ mod tests {
             (settings.new_pins.fan_limit, settings.new_pins.grid_limit),
             (8, 30)
         );
+        assert_eq!(settings.new_pins.sort, Sort::Added);
         assert_eq!(settings.cache.preview_mib, 256);
 
         // Absent leaves the limit alone; a number sets it again.

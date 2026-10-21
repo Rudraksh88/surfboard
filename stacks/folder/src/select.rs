@@ -1,14 +1,45 @@
-//! One bounded selection: scan the folder's metadata, keep the newest `limit`
-//! matches and total every match for the Grid's header. No preview work here.
+//! One bounded selection: scan the folder's metadata, keep the first `limit`
+//! matches in the pin's sort order and total every match for the Grid's
+//! header. No preview work here.
 
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, PathBuf};
+use std::rc::Rc;
 
+use crate::collate;
 use crate::compat::{self, Json};
+use crate::kinds::{Kinds, Type};
 use crate::mime::{self, Types};
+
+/// Sort by, per folder pin (the folder menu, as macOS's Dock offers it):
+/// dates newest first, Name and Kind A to Z, ties by name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sort {
+    Name,
+    Added,
+    #[default]
+    Modified,
+    Created,
+    Kind,
+}
+
+impl Sort {
+    pub fn parse(text: &str) -> Option<Sort> {
+        Some(match text {
+            "name" => Sort::Name,
+            "added" => Sort::Added,
+            "modified" => Sort::Modified,
+            "created" => Sort::Created,
+            "kind" => Sort::Kind,
+            _ => return None,
+        })
+    }
+}
 
 #[derive(Clone)]
 pub struct Item {
@@ -66,14 +97,149 @@ pub fn mtime_ns(meta: &std::fs::Metadata) -> i128 {
     meta.mtime() as i128 * 1_000_000_000 + meta.mtime_nsec() as i128
 }
 
-pub fn select(folder: &OsStr, limit: usize, query: &str, hidden: bool, types: &Types) -> Result<Selection, Error> {
+fn ctime_ns(meta: &std::fs::Metadata) -> i128 {
+    meta.ctime() as i128 * 1_000_000_000 + meta.ctime_nsec() as i128
+}
+
+/// The birth time, from the same statx as the rest (no extra syscall); None
+/// on filesystems that keep none.
+fn btime_ns(meta: &std::fs::Metadata) -> Option<i128> {
+    let born = meta.created().ok()?;
+    Some(match born.duration_since(std::time::UNIX_EPOCH) {
+        Ok(after) => after.as_nanos() as i128,
+        Err(before) => -(before.duration().as_nanos() as i128),
+    })
+}
+
+/// Date Created: the birth time, else the modification time.
+pub fn created_ns(meta: &std::fs::Metadata) -> i128 {
+    btime_ns(meta).unwrap_or_else(|| mtime_ns(meta))
+}
+
+/// Date Added, which Linux does not record: the birth time, unless the
+/// entry's status changed after its last write (a move or rename into the
+/// folder, an extraction that kept an old modification time), then that
+/// change. An edit moves both times together and keeps the birth time.
+pub fn added_ns(meta: &std::fs::Metadata) -> i128 {
+    let changed = ctime_ns(meta);
+    let modified = mtime_ns(meta);
+    if changed > modified {
+        changed
+    } else {
+        btime_ns(meta).unwrap_or(modified)
+    }
+}
+
+/// What a selected entry sorts by: a date (newest first), or its name's
+/// collation key, after its kind label's for Kind (shared by every entry of
+/// that type).
+enum Key {
+    Date(i128),
+    Name(collate::Key),
+    Kind(Rc<collate::Key>, collate::Key),
+}
+
+struct Ranked {
+    name: Vec<u8>,
+    meta: std::fs::Metadata,
+    key: Key,
+}
+
+impl Ord for Ranked {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let names =
+            |x: &collate::Key, y: &collate::Key| x.cmp(y).then_with(|| collate::tiebreak(&self.name, &other.name));
+        match (&self.key, &other.key) {
+            (Key::Date(x), Key::Date(y)) => y.cmp(x).then_with(|| collate::cmp(&self.name, &other.name)),
+            (Key::Name(x), Key::Name(y)) => names(x, y),
+            (Key::Kind(i, x), Key::Kind(j, y)) => i.cmp(j).then_with(|| names(x, y)),
+            _ => unreachable!("one sort per selection"),
+        }
+    }
+}
+
+impl PartialOrd for Ranked {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Ranked {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Ranked {}
+
+/// A candidate's key before it is built: the name's goes unbuilt unless
+/// the candidate makes the selection.
+enum Pending {
+    Date(i128),
+    Name,
+    Kind(Rc<collate::Key>),
+}
+
+/// The first `limit` candidates so far, the last of them on top: each new
+/// one is compared with that last one only, mostly without building its key.
+struct Best {
+    limit: usize,
+    heap: BinaryHeap<Ranked>,
+}
+
+impl Best {
+    fn offer(&mut self, pending: Pending, name: Vec<u8>, meta: std::fs::Metadata) {
+        if self.heap.len() == self.limit {
+            let last = self.heap.peek().expect("limit is at least 1");
+            let order = match (&pending, &last.key) {
+                (Pending::Date(x), Key::Date(y)) => y.cmp(x).then_with(|| collate::cmp(&name, &last.name)),
+                (Pending::Name, Key::Name(key)) => {
+                    collate::cmp_with(&name, key).then_with(|| collate::tiebreak(&name, &last.name))
+                }
+                (Pending::Kind(label), Key::Kind(last_label, key)) => label
+                    .cmp(last_label)
+                    .then_with(|| collate::cmp_with(&name, key))
+                    .then_with(|| collate::tiebreak(&name, &last.name)),
+                _ => unreachable!("one sort per selection"),
+            };
+            if order != Ordering::Less {
+                return;
+            }
+            self.heap.pop();
+        }
+        let key = match pending {
+            Pending::Date(date) => Key::Date(date),
+            Pending::Name => Key::Name(collate::key(&name)),
+            Pending::Kind(label) => Key::Kind(label, collate::key(&name)),
+        };
+        self.heap.push(Ranked { name, meta, key });
+    }
+}
+
+pub fn select(
+    folder: &OsStr,
+    limit: usize,
+    query: &str,
+    hidden: bool,
+    sort: Sort,
+    types: &Types,
+    kinds: &Kinds,
+) -> Result<Selection, Error> {
     if !(1..=50).contains(&limit) {
         return Err(Error::Limit);
     }
     let folder = compat::absolute(folder);
     let query = compat::casefold(query);
     let mut totals = Totals::default();
-    let mut candidates = Vec::new();
+    let mut best = Best { limit, heap: BinaryHeap::with_capacity(limit + 1) };
+    // Each kind label's collation key, by MIME type, built on first sight.
+    let mut labels: Vec<Option<Rc<collate::Key>>> = Vec::new();
+    let mut label = |mime: Type| {
+        if labels.len() <= mime {
+            labels.resize(mime + 1, None);
+        }
+        labels[mime].get_or_insert_with(|| Rc::new(collate::key(kinds.label(mime).as_bytes()))).clone()
+    };
     for entry in std::fs::read_dir(&folder).map_err(Error::Io)? {
         let Ok(entry) = entry else {
             continue;
@@ -86,9 +252,14 @@ pub fn select(folder: &OsStr, limit: usize, query: &str, hidden: bool, types: &T
         if !query.is_empty() && !compat::casefold(&String::from_utf8_lossy(&name)).contains(&query) {
             continue;
         }
-        // Follows symlinks, as os.DirEntry.stat() does.
-        let path = compat::join(&folder, &name);
-        let Ok(meta) = std::fs::metadata(&path) else {
+        // Follows symlinks, as os.DirEntry.stat() does. The entry's own
+        // metadata is a statx relative to the open folder (no walk of the
+        // whole path per entry); only a symlink needs its target's.
+        let meta = match entry.metadata() {
+            Ok(meta) if meta.file_type().is_symlink() => std::fs::metadata(compat::join(&folder, &name)),
+            other => other,
+        };
+        let Ok(meta) = meta else {
             totals.skipped += 1;
             continue;
         };
@@ -101,20 +272,20 @@ pub fn select(folder: &OsStr, limit: usize, query: &str, hidden: bool, types: &T
         } else {
             totals.bytes += meta.len();
         }
-        candidates.push((name, path, meta));
+        match sort {
+            Sort::Modified => best.offer(Pending::Date(mtime_ns(&meta)), name, meta),
+            Sort::Added => best.offer(Pending::Date(added_ns(&meta)), name, meta),
+            Sort::Created => best.offer(Pending::Date(created_ns(&meta)), name, meta),
+            Sort::Name => best.offer(Pending::Name, name, meta),
+            Sort::Kind => best.offer(Pending::Kind(label(kinds.of(&name, meta.is_dir()))), name, meta),
+        }
     }
-    // Newest first, then by name, as heapq.nsmallest on (-mtime_ns, name).
-    let order = |a: &(Vec<u8>, PathBuf, std::fs::Metadata), b: &(Vec<u8>, PathBuf, std::fs::Metadata)| {
-        mtime_ns(&b.2).cmp(&mtime_ns(&a.2)).then_with(|| compat::py_cmp(&a.0, &b.0))
-    };
-    if candidates.len() > limit {
-        candidates.select_nth_unstable_by(limit - 1, order);
-        candidates.truncate(limit);
-    }
-    candidates.sort_by(order);
-    let items = candidates
+    let items = best
+        .heap
+        .into_sorted_vec()
         .into_iter()
-        .map(|(name, path, meta)| {
+        .map(|Ranked { name, meta, .. }| {
+            let path = compat::join(&folder, &name);
             let directory = meta.is_dir();
             let mime = if directory {
                 "inode/directory".to_string()
@@ -277,11 +448,12 @@ mod tests {
             stamp(&file, i * 1_000_000);
         }
         let types = Types::builtin();
-        let result = select(root.as_os_str(), 50, "", false, &types).unwrap();
+        let kinds = Kinds::system();
+        let result = select(root.as_os_str(), 50, "", false, Sort::Modified, &types, &kinds).unwrap();
         assert_eq!(result.totals.entries, 8600);
         assert_eq!(result.items.len(), 50);
         assert_eq!(names(&result)[0], "entry-08599.txt");
-        let filtered = select(root.as_os_str(), 8, "00001", false, &types).unwrap();
+        let filtered = select(root.as_os_str(), 8, "00001", false, Sort::Modified, &types, &kinds).unwrap();
         assert_eq!(names(&filtered)[0], "entry-00001.txt");
         fs::remove_dir_all(root).unwrap();
     }
@@ -300,12 +472,32 @@ mod tests {
         let link = root.join("link");
         std::os::unix::fs::symlink(&folder, &link).unwrap();
         let types = Types::builtin();
-        let result = select(link.as_os_str(), 50, "", false, &types).unwrap();
+        let kinds = Kinds::system();
+        let result = select(link.as_os_str(), 50, "", false, Sort::Modified, &types, &kinds).unwrap();
         expected.sort();
         assert_eq!(names(&result), expected);
         assert!(result.items.iter().any(|i| i.name.contains(&b'\n') && i.uri.contains("%0A")));
         assert_eq!(result.items[0].path, link.join(" leading space "));
-        assert_eq!(select(link.as_os_str(), 50, "", true, &types).unwrap().items.len(), 5);
+        assert_eq!(select(link.as_os_str(), 50, "", true, Sort::Modified, &types, &kinds).unwrap().items.len(), 5);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn symlinked_entries_take_their_targets_metadata() {
+        let root = temp();
+        let folder = root.join("folder");
+        fs::create_dir(&folder).unwrap();
+        let target = root.join("target.bin");
+        fs::write(&target, b"twelve bytes").unwrap();
+        fs::create_dir(root.join("target dir")).unwrap();
+        std::os::unix::fs::symlink(&target, folder.join("file link")).unwrap();
+        std::os::unix::fs::symlink(root.join("target dir"), folder.join("folder link")).unwrap();
+        std::os::unix::fs::symlink(root.join("gone"), folder.join("dangling")).unwrap();
+        let (types, kinds) = (Types::builtin(), Kinds::system());
+        let result = select(folder.as_os_str(), 50, "", false, Sort::Name, &types, &kinds).unwrap();
+        assert_eq!(names(&result), ["file link", "folder link"]);
+        assert_eq!((result.items[0].size, result.items[1].directory), (12, true));
+        assert_eq!((result.totals.matches, result.totals.skipped, result.totals.directories), (2, 1, 1));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -320,11 +512,12 @@ mod tests {
         }
         fs::write(root.join(".hidden"), vec![b'x'; 1000]).unwrap();
         let types = Types::builtin();
-        let result = select(root.as_os_str(), 5, "", false, &types).unwrap();
+        let kinds = Kinds::system();
+        let result = select(root.as_os_str(), 5, "", false, Sort::Modified, &types, &kinds).unwrap();
         assert_eq!(result.items.len(), 5);
         assert_eq!((result.totals.matches, result.totals.directories), (63, 3));
         assert_eq!(result.totals.bytes, (0..60).sum::<u64>());
-        let filtered = select(root.as_os_str(), 5, "DIR", false, &types).unwrap();
+        let filtered = select(root.as_os_str(), 5, "DIR", false, Sort::Modified, &types, &kinds).unwrap();
         assert_eq!((filtered.totals.matches, filtered.totals.directories, filtered.totals.bytes), (3, 3, 0));
         fs::remove_dir_all(root).unwrap();
     }
@@ -332,9 +525,10 @@ mod tests {
     #[test]
     fn invalid_limit_and_missing_folder() {
         let types = Types::builtin();
-        assert!(matches!(select(OsStr::new("/tmp"), 51, "", false, &types), Err(Error::Limit)));
-        assert!(matches!(select(OsStr::new("/tmp"), 0, "", false, &types), Err(Error::Limit)));
-        match select(OsStr::new("/nonexistent-surfboard-test-folder"), 50, "", false, &types) {
+        let kinds = Kinds::system();
+        assert!(matches!(select(OsStr::new("/tmp"), 51, "", false, Sort::Modified, &types, &kinds), Err(Error::Limit)));
+        assert!(matches!(select(OsStr::new("/tmp"), 0, "", false, Sort::Modified, &types, &kinds), Err(Error::Limit)));
+        match select(OsStr::new("/nonexistent-surfboard-test-folder"), 50, "", false, Sort::Modified, &types, &kinds) {
             Err(Error::Io(error)) => assert_eq!(error.kind(), io::ErrorKind::NotFound),
             _ => panic!("expected a missing folder"),
         }
@@ -343,7 +537,8 @@ mod tests {
     #[test]
     fn unavailable_reasons() {
         let types = Types::builtin();
-        let reason = |path: &Path| match select(path.as_os_str(), 50, "", false, &types) {
+        let kinds = Kinds::system();
+        let reason = |path: &Path| match select(path.as_os_str(), 50, "", false, Sort::Modified, &types, &kinds) {
             Err(Error::Io(error)) => Some(unavailable_reason(&error, path.as_os_str())),
             _ => None,
         };
@@ -382,6 +577,141 @@ mod tests {
         }
     }
 
+    /// Folder (inode/directory), JPEG, PNG and plain text, as
+    /// shared-mime-info names them.
+    fn kinds_fixture(root: &Path) -> Kinds {
+        let mime = root.join("mime");
+        for (file, comment) in [
+            ("inode/directory.xml", "folder"),
+            ("image/jpeg.xml", "JPEG image"),
+            ("image/png.xml", "PNG image"),
+            ("text/plain.xml", "plain text document"),
+        ] {
+            let path = mime.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, format!("<mime-type><comment>{comment}</comment></mime-type>")).unwrap();
+        }
+        fs::write(mime.join("globs2"), "50:image/jpeg:*.jpg\n50:image/png:*.png\n50:text/plain:*.txt\n").unwrap();
+        Kinds::new(vec![mime], vec![String::new()])
+    }
+
+    fn sorted(folder: &Path, sort: Sort, limit: usize, kinds: &Kinds) -> Vec<String> {
+        names(&select(folder.as_os_str(), limit, "", false, sort, &Types::builtin(), kinds).unwrap())
+    }
+
+    #[test]
+    fn name_and_kind_sort_like_the_file_manager() {
+        let root = temp();
+        let kinds = kinds_fixture(&root);
+        let folder = root.join("folder");
+        fs::create_dir(&folder).unwrap();
+        for name in ["file10.txt", "File2.txt", "file1.txt", "b.png", "a.jpg", "Z.jpg", "_notes.txt"] {
+            File::create(folder.join(name)).unwrap();
+        }
+        fs::create_dir(folder.join("Sub")).unwrap();
+        assert_eq!(
+            sorted(&folder, Sort::Name, 50, &kinds),
+            ["_notes.txt", "a.jpg", "b.png", "file1.txt", "File2.txt", "file10.txt", "Sub", "Z.jpg"]
+        );
+        // Folder, JPEG image, Plain text document, PNG image; by name within.
+        assert_eq!(
+            sorted(&folder, Sort::Kind, 50, &kinds),
+            ["Sub", "a.jpg", "Z.jpg", "_notes.txt", "file1.txt", "File2.txt", "file10.txt", "b.png"]
+        );
+        assert_eq!(sorted(&folder, Sort::Kind, 3, &kinds), ["Sub", "a.jpg", "Z.jpg"]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn dates_added_created_and_modified() {
+        let root = temp();
+        let kinds = kinds_fixture(&root);
+        let (folder, elsewhere) = (root.join("folder"), root.join("elsewhere"));
+        fs::create_dir(&folder).unwrap();
+        fs::create_dir(&elsewhere).unwrap();
+        let pause = || std::thread::sleep(Duration::from_millis(20));
+        fs::write(folder.join("edited"), b"first").unwrap();
+        pause();
+        fs::write(elsewhere.join("moved"), b"made elsewhere").unwrap();
+        pause();
+        fs::write(folder.join("new"), b"made here").unwrap();
+        pause();
+        fs::rename(elsewhere.join("moved"), folder.join("moved")).unwrap();
+        pause();
+        fs::write(folder.join("edited"), b"edited later").unwrap();
+        if fs::metadata(folder.join("new")).unwrap().created().is_err() {
+            eprintln!("no birth times here: Date Added and Created checks skipped");
+            return fs::remove_dir_all(root).unwrap();
+        }
+        // The move counts as arrival, the edit does not.
+        assert_eq!(sorted(&folder, Sort::Added, 50, &kinds), ["moved", "new", "edited"]);
+        assert_eq!(sorted(&folder, Sort::Created, 50, &kinds), ["new", "moved", "edited"]);
+        assert_eq!(sorted(&folder, Sort::Modified, 50, &kinds), ["edited", "new", "moved"]);
+        // An extraction keeps an old modification time; it arrived now.
+        let extracted = folder.join("extracted");
+        fs::write(&extracted, b"x").unwrap();
+        stamp(&extracted, 1_000_000_000);
+        assert_eq!(sorted(&folder, Sort::Added, 1, &kinds), ["extracted"]);
+        assert_eq!(sorted(&folder, Sort::Modified, 50, &kinds).last().unwrap(), "extracted");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn bounded_selection_equals_a_full_sort() {
+        let root = temp();
+        let kinds = kinds_fixture(&root);
+        let folder = root.join("folder");
+        fs::create_dir(&folder).unwrap();
+        // Repeating dates, names that differ only in case or zeros, digits,
+        // punctuation, non-ASCII and folders.
+        let stems = ["img", "IMG", "Img 2", "img 10", "img 02", "_a", "é", "e", "Zz", "notes", "日本"];
+        let extensions = [".jpg", ".png", ".txt", ".JPG", ""];
+        let mut i = 0u64;
+        for stem in stems {
+            for extension in extensions {
+                let path = folder.join(format!("{stem}{extension}"));
+                if extension.is_empty() && i % 2 == 0 {
+                    fs::create_dir(&path).unwrap();
+                } else {
+                    File::create(&path).unwrap();
+                }
+                stamp(&path, (i * 7919 % 13) * 1_000_000_000);
+                i += 1;
+            }
+        }
+        let all: Vec<(Vec<u8>, std::fs::Metadata)> = fs::read_dir(&folder)
+            .unwrap()
+            .map(|e| e.unwrap())
+            .map(|e| (e.file_name().into_vec(), e.metadata().unwrap()))
+            .collect();
+        for sort in [Sort::Name, Sort::Added, Sort::Modified, Sort::Created, Sort::Kind] {
+            let mut reference: Vec<Ranked> = all
+                .iter()
+                .map(|(name, meta)| {
+                    let key = match sort {
+                        Sort::Modified => Key::Date(mtime_ns(meta)),
+                        Sort::Added => Key::Date(added_ns(meta)),
+                        Sort::Created => Key::Date(created_ns(meta)),
+                        Sort::Name => Key::Name(collate::key(name)),
+                        Sort::Kind => Key::Kind(
+                            Rc::new(collate::key(kinds.label(kinds.of(name, meta.is_dir())).as_bytes())),
+                            collate::key(name),
+                        ),
+                    };
+                    Ranked { name: name.clone(), meta: meta.clone(), key }
+                })
+                .collect();
+            reference.sort();
+            let expected: Vec<String> =
+                reference.iter().map(|r| String::from_utf8_lossy(&r.name).into_owned()).collect();
+            for limit in [1, 2, 7, 50] {
+                let got = sorted(&folder, sort, limit, &kinds);
+                assert_eq!(got, expected[..limit.min(expected.len())], "{sort:?} limit {limit}");
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn json_fields_match_the_python_adapter() {
         let root = temp();
@@ -390,7 +720,8 @@ mod tests {
         stamp(&file, 1_500_000_000_123_456_789);
         fs::create_dir(root.join("sub")).unwrap();
         let types = Types::builtin();
-        let selection = select(root.as_os_str(), 50, "", false, &types).unwrap();
+        let kinds = Kinds::system();
+        let selection = select(root.as_os_str(), 50, "", false, Sort::Modified, &types, &kinds).unwrap();
         let image = selection.items.iter().find(|i| !i.directory).unwrap();
         let uri = compat::file_uri(&file);
         assert_eq!(

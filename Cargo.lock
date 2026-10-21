@@ -1913,6 +1913,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "turbojpeg",
+ "unicode-normalization",
 ]
 
 [[package]]

@@ -737,6 +737,20 @@ mod tests {
         ));
         assert!(parse_settings(r#"{"type":"stackscommit","patch":{"grid":{"blur":1}}}"#).is_none());
         assert!(matches!(
+            parse_settings(r#"{"type":"stackscommit","patch":{"new_pins":{"sort":"added"}}}"#),
+            Some(SettingsCommand::StacksCommit { patch })
+                if patch.new_pins.as_ref().is_some_and(|pins| pins.sort == Some(crate::stack_settings::Sort::Added))
+        ));
+        assert!(matches!(
+            parse(
+                r#"{"type":"stacksettings","id":"pin","change":{"setting":"sort","value":"kind"}}"#
+            ),
+            Some(Command::StackSettings {
+                change: crate::stack_settings::Change::Sort(crate::stack_settings::Sort::Kind),
+                ..
+            })
+        ));
+        assert!(matches!(
             parse_settings(
                 r#"{"type":"layoutpreview","patch":{"icon_size":62,"max_zoom":2.1,"indicator_size":7}}"#
             ),

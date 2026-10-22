@@ -16,3 +16,4 @@ HeaderBackdrop 1.0 HeaderBackdrop.qml
 HeaderGlyph 1.0 HeaderGlyph.qml
 singleton ThumbnailStyle 1.0 ThumbnailStyle.qml
 singleton FanStyle 1.0 FanStyle.qml
+singleton IconKeeper 1.0 IconKeeper.qml

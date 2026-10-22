@@ -10,6 +10,9 @@ Status: slice 1 (parse, show, sort, filter, launch) is done: package release
 49, verified live by the user on 2026-10-22. That check found the helper
 hanging after some launches; package release 50 fixes it
 ([after the live check](#after-the-live-check--2026-10-22)), verified live too.
+Launcher icons are cached on disk, as previews are, in package release 51
+([icon cache](#launcher-icon-cache--2026-10-22)), verified live by the user on
+2026-10-23.
 Slices 2 and 3 have not started.
 
 ## Decisions (user, 2026-10-21)
@@ -188,6 +191,89 @@ do this before, for example opening a file whose handler is D-Bus-activated;
 launchers made it common. The earlier closing timeout on 2026-10-21 02:40
 came from the screen locker engaging mid-close, not from this.
 
+## Launcher icon cache — 2026-10-22
+
+The live check's nit: launcher icons decoded again on every opening. Fan and
+Grid destroy their items when they close, and Qt's pixmap cache keeps only
+about 2 MB of images nothing references (eight 256 px icons), which previews
+share. In the rig, on a folder of 67 launchers (Grid, 46 icons, 29 distinct;
+`launchprobe/`, run `lp-icons-1`), no icon was ready when its item appeared,
+on any opening: they arrived at a median of 153 to 192 ms and at most 281 to
+386 ms later. The user asked for caching like the file thumbnails', which
+also catches icon pack changes, `.desktop` edits and Menu Editor changes.
+
+**Decisions (user):** a launcher follows its own file. A Menu Editor edit
+shows where it changes that file (a stack on `~/.local/share/applications`,
+for example), and a symlink into `/usr/share/applications` keeps the system
+entry, as Dolphin shows it and KIO launches it.
+
+**How it works** (`stacks/native/appicons.{h,cpp}`, the `AppIcons` QML
+singleton):
+
+- On the GUI thread, `source(icon, 256)` resolves the icon to a file: an
+  absolute path as written, a theme name through `KIconLoader::iconPath`
+  (1.4–2.5 ms for 62 names once warm, 22.5 ms cold). The cache key hashes
+  that file's path, modification time and size, the size drawn, and (for a
+  theme that follows the color scheme) the scheme's style sheet. A hit
+  returns the PNG's URL.
+- A miss queues a draw on two low-priority worker threads: QImageReader as
+  Qt's Image decodes with a sourceSize (vectors fill the box, rasters only
+  shrink), a temporary file renamed into place. Until the PNG exists, a theme
+  icon shows through the icon theme (Quickshell's provider, KIconEngine) and
+  an absolute icon as its own file, so nothing looks different once the cache
+  takes over. An icon that cannot be drawn is not retried in that helper.
+- KDE recolors a theme's SVGs when the theme sets `FollowsColorScheme`
+  (Breeze, Papirus and several of the user's themes do). The worker applies
+  the same rewrite (`KIconLoaderPrivate::processSvg`: the
+  `current-color-scheme` style replaced by `KIconColors`' style sheet for the
+  palette, `.svgz` through KCompressionDevice).
+- Entries are about 22 KB at 256 px, in `$XDG_CACHE_HOME/surfboard/stack-icons`
+  (beside the previews; next to `--cache` when one is given). At most 512
+  are kept, the least recently used dropped (an entry's time is renewed at
+  most daily), and temporaries a killed helper left are swept after an hour.
+- IconKeeper still holds the decoded icons it saw last in memory, so a reopen
+  inside one helper needs no decode at all; the disk cache covers the rest
+  (more icons than it holds, and the first opening after a restart).
+
+What invalidates an entry: a `.desktop` edit that changes `Icon` (the adapter
+re-reads launchers on every opening), an icon theme switch (KIconLoader
+reloads on KDE's `iconChanged` signal; the resolved file differs), a theme
+upgrade or an icon file replaced in place (time and size), and another color
+scheme. Old entries age out.
+
+**Evidence:**
+
+- Costs, 62 icon names of the user's launchers, Zephyr theme: decoding the
+  originals at 256 took 289 ms (4.7 ms each); `QIcon::fromTheme().pixmap`
+  214 ms; the cached PNGs 33.5 ms (0.55 ms each, 1.35 MB). Uncompressed PNGs
+  decode in 21 ms but take ten times the space; 192 px would blur the Grid on
+  a 2x output.
+- Fidelity: the cached icons against KIconEngine's pixmaps under the user's
+  platform theme, centred on its square canvas: 38 of 38 theme icons match
+  (mean channel difference under 1.5). Before the recoloring two symbolic
+  ones (`system-search`, `update-low`) kept their built-in dark color.
+- Rig, the same 46 icons, medians and maxima after each item appeared:
+
+  | | opening 1 | opening 2 | openings 3–5 |
+  |---|---|---|---|
+  | before (`lp-icons-1`) | 192 / 386 ms | 153 / 281 ms | 165–187 / 288–306 ms |
+  | empty cache, first ever (`lp-icons-3a`) | 216 / 551 ms | 20 / 36 ms | ready at once |
+  | new helper, warm cache (`lp-icons-3b`) | 41 / 61 ms | ready at once | ready at once |
+
+  The first-ever 551 ms came from the cache's drawing competing with the
+  decode on screen; its workers now run at low priority.
+- Icon theme switch in a running helper (`lp-theme-1`, Zephyr to Papirus with
+  Plasma's `plasma-changeicons`, the rig's config restored afterwards): the
+  opening right after showed the 15 changed theme icons through the theme
+  while their entries were drawn; the next came all from the cache, 20 theme
+  icons on new entries and two (`helium-browser`, `rhun`, in neither theme)
+  on their old hicolor ones.
+- `appicons-test`: an absolute icon cached and a replaced file missing its old
+  entry, another size another entry, vector and raster sizing, a theme name
+  through a disposable theme, the color scheme's colors and another scheme
+  another entry (the same SVG by path is drawn as it is), missing and
+  undecodable icons, pruning.
+
 ## Limitations
 
 - A bare-language locale (`LANG=de`) reads as `de`, where Qt fills in `de_DE`;
@@ -195,6 +281,10 @@ came from the screen locker engaging mid-close, not from this.
 - A repeated `[Desktop Entry]` group after other groups is ignored (KConfig
   merges it); desktop files keep one.
 - A launcher is read on each opening and not cached: 4.5 µs each, measured
-  above.
+  above. Its icon's first opening ever decodes it from the theme while the
+  cache entry is drawn.
+- An icon added to a theme without a theme switch or upgrade resolves only
+  when KIconLoader looks again (a new helper); the cache follows what it
+  resolves.
 - Dropping a launcher on the dock, Desktop Actions and missing `TryExec` are
   slices 2 and 3.

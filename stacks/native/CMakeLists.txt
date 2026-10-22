@@ -4,6 +4,8 @@ set(CMAKE_CXX_STANDARD 17)
 find_package(Qt6 REQUIRED COMPONENTS Core Quick Qml GuiPrivate WaylandClient Widgets ShaderTools DBus)
 find_package(KF6KIO REQUIRED)
 find_package(KF6Config REQUIRED)
+find_package(KF6IconThemes REQUIRED)
+find_package(KF6Archive REQUIRED)
 find_package(KF6Service REQUIRED)
 find_package(KF6WindowSystem REQUIRED)
 find_package(PkgConfig REQUIRED)
@@ -19,7 +21,7 @@ qt_add_qml_module(stacks-native
     SOURCES framecompletion.h framecompletion.cpp surfacefade.h surfacefade.cpp
         fileactions.h fileactions.cpp actionlifetime.h actionlifetime.cpp
         tooltippaint.h tooltippaint.cpp tooltipsurface.h tooltipsurface.cpp
-        mimeicons.h mimeicons.cpp hostchannel.h hostchannel.cpp blurshape.h blurshape.cpp)
+        mimeicons.h mimeicons.cpp appicons.h appicons.cpp hostchannel.h hostchannel.cpp blurshape.h blurshape.cpp)
 qt_add_shaders(stacks-native thumbnail-shaders
     PREFIX "/surfboard/stacks"
     FILES thumbnail.frag vibrant.frag glassblob.frag edgeblur.frag backdropblur.frag)
@@ -29,6 +31,7 @@ target_link_libraries(stacks-native PUBLIC Qt6::Quick)
 target_link_libraries(stacks-native PRIVATE Qt6::GuiPrivate Qt6::WaylandClient PkgConfig::Wayland PkgConfig::Cairo)
 target_link_libraries(stacks-native PRIVATE Qt6::Widgets KF6::KIOWidgets KF6::KIOFileWidgets KF6::WindowSystem Qt6::DBus)
 target_link_libraries(stacks-native PUBLIC KF6::Service KF6::ConfigCore)
+target_link_libraries(stacks-native PRIVATE KF6::IconThemes KF6::Archive)
 target_include_directories(stacks-native PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 
 include(GNUInstallDirs)
@@ -67,6 +70,10 @@ if(BUILD_TESTING)
     target_link_libraries(mimeicons-test PRIVATE stacks-native Qt6::Test)
     add_test(NAME mimeicons COMMAND mimeicons-test)
     set_tests_properties(mimeicons PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LANGUAGE=C;LANG=C;LC_ALL=C")
+    qt_add_executable(appicons-test appicons_test.cpp)
+    target_link_libraries(appicons-test PRIVATE stacks-native Qt6::Test Qt6::Gui KF6::IconThemes)
+    add_test(NAME appicons COMMAND appicons-test)
+    set_tests_properties(appicons PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     qt_add_executable(blurshape-test blurshape_test.cpp)
     target_link_libraries(blurshape-test PRIVATE stacks-native Qt6::Test Qt6::DBus)
     add_test(NAME blurshape COMMAND blurshape-test)

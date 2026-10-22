@@ -43,10 +43,14 @@ Item {
     readonly property bool framed: !!preview && previewImage.status === Image.Ready
     // shared-mime-info icon for the file, falling back to the adapter's coarse name.
     readonly property string themeIcon: MimeIcons.themeIcon(root.uri, root.directory, root.icon)
-    // A missing launcher icon reads as a program, as KDE shows one.
+    // A launcher's icon from the on-disk icon cache (AppIcons) once drawn;
+    // until then a theme icon through the icon theme, a file as itself. A
+    // missing icon reads as a program, as KDE shows one.
     readonly property string appIconSource: !appIcon ? ""
-        : appIcon.startsWith("/") ? "file://" + appIcon.split("/").map(encodeURIComponent).join("/")
-        : Quickshell.iconPath(appIcon, true) || Quickshell.iconPath("application-x-executable")
+        : AppIcons.source(appIcon, IconKeeper.sourceSize.width)
+            || (appIcon.startsWith("/") ? "" : Quickshell.iconPath(appIcon, true))
+            || AppIcons.source("application-x-executable", IconKeeper.sourceSize.width)
+            || Quickshell.iconPath("application-x-executable")
     signal activated(string uri)
     signal menuRequested(var anchor, string uri, point position)
     signal dragRequested(string uri, string icon, string preview)
@@ -71,9 +75,11 @@ Item {
             id: iconImage
             anchors.fill: parent
             source: root.appIconSource || Quickshell.iconPath(root.themeIcon, true) || Quickshell.iconPath(root.icon)
-            sourceSize: Qt.size(256, 256)
+            sourceSize: IconKeeper.sourceSize
             asynchronous: true
-            fillMode: Image.PreserveAspectFit
+            fillMode: IconKeeper.fillMode
+            // Decoded once per helper, not per opening.
+            onStatusChanged: if (status === Image.Ready) IconKeeper.keep(source)
             smooth: true
             mipmap: true
             antialiasing: true // feathered quad edges under the Fan tilt

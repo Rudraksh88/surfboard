@@ -1,4 +1,5 @@
 #include "actionlifetime.h"
+#include <KIO/Global>
 #include <KIO/JobUiDelegate>
 #include <KIO/JobUiDelegateFactory>
 #include <KJob>
@@ -12,7 +13,19 @@ namespace {
 class TrackedDelegate final : public KIO::JobUiDelegate {
 public:
     TrackedDelegate(Flags flags, QWidget *window) : JobUiDelegate(flags, window) {}
+    // Errors become notifications through the dock, not message boxes. A
+    // cancelled job (the trust prompt's Cancel) is the user's choice.
+    void showErrorMessage() override {
+        const auto *finished = job();
+        if (!finished || finished->error() == KJob::KilledJobError
+            || finished->error() == KIO::ERR_USER_CANCELED)
+            return;
+        ActionLifetime::instance()->reportJob(job(), finished->errorString());
+    }
 protected:
+    void slotWarning(KJob *warned, const QString &message) override {
+        if (isAutoWarningHandlingEnabled()) ActionLifetime::instance()->reportJob(warned, message);
+    }
     bool setJob(KJob *job) override {
         if (!JobUiDelegate::setJob(job)) return false;
         ActionLifetime::instance()->track(job);
@@ -64,6 +77,11 @@ void ActionLifetime::track(QObject *object) {
         emit changed();
     });
     emit changed();
+}
+
+void ActionLifetime::reportJob(KJob *job, const QString &message) {
+    const auto name = job ? job->property(subject).toString() : QString();
+    emit failed(name.isEmpty() ? tr("Folder stack action failed") : tr("Couldn't open %1").arg(name), message);
 }
 
 void ActionLifetime::keepClipboard() {

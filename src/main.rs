@@ -919,7 +919,7 @@ fn build_dock(app: &Application) {
                 Ok(result) => send_pin_result(&view, &result.already_app_ids),
                 Err(error) => {
                     eprintln!("[stack-pin] {error}");
-                    notify::error(pinning::REFUSED, &error.notice());
+                    notify::action_error(pinning::REFUSED, &error.notice());
                 }
             }
         })
@@ -1483,7 +1483,10 @@ fn build_dock(app: &Application) {
                         stacks.close();
                         send_pins(&webview, &mut resolver.borrow_mut(), &pins.borrow());
                     }
-                    send_presentation_result(&webview, id, result.err().as_deref());
+                    report_pin_change(
+                        "Couldn't change the folder stack",
+                        result.err().as_deref(),
+                    );
                 }
                 bridge::Command::OpenFolder { id } => {
                     if let Some(path) = pins.borrow().iter().find(|p| p.id == *id).and_then(Pin::folder_path) {
@@ -1645,7 +1648,10 @@ fn build_dock(app: &Application) {
                             false,
                         );
                     }
-                    send_presentation_result(&webview, id, result.err().as_deref());
+                    report_pin_change(
+                        "Couldn't change the pin's name or icon",
+                        result.err().as_deref(),
+                    );
                 }
                 bridge::Command::ReloadPresentationIcon { id } => {
                     let spec = pins
@@ -1671,7 +1677,10 @@ fn build_dock(app: &Application) {
                         &last_json,
                         false,
                     );
-                    send_presentation_result(&webview, id, result.err().as_deref());
+                    report_pin_change(
+                        "Couldn't reload the pin's icon",
+                        result.err().as_deref(),
+                    );
                 }
                 bridge::Command::SetMatch { id, match_spec } => {
                     let result = {
@@ -1731,7 +1740,7 @@ fn build_dock(app: &Application) {
                         ),
                         Err(error) => {
                             eprintln!("[pin-drop] {error}");
-                            notify::error(pinning::REFUSED, &error.notice());
+                            notify::action_error(pinning::REFUSED, &error.notice());
                             send_drop_result(&webview, &[], &[]);
                         }
                     }
@@ -4061,10 +4070,16 @@ fn restart_service_command() -> std::process::Command {
 /// control-group kill mode replaces the host and every resident helper as one
 /// lifecycle, while --no-block avoids waiting on the very service being stopped.
 fn restart_surfboard_service() {
-    std::thread::spawn(|| match restart_service_command().status() {
-        Ok(status) if status.success() => {}
-        Ok(status) => eprintln!("[restart] systemctl exited with {status}"),
-        Err(error) => eprintln!("[restart] could not invoke systemctl: {error}"),
+    std::thread::spawn(|| {
+        let error = match restart_service_command().status() {
+            Ok(status) if status.success() => return,
+            Ok(status) => format!("systemctl exited with {status}."),
+            Err(error) => format!("systemctl could not run: {error}."),
+        };
+        eprintln!("[restart] {error}");
+        glib::MainContext::default().invoke(move || {
+            notify::action_error("Couldn't restart Surfboard", &error);
+        });
     });
 }
 
@@ -4083,13 +4098,12 @@ mod maintenance_action_tests {
     }
 }
 
-fn send_presentation_result(webview: &WebView, id: &str, error: Option<&str>) {
-    let payload = serde_json::json!({ "id": id, "error": error });
-    let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
-    let script = format!(
-        "window.__dock && window.__dock.presentationResult && window.__dock.presentationResult({json});"
-    );
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+/// Name, icon and stack-setting changes from the dock's menus say something
+/// only when they fail.
+fn report_pin_change(summary: &str, error: Option<&str>) {
+    if let Some(error) = error {
+        notify::action_error(summary, error);
+    }
 }
 
 fn send_match_result(webview: &WebView, id: &str, error: Option<&str>) {
@@ -4272,7 +4286,8 @@ fn show_native_menu(
     // dead handle and retry once on a fresh spawn.
     for _ in 0..2 {
         if !ensure_menu_helper(webview, menu_helper, menu_open) {
-            report_menu_lost(webview, &token); // spawn failure already reported
+            report_menu_lost(webview, &token); // spawn failure already logged
+            menu_unavailable();
             return;
         }
         let delivered = menu_helper
@@ -4293,6 +4308,14 @@ fn show_native_menu(
     }
     eprintln!("[menu] helper is unreachable; menu dropped");
     report_menu_lost(webview, &token);
+    menu_unavailable();
+}
+
+fn menu_unavailable() {
+    notify::action_error(
+        "Couldn't show the menu",
+        "Surfboard's menu helper (surfboard-menu) is missing or could not start.",
+    );
 }
 
 /// The menu a helper process took with it: the open token, when the exiting
@@ -4655,9 +4678,16 @@ impl DialogHost {
         use std::io::Write;
 
         let line = serde_json::to_string(&spec).unwrap_or_else(|_| "{}".into());
+        let lost = || {
+            notify::action_error(
+                "Couldn't open the dialog",
+                "Surfboard's dialog helper (surfboard-dialog) is missing or could not start.",
+            );
+        };
         for _ in 0..2 {
             if !self.ensure() {
-                return; // spawn failure already reported
+                lost(); // the spawn failure is already logged
+                return;
             }
             let delivered = self
                 .0
@@ -4677,6 +4707,7 @@ impl DialogHost {
             }
         }
         eprintln!("[dialog] helper is unreachable; dialog dropped");
+        lost();
     }
 
     /// True when a live resident helper (existing or freshly spawned) holds the
@@ -5217,6 +5248,16 @@ fn show_thumbs(
 }
 
 fn push_thumb_event(webview: &WebView, event: &serde_json::Value) {
+    // The frontend turns window previews off for the session on this event.
+    if event["event"] == "unavailable" {
+        let reason = event["reason"]
+            .as_str()
+            .unwrap_or("the preview helper failed");
+        notify::background_error(
+            "Window previews are off",
+            &format!("They stay off until the Dock restarts ({reason})."),
+        );
+    }
     let event_json = serde_json::to_string(event).unwrap_or_else(|_| "{}".into());
     let js = format!(
         "window.__dock && window.__dock.thumbEvent && window.__dock.thumbEvent({event_json});"

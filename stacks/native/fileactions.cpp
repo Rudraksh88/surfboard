@@ -41,11 +41,13 @@ void launchUrl(const QUrl &url) {
         // bit asks first), a systemd unit of its own and an activation token
         // from the focused stack window.
         auto *job = new KIO::ApplicationLauncherJob(service);
+        job->setProperty(ActionLifetime::subject, service->name());
         job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, nullptr));
         job->start();
         return;
     }
     auto *job = new KIO::OpenUrlJob(url);
+    job->setProperty(ActionLifetime::subject, url.fileName());
     job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, nullptr));
     job->start();
 }
@@ -54,6 +56,7 @@ void launchAction(const KServiceAction &action) {
     // As launchUrl: KIO keeps the launcher's own path for its actions, so the
     // same trust check applies before the action's command runs.
     auto *job = new KIO::ApplicationLauncherJob(action);
+    job->setProperty(ActionLifetime::subject, QStringLiteral("%1 (%2)").arg(action.service()->name(), action.text()));
     job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, nullptr));
     job->start();
 }
@@ -127,6 +130,8 @@ FileActions::FileActions(QQuickItem *parent) : QQuickItem(parent) {
     connect(ActionLifetime::instance(), &ActionLifetime::changed, this, [this] {
         QMetaObject::invokeMethod(this, &FileActions::checkFinished, Qt::QueuedConnection);
     });
+    // KIO errors can arrive after the stack hid; FileActions stays resident.
+    connect(ActionLifetime::instance(), &ActionLifetime::failed, this, &FileActions::failed);
 }
 
 FileActions::~FileActions() {
@@ -155,7 +160,7 @@ void FileActions::cancelLookup() {
 void FileActions::showMenu(QQuickItem *anchor, const QUrl &url, const QPointF &point) {
     if (m_closing || interacting() || !anchor || !anchor->window() || !validTarget(url)) return;
     if (!qobject_cast<QApplication *>(QCoreApplication::instance())) {
-        emit failed(tr("Native file actions require QApplication."));
+        emit failed(tr("Couldn't show the menu"), tr("Native file actions require QApplication."));
         return;
     }
     cancelLookup();
@@ -168,7 +173,7 @@ void FileActions::showMenu(QQuickItem *anchor, const QUrl &url, const QPointF &p
     connect(job, &KJob::result, this, [this, job, revision, target, url, point] {
         if (m_closing || revision != m_revision || !target || !target->window()) return;
         m_lookup = nullptr;
-        if (job->error()) { emit failed(job->errorString()); return; }
+        if (job->error()) { emit failed(tr("Couldn't show the menu"), job->errorString()); return; }
         buildMenu(target, KFileItem(job->statResult(), url), point);
     });
 }
@@ -189,7 +194,9 @@ void FileActions::buildMenu(QQuickItem *anchor, const KFileItem &item, const QPo
     connect(menu, &QMenu::triggered, this, &FileActions::actionAccepted);
     auto *actions = new KFileItemActions(menu);
     actions->setItemListProperties(properties);
-    connect(actions, &KFileItemActions::error, this, &FileActions::failed);
+    connect(actions, &KFileItemActions::error, this, [this](const QString &message) {
+        emit failed(tr("Folder stack action failed"), message);
+    });
     const auto service = url.isLocalFile() ? applicationFor(url.toLocalFile()) : KService::Ptr();
     // A launcher's own actions come first, as in KDE's launchers.
     const auto launcherActions = FileActions::launcherActions(service);

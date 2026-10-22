@@ -11,6 +11,8 @@
 //!
 //! Each request carries an xdg-activation token minted from the dock's own
 //! surface at click time, so the launched window is allowed to take focus.
+//! A launch that fails comes back on the companion's stdout and becomes a
+//! notification naming the app.
 
 use std::cell::RefCell;
 use std::io::Write;
@@ -18,6 +20,7 @@ use std::process::{Child, Command, Stdio};
 
 use gtk4::gdk;
 use gtk4::gio;
+use gtk4::glib;
 use gtk4::prelude::*;
 
 const COMPANION: &str = "surfboard-klauncher";
@@ -55,13 +58,21 @@ pub fn open_folder(path: &str) {
         open_uri(&app_id, &uri);
     } else {
         eprintln!("[launch] No desktop handler for inode/directory; falling back to GIO for {uri}");
+        let name = std::path::Path::new(path)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.to_string());
         gio::AppInfo::launch_default_for_uri_async(
             &uri,
             None::<&gio::AppLaunchContext>,
             None::<&gio::Cancellable>,
-            |result| {
+            move |result| {
                 if let Err(error) = result {
                     eprintln!("[launch] open folder: {error}");
+                    crate::notify::action_error(
+                        &format!("Couldn't open {name}"),
+                        error.message(),
+                    );
                 }
             },
         );
@@ -102,11 +113,19 @@ fn mint_activation_token(app_id: &str) -> Option<String> {
 fn send(request: serde_json::Value) {
     COMPANION_CHILD.with(|cell| {
         let mut slot = cell.borrow_mut();
+        let lost = || {
+            let id = request["id"].as_str().unwrap_or_default();
+            crate::notify::action_error(
+                &format!("Couldn't open {}", app_name(id)),
+                &format!("Surfboard's launcher ({COMPANION}) is missing or could not start."),
+            );
+        };
         // A write failure means the companion died since we last checked
         // (killed, crashed): drop the dead handle and retry on a fresh spawn.
         for _ in 0..2 {
             if !ensure_running(&mut slot) {
-                return; // spawn failure already reported
+                lost(); // the spawn failure is already logged
+                return;
             }
             let delivered = slot
                 .as_mut()
@@ -119,7 +138,70 @@ fn send(request: serde_json::Value) {
             reap(&mut slot);
         }
         eprintln!("[launch] {COMPANION} is unreachable; request dropped: {request}");
+        lost();
     });
+}
+
+/// The app's name as menus show it, for a notification's summary.
+fn app_name(app_id: &str) -> String {
+    gio::DesktopAppInfo::new(&format!("{app_id}.desktop"))
+        .map(|info| info.display_name().to_string())
+        .unwrap_or_else(|| app_id.to_string())
+}
+
+/// Read the companion's reports of failed launches (one JSON line each) and
+/// post them on the main thread.
+fn watch_failures(child: &mut Child) {
+    let Some(stdout) = child.stdout.take() else {
+        return;
+    };
+    let (tx, rx) = async_channel::unbounded::<String>();
+    std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader};
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if tx.send_blocking(line).is_err() {
+                break;
+            }
+        }
+    });
+    glib::spawn_future_local(async move {
+        while let Ok(line) = rx.recv().await {
+            if let Some(failure) = parse_failure(&line) {
+                let name = failure.name.unwrap_or_else(|| app_name(&failure.id));
+                crate::notify::action_error(
+                    &format!("Couldn't open {name}"),
+                    &failure.error,
+                );
+            }
+        }
+    });
+}
+
+#[derive(Debug, PartialEq)]
+struct Failure {
+    id: String,
+    /// The app's name from KService, which still has it when GIO refuses an
+    /// entry whose program is missing.
+    name: Option<String>,
+    error: String,
+}
+
+fn parse_failure(line: &str) -> Option<Failure> {
+    let event: serde_json::Value = serde_json::from_str(line).ok()?;
+    if event["event"] != "failed" {
+        return None;
+    }
+    let bounded = |key: &str, limit| {
+        event[key]
+            .as_str()
+            .map(|text| text.chars().take(limit).collect::<String>())
+    };
+    Some(Failure {
+        id: bounded("id", 256)?,
+        name: bounded("name", 256).filter(|name| !name.trim().is_empty()),
+        error: bounded("error", 1000)?,
+    })
 }
 
 /// True when a live companion (existing or freshly spawned) holds the slot.
@@ -143,10 +225,11 @@ fn ensure_running(slot: &mut Option<Child>) -> bool {
     };
     match Command::new(&path)
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .spawn()
     {
-        Ok(child) => {
+        Ok(mut child) => {
+            watch_failures(&mut child);
             *slot = Some(child);
             true
         }
@@ -183,5 +266,34 @@ mod tests {
         let action = request("action", "org.kde.konsole", None, Some("NewWindow"));
         assert_eq!(action["action"], "NewWindow");
         assert!(action.get("uri").is_none());
+    }
+
+    #[test]
+    fn only_failure_reports_become_notifications() {
+        assert_eq!(
+            parse_failure(
+                r#"{"event":"failed","id":"org.example.App","name":"Example","error":"Could not find the program 'app'"}"#
+            ),
+            Some(Failure {
+                id: "org.example.App".to_string(),
+                name: Some("Example".to_string()),
+                error: "Could not find the program 'app'".to_string(),
+            })
+        );
+        assert_eq!(
+            parse_failure(r#"{"event":"failed","id":"x","error":"gone"}"#).and_then(|f| f.name),
+            None
+        );
+        assert_eq!(
+            parse_failure(r#"{"event":"started","id":"x","error":"y"}"#),
+            None
+        );
+        assert_eq!(parse_failure(r#"{"event":"failed","id":"x"}"#), None);
+        assert_eq!(parse_failure("not json"), None);
+        let long = format!(
+            r#"{{"event":"failed","id":"x","error":"{}"}}"#,
+            "e".repeat(5000)
+        );
+        assert_eq!(parse_failure(&long).unwrap().error.len(), 1000);
     }
 }

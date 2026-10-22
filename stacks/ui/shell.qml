@@ -14,7 +14,6 @@ Scope {
     property bool grid: Quickshell.env("SURFBOARD_STACK_VIEW") === "grid"
     property real progress: 0
     property bool closing: false
-    property string actionError: ""
     readonly property bool hosted: Quickshell.env("SURFBOARD_STACK_HOST") === "1"
     property bool hostGone: false
     property string token: ""
@@ -54,6 +53,11 @@ Scope {
             app.close();
             if (!panel.visible && !fileActions.dragging) fileActions.finishPopup();
         }
+    }
+    // Errors go to the dock, which posts them as notifications.
+    function notify(summary, body) {
+        if (hosted) host.send({event: "notify", summary: summary, body: body});
+        else console.warn(summary + ":", body);
     }
     function report(event) {
         const message = {event: event, token: token, view: grid ? "grid" : "fan",
@@ -139,7 +143,6 @@ Scope {
         outputScale = Number(message.scale) > 0 ? Number(message.scale) : 0;
         finalFrame.cancel();
         closing = false;
-        actionError = "";
         // Reset search before refreshing; clearing its text emits filterChanged.
         source.cancel();
         gridView.resetSession();
@@ -341,7 +344,7 @@ Scope {
                     if (accepted || requested) app.close();
                 }
                 onFinished: Qt.quit()
-                onFailed: message => { app.actionError = message; actionErrorTimer.restart(); }
+                onFailed: (summary, message) => app.notify(summary, message)
                 onInteractingChanged: {
                     if (dragging) { filterDelay.stop(); source.cancel(); }
                     if (!interacting && app.pendingOpen) Qt.callLater(() => {
@@ -421,14 +424,6 @@ Scope {
                 maximumWidth: parent.width-20
                 opacity: surfaceFade.available ? 1 : app.progress
             }
-            TooltipLabel {
-                anchors.top: parent.top
-                anchors.horizontalCenter: parent.horizontalCenter
-                visible: !!app.actionError
-                text: app.actionError
-                maximumWidth: parent.width-20
-            }
-            Timer { id: actionErrorTimer; interval: 5000; onTriggered: app.actionError = "" }
         }
     }
 }

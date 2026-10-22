@@ -111,6 +111,13 @@ impl Requests {
     }
 }
 
+/// A helper's notification request, bounded: the summary and KIO's reason.
+fn notice(message: &Value) -> Option<(String, String)> {
+    let summary: String = message["summary"].as_str()?.chars().take(200).collect();
+    let body: String = message["body"].as_str()?.chars().take(1000).collect();
+    (!summary.trim().is_empty()).then_some((summary, body))
+}
+
 #[derive(Clone)]
 pub struct Stacks(Rc<Inner>);
 
@@ -239,7 +246,7 @@ impl Stacks {
             ));
             return;
         }
-        self.publish(None);
+        self.publish();
         self.arm_deadline(Deadline::Open);
     }
 
@@ -320,6 +327,7 @@ impl Stacks {
     fn shutdown_with_error(&self, error: Option<&str>) {
         if let Some(error) = error {
             eprintln!("[stacks] {error}");
+            crate::notify::action_error("Folder stack failed", error);
         }
         self.0
             .process_generation
@@ -328,7 +336,7 @@ impl Stacks {
         if let Some(child) = child {
             reap(child);
         }
-        self.disconnected(error);
+        self.disconnected();
     }
 
     fn write(&self, message: &Value) -> bool {
@@ -344,11 +352,11 @@ impl Stacks {
             })
     }
 
-    fn publish(&self, error: Option<&str>) {
+    fn publish(&self) {
         let state = self.0.requests.borrow();
         self.0.held.set(state.held);
         let zone = state.zone.map(|(left, right)| [left, right]);
-        let event = json!({"open":state.held, "pin":state.pin, "zone":zone, "error":error});
+        let event = json!({"open":state.held, "pin":state.pin, "zone":zone});
         self.0.webview.evaluate_javascript(
             &format!("window.__dock?.stackState?.({event});"),
             None,
@@ -358,14 +366,14 @@ impl Stacks {
         );
     }
 
-    fn disconnected(&self, error: Option<&str>) {
+    fn disconnected(&self) {
         self.0.ready.set(false);
         let generation = self.0.requests.borrow().generation;
         *self.0.requests.borrow_mut() = Requests {
             generation,
             ..Requests::default()
         };
-        self.publish(error);
+        self.publish();
     }
 
     fn ensure(&self) -> Result<(), String> {
@@ -426,6 +434,12 @@ impl Stacks {
                     }
                     continue;
                 }
+                if message["event"] == "notify" {
+                    if let Some((summary, body)) = notice(&message) {
+                        crate::notify::action_error(&summary, &body);
+                    }
+                    continue;
+                }
                 let was_closing = inner.requests.borrow().closing;
                 let changed = inner.requests.borrow_mut().report(&message);
                 if changed {
@@ -435,7 +449,7 @@ impl Stacks {
                     if !was_closing && stacks.0.requests.borrow().closing {
                         stacks.arm_deadline(Deadline::Close);
                     }
-                    stacks.publish(None);
+                    stacks.publish();
                 }
             }
             if let Some(inner) = weak.upgrade() {
@@ -466,6 +480,26 @@ impl Stacks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn helper_notices_are_bounded_and_need_a_summary() {
+        assert_eq!(
+            notice(
+                &json!({"event":"notify", "summary":"Couldn't open Brave", "body":"Could not find the program"})
+            ),
+            Some((
+                "Couldn't open Brave".into(),
+                "Could not find the program".into()
+            ))
+        );
+        assert_eq!(
+            notice(&json!({"event":"notify", "summary":" ", "body":"x"})),
+            None
+        );
+        assert_eq!(notice(&json!({"event":"notify", "body":"x"})), None);
+        let long = notice(&json!({"summary":"s".repeat(500), "body":"b".repeat(5000)})).unwrap();
+        assert_eq!((long.0.len(), long.1.len()), (200, 1000));
+    }
 
     #[test]
     fn shown_completes_only_the_current_open_deadline() {

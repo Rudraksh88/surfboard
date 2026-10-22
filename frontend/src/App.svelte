@@ -492,7 +492,6 @@
       // Only an opening displaces the popup: a click on a grouped app closes the
       // stack and opens its popup, and the closing report must not undo that.
       if (stackPin) dismissThumbs();
-      if (state.error) showPresentationNotice(state.error);
     },
     setTasks: (t) => {
       pendingTasks = t;
@@ -523,7 +522,6 @@
     pinResult: (already) => {
       if (Array.isArray(already)) for (const id of already) flashPinned(id);
     },
-    presentationResult: (result) => finishPresentationSave(result),
     // the native context menu closed: `id` = chosen action ('' if dismissed)
     menuResult: (id, token) => runMenuAction(id, token),
     // the open native menu's surfaces in the tooltip band (lib/tooltip-zones.js)
@@ -3925,9 +3923,6 @@
     }
   }
 
-  let presentationNotice = $state('');
-  let presentationNoticeTimer = 0;
-
   function savePresentation(g, patch = {}) {
     if (!g?.id) return;
     const name = Object.prototype.hasOwnProperty.call(patch, 'name')
@@ -3937,19 +3932,6 @@
       ? patch.icon
       : g.icon_override ?? null;
     toRust({ type: 'setpresentation', id: g.id, name, icon, validate_icon: false });
-  }
-
-  function finishPresentationSave(result) {
-    if (result?.error) showPresentationNotice(result.error);
-  }
-
-  function showPresentationNotice(message) {
-    presentationNotice = message;
-    if (presentationNoticeTimer) clearTimeout(presentationNoticeTimer);
-    presentationNoticeTimer = window.setTimeout(() => {
-      presentationNoticeTimer = 0;
-      presentationNotice = '';
-    }, 3200);
   }
 
   // --- drag to reorder pinned icons (pointer drag + compositor slot shifts) ---
@@ -4880,11 +4862,6 @@
       <span class="tooltip-label">{tooltipName}</span>
     </div>
   </div>
-  {#if presentationNotice}
-    <div class="presentation-notice-overlay" aria-live="polite">
-      <div class="presentation-notice">{presentationNotice}</div>
-    </div>
-  {/if}
   {#if debug}
     <!-- ZPR-10 debug: red = last input region (captured pixels); blue = the strip
          where a pointer routes to the icon column above it. -->
@@ -5048,30 +5025,6 @@
   }
   .tooltip.visible {
     opacity: 0;
-  }
-  .presentation-notice-overlay {
-    position: fixed;
-    z-index: 6;
-    left: 50%;
-    width: min(420px, calc(100vw - 24px));
-    bottom: calc(var(--bottom-fill) + var(--pad-bottom));
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    transform: translateX(-50%);
-    pointer-events: none;
-  }
-  .presentation-notice {
-    max-width: min(396px, calc(100vw - 24px));
-    overflow: hidden;
-    padding: 8px 12px;
-    border-radius: 6px;
-    background: rgba(28, 28, 30, 0.94);
-    color: #ffb0b0;
-    font-size: 12px;
-    line-height: 16px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .icon-slot {
     position: relative;

@@ -1,6 +1,9 @@
 #include "fileactions.h"
 #include "actionlifetime.h"
 #include <KIO/ApplicationLauncherJob>
+#include <KIO/Global>
+#include <KIO/JobUiDelegateFactory>
+#include <KJob>
 #include <KIO/CopyJob>
 #include <KIO/Paste>
 #include <KIO/RenameFileDialog>
@@ -22,6 +25,23 @@
 #include <QTest>
 #include <QTimer>
 #include <QToolTip>
+
+// Ends with a set error on the next turn of the event loop, as a KIO job does.
+class FinishingJob : public KJob {
+    Q_OBJECT
+public:
+    FinishingJob(int code, const QString &text) : m_code(code), m_text(text) {}
+    void start() override {
+        QTimer::singleShot(0, this, [this] {
+            setError(m_code);
+            setErrorText(m_text);
+            emitResult();
+        });
+    }
+private:
+    int m_code;
+    QString m_text;
+};
 
 class FileActionsTest : public QObject {
     Q_OBJECT
@@ -380,6 +400,42 @@ private slots:
         for (const auto *name : {"renamed.txt", "hidden.desktop", "link.desktop", "service.desktop", "untyped.desktop",
                  "commandless.desktop", "folder.desktop", "missing.desktop"})
             QVERIFY2(!FileActions::applicationFor(folder.filePath(QString::fromLatin1(name))), name);
+    }
+    void jobErrorsBecomeNotificationsNotDialogs() {
+        QQuickWindow window;
+        FileActions actions(window.contentItem());
+        QSignalSpy failed(&actions, &FileActions::failed);
+        auto run = [](int code, const QString &text, const QString &subject) {
+            auto *job = new FinishingJob(code, text);
+            job->setProperty(ActionLifetime::subject, subject);
+            job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, nullptr));
+            QSignalSpy done(job, &KJob::result);
+            job->start();
+            QVERIFY(done.wait());
+        };
+        run(KIO::ERR_CANNOT_LAUNCH_PROCESS, QStringLiteral("Could not find the program 'missing'"),
+            QStringLiteral("Fixture"));
+        QCOMPARE(failed.count(), 1);
+        QCOMPARE(failed.first().at(0).toString(), QStringLiteral("Couldn't open Fixture"));
+        QCOMPARE(failed.first().at(1).toString(), QStringLiteral("Could not find the program 'missing'"));
+        run(KIO::ERR_CANNOT_DELETE, QStringLiteral("Could not delete"), QString());
+        QCOMPARE(failed.count(), 2);
+        QCOMPARE(failed.last().at(0).toString(), QStringLiteral("Folder stack action failed"));
+        // Cancelling (the trust prompt's Cancel) or killing is no failure.
+        run(KIO::ERR_USER_CANCELED, QStringLiteral("Cancelled"), QStringLiteral("Fixture"));
+        run(KJob::KilledJobError, QStringLiteral("Killed"), QStringLiteral("Fixture"));
+        QCOMPARE(failed.count(), 2);
+        // Warnings go the same way.
+        auto *warned = new FinishingJob(0, {});
+        warned->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, nullptr));
+        Q_EMIT warned->warning(warned, QStringLiteral("Could not change permissions"));
+        QCOMPARE(failed.count(), 3);
+        QCOMPARE(failed.last().at(1).toString(), QStringLiteral("Could not change permissions"));
+        warned->start();
+        QTest::qWait(50);
+        // No message box was shown for any of them.
+        for (auto *widget : QApplication::topLevelWidgets())
+            QVERIFY2(!widget->isVisible(), qPrintable(widget->metaObject()->className()));
     }
     void launcherActionsAsKdeListsThem() {
         // Decides and builds, never launches.

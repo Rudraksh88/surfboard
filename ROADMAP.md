@@ -64,6 +64,19 @@ commit when you do.
   4. **Custom icon and name for folder pins** _(user, 2026-10-23)_: pinned
      folders show the icon pack's folder icon and the folder's name; let the
      user set a custom icon and name for them, as regular dock pins allow.
+  5. **All dock messages as system notifications** _(user, 2026-10-23; taken
+     before slices 3 and 4; release 54 checked live, release 55 with the
+     user's change; [record](docs/dock-notifications.md))_: the dock's notice
+     pill, the stack's error pill, KIO's error boxes in stacks and failures
+     that were only logged (a dock-tile launch that failed, a missing menu or
+     dialog helper, an unreadable `pins.json`, now moved aside first) all post
+     through `src/notify.rs`, each failure its own notification. Settings and
+     the edit dialog keep their inline messages.
+  6. **Apps that die as they start** _(follow-up to slice 5, user 2026-10-23)_:
+     KIO counts a launch whose process exits at once (exit 127 from a missing
+     library, as KeePassXC did) as started, so the click looks dead. Watch the
+     launch's systemd unit (`app-…@….service`) for a quick failure, for dock
+     and stack launches, and notify "*App* quit right after it started".
 
 ## Far Future / On Demand
 

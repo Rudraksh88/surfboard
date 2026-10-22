@@ -15,7 +15,8 @@ image and video previews; native file actions and drag-out (a drop closes the
 stack, an abandoned drag leaves it open); the open folder's tile becomes a close
 arrow, focus loss dismisses, and zoom/tooltips stay live over the stack; a
 pinned folder that cannot be listed still opens and says why; helper startup
-failures and open/close deadlines surface as dock notices; Open in File Manager
+failures and open/close deadlines surface as system notifications
+([dock notifications](dock-notifications.md)); Open in File Manager
 launches isolated through the KIO companion. Packaging:
 [layout, dependencies and validation](stacks-packaging.md) and
 [the system-Quickshell entry](#quickshell-from-pacman--2026-09-25).

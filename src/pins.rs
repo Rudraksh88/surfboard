@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use gtk4::glib;
 use regex::Regex;
 
 use crate::wl::Task;
@@ -924,26 +925,72 @@ pub fn load_checked() -> Result<Vec<Pin>, String> {
 
 pub fn load() -> Vec<Pin> {
     let path = path();
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return Vec::new();
-    };
-    match decode_store(&text) {
-        Ok((pins, legacy)) => {
-            if legacy {
-                save(&pins);
+    let error = match std::fs::read_to_string(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(error) => error.to_string(),
+        Ok(text) => match decode_store(&text) {
+            Ok((pins, legacy)) => {
+                if legacy {
+                    save(&pins);
+                }
+                return pins;
             }
-            pins
-        }
+            Err(error) => error,
+        },
+    };
+    eprintln!("[pins] {path:?} unreadable; starting without pins: {error}");
+    let kept = set_aside(&path);
+    crate::notify::background_error(
+        "The Dock's pins couldn't be read",
+        &unreadable_notice(&path, &error, kept.as_deref()),
+    );
+    Vec::new()
+}
+
+/// Move an unreadable pin store aside, beside it with the time in its name, so
+/// the next save cannot overwrite what the user may still want back. Once
+/// moved it is gone from the store's path, so later starts are quiet.
+fn set_aside(path: &std::path::Path) -> Option<PathBuf> {
+    let stamp = glib::DateTime::now_local()
+        .ok()?
+        .format("%Y%m%d-%H%M%S")
+        .ok()?;
+    let backup = path.with_file_name(format!("pins.unreadable-{stamp}.json"));
+    if backup.exists() {
+        return None;
+    }
+    match std::fs::rename(path, &backup) {
+        Ok(()) => Some(backup),
         Err(error) => {
-            eprintln!("[pins] {path:?} unparseable; ignoring: {error}");
-            Vec::new()
+            eprintln!("[pins] could not move {path:?} aside: {error}");
+            None
         }
+    }
+}
+
+fn unreadable_notice(
+    path: &std::path::Path,
+    error: &str,
+    kept: Option<&std::path::Path>,
+) -> String {
+    let file = crate::display_path(path);
+    match kept {
+        Some(backup) => format!(
+            "{file} could not be read ({error}). The Dock started without pins and kept the file \
+             as {}; rename it back once it is fixed.",
+            crate::display_path(backup)
+        ),
+        None => format!(
+            "{file} could not be read ({error}), so the Dock started without pins. \
+             Pinning anything now replaces that file."
+        ),
     }
 }
 
 pub fn save(pins: &[Pin]) {
     if let Err(error) = save_checked(pins) {
         eprintln!("[pins] {error}");
+        crate::notify::action_error("Couldn't save the Dock's pins", &error);
     }
 }
 
@@ -1001,6 +1048,29 @@ fn path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unreadable_store_is_moved_aside_once() {
+        let root =
+            std::env::temp_dir().join(format!("surfboard-pins-aside-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let store = root.join("pins.json");
+        std::fs::write(&store, "{\"version\": 2, \"pins\": [").unwrap();
+        let backup = set_aside(&store).unwrap();
+        assert!(!store.exists());
+        assert_eq!(
+            std::fs::read_to_string(&backup).unwrap(),
+            "{\"version\": 2, \"pins\": ["
+        );
+        let name = backup.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with("pins.unreadable-") && name.ends_with(".json"));
+        // Nothing left to move: a later start finds no store at all.
+        assert!(set_aside(&store).is_none());
+        let notice = unreadable_notice(&store, "EOF while parsing", Some(&backup));
+        assert!(notice.contains(name) && notice.contains("rename it back"));
+        assert!(unreadable_notice(&store, "denied", None).contains("replaces that file"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     fn task(app_id: &str, title: &str) -> Task {
         Task {

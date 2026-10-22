@@ -15,8 +15,12 @@
 //   {"op":"open","id":"<desktop-name>","uri":"file:///…","token":"…"}
 //   {"op":"action","id":"<desktop-name>","action":"<action-id>","token":"…"}
 // `token` is optional; when present it is forwarded so the launched window can
-// take focus. Failures are reported on stderr (the dock inherits it); stdin
-// EOF means the dock is gone and the companion exits with it.
+// take focus. A failed launch is logged on stderr (the dock inherits it) and
+// reported to the dock as one line on stdout, which it shows as a notification:
+//   {"event":"failed","id":"<desktop-name>","name":"<app name>","error":"<message>"}
+// (`name` only when the entry is installed: GIO, which the dock reads names
+// with, refuses an entry whose program is missing, the common failure.)
+// stdin EOF means the dock is gone and the companion exits with it.
 
 #include <QGuiApplication>
 #include <QJsonDocument>
@@ -25,6 +29,7 @@
 #include <QUrl>
 
 #include <KIO/ApplicationLauncherJob>
+#include <KIO/Global>
 #include <KService>
 
 #include <errno.h>
@@ -33,17 +38,35 @@
 
 #include <string>
 
-static void runJob(KIO::ApplicationLauncherJob *job, const QString &token, const QString &describe)
+static void reportFailure(const QString &id, const QString &name, const QString &describe,
+                          const QString &message)
+{
+    fprintf(stderr, "[klauncher] %s: %s\n", qPrintable(describe), qPrintable(message));
+    QJsonObject event{{QStringLiteral("event"), QStringLiteral("failed")},
+                      {QStringLiteral("id"), id},
+                      {QStringLiteral("error"), message}};
+    if (!name.isEmpty()) {
+        event.insert(QStringLiteral("name"), name);
+    }
+    const QByteArray line = QJsonDocument(event).toJson(QJsonDocument::Compact);
+    fwrite(line.constData(), 1, static_cast<size_t>(line.size()), stdout);
+    fputc('\n', stdout);
+    fflush(stdout);
+}
+
+static void runJob(KIO::ApplicationLauncherJob *job, const QString &token, const QString &id,
+                   const QString &name, const QString &describe)
 {
     if (!token.isEmpty()) {
         // On Wayland the "startup id" is the xdg-activation token; KIO places
         // it in the child's XDG_ACTIVATION_TOKEN so the new window may focus.
         job->setStartupId(token.toUtf8());
     }
-    QObject::connect(job, &KJob::result, job, [describe](KJob *finished) {
-        if (finished->error()) {
-            fprintf(stderr, "[klauncher] %s: %s\n", qPrintable(describe),
-                    qPrintable(finished->errorString()));
+    QObject::connect(job, &KJob::result, job, [id, name, describe](KJob *finished) {
+        // A cancelled launch is the user's choice, not a failure.
+        const int error = finished->error();
+        if (error && error != KJob::KilledJobError && error != KIO::ERR_USER_CANCELED) {
+            reportFailure(id, name, describe, finished->errorString());
         }
     });
     job->start();
@@ -65,19 +88,20 @@ static void handleRequest(const QByteArray &line)
 
     const KService::Ptr service = KService::serviceByDesktopName(id);
     if (!service) {
-        fprintf(stderr, "[klauncher] no desktop entry for %s\n", qPrintable(id));
+        reportFailure(id, {}, id,
+                      QStringLiteral("Its desktop entry, %1.desktop, is no longer installed.").arg(id));
         return;
     }
 
     if (op == QLatin1String("launch")) {
-        runJob(new KIO::ApplicationLauncherJob(service), token, id);
+        runJob(new KIO::ApplicationLauncherJob(service), token, id, service->name(), id);
         return;
     }
     if (op == QLatin1String("open")) {
         const QString uri = request.value(QStringLiteral("uri")).toString();
         auto *job = new KIO::ApplicationLauncherJob(service);
         job->setUrls({QUrl(uri)});
-        runJob(job, token, id + QLatin1String(" open ") + uri);
+        runJob(job, token, id, service->name(), id + QLatin1String(" open ") + uri);
         return;
     }
     if (op == QLatin1String("action")) {
@@ -85,13 +109,14 @@ static void handleRequest(const QByteArray &line)
         const auto actions = service->actions();
         for (const KServiceAction &action : actions) {
             if (action.name() == actionId) {
-                runJob(new KIO::ApplicationLauncherJob(action), token,
+                runJob(new KIO::ApplicationLauncherJob(action), token, id,
+                       QStringLiteral("%1 (%2)").arg(service->name(), action.text()),
                        id + QLatin1Char(':') + actionId);
                 return;
             }
         }
-        fprintf(stderr, "[klauncher] %s: no desktop action \"%s\"\n", qPrintable(id),
-                qPrintable(actionId));
+        reportFailure(id, service->name(), id + QLatin1Char(':') + actionId,
+                      QStringLiteral("It no longer offers the action \u201c%1\u201d.").arg(actionId));
         return;
     }
     fprintf(stderr, "[klauncher] unknown op \"%s\"\n", qPrintable(op));

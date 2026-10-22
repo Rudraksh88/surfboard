@@ -45,7 +45,8 @@ signals:
     // accepted: a target took the drop; false when it was cancelled or refused.
     void dragFinished(bool accepted);
     void finished();
-    void failed(const QString &message);
+    // For a notification through the dock: what failed, and KIO's reason.
+    void failed(const QString &summary, const QString &message);
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 private:

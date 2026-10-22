@@ -329,6 +329,8 @@ Scope {
             FileActions {
                 id: fileActions
                 objectName: "stackFileActions"
+                pinnable: app.hosted
+                onPinRequested: uri => host.send({event: "pin", uri: uri})
                 onActionAccepted: app.close()
                 // A drop somewhere closes the stack; a drag abandoned (Escape,
                 // released over the stack or anywhere nothing takes it) leaves

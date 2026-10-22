@@ -866,7 +866,7 @@ fn build_dock(app: &Application) {
                         false,
                     );
                 }
-                request.respond(result);
+                request.respond(result.map_err(|error| error.to_string()));
             }
         });
     }
@@ -894,7 +894,35 @@ fn build_dock(app: &Application) {
     let thumb_session: ThumbSession = Rc::new(RefCell::new(None));
     let thumb_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
     let stack_open = Rc::new(Cell::new(false));
-    let stacks = stacks::Stacks::new(&webview, stack_open.clone());
+    let stacks = {
+        let view = webview.clone();
+        let resolver = resolver.clone();
+        let pins = pins.clone();
+        let last_tasks = last_tasks.clone();
+        let last_json = last_json.clone();
+        let config = config.clone();
+        stacks::Stacks::new(&webview, stack_open.clone(), move |uri| {
+            let at = pinning::menu_position(&pins.borrow());
+            let defaults = config.borrow().stacks.new_pins.clone();
+            let result = pin_external(
+                &view,
+                &resolver,
+                &pins,
+                &last_tasks.borrow(),
+                &last_json,
+                &defaults,
+                &[uri.to_string()],
+                at,
+            );
+            match result {
+                Ok(result) => send_pin_result(&view, &result.already_app_ids, None),
+                Err(error) => {
+                    eprintln!("[stack-pin] {error}");
+                    send_pin_result(&view, &[], Some(&error.notice()));
+                }
+            }
+        })
+    };
     {
         let stacks = stacks.clone();
         app.connect_shutdown(move |_| stacks.shutdown());
@@ -1683,32 +1711,27 @@ fn build_dock(app: &Application) {
                     dialog_host.open_pin_edit(id, *offset_x, *bottom, focus);
                 }
                 bridge::Command::PinDrop { uris, at } => {
-                    let result = {
-                        let mut p = pins.borrow_mut();
-                        let defaults = config.borrow().stacks.new_pins.clone();
-                        pinning::pin_targets(uris, &mut p, *at, &defaults)
-                    };
+                    let defaults = config.borrow().stacks.new_pins.clone();
+                    let result = pin_external(
+                        &webview,
+                        &resolver,
+                        &pins,
+                        &last_tasks.borrow(),
+                        &last_json,
+                        &defaults,
+                        uris,
+                        *at,
+                    );
                     match result {
-                        Ok(result) => {
-                            if result.changed() {
-                                send_pin_state(
-                                    &webview,
-                                    &mut resolver.borrow_mut(),
-                                    &pins.borrow(),
-                                    &last_tasks.borrow(),
-                                    &last_json,
-                                    false,
-                                );
-                            }
-                            send_drop_result(
-                                &webview,
-                                &result.added_pin_ids,
-                                &result.already_app_ids,
-                            );
-                        }
+                        Ok(result) => send_drop_result(
+                            &webview,
+                            &result.added_pin_ids,
+                            &result.already_app_ids,
+                            None,
+                        ),
                         Err(error) => {
                             eprintln!("[pin-drop] {error}");
-                            send_drop_result(&webview, &[], &[]);
+                            send_drop_result(&webview, &[], &[], Some(&error.notice()));
                         }
                     }
                 }
@@ -3813,13 +3836,58 @@ fn apply_min_geoms(
     let _ = conn.flush();
 }
 
-/// Tell the frontend how a drop resolved: stable ids of newly-created pins, and
-/// app ids that were already pinned (so it can flash them).
-fn send_drop_result(webview: &WebView, added_pin_ids: &[String], already: &[String]) {
+/// Pin what was dropped on the dock or picked with a stack's Add to Dock, and
+/// push the new pin list when it changed.
+#[allow(clippy::too_many_arguments)]
+fn pin_external(
+    webview: &WebView,
+    resolver: &RefCell<apps::Resolver>,
+    pins: &RefCell<Vec<Pin>>,
+    tasks: &[wl::Task],
+    last_json: &RefCell<String>,
+    defaults: &config::stacks::PinDefaults,
+    uris: &[String],
+    at: Option<usize>,
+) -> Result<pinning::PinBatch, pinning::PinError> {
+    let result = pinning::pin_targets(uris, &mut pins.borrow_mut(), at, defaults)?;
+    if result.changed() {
+        send_pin_state(
+            webview,
+            &mut resolver.borrow_mut(),
+            &pins.borrow(),
+            tasks,
+            last_json,
+            false,
+        );
+    }
+    Ok(result)
+}
+
+/// Tell the frontend how a drop resolved: stable ids of newly-created pins, app
+/// ids that were already pinned (so it can flash them), and why nothing was
+/// pinned when the drop was refused.
+fn send_drop_result(
+    webview: &WebView,
+    added_pin_ids: &[String],
+    already: &[String],
+    notice: Option<&str>,
+) {
     let added_json = serde_json::to_string(added_pin_ids).unwrap_or_else(|_| "[]".into());
     let already_json = serde_json::to_string(already).unwrap_or_else(|_| "[]".into());
+    let notice_json = serde_json::to_string(&notice).unwrap_or_else(|_| "null".into());
     let script = format!(
-        "window.__dock && window.__dock.dropResult && window.__dock.dropResult({added_json}, {already_json});"
+        "window.__dock && window.__dock.dropResult && window.__dock.dropResult({added_json}, {already_json}, {notice_json});"
+    );
+    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+}
+
+/// The same for a stack's Add to Dock, which holds no drop gap: the tiles to
+/// flash when the app was already pinned, or why it could not be.
+fn send_pin_result(webview: &WebView, already: &[String], notice: Option<&str>) {
+    let already_json = serde_json::to_string(already).unwrap_or_else(|_| "[]".into());
+    let notice_json = serde_json::to_string(&notice).unwrap_or_else(|_| "null".into());
+    let script = format!(
+        "window.__dock && window.__dock.pinResult && window.__dock.pinResult({already_json}, {notice_json});"
     );
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }

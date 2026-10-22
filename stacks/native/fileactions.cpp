@@ -1,6 +1,7 @@
 #include "fileactions.h"
 #include "actionlifetime.h"
 #include <KDesktopFile>
+#include <KDesktopFileAction>
 #include <KFileItem>
 #include <KFileItemActions>
 #include <KFileItemListProperties>
@@ -29,6 +30,8 @@
 #include <QMimeData>
 #include <QMimeDatabase>
 #include <QQuickWindow>
+#include <QSet>
+#include <QToolTip>
 
 namespace {
 void launchUrl(const QUrl &url) {
@@ -46,6 +49,39 @@ void launchUrl(const QUrl &url) {
     job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, nullptr));
     job->start();
 }
+
+void launchAction(const KServiceAction &action) {
+    // As launchUrl: KIO keeps the launcher's own path for its actions, so the
+    // same trust check applies before the action's command runs.
+    auto *job = new KIO::ApplicationLauncherJob(action);
+    job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, nullptr));
+    job->start();
+}
+
+// A launcher's icon may be a path rather than a theme name.
+QIcon launcherIcon(const QString &name) {
+    return QDir::isAbsolutePath(name) ? QIcon(name) : QIcon::fromTheme(name);
+}
+
+// KIO 6.27 appends a desktop file's actions after Open With, as Dolphin shows
+// them: every one listed (NoDisplay, commandless and repeated ones too), run
+// with a dialog delegate that has no untrusted-program handler, so an
+// untrusted launcher's action fails as not authorized instead of asking.
+// FileActions lists a launcher's own above Open. Drop KIO's copies, and only
+// when the menu ends exactly as that code leaves it.
+void dropKioLauncherActions(QMenu *menu, qsizetype from, const QString &path) {
+    const auto listed = KDesktopFile(path).actions();
+    const auto added = menu->actions().mid(from);
+    if (listed.isEmpty() || added.size() < listed.size() + 1 || !added.last()->isSeparator()) return;
+    const auto copies = added.mid(added.size() - 1 - listed.size(), listed.size());
+    for (qsizetype i = 0; i < listed.size(); ++i)
+        if (copies.at(i)->menu() || copies.at(i)->text() != listed.at(i).name()) return;
+    for (auto *action : copies) menu->removeAction(action);
+}
+
+// Surfboard's Dolphin service menu runs `surfboard --pin`; the stack's own
+// Add to Dock asks the dock that hosts it instead.
+const QString serviceMenuAddToDock = QStringLiteral("addToDock");
 }
 
 KService::Ptr FileActions::applicationFor(const QString &path) {
@@ -61,6 +97,24 @@ KService::Ptr FileActions::applicationFor(const QString &path) {
     KService::Ptr service(new KService(&file, path));
     // A hidden entry has no command for KService; KIO opens it as text.
     return service->exec().isEmpty() ? KService::Ptr() : service;
+}
+
+QList<KServiceAction> FileActions::launcherActions(const KService::Ptr &service) {
+    QList<KServiceAction> actions;
+    if (!service) return actions;
+    QSet<QString> names;
+    for (const auto &action : service->actions()) {
+        if (action.isSeparator() || action.noDisplay() || action.exec().isEmpty()) continue;
+        if (!names.contains(action.name())) { names.insert(action.name()); actions << action; }
+    }
+    return actions;
+}
+
+bool FileActions::installedLauncher(const QString &path) {
+    // GIO's desktop-id lookup, which the dock uses, is KService's menu id. A
+    // copy on the Desktop under the app's own file name pins that app.
+    const auto name = QFileInfo(path).fileName();
+    return name.size() > 8 && name.endsWith(QLatin1String(".desktop")) && KService::serviceByMenuId(name);
 }
 
 FileActions::FileActions(QQuickItem *parent) : QQuickItem(parent) {
@@ -136,10 +190,34 @@ void FileActions::buildMenu(QQuickItem *anchor, const KFileItem &item, const QPo
     auto *actions = new KFileItemActions(menu);
     actions->setItemListProperties(properties);
     connect(actions, &KFileItemActions::error, this, &FileActions::failed);
+    const auto service = url.isLocalFile() ? applicationFor(url.toLocalFile()) : KService::Ptr();
+    // A launcher's own actions come first, as in KDE's launchers.
+    const auto launcherActions = FileActions::launcherActions(service);
+    for (const auto &action : launcherActions)
+        menu->addAction(launcherIcon(action.icon()), action.text(), menu, [action] { launchAction(action); });
+    if (!launcherActions.isEmpty()) menu->addSeparator();
     menu->addAction(QIcon::fromTheme(QStringLiteral("document-open")), tr("Open"), menu, [url] {
         launchUrl(url);
     });
+    const auto beforeOpenWith = menu->actions().size();
     actions->insertOpenWithActionsTo(nullptr, menu, {});
+    if (service) dropKioLauncherActions(menu, beforeOpenWith, url.toLocalFile());
+    if (service && m_pinnable) {
+        const auto uri = QString::fromUtf8(url.toEncoded());
+        // The service menu's icon, so both read as one action. In the Open
+        // group: before the separator Open With ends on.
+        auto *pin = new QAction(QIcon::fromTheme(QStringLiteral("list-add")), tr("Add to Dock"), menu);
+        pin->setObjectName(QStringLiteral("stackAddToDock"));
+        connect(pin, &QAction::triggered, this, [this, uri] { emit pinRequested(uri); });
+        const auto last = menu->actions().constLast();
+        menu->insertAction(last->isSeparator() ? last : nullptr, pin);
+        if (!installedLauncher(url.toLocalFile())) {
+            pin->setEnabled(false);
+            pin->setToolTip(tr("Only installed apps can be added to the Dock. No installed app is named “%1”.")
+                .arg(url.fileName()));
+            menu->installEventFilter(this);
+        }
+    }
     menu->addSeparator();
     auto clipboardAction = [menu, url](const QString &label, const QString &icon, bool cut) {
         return menu->addAction(QIcon::fromTheme(icon), label, menu, [url, cut] {
@@ -192,7 +270,8 @@ void FileActions::buildMenu(QQuickItem *anchor, const KFileItem &item, const QPo
     addDelete(tr("Move to Trash"), false);
     addDelete(tr("Delete Permanently…"), true);
     menu->addSeparator();
-    actions->addActionsTo(menu);
+    actions->addActionsTo(menu, KFileItemActions::MenuActionSource::All, {},
+        m_pinnable ? QStringList{serviceMenuAddToDock} : QStringList{});
     // Its dialog parent must not be the short-lived menu.
     auto *copyTo = new KFileCopyToMenu(nullptr);
     copyTo->setParent(menu);
@@ -215,6 +294,20 @@ void FileActions::buildMenu(QQuickItem *anchor, const KFileItem &item, const QPo
     menu->popup(anchor->mapToGlobal(point).toPoint());
 }
 
+bool FileActions::eventFilter(QObject *watched, QEvent *event) {
+    // A disabled Add to Dock says why on hover. QMenu::setToolTipsVisible
+    // would show every action's tooltip that KDE's menu code sets.
+    if (event->type() == QEvent::ToolTip && watched == m_menu) {
+        const auto *help = static_cast<QHelpEvent *>(event);
+        const auto *action = m_menu->actionAt(help->pos());
+        if (action && action->objectName() == QLatin1String("stackAddToDock"))
+            QToolTip::showText(help->globalPos(), action->toolTip(), m_menu);
+        else QToolTip::hideText();
+        return true;
+    }
+    return QQuickItem::eventFilter(watched, event);
+}
+
 void FileActions::startDrag(const QUrl &url, const QString &iconName, const QUrl &preview) {
     if (m_closing || interacting() || !window() || !validTarget(url)) return;
     cancelLookup();
@@ -233,8 +326,8 @@ void FileActions::startDrag(const QUrl &url, const QString &iconName, const QUrl
             pixmap = QPixmap::fromImage(reader.read());
     }
     if (pixmap.isNull()) {
-        // A launcher's own icon may be a path; a missing one reads as a program.
-        auto icon = QDir::isAbsolutePath(iconName) ? QIcon(iconName) : QIcon::fromTheme(iconName);
+        // A missing launcher icon reads as a program.
+        auto icon = launcherIcon(iconName);
         if (icon.isNull()) icon = QIcon::fromTheme(QStringLiteral("application-x-executable"));
         pixmap = icon.pixmap(size);
     }

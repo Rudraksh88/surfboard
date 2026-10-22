@@ -509,15 +509,21 @@
       scheduleFlush();
     },
     // how a drop resolved: stable ids of newly-created pins, plus app ids that
-    // were already pinned.
-    dropResult: (addedPinIds, already) => {
+    // were already pinned, or why the drop was refused.
+    dropResult: (addedPinIds, already, notice) => {
       if (Array.isArray(already)) for (const id of already) flashPinned(id);
+      if (notice) showPresentationNotice(notice);
       pendingDropPinIds = Array.isArray(addedPinIds) ? addedPinIds : [];
       if (pendingDropPinIds.length === 0) {
         closeDropGap(); // nothing new — release the held gap immediately
       } else if (droppedPinsPresent(displayTiles)) {
         finishDropLanding(displayTiles);
       }
+    },
+    // a stack's Add to Dock: the app was already pinned, or could not be.
+    pinResult: (already, notice) => {
+      if (Array.isArray(already)) for (const id of already) flashPinned(id);
+      if (notice) showPresentationNotice(notice);
     },
     presentationResult: (result) => finishPresentationSave(result),
     // the native context menu closed: `id` = chosen action ('' if dismissed)

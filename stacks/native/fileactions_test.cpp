@@ -1,10 +1,12 @@
 #include "fileactions.h"
 #include "actionlifetime.h"
+#include <KIO/ApplicationLauncherJob>
 #include <KIO/CopyJob>
 #include <KIO/Paste>
 #include <KIO/RenameFileDialog>
 #include <KPropertiesDialog>
 #include <QAbstractButton>
+#include <algorithm>
 #include <QApplication>
 #include <QClipboard>
 #include <QDrag>
@@ -19,13 +21,35 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QToolTip>
 
 class FileActionsTest : public QObject {
     Q_OBJECT
+    // A launcher with actions to show, hide and repeat; installed under its
+    // file name only when ctest gives the test a data home of its own.
+    static constexpr char launcherEntry[] =
+        "[Desktop Entry]\nType=Application\nName=Fixture\nExec=true\n"
+        "Actions=window;hidden;commandless;window;private;\n\n"
+        "[Desktop Action window]\nName=New Window\nIcon=window-new\nExec=true --window\n\n"
+        "[Desktop Action hidden]\nName=Hidden\nExec=true --hidden\nNoDisplay=true\n\n"
+        "[Desktop Action commandless]\nName=Commandless\n\n"
+        "[Desktop Action private]\nName=Private Window\nExec=true --private\n";
+    static bool isolatedDataHome() {
+        return qEnvironmentVariable("XDG_DATA_HOME").endsWith(QLatin1String("/fileactions-xdg/data"));
+    }
+    static void writeEntry(const QString &path, const QByteArray &entry) {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(entry), qint64(entry.size()));
+    }
     static QAction *findAction(QMenu *menu, const QString &text) {
         for (auto *action : menu->actions())
             if (action->text().remove('&') == text) return action;
         return nullptr;
+    }
+    static qsizetype countActions(QMenu *menu, const QString &text) {
+        return std::count_if(menu->actions().cbegin(), menu->actions().cend(),
+            [&text](QAction *action) { return action->text().remove('&') == text; });
     }
     static void writeFile(const QString &path) {
         QFile file(path);
@@ -39,6 +63,12 @@ class FileActionsTest : public QObject {
     }
 private slots:
     void initTestCase() {
+        // Before anything asks KSycoca, so its first index has the fixture.
+        if (isolatedDataHome()) {
+            const auto applications = qEnvironmentVariable("XDG_DATA_HOME") + QStringLiteral("/applications");
+            QVERIFY(QDir().mkpath(applications));
+            writeEntry(applications + QStringLiteral("/surfboard-fixture.desktop"), launcherEntry);
+        }
         QApplication::setQuitOnLastWindowClosed(false);
         ActionLifetime::instance();
     }
@@ -350,6 +380,116 @@ private slots:
         for (const auto *name : {"renamed.txt", "hidden.desktop", "link.desktop", "service.desktop", "untyped.desktop",
                  "commandless.desktop", "folder.desktop", "missing.desktop"})
             QVERIFY2(!FileActions::applicationFor(folder.filePath(QString::fromLatin1(name))), name);
+    }
+    void launcherActionsAsKdeListsThem() {
+        // Decides and builds, never launches.
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto path = folder.filePath(QStringLiteral("app.desktop"));
+        writeEntry(path, launcherEntry);
+        const auto actions = FileActions::launcherActions(FileActions::applicationFor(path));
+        QStringList names;
+        for (const auto &action : actions) names << action.text();
+        QCOMPARE(names, (QStringList{QStringLiteral("New Window"), QStringLiteral("Private Window")}));
+        QCOMPARE(actions.first().exec(), QStringLiteral("true --window"));
+        QCOMPARE(actions.first().icon(), QStringLiteral("window-new"));
+        // The action keeps its launcher, whose path KIO's trust check reads.
+        QCOMPARE(actions.first().service()->entryPath(), path);
+        delete new KIO::ApplicationLauncherJob(actions.first());
+        QVERIFY(FileActions::launcherActions({}).isEmpty());
+    }
+    void launcherMenuOffersActionsAndAddToDock() {
+        if (!isolatedDataHome()) QSKIP("Run through ctest: the installed fixture needs a data home of its own.");
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        // A copy under the installed app's name, and one renamed.
+        const auto installed = folder.filePath(QStringLiteral("with space/surfboard-fixture.desktop"));
+        const auto renamed = folder.filePath(QStringLiteral("with space/renamed-fixture.desktop"));
+        const auto text = folder.filePath(QStringLiteral("with space/notes.txt"));
+        QVERIFY(QDir().mkpath(folder.filePath(QStringLiteral("with space"))));
+        writeEntry(installed, launcherEntry);
+        writeEntry(renamed, launcherEntry);
+        writeFile(text);
+        QVERIFY(FileActions::installedLauncher(installed));
+        QVERIFY(!FileActions::installedLauncher(renamed));
+        QVERIFY(!FileActions::installedLauncher(text));
+
+        QQuickWindow window;
+        window.resize(320, 240); window.show();
+        FileActions actions(window.contentItem());
+        actions.setProperty("pinnable", true);
+        QSignalSpy pinned(&actions, &FileActions::pinRequested);
+        QSignalSpy accepted(&actions, &FileActions::actionAccepted);
+        auto showMenu = [&](const QString &path) -> QMenu * {
+            actions.showMenu(window.contentItem(), QUrl::fromLocalFile(path), QPointF(50, 50));
+            if (!QTest::qWaitFor([] { return QApplication::activePopupWidget(); })) return nullptr;
+            return qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        };
+        auto closeMenu = [&](QMenu *menu) {
+            menu->close();
+            QTRY_VERIFY(!actions.interacting());
+        };
+
+        auto *menu = showMenu(installed);
+        QVERIFY(menu);
+        const auto items = menu->actions();
+        QVERIFY(items.size() > 4);
+        QCOMPARE(items.at(0)->text(), QStringLiteral("New Window"));
+        QCOMPARE(items.at(1)->text(), QStringLiteral("Private Window"));
+        QVERIFY(items.at(2)->isSeparator());
+        QCOMPARE(items.at(3)->text().remove('&'), QStringLiteral("Open"));
+        // KIO's unfiltered copies after Open With are gone.
+        QCOMPARE(countActions(menu, QStringLiteral("New Window")), 1);
+        QCOMPARE(countActions(menu, QStringLiteral("Private Window")), 1);
+        QVERIFY(!findAction(menu, QStringLiteral("Hidden")));
+        QVERIFY(!findAction(menu, QStringLiteral("Commandless")));
+        // One Add to Dock, ours: the Dolphin service menu's is left out.
+        QCOMPARE(countActions(menu, QStringLiteral("Add to Dock")), 1);
+        auto *pin = findAction(menu, QStringLiteral("Add to Dock"));
+        QVERIFY(pin && pin->isEnabled());
+        QCOMPARE(pin->objectName(), QStringLiteral("stackAddToDock"));
+        QVERIFY(!items.at(items.indexOf(pin) - 1)->isSeparator());
+        pin->trigger();
+        QCOMPARE(pinned.count(), 1);
+        QCOMPARE(pinned.first().first().toString(), QString::fromUtf8(QUrl::fromLocalFile(installed).toEncoded()));
+        QVERIFY(pinned.first().first().toString().contains(QLatin1String("with%20space")));
+        QCOMPARE(accepted.count(), 1);
+        closeMenu(menu);
+
+        // Not an installed app's name: disabled, saying why.
+        menu = showMenu(renamed);
+        QVERIFY(menu);
+        pin = findAction(menu, QStringLiteral("Add to Dock"));
+        QVERIFY(pin && !pin->isEnabled());
+        QVERIFY(pin->toolTip().contains(QLatin1String("renamed-fixture.desktop")));
+        // Only that item's reason shows on hover.
+        QVERIFY(!menu->toolTipsVisible());
+        auto hover = [menu](QAction *action) {
+            const auto point = menu->actionGeometry(action).center();
+            QHelpEvent help(QEvent::ToolTip, point, menu->mapToGlobal(point));
+            QApplication::sendEvent(menu, &help);
+        };
+        hover(pin);
+        QTRY_VERIFY(QToolTip::isVisible());
+        QCOMPARE(QToolTip::text(), pin->toolTip());
+        hover(findAction(menu, QStringLiteral("Open")));
+        QTRY_VERIFY(!QToolTip::isVisible());
+        QVERIFY(findAction(menu, QStringLiteral("New Window")));
+        closeMenu(menu);
+
+        // Plain files have neither; a stack without the dock offers no Add to Dock.
+        menu = showMenu(text);
+        QVERIFY(menu);
+        QVERIFY(!menu->findChild<QAction *>(QStringLiteral("stackAddToDock")));
+        QVERIFY(!findAction(menu, QStringLiteral("New Window")));
+        closeMenu(menu);
+        actions.setProperty("pinnable", false);
+        menu = showMenu(installed);
+        QVERIFY(menu);
+        QVERIFY(!menu->findChild<QAction *>(QStringLiteral("stackAddToDock")));
+        QCOMPARE(countActions(menu, QStringLiteral("New Window")), 1);
+        closeMenu(menu);
+        QCOMPARE(pinned.count(), 1);
     }
 };
 

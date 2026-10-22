@@ -58,8 +58,9 @@ if(BUILD_TESTING)
     qt_add_executable(fileactions-test fileactions_test.cpp)
     target_link_libraries(fileactions-test PRIVATE stacks-native Qt6::Test Qt6::Widgets KF6::KIOWidgets)
     add_test(NAME fileactions COMMAND fileactions-test)
+    # KSycoca indexes a fixture app in a data home of its own and caches there.
     set_tests_properties(fileactions PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/fileactions-xdg/data;XDG_CACHE_HOME=${CMAKE_CURRENT_BINARY_DIR}/fileactions-xdg/cache"
         TIMEOUT 30)
     qt_add_executable(tooltipsurface-test tooltipsurface_test.cpp)
     target_link_libraries(tooltipsurface-test PRIVATE stacks-native Qt6::Test PkgConfig::Cairo)

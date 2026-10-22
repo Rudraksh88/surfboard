@@ -49,6 +49,20 @@ commit when you do.
   [Current state, scope and chronology](docs/stacks-plan.md); detail in
   [teardown](docs/stacks-blur-teardown.md), [thumbnails](docs/stacks-thumbnail-coverage.md)
   and [video previews](docs/stacks-video-thumbnails.md).
+- **Desktop apps in stacks**, next slices ([record](docs/stacks-desktop-apps.md);
+  slice 1, the hang fix and the icon cache are done, see below):
+  2. **Launcher menu extras** _(built 2026-10-23 for package release 52,
+     awaiting the user's live check)_: the entry's Desktop Actions at the top
+     of a launcher's right-click menu (replacing KIO's unfiltered copies, which
+     skipped the trust prompt), and Add to Dock from that menu (before the
+     first separator; refusals and drop refusals show a dock notice) and by
+     dragging a launcher out of a stack onto the dock.
+  3. **Not installed state**: a launcher whose `TryExec` is missing is dimmed
+     and labelled "Not installed", and a click explains instead of failing
+     (Spotify, VLC and Zed Dev on the user's machine).
+  4. **Custom icon and name for folder pins** _(user, 2026-10-23)_: pinned
+     folders show the icon pack's folder icon and the folder's name; let the
+     user set a custom icon and name for them, as regular dock pins allow.
 
 ## Far Future / On Demand
 
@@ -92,6 +106,18 @@ commit when you do.
 
 ## Done (recent)
 
+- **Desktop entries in folder stacks launch their apps** (2026-10-21 to
+  2026-10-23, user-verified live, package releases 49 to 51; commits
+  723b93d, 7cecdc5, 44f0d39; [record](docs/stacks-desktop-apps.md)): a
+  `.desktop` file in a Fan or Grid shows its app's name and icon, kind
+  Application (or Web link), sorts and filters by that name, and a click
+  starts the app through KIO with KDE's trust check, in its own systemd unit.
+  The adapter reads entries as KConfig does (0 differences from KService over
+  404 launchers in eight locales). The live check found the resident helper
+  quitting, then hanging in teardown, when a launch ended after the stack hid
+  (Qt's quit lock): fixed. Launcher icons are cached on disk as previews are,
+  keyed by the resolved icon file and the color scheme, so they follow
+  `.desktop` edits, icon theme switches and upgrades; reopening is instant.
 - **Icons always end above the plate at startup** (2026-10-21, user-verified
   live, package releases 47 and 48): the plate announced PLATE_MAPPED from a
   GTK tick, before its first frame was painted, so a slow first paint could

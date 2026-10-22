@@ -1,5 +1,6 @@
 #pragma once
 #include <KService>
+#include <KServiceAction>
 #include <QQuickItem>
 #include <QPointer>
 #include <QUrl>
@@ -14,6 +15,8 @@ class FileActions : public QQuickItem {
     QML_ELEMENT
     Q_PROPERTY(bool interacting READ interacting NOTIFY interactingChanged)
     Q_PROPERTY(bool dragging READ dragging NOTIFY interactingChanged)
+    // Whether a launcher's menu offers Add to Dock (only a dock-hosted stack).
+    Q_PROPERTY(bool pinnable MEMBER m_pinnable NOTIFY pinnableChanged)
 public:
     explicit FileActions(QQuickItem *parent = nullptr);
     ~FileActions() override;
@@ -27,13 +30,24 @@ public:
     // The application a desktop entry file launches when opened, or null when
     // it opens like any file (links, other types, no command, any other file).
     static KService::Ptr applicationFor(const QString &path);
+    // Its Desktop Actions as KDE lists them: with a command, not NoDisplay,
+    // no separators, each name once.
+    static QList<KServiceAction> launcherActions(const KService::Ptr &service);
+    // Whether the dock can pin it: the dock pins apps by desktop id, so the
+    // file must be named as an installed app is (src/pinning.rs).
+    static bool installedLauncher(const QString &path);
 signals:
     void interactingChanged();
+    void pinnableChanged();
     void actionAccepted();
+    // Add to Dock on a launcher: its encoded file URI, for the host to pin.
+    void pinRequested(const QString &uri);
     // accepted: a target took the drop; false when it was cancelled or refused.
     void dragFinished(bool accepted);
     void finished();
     void failed(const QString &message);
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
 private:
     void buildMenu(QQuickItem *anchor, const KFileItem &item, const QPointF &point);
     void checkFinished();
@@ -43,6 +57,7 @@ private:
     QPointer<QMenu> m_menu;
     quint64 m_revision = 0;
     bool m_dragging = false;
+    bool m_pinnable = false;
     bool m_closing = false;
     bool m_finished = false;
 };

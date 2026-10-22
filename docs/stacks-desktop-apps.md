@@ -13,7 +13,10 @@ hanging after some launches; package release 50 fixes it
 Launcher icons are cached on disk, as previews are, in package release 51
 ([icon cache](#launcher-icon-cache--2026-10-22)), verified live by the user on
 2026-10-23.
-Slices 2 and 3 have not started.
+Slice 2 (Desktop Actions and Add to Dock in a launcher's menu) is built for
+package release 52 and waits for the user's live check
+([launcher menu extras](#launcher-menu-extras--2026-10-23)). Slice 3 has not
+started.
 
 ## Decisions (user, 2026-10-21)
 
@@ -286,5 +289,112 @@ scheme. Old entries age out.
 - An icon added to a theme without a theme switch or upgrade resolves only
   when KIconLoader looks again (a new helper); the cache follows what it
   resolves.
-- Dropping a launcher on the dock, Desktop Actions and missing `TryExec` are
-  slices 2 and 3.
+- A missing `TryExec` is slice 3.
+
+## Launcher menu extras — 2026-10-23
+
+Slice 2: a launcher's right-click menu in a stack lists the entry's Desktop
+Actions and offers Add to Dock. Dragging a launcher onto the dock pins it as
+any drop does.
+
+**Decisions (user, 2026-10-23):**
+
+1. Add to Dock only for a launcher whose file name is an installed app's
+   desktop id, the dock's rule for drops and `surfboard --pin`. Others show it
+   disabled, with the reason on hover. A copy of an installed launcher pins the
+   installed app.
+2. Already in the dock: still offered; the dock flashes that tile, as for a
+   drop.
+3. A refusal shows in the dock's notice pill, from the menu and from drops
+   (drops failed silently before).
+4. From the menu, the app lands before the dock's first separator, or at the
+   end without one. Trash is not special: on the user's dock it is their own
+   `trash.desktop`, after the separator.
+5. Links get no Add to Dock.
+6. The stack closes after Add to Dock and after a drop onto the dock, as after
+   any accepted action or drop.
+
+**What the menu had already** (found while building it): KIO 6.27's
+`insertOpenWithActionsTo` appends a desktop file's actions after Open With,
+where Dolphin shows them. It lists every one (NoDisplay, commandless and
+repeated ones too) and runs them with a `KDialogJobUiDelegate`, which carries
+no untrusted-program handler: for an untrusted launcher its item fails with
+"You are not authorized to execute this file." The package's Dolphin service
+menu (`surfboard-add.desktop`, `surfboard --pin %U`) also showed Add to Dock in
+stacks; it appends after the last pin (after Trash on the user's dock) and
+says nothing when it fails.
+
+**How it works:**
+
+- **Actions** (`FileActions::buildMenu`): for an application launcher
+  (`applicationFor`), `launcherActions` lists KService's actions without
+  separators, NoDisplay or commandless ones, each name once. They come first,
+  then a separator and Open. Each runs `ApplicationLauncherJob(KServiceAction)`
+  with the default delegate, as Open does: KIO keeps the launcher's entry path
+  for its actions, so the same trust check applies. `dropKioLauncherActions`
+  removes KIO's copies after Open With, but only when what KIO appended
+  matches `KDesktopFile::actions()` exactly; any other layout keeps them.
+- **Add to Dock** goes in the Open group when `pinnable` is set (the hosted
+  shell sets it). It is enabled when `KService::serviceByMenuId(file name)`
+  finds an installed app: KService's menu id is GIO's desktop id, which the
+  dock pins by. Disabled, it shows its reason on hover through an event filter
+  that shows that item's tooltip only. While `pinnable`, the stack's menu
+  leaves out the service menu's action (`addToDock`).
+- **Request:** `pinRequested(uri)` (the encoded file URI) → `shell.qml` sends
+  `{event: "pin", uri}` → the host's reader of helper events calls the pin
+  callback `Stacks` was built with (not tied to an opening token) →
+  `pin_external` in `main.rs` → `pinning::pin_targets` at
+  `pinning::menu_position` → the new pin list, then `pinResult(already,
+  notice)` in the frontend, which flashes or shows the notice. Drops share
+  `pin_external`; `dropResult` gained the notice.
+- **Refusals:** `PinError` keeps the target and the reason. Its `Display` is
+  the D-Bus and CLI text (`"<target>": <reason>`); `notice()` is
+  `“<file name>”: <reason>.` with the name cut at 24 characters, because the
+  pill is one line that ellipsizes at about 65. The reasons now read in both
+  places: "only folders and apps can go in the Dock", "no installed app has
+  this file name", "not a valid app launcher", "not a regular file", "the file
+  cannot be read (…)".
+- **Dragging out of a stack** is unchanged: a `QDrag` with `text/uri-list`, as
+  Dolphin's drags, which the dock takes as a pin drop.
+
+**Evidence:**
+
+- Offscreen probe (a scratch program linking the real module, not kept; run
+  `ap-1`, disposable folder): the menu reads New Window, separator, Open,
+  "Open with rhun", Open With, Add to Dock (disabled: not installed), then the
+  file actions; one New Window, no service-menu Add to Dock. A launcher with
+  the executable bit ran the action in
+  `app.slice/app-trusted@….service`. Without it, KIO's Warning dialog came
+  first; Cancel ran nothing and left the mode at 644. KIO's own item on the
+  untrusted launcher, run the way KIO runs it: error 100, "You are not
+  authorized to execute this file."
+- Rig (`stackpin/`: the real debug dock on a disposable config, a patched UI
+  copy sending Add to Dock for a named file after each `shown`, synthetic DOM
+  drops; run `sp-3`): Konsole went in before the separator and the stack
+  closed; Dolphin, already pinned, flashed its tile; a renamed copy showed
+  "“renamed-konsole.desktop”: no installed app has this file name."; a dropped
+  `notes.txt` showed "“notes.txt”: only folders and apps can go in the Dock.";
+  a dropped launcher from a folder with a space in its name was added where it
+  was dropped; `pins.json` held the result. Both notices fit the pill.
+- Tests: `fileactions-test` (`launcherActionsAsKdeListsThem`;
+  `launcherMenuOffersActionsAndAddToDock`, which needs CTest's own XDG data
+  and cache directories for its installed fixture and skips without them),
+  `pinning.rs` (placement, notice and error text). Checks: `cargo test`,
+  frontend tests and build, node tests, CTest 7/7, `SourceTest`, rig
+  InteractionTest (after the known first-key flake), GlassBlobTest and the
+  hosted test.
+
+Not verified headless: dragging a launcher out of a stack onto the dock (the
+rig has no input devices to start a Wayland drag), the menu on screen (the rig
+refuses grabbing popups) and focus after a launched action. Those are the
+user's live check.
+
+**Limits:**
+
+- The helper's installed check reads KSycoca; the host decides with GIO. They
+  can disagree for a moment after an install, before KSycoca rebuilds; the
+  host's refusal then shows as a notice.
+- Dolphin's own Add to Dock (the service menu) still appends at the end and
+  says nothing when it fails.
+- Removing KIO's copies depends on KIO 6.27's menu layout. If it changes,
+  the actions show twice rather than anything else going missing.

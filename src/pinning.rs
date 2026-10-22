@@ -31,6 +31,50 @@ impl PinBatch {
     }
 }
 
+/// Why a request pinned nothing: `Display` is the D-Bus error, `notice` the
+/// line the dock shows after a drop or a stack's Add to Dock.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PinError {
+    /// The target that failed, when one did.
+    target: Option<String>,
+    reason: String,
+}
+
+impl PinError {
+    /// One line in the dock's notice pill, which ellipsizes past about 65
+    /// characters: the reason must survive a long file name.
+    pub fn notice(&self) -> String {
+        match &self.target {
+            Some(target) => format!("“{}”: {}.", target_label(target), self.reason),
+            None => self.reason.clone(),
+        }
+    }
+}
+
+impl std::fmt::Display for PinError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.target {
+            Some(target) => write!(f, "{}: {}", quoted_target(target), self.reason),
+            None => f.write_str(&self.reason),
+        }
+    }
+}
+
+impl From<String> for PinError {
+    fn from(reason: String) -> Self {
+        Self {
+            target: None,
+            reason,
+        }
+    }
+}
+
+/// Where Add to Dock from a stack puts an app: after the last pin before the
+/// first separator, or at the end of a dock without one.
+pub fn menu_position(pins: &[Pin]) -> Option<usize> {
+    pins.iter().position(|pin| pin.kind == "separator")
+}
+
 /// Validate all external targets, remove aliases/repeats within the request,
 /// insert any missing app/folder pins, and persist once. Validation is atomic: an
 /// invalid target leaves the pin list untouched.
@@ -42,17 +86,21 @@ pub fn pin_targets(
     current: &mut Vec<Pin>,
     at: Option<usize>,
     defaults: &crate::config::stacks::PinDefaults,
-) -> Result<PinBatch, String> {
+) -> Result<PinBatch, PinError> {
     if targets.is_empty() {
-        return Err("No folders or desktop files were provided".to_string());
+        return Err("No folders or desktop files were provided"
+            .to_string()
+            .into());
     }
 
     let mut seen = HashSet::new();
     let mut candidates = Vec::new();
     for target in targets {
         let pin = with_defaults(
-            pin_from_target(target)
-                .map_err(|error| format!("{}: {error}", quoted_target(target)))?,
+            pin_from_target(target).map_err(|reason| PinError {
+                target: Some(target.clone()),
+                reason,
+            })?,
             defaults,
         );
         let key = (
@@ -149,9 +197,9 @@ fn pin_from_target(target: &str) -> Result<Pin, String> {
 
 fn desktop_app_id(path: &Path) -> Result<String, String> {
     let metadata = std::fs::metadata(path)
-        .map_err(|error| format!("desktop file cannot be read ({error})"))?;
+        .map_err(|error| format!("the file cannot be read ({error})"))?;
     if !metadata.is_file() {
-        return Err("target is not a file".to_string());
+        return Err("not a regular file".to_string());
     }
 
     let desktop_id = path
@@ -160,14 +208,14 @@ fn desktop_app_id(path: &Path) -> Result<String, String> {
         .and_then(|name| name.strip_suffix(".desktop"))
         .filter(|id| !id.is_empty())
         .map(|id| format!("{id}.desktop"))
-        .ok_or_else(|| "target is not a .desktop file".to_string())?;
+        .ok_or_else(|| "only folders and apps can go in the Dock".to_string())?;
 
     // Parse the selected file as well as resolving its id. A renamed text file
     // cannot impersonate an installed launcher, while copies/symlinks of a real
     // launcher (for example on the Desktop) remain useful.
     let canonical_id = match gio::DesktopAppInfo::from_filename(path) {
         Some(_) => gio::DesktopAppInfo::new(&desktop_id)
-            .ok_or_else(|| format!("{desktop_id} is not installed"))?
+            .ok_or_else(|| "no installed app has this file name".to_string())?
             .id()
             .map(|id| id.to_string())
             .unwrap_or(desktop_id),
@@ -180,13 +228,13 @@ fn desktop_app_id(path: &Path) -> Result<String, String> {
             let installed = std::fs::canonicalize(path)
                 .ok()
                 .filter(|target| in_applications_dir(target))
-                .ok_or_else(|| "target is not a valid application launcher".to_string())?;
+                .ok_or_else(|| "not a valid app launcher".to_string())?;
             let keyfile = glib::KeyFile::new();
             keyfile
                 .load_from_file(&installed, glib::KeyFileFlags::NONE)
-                .map_err(|_| "target is not a valid application launcher".to_string())?;
+                .map_err(|_| "not a valid app launcher".to_string())?;
             if !entry_is_launchable(&keyfile) {
-                return Err("target is not a valid application launcher".to_string());
+                return Err("not a valid app launcher".to_string());
             }
             desktop_id
         }
@@ -214,6 +262,19 @@ fn entry_is_launchable(keyfile: &glib::KeyFile) -> bool {
             || keyfile
                 .boolean("Desktop Entry", "DBusActivatable")
                 .unwrap_or(false))
+}
+
+/// The file name, as a notice names the file the user dragged or picked.
+fn target_label(target: &str) -> String {
+    let name = gio::File::for_commandline_arg(target)
+        .basename()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| target.to_string());
+    let mut short: String = name.chars().take(24).collect();
+    if name.chars().count() > 24 {
+        short.push('…');
+    }
+    short
 }
 
 fn quoted_target(target: &str) -> String {
@@ -324,7 +385,7 @@ mod tests {
     fn directories_are_rejected_before_desktop_lookup() {
         assert_eq!(
             desktop_app_id(Path::new("/tmp")).unwrap_err(),
-            "target is not a file"
+            "not a regular file"
         );
     }
 
@@ -402,6 +463,61 @@ mod tests {
         )
         .is_err());
         assert_eq!(serde_json::to_string(&current).unwrap(), before);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn stack_additions_land_before_the_first_separator() {
+        let mut current = vec![
+            pin("a", "org.example.A"),
+            pins::folder_pin("/tmp"),
+            pins::separator_pin(),
+            pin("b", "org.example.B"),
+            pins::separator_pin(),
+        ];
+        let at = menu_position(&current);
+        assert_eq!(at, Some(2));
+        insert_app_ids(vec!["org.example.New".to_string()], &mut current, at);
+        assert_eq!(current[2].app_id(), Some("org.example.New"));
+        assert_eq!(current[3].kind, "separator");
+
+        let mut plain = vec![pin("a", "org.example.A"), pins::folder_pin("/tmp")];
+        assert_eq!(menu_position(&plain), None);
+        insert_app_ids(vec!["org.example.New".to_string()], &mut plain, None);
+        assert_eq!(plain[2].app_id(), Some("org.example.New"));
+    }
+
+    #[test]
+    fn refusals_name_the_file_and_the_reason() {
+        let root =
+            std::env::temp_dir().join(format!("surfboard-pin-refusals-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let text = root.join("notes.txt");
+        std::fs::write(&text, "notes\n").unwrap();
+        // A launcher copied under a name no installed app has.
+        let launcher = root.join("surfboard-test-not-an-installed-app.desktop");
+        std::fs::write(
+            &launcher,
+            "[Desktop Entry]\nType=Application\nName=Copy\nExec=true\n",
+        )
+        .unwrap();
+        let refuse = |path: &Path| {
+            let uri = gio::File::for_path(path).uri().to_string();
+            pin_targets(&[uri], &mut Vec::new(), None, &Default::default()).unwrap_err()
+        };
+
+        let error = refuse(&text);
+        assert_eq!(
+            error.notice(),
+            "“notes.txt”: only folders and apps can go in the Dock."
+        );
+        assert!(error
+            .to_string()
+            .ends_with("notes.txt\": only folders and apps can go in the Dock"));
+        assert_eq!(
+            refuse(&launcher).notice(),
+            "“surfboard-test-not-an-in…”: no installed app has this file name."
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }

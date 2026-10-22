@@ -122,6 +122,9 @@ struct Inner {
     style: RefCell<crate::stack_style::SentStyle>,
     held: Rc<Cell<bool>>,
     webview: WebView,
+    /// Add to Dock on a launcher in the stack, with the file's URI. Not tied
+    /// to an opening: the stack closes as the request arrives.
+    pin: Box<dyn Fn(&str)>,
 }
 
 impl Drop for Inner {
@@ -142,7 +145,7 @@ fn reap(mut child: Child) {
 }
 
 impl Stacks {
-    pub fn new(webview: &WebView, held: Rc<Cell<bool>>) -> Self {
+    pub fn new(webview: &WebView, held: Rc<Cell<bool>>, pin: impl Fn(&str) + 'static) -> Self {
         Self(Rc::new(Inner {
             child: RefCell::new(None),
             process_generation: Cell::new(0),
@@ -151,6 +154,7 @@ impl Stacks {
             style: RefCell::new(Default::default()),
             held,
             webview: webview.clone(),
+            pin: Box::new(pin),
         }))
     }
 
@@ -415,6 +419,12 @@ impl Stacks {
                 }
                 if message["event"] == "ready" {
                     inner.ready.set(true);
+                }
+                if message["event"] == "pin" {
+                    if let Some(uri) = message["uri"].as_str() {
+                        (inner.pin)(uri);
+                    }
+                    continue;
                 }
                 let was_closing = inner.requests.borrow().closing;
                 let changed = inner.requests.borrow_mut().report(&message);

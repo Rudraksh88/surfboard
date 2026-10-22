@@ -91,7 +91,7 @@ Scope {
     function row(n) {
         return {id: "file:///fixture/" + n, uri: "file:///fixture/" + n,
             name: String(n), icon: "text-x-generic", mime: "text/plain", preview: "", directory: false,
-            size: 1024 * n};
+            size: 1024 * n, app: "", app_kind: "", app_icon: ""};
     }
     Component.onCompleted: {
         verify(header.title === "Downloads", "header title is the folder name");

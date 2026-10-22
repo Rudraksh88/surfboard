@@ -131,6 +131,7 @@ mod tests {
                     mime: "image/png".into(),
                     size: meta.len(),
                     mtime_ns: crate::select::mtime_ns(&meta),
+                    app: None,
                 }
             })
             .collect()

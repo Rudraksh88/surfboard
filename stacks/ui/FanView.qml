@@ -74,7 +74,7 @@ Item {
                     anchors.fill: parent
                     enabled: !pair.more
                     uri: pair.record ? pair.record.uri : ""
-                    icon: pair.record ? pair.record.icon : "folder"
+                    icon: pair.record ? pair.record.app_icon || pair.record.icon : "folder"
                     preview: pair.record ? pair.record.preview : ""
                     onActivated: uri => root.activated(uri)
                     onMenuRequested: (anchor, uri, position) => root.menuRequested(anchor, uri, position)
@@ -115,6 +115,7 @@ Item {
                 preview: pair.record ? pair.record.preview : ""
                 mime: pair.record ? pair.record.mime : ""
                 icon: pair.record ? pair.record.icon : "folder"
+                appIcon: pair.record ? pair.record.app_icon || "" : ""
                 onActivated: uri => root.activated(uri)
                 onMenuRequested: (anchor, uri, position) => root.menuRequested(anchor, uri, position)
                 onDragRequested: (uri, icon, preview) => root.dragRequested(uri, icon, preview)

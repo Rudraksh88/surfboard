@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 use crate::collate;
 use crate::compat::{self, Json};
+use crate::desktop::{self, Entry};
 use crate::kinds::{Kinds, Type};
 use crate::mime::{self, Types};
 
@@ -50,21 +51,29 @@ pub struct Item {
     pub mime: String,
     pub size: u64,
     pub mtime_ns: i128,
+    /// What a desktop entry file launches; None for every other entry.
+    pub app: Option<Entry>,
 }
 
 impl Item {
     pub fn json(&self) -> Json {
+        // A launcher shows its app's name; every row has the app fields, so
+        // the UI's model roles keep one type.
+        let app = self.app.as_ref();
         Json::Obj(vec![
             ("id", Json::str(&self.uri)),
             ("uri", Json::str(&self.uri)),
             ("path", Json::str(self.path.as_os_str().as_bytes())),
-            ("name", Json::str(&self.name)),
+            ("name", app.map_or_else(|| Json::str(&self.name), |app| Json::str(&app.name))),
             ("directory", Json::Bool(self.directory)),
             ("mime", Json::str(&self.mime)),
             ("icon", Json::str(mime::icon(self.directory, &self.mime))),
             ("preview", Json::str("")),
             ("size", Json::Int(self.size as i128)),
             ("mtime_ns", Json::str(self.mtime_ns.to_string())),
+            ("app", Json::str(app.map_or("", |app| app.kind.id()))),
+            ("app_kind", Json::str(app.map_or("", |app| app.kind.label()))),
+            ("app_icon", Json::str(app.map_or("", |app| app.icon.as_str()))),
         ])
     }
 }
@@ -130,7 +139,7 @@ pub fn added_ns(meta: &std::fs::Metadata) -> i128 {
     }
 }
 
-/// What a selected entry sorts by: a date (newest first), or its name's
+/// What a selected entry sorts by: a date (newest first), or its title's
 /// collation key, after its kind label's for Kind (shared by every entry of
 /// that type).
 enum Key {
@@ -139,22 +148,31 @@ enum Key {
     Kind(Rc<collate::Key>, collate::Key),
 }
 
+/// The name an entry shows, filters and sorts by: a launcher's app name, else
+/// the file name.
+fn title<'a>(name: &'a [u8], app: &'a Option<Entry>) -> &'a [u8] {
+    app.as_ref().map_or(name, |app| app.name.as_bytes())
+}
+
 struct Ranked {
     name: Vec<u8>,
     meta: std::fs::Metadata,
+    app: Option<Entry>,
     key: Key,
 }
 
 impl Ord for Ranked {
     fn cmp(&self, other: &Self) -> Ordering {
-        let names =
-            |x: &collate::Key, y: &collate::Key| x.cmp(y).then_with(|| collate::tiebreak(&self.name, &other.name));
+        let (a, b) = (title(&self.name, &self.app), title(&other.name, &other.app));
+        let names = |x: &collate::Key, y: &collate::Key| x.cmp(y).then_with(|| collate::tiebreak(a, b));
         match (&self.key, &other.key) {
-            (Key::Date(x), Key::Date(y)) => y.cmp(x).then_with(|| collate::cmp(&self.name, &other.name)),
+            (Key::Date(x), Key::Date(y)) => y.cmp(x).then_with(|| collate::cmp(a, b)),
             (Key::Name(x), Key::Name(y)) => names(x, y),
             (Key::Kind(i, x), Key::Kind(j, y)) => i.cmp(j).then_with(|| names(x, y)),
             _ => unreachable!("one sort per selection"),
         }
+        // Titles can repeat (two launchers of one app); file names cannot.
+        .then_with(|| self.name.cmp(&other.name))
     }
 }
 
@@ -188,20 +206,23 @@ struct Best {
 }
 
 impl Best {
-    fn offer(&mut self, pending: Pending, name: Vec<u8>, meta: std::fs::Metadata) {
+    fn offer(&mut self, pending: Pending, name: Vec<u8>, meta: std::fs::Metadata, app: Option<Entry>) {
+        let new = title(&name, &app);
         if self.heap.len() == self.limit {
             let last = self.heap.peek().expect("limit is at least 1");
+            let old = title(&last.name, &last.app);
             let order = match (&pending, &last.key) {
-                (Pending::Date(x), Key::Date(y)) => y.cmp(x).then_with(|| collate::cmp(&name, &last.name)),
+                (Pending::Date(x), Key::Date(y)) => y.cmp(x).then_with(|| collate::cmp(new, old)),
                 (Pending::Name, Key::Name(key)) => {
-                    collate::cmp_with(&name, key).then_with(|| collate::tiebreak(&name, &last.name))
+                    collate::cmp_with(new, key).then_with(|| collate::tiebreak(new, old))
                 }
                 (Pending::Kind(label), Key::Kind(last_label, key)) => label
                     .cmp(last_label)
-                    .then_with(|| collate::cmp_with(&name, key))
-                    .then_with(|| collate::tiebreak(&name, &last.name)),
+                    .then_with(|| collate::cmp_with(new, key))
+                    .then_with(|| collate::tiebreak(new, old)),
                 _ => unreachable!("one sort per selection"),
-            };
+            }
+            .then_with(|| name.cmp(&last.name));
             if order != Ordering::Less {
                 return;
             }
@@ -209,10 +230,10 @@ impl Best {
         }
         let key = match pending {
             Pending::Date(date) => Key::Date(date),
-            Pending::Name => Key::Name(collate::key(&name)),
-            Pending::Kind(label) => Key::Kind(label, collate::key(&name)),
+            Pending::Name => Key::Name(collate::key(title(&name, &app))),
+            Pending::Kind(label) => Key::Kind(label, collate::key(title(&name, &app))),
         };
-        self.heap.push(Ranked { name, meta, key });
+        self.heap.push(Ranked { name, meta, app, key });
     }
 }
 
@@ -240,6 +261,27 @@ pub fn select(
         }
         labels[mime].get_or_insert_with(|| Rc::new(collate::key(kinds.label(mime).as_bytes()))).clone()
     };
+    let mut app_labels: Vec<(desktop::Kind, Rc<collate::Key>)> = Vec::new();
+    let mut app_label = |kind: desktop::Kind| match app_labels.iter().find(|(k, _)| *k == kind) {
+        Some((_, key)) => key.clone(),
+        None => {
+            let key = Rc::new(collate::key(kind.label().as_bytes()));
+            app_labels.push((kind, key.clone()));
+            key
+        }
+    };
+    // A launcher filters and sorts by its app's name, so with a query or a
+    // Name or Kind sort every one is read during the scan; otherwise only the
+    // selected ones are.
+    let read_all = !query.is_empty() || matches!(sort, Sort::Name | Sort::Kind);
+    let locale = desktop::Locale::system();
+    // Launchers open relative to the folder, opened once the first needs it.
+    let opened = std::cell::OnceCell::new();
+    let launcher = |name: &[u8], size: u64| {
+        let folder = opened.get_or_init(|| std::fs::File::open(&folder).ok()).as_ref()?;
+        desktop::read(folder, name, size, &locale)
+    };
+    let matches = |title: &[u8]| query.is_empty() || compat::casefold(&String::from_utf8_lossy(title)).contains(&query);
     for entry in std::fs::read_dir(&folder).map_err(Error::Io)? {
         let Ok(entry) = entry else {
             continue;
@@ -249,7 +291,8 @@ pub fn select(
             continue;
         }
         totals.entries += 1;
-        if !query.is_empty() && !compat::casefold(&String::from_utf8_lossy(&name)).contains(&query) {
+        let named = desktop::named(&name);
+        if !named && !matches(&name) {
             continue;
         }
         // Follows symlinks, as os.DirEntry.stat() does. The entry's own
@@ -260,10 +303,16 @@ pub fn select(
             other => other,
         };
         let Ok(meta) = meta else {
-            totals.skipped += 1;
+            if !named || matches(&name) {
+                totals.skipped += 1;
+            }
             continue;
         };
         if !(meta.is_dir() || meta.is_file()) {
+            continue;
+        }
+        let app = if named && read_all && meta.is_file() { launcher(&name, meta.len()) } else { None };
+        if named && !matches(title(&name, &app)) {
             continue;
         }
         totals.matches += 1;
@@ -272,21 +321,29 @@ pub fn select(
         } else {
             totals.bytes += meta.len();
         }
-        match sort {
-            Sort::Modified => best.offer(Pending::Date(mtime_ns(&meta)), name, meta),
-            Sort::Added => best.offer(Pending::Date(added_ns(&meta)), name, meta),
-            Sort::Created => best.offer(Pending::Date(created_ns(&meta)), name, meta),
-            Sort::Name => best.offer(Pending::Name, name, meta),
-            Sort::Kind => best.offer(Pending::Kind(label(kinds.of(&name, meta.is_dir()))), name, meta),
-        }
+        let pending = match sort {
+            Sort::Modified => Pending::Date(mtime_ns(&meta)),
+            Sort::Added => Pending::Date(added_ns(&meta)),
+            Sort::Created => Pending::Date(created_ns(&meta)),
+            Sort::Name => Pending::Name,
+            Sort::Kind => Pending::Kind(match &app {
+                Some(app) => app_label(app.kind),
+                None => label(kinds.of(&name, meta.is_dir())),
+            }),
+        };
+        best.offer(pending, name, meta, app);
     }
     let items = best
         .heap
         .into_sorted_vec()
         .into_iter()
-        .map(|Ranked { name, meta, .. }| {
+        .map(|Ranked { name, meta, app, .. }| {
             let path = compat::join(&folder, &name);
             let directory = meta.is_dir();
+            let app = match app {
+                None if !read_all && desktop::named(&name) && meta.is_file() => launcher(&name, meta.len()),
+                app => app,
+            };
             let mime = if directory {
                 "inode/directory".to_string()
             } else {
@@ -302,6 +359,7 @@ pub fn select(
                 mime,
                 size: meta.len(),
                 mtime_ns: mtime_ns(&meta),
+                app,
             }
         })
         .collect();
@@ -679,26 +737,52 @@ mod tests {
                 i += 1;
             }
         }
-        let all: Vec<(Vec<u8>, std::fs::Metadata)> = fs::read_dir(&folder)
+        // Launchers whose app names repeat each other's and the files'.
+        for (file, entry) in [
+            ("zz.desktop", "Type=Application\nExec=x\nName=img"),
+            ("app.desktop", "Type=Application\nExec=x\nName=Zz"),
+            ("dup.desktop", "Type=Application\nExec=x\nName=Zz"),
+            ("link.desktop", "Type=Link\nURL=https://example.org\nName=notes"),
+            ("plain.desktop", "Name=Plain"),
+        ] {
+            let path = folder.join(file);
+            fs::write(&path, format!("[Desktop Entry]\n{entry}\n")).unwrap();
+            stamp(&path, (i * 7919 % 13) * 1_000_000_000);
+            i += 1;
+        }
+        let (locale, dir) = (desktop::Locale::system(), File::open(&folder).unwrap());
+        let all: Vec<(Vec<u8>, std::fs::Metadata, Option<Entry>)> = fs::read_dir(&folder)
             .unwrap()
             .map(|e| e.unwrap())
-            .map(|e| (e.file_name().into_vec(), e.metadata().unwrap()))
+            .map(|e| {
+                let (name, meta) = (e.file_name().into_vec(), e.metadata().unwrap());
+                let app = desktop::named(&name).then(|| desktop::read(&dir, &name, meta.len(), &locale)).flatten();
+                (name, meta, app)
+            })
             .collect();
+        assert_eq!(all.iter().filter(|(.., app)| app.is_some()).count(), 4);
         for sort in [Sort::Name, Sort::Added, Sort::Modified, Sort::Created, Sort::Kind] {
             let mut reference: Vec<Ranked> = all
                 .iter()
-                .map(|(name, meta)| {
+                .map(|(name, meta, app)| {
+                    // Date sorts read launchers only once selected: their ties
+                    // go by file name.
+                    let app = &app.clone().filter(|_| matches!(sort, Sort::Name | Sort::Kind));
+                    let title = title(name, app);
                     let key = match sort {
                         Sort::Modified => Key::Date(mtime_ns(meta)),
                         Sort::Added => Key::Date(added_ns(meta)),
                         Sort::Created => Key::Date(created_ns(meta)),
-                        Sort::Name => Key::Name(collate::key(name)),
-                        Sort::Kind => Key::Kind(
-                            Rc::new(collate::key(kinds.label(kinds.of(name, meta.is_dir())).as_bytes())),
-                            collate::key(name),
-                        ),
+                        Sort::Name => Key::Name(collate::key(title)),
+                        Sort::Kind => {
+                            let label = match app {
+                                Some(app) => app.kind.label().to_string(),
+                                None => kinds.label(kinds.of(name, meta.is_dir())),
+                            };
+                            Key::Kind(Rc::new(collate::key(label.as_bytes())), collate::key(title))
+                        }
                     };
-                    Ranked { name: name.clone(), meta: meta.clone(), key }
+                    Ranked { name: name.clone(), meta: meta.clone(), app: app.clone(), key }
                 })
                 .collect();
             reference.sort();
@@ -729,12 +813,69 @@ mod tests {
             format!(
                 "{{\"id\": \"{uri}\", \"uri\": \"{uri}\", \"path\": \"{}\", \"name\": \"a b.PNG\", \"directory\": false, \
                  \"mime\": \"image/png\", \"icon\": \"image-x-generic\", \"preview\": \"\", \"size\": 3, \
-                 \"mtime_ns\": \"1500000000123456789\"}}",
+                 \"mtime_ns\": \"1500000000123456789\", \"app\": \"\", \"app_kind\": \"\", \"app_icon\": \"\"}}",
                 file.display()
             )
         );
         let dir = selection.items.iter().find(|i| i.directory).unwrap();
         assert_eq!((dir.mime.as_str(), mime::icon(true, &dir.mime)), ("inode/directory", "folder"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn launchers_show_filter_and_sort_by_their_app() {
+        let root = temp();
+        let kinds = kinds_fixture(&root);
+        let folder = root.join("folder");
+        fs::create_dir(&folder).unwrap();
+        let firefox = "[Desktop Entry]\nType=Application\nName=Firefox\nIcon=firefox\nExec=firefox %u\n";
+        fs::write(folder.join("org.mozilla.firefox.desktop"), firefox).unwrap();
+        let docs = "[Desktop Entry]\nType=Link\nName=Docs\nURL=https://example.org\n";
+        fs::write(folder.join("zz.desktop"), docs).unwrap();
+        fs::write(folder.join("broken.desktop"), "[Desktop Entry]\nName=Broken\n").unwrap();
+        for name in ["a.txt", "b.txt"] {
+            File::create(folder.join(name)).unwrap();
+        }
+        let order = ["a.txt", "b.txt", "broken.desktop", "zz.desktop", "org.mozilla.firefox.desktop"];
+        let files = |selection: &Selection| -> Vec<String> {
+            selection.items.iter().map(|i| String::from_utf8_lossy(&i.name).into_owned()).collect()
+        };
+        let select =
+            |sort, limit, query| select(folder.as_os_str(), limit, query, false, sort, &Types::builtin(), &kinds);
+        // By the names shown: Docs and Firefox, not zz and org.mozilla.
+        assert_eq!(files(&select(Sort::Name, 50, "").unwrap()), order);
+        assert_eq!(files(&select(Sort::Name, 4, "").unwrap()), order[..4]);
+        // Application, the unknown type's name, Plain text document, Web link.
+        assert_eq!(
+            files(&select(Sort::Kind, 50, "").unwrap()),
+            ["org.mozilla.firefox.desktop", "broken.desktop", "a.txt", "b.txt", "zz.desktop"]
+        );
+        let found = select(Sort::Modified, 50, "FIRE").unwrap();
+        assert_eq!((files(&found), found.totals.matches), (vec!["org.mozilla.firefox.desktop".to_string()], 1));
+        assert!(select(Sort::Modified, 50, "mozilla").unwrap().items.is_empty());
+        assert_eq!(files(&select(Sort::Modified, 50, "broken").unwrap()), ["broken.desktop"]);
+        // Without a query a date sort reads only the selected launchers.
+        let dated = select(Sort::Modified, 50, "").unwrap();
+        let app = |file: &str| dated.items.iter().find(|i| i.name == file.as_bytes()).unwrap();
+        let json = app("org.mozilla.firefox.desktop").json().dump();
+        assert!(json.contains("\"name\": \"Firefox\""), "{json}");
+        let fields = "\"app\": \"application\", \"app_kind\": \"Application\", \"app_icon\": \"firefox\"}";
+        assert!(json.ends_with(fields), "{json}");
+        assert_eq!(app("zz.desktop").app.as_ref().map(|a| (a.kind.id(), a.kind.label())), Some(("link", "Web link")));
+        assert_eq!(app("broken.desktop").app, None);
+        // An unreadable launcher or one that is no regular file stays a plain entry.
+        if unsafe { libc::geteuid() } != 0 {
+            use std::os::unix::fs::PermissionsExt;
+            let locked = folder.join("org.mozilla.firefox.desktop");
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+            // Then the file name filters ("fire" is in it) and shows.
+            let selection = select(Sort::Name, 50, "fire").unwrap();
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o644)).unwrap();
+            assert_eq!(selection.items.len(), 1);
+            assert!(selection.items[0].app.is_none());
+        }
+        fs::create_dir(folder.join("folder.desktop")).unwrap();
+        assert!(select(Sort::Name, 50, "").unwrap().items.iter().any(|i| i.directory && i.app.is_none()));
         fs::remove_dir_all(root).unwrap();
     }
 }

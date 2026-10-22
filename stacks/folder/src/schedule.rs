@@ -68,6 +68,7 @@ mod tests {
             mime: mime.into(),
             size,
             mtime_ns: 0,
+            app: None,
         }
     }
 

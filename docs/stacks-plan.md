@@ -96,6 +96,11 @@ release. They are not a file-manager replacement.
   no Linux timestamp and comes from the `stat` alone (birth time, or the status
   change after the last write); the earlier arrival-history policy stays
   replaced.
+- Desktop entry files show as what they launch (2026-10-21,
+  [desktop apps](stacks-desktop-apps.md)): the app's name and icon, kind
+  "Application" (or "Web link"), sorted and filtered by that name; a click starts
+  the app through KIO, with KDE's trust check. Entries KIO would open as text
+  stay plain files.
 - Hidden entries are off by default. Local folders, mounted paths, and symlinked
   folders use the same adapter. Unavailable/denied/empty are explicit states.
 - Grid type-to-filter searches folder entry names before selecting the best 50

@@ -9,6 +9,7 @@
 #include <QClipboard>
 #include <QDrag>
 #include <QDialog>
+#include <QDir>
 #include <QFile>
 #include <QLineEdit>
 #include <QMenu>
@@ -318,6 +319,33 @@ private slots:
         QCOMPARE(dragFinished.takeFirst().at(0).toBool(), false);
         QTRY_COMPARE(finished.count(), 1);
         QVERIFY(QFile::exists(path));
+    }
+    void desktopEntriesLaunchOnlyApplications() {
+        // Decides, never launches: the same rules as the folder adapter's.
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        auto write = [&](const QString &name, const QByteArray &entry) {
+            QFile file(folder.filePath(name));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("[Desktop Entry]\n" + entry);
+        };
+        write(QStringLiteral("app.desktop"), "Type=Application\nName=Fixture\nExec=true\n");
+        write(QStringLiteral("SHOUT.DESKTOP"), "Type=Application\nName=Loud\nExec=true\n");
+        write(QStringLiteral("renamed.txt"), "Type=Application\nName=Text\nExec=true\n");
+        write(QStringLiteral("hidden.desktop"), "Type=Application\nName=Hidden\nExec=true\nHidden=true\n");
+        write(QStringLiteral("link.desktop"), "Type=Link\nName=Link\nURL=https://example.org\n");
+        write(QStringLiteral("service.desktop"), "Type=Service\nName=Service\nExec=true\n");
+        write(QStringLiteral("untyped.desktop"), "Name=Untyped\nExec=true\n");
+        write(QStringLiteral("commandless.desktop"), "Type=Application\nName=Commandless\n");
+        QVERIFY(QDir(folder.path()).mkdir(QStringLiteral("folder.desktop")));
+        const auto app = FileActions::applicationFor(folder.filePath(QStringLiteral("app.desktop")));
+        QVERIFY(app);
+        QCOMPARE(app->name(), QStringLiteral("Fixture"));
+        QCOMPARE(app->entryPath(), folder.filePath(QStringLiteral("app.desktop")));
+        QVERIFY(FileActions::applicationFor(folder.filePath(QStringLiteral("SHOUT.DESKTOP"))));
+        for (const auto *name : {"renamed.txt", "hidden.desktop", "link.desktop", "service.desktop", "untyped.desktop",
+                 "commandless.desktop", "folder.desktop", "missing.desktop"})
+            QVERIFY2(!FileActions::applicationFor(folder.filePath(QString::fromLatin1(name))), name);
     }
 };
 

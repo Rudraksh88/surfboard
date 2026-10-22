@@ -11,6 +11,9 @@ Item {
     property string uri: ""
     property string preview: ""
     property string icon: "application-x-generic"
+    // A launcher's own icon (its desktop entry's Icon): a theme name or an
+    // absolute path; empty for every other file.
+    property string appIcon: ""
     property string mime: ""
     readonly property bool video: mime.startsWith("video/")
     readonly property real filmstripRailWidth: 6
@@ -40,6 +43,10 @@ Item {
     readonly property bool framed: !!preview && previewImage.status === Image.Ready
     // shared-mime-info icon for the file, falling back to the adapter's coarse name.
     readonly property string themeIcon: MimeIcons.themeIcon(root.uri, root.directory, root.icon)
+    // A missing launcher icon reads as a program, as KDE shows one.
+    readonly property string appIconSource: !appIcon ? ""
+        : appIcon.startsWith("/") ? "file://" + appIcon.split("/").map(encodeURIComponent).join("/")
+        : Quickshell.iconPath(appIcon, true) || Quickshell.iconPath("application-x-executable")
     signal activated(string uri)
     signal menuRequested(var anchor, string uri, point position)
     signal dragRequested(string uri, string icon, string preview)
@@ -63,7 +70,7 @@ Item {
         Image {
             id: iconImage
             anchors.fill: parent
-            source: Quickshell.iconPath(root.themeIcon, true) || Quickshell.iconPath(root.icon)
+            source: root.appIconSource || Quickshell.iconPath(root.themeIcon, true) || Quickshell.iconPath(root.icon)
             sourceSize: Qt.size(256, 256)
             asynchronous: true
             fillMode: Image.PreserveAspectFit
@@ -126,7 +133,7 @@ Item {
         anchors.fill: parent
         enabled: root.interactive
         uri: root.uri
-        icon: root.icon
+        icon: root.appIcon || root.icon
         preview: root.preview
         onActivated: uri => root.activated(uri)
         onMenuRequested: (anchor, uri, position) => root.menuRequested(anchor, uri, position)

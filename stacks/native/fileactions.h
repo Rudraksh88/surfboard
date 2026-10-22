@@ -1,4 +1,5 @@
 #pragma once
+#include <KService>
 #include <QQuickItem>
 #include <QPointer>
 #include <QUrl>
@@ -23,6 +24,9 @@ public:
     Q_INVOKABLE void startDrag(const QUrl &url, const QString &iconName, const QUrl &preview = {});
     Q_INVOKABLE void dismissPopup();
     Q_INVOKABLE void finishPopup();
+    // The application a desktop entry file launches when opened, or null when
+    // it opens like any file (links, other types, no command, any other file).
+    static KService::Ptr applicationFor(const QString &path);
 signals:
     void interactingChanged();
     void actionAccepted();

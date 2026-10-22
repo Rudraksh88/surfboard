@@ -6,6 +6,7 @@
 mod cache;
 mod collate;
 mod compat;
+mod desktop;
 mod headers;
 mod kinds;
 mod mime;

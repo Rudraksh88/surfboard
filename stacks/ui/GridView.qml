@@ -162,6 +162,10 @@ Item {
                 required property string mime
                 required property bool directory
                 required property real size
+                // A launcher's app ("application" or "link"), kind line and icon.
+                required property string app
+                required property string app_kind
+                required property string app_icon
                 readonly property bool current: index === root.currentIndex
                 readonly property bool hovered: cellPointer.containsMouse
                 width: root.cellWidth; height: root.cellHeight
@@ -193,6 +197,7 @@ Item {
                         x: (box.width - width) / 2; y: x
                         width: root.thumbnailSize; height: root.thumbnailSize
                         name: cell.name; uri: cell.uri; preview: cell.preview; icon: cell.icon
+                        appIcon: cell.app_icon
                         mime: cell.mime
                         directory: cell.directory
                         interactive: false
@@ -205,8 +210,10 @@ Item {
                     y: box.height + 4
                     width: cell.width
                     name: cell.name
-                    bytes: cell.directory ? -1 : cell.size
-                    kind: MimeIcons.description(cell.uri, cell.directory)
+                    // A launcher's file size says nothing about its app.
+                    bytes: cell.directory || cell.app ? -1 : cell.size
+                    // The adapter's label for launchers, which Sort by Kind ranks by.
+                    kind: cell.app_kind || MimeIcons.description(cell.uri, cell.directory)
                     selected: cell.current
                     hovered: cell.hovered
                 }
@@ -223,7 +230,7 @@ Item {
                         }
                     }
                     enabled: !root.filterPending
-                    uri: cell.uri; icon: cell.icon; preview: cell.preview
+                    uri: cell.uri; icon: cell.app_icon || cell.icon; preview: cell.preview
                     clickSelects: true
                     onSelectRequested: root.pick(cell.index)
                     onActivated: uri => root.activated(uri)

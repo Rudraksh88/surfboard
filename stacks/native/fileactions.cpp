@@ -1,11 +1,13 @@
 #include "fileactions.h"
 #include "actionlifetime.h"
+#include <KDesktopFile>
 #include <KFileItem>
 #include <KFileItemActions>
 #include <KFileItemListProperties>
 #include <KFileCopyToMenu>
 #include <KPropertiesDialog>
 #include <KWindowEffects>
+#include <KIO/ApplicationLauncherJob>
 #include <KIO/CopyJob>
 #include <KIO/DeleteJob>
 #include <KIO/FileUndoManager>
@@ -18,19 +20,47 @@
 #include <KIO/WidgetsAskUserActionHandler>
 #include <QApplication>
 #include <QClipboard>
+#include <QDir>
 #include <QDrag>
+#include <QFileInfo>
 #include <QIcon>
 #include <QImageReader>
 #include <QMenu>
 #include <QMimeData>
+#include <QMimeDatabase>
 #include <QQuickWindow>
 
 namespace {
 void launchUrl(const QUrl &url) {
+    if (const auto service = url.isLocalFile() ? FileActions::applicationFor(url.toLocalFile()) : KService::Ptr()) {
+        // KIO's launcher, as Dolphin's OpenUrlJob ends in: its trust check
+        // (outside the application folders, a launcher without the executable
+        // bit asks first), a systemd unit of its own and an activation token
+        // from the focused stack window.
+        auto *job = new KIO::ApplicationLauncherJob(service);
+        job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, nullptr));
+        job->start();
+        return;
+    }
     auto *job = new KIO::OpenUrlJob(url);
     job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, nullptr));
     job->start();
 }
+}
+
+KService::Ptr FileActions::applicationFor(const QString &path) {
+    // By name, as the folder adapter and the Grid's kind label decide. Not
+    // OpenUrlJob::setRunExecutables, which would also run scripts and binaries.
+    static const QMimeDatabase database;
+    if (database.mimeTypeForFile(path, QMimeDatabase::MatchExtension).name() != QLatin1String("application/x-desktop")
+        || !QFileInfo(path).isFile())
+        return {};
+    // One small synchronous read, as OpenUrlJob::handleDesktopFiles does.
+    const KDesktopFile file(path);
+    if (!file.hasApplicationType()) return {}; // links open their URL through OpenUrlJob
+    KService::Ptr service(new KService(&file, path));
+    // A hidden entry has no command for KService; KIO opens it as text.
+    return service->exec().isEmpty() ? KService::Ptr() : service;
 }
 
 FileActions::FileActions(QQuickItem *parent) : QQuickItem(parent) {
@@ -202,7 +232,12 @@ void FileActions::startDrag(const QUrl &url, const QString &iconName, const QUrl
         if (dimensions.isValid() && dimensions.width() <= 256 && dimensions.height() <= 256)
             pixmap = QPixmap::fromImage(reader.read());
     }
-    if (pixmap.isNull()) pixmap = QIcon::fromTheme(iconName).pixmap(size);
+    if (pixmap.isNull()) {
+        // A launcher's own icon may be a path; a missing one reads as a program.
+        auto icon = QDir::isAbsolutePath(iconName) ? QIcon(iconName) : QIcon::fromTheme(iconName);
+        if (icon.isNull()) icon = QIcon::fromTheme(QStringLiteral("application-x-executable"));
+        pixmap = icon.pixmap(size);
+    }
     else pixmap = pixmap.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     pixmap.setDevicePixelRatio(dpr);
     drag->setPixmap(pixmap);

@@ -1,0 +1,161 @@
+# Desktop apps in stacks
+
+Added 2026-10-21: a desktop entry file (`*.desktop`) in a stacked folder
+shows as the app it launches, with that app's name and icon, and a click starts
+the app. Before this, a launcher was a plain file named
+`org.kde.dolphin.desktop`, and a click opened it as text in the default
+handler for `application/x-desktop` (on this machine, `rhun`).
+
+Status: slice 1 (parse, show, sort, filter, launch) is done: package release
+49, verified live by the user on 2026-10-22. Slices 2 and 3 have not started.
+
+## Decisions (user, 2026-10-21)
+
+1. **Trust:** follow KDE. A launcher in an application or autostart folder,
+   with the executable bit, or owned by root starts at once. Any other shows
+   KIO's own warning first. KIO 6.27's dialog is titled "Warning", says "This
+   will start the program: … If you do not trust this program, click Cancel",
+   and offers Continue (which sets the executable bit, then runs) and Cancel.
+2. **Launches run in the helper**, through KIO, as file opens already do. The
+   host's companion can't show the trust prompt (no widgets) and has no window
+   to mint an activation token from the click.
+3. **Extras, after the core:** the entry's Desktop Actions in its menu, Add
+   to Dock (menu and drag), and a Not installed state for a missing
+   `TryExec`. No Applications stack for now.
+4. **The Grid's second line** reads "Application" (or "Web link"), so Sort
+   by Kind groups apps the way the labels read.
+
+Defaults the user did not change: `NoDisplay` entries show like any other,
+because the key hides an entry from menus, not from folders. `Type=Service`
+and `Directory` entries stay plain files. Apps have no size row in the Grid.
+Running indicators are noted and not built.
+
+## How it works
+
+- **Adapter** (`stacks/folder/src/desktop.rs`): reads the `[Desktop Entry]`
+  group the way KConfig does. Lines are trimmed. A value for the UI locale wins
+  over the plain one, and language_TERRITORY wins over language whatever the
+  order (KEntryMap). `C` counts as `en_US`, a repeated key keeps its last
+  value, `Key[$e]` options are allowed and `Key[$d]` deletes. `\s \t \n \r \\`
+  and `\xNN` are undone. The locale is `QLocale().name()` as Qt picks it:
+  `LC_ALL`, else `LC_MESSAGES`, else `LANG`, unless the first `LANGUAGE`
+  entry contradicts it. What the entry becomes follows KIO's
+  `OpenUrlJob::handleDesktopFiles`:
+  - `Type=Application` with a command and not `Hidden`: an **application**
+    (`Hidden` makes KService drop the command, and KIO then opens the file as
+    text);
+  - `Type=Link` with a URL: a **link**, labelled "Web link" for http(s) and
+    "Link" otherwise;
+  - anything else (no `Type`, Service, Directory, unreadable, over 1 MiB):
+    a plain file.
+
+  Without a `Name`, the name is the file name up to its last dot, as KService
+  makes one up. Files count as launchers by name, `*.desktop` or `*.kdelnk` in
+  any case: the `application/x-desktop` globs, matched by name as the Grid's
+  kind label is.
+- **Selection** (`select.rs`): an entry's title is its app's name, or else
+  its file name. Type-to-filter and Sort by Name use the title, as Finder does
+  for `.app` bundles. Sort by Kind ranks an app under its label. Every tie
+  ends on the file name, so two launchers of one app still order totally.
+  Launchers are read during the scan only when the query or the sort needs
+  their names; under a date sort only the selected ones are read, so date ties
+  among launchers go by file name. Each read is three syscalls: `openat`
+  relative to the open folder (as the scan's `statx`), one `read` sized from
+  that stat, `close`. Parsing stops at the group after `[Desktop Entry]`,
+  because the action groups hold most of a file's translations.
+- **Items** keep the file's `uri`, `path` and `id`. `name` becomes the app's
+  name, and every row gains `app` (`application`, `link` or empty),
+  `app_kind` (the Grid's label) and `app_icon` (the `Icon` value).
+- **UI:** `StackItem.appIcon` shows a theme icon through `Quickshell.iconPath`,
+  or an absolute path as a file URL. A missing icon reads as
+  `application-x-executable`. Apps get no preview frame, because the adapter
+  makes no previews for them. The Grid's kind line is `app_kind`, with
+  `MimeIcons.description` for everything else. Drags carry the app's icon.
+- **Launch** (`FileActions::applicationFor`, used by a click and by the
+  menu's Open): an `application/x-desktop` regular file whose type is
+  Application and which has a command becomes
+  `KIO::ApplicationLauncherJob(KService(file))` with the default UI delegate,
+  which ActionLifetime tracks. Everything else goes through `OpenUrlJob` as
+  before, so links open their URL, and Open With still offers the text
+  editors. `setRunExecutables` is not used, because it would also run scripts
+  and binaries.
+
+## Evidence
+
+**Parity with KDE** (scratch tools linking KF6Service, not kept): 404 real
+launchers (`/usr/share/applications` 337, `~/.local/share/applications` 55,
+`~/Desktop` 9, `~/Downloads` 3). Against `KService(path)` and
+`KDesktopFile`:
+
+- kind (application, link or plain) and name: 0 differences under `en_US`,
+  `de_DE`, `fr_FR`, `pt_BR`, `sr_RS@latin`, `zh_CN`, `en_GB`, `C` and
+  `LANG=en_US LANGUAGE=de`. Between 98 and 197 names per locale differ from
+  the `en_US` ones, so localization was exercised.
+- 393 applications, 1 web link and 10 plain files. The plain ones are
+  entries without a command (kded6, baloorunner, …), Plasma service menus and
+  `dpp.desktop` (`Type=Service`).
+- icon: 3 differences, all explained. Spotify, VLC and Zed Dev name a
+  `TryExec` that is not installed, so KService marks them invalid and stops
+  reading before `Icon`. `KDesktopFile::readIcon`, which Dolphin shows, agrees
+  with the adapter. These three are slice 3's Not installed case.
+
+**Selection cost** (interleaved runs as in [sorting](stacks-sorting.md), 80
+rounds, medians of `elapsed_ms`, `--limit 50 --no-previews`, release builds
+of HEAD vs this change):
+
+| folder / sort | before | after |
+|---|---|---|
+| Downloads (10,217 entries, 3 launchers), Modified | 12.9 ms | 13.0 ms |
+| Downloads, Name | 13.3 ms | 13.2 ms |
+| Downloads, Kind | 17.7 ms | 18.0 ms |
+| Downloads, Modified + query `e` | 18.5 ms | 18.2 ms |
+| 362 launchers only, Modified | 0.85 ms | 1.04 ms |
+| 362 launchers only, Name | 1.07 ms | 2.71 ms |
+| 362 launchers only, Kind | 2.55 ms | 4.18 ms |
+| 362 launchers only, Modified + query `e` | 1.04 ms | 2.71 ms |
+
+Downloads stays within its noise (interquartile ranges about 3 ms wide). A
+folder made only of launchers pays about 4.5 µs per launcher when every one
+is read: about 2 µs parsing (mostly finding line ends) and the rest the three
+syscalls. Reading through `std::fs::read` with full paths and parsing every
+group cost +2.2 ms before.
+
+**Launch** (`FileActions::open` from a scratch program linking the real
+native module, offscreen, on a disposable folder):
+
+- a launcher with the executable bit ran in
+  `app.slice/app-trusted@….service`, its own systemd unit, not a child of
+  the caller;
+- one without it showed KIO's Warning dialog (Continue / Cancel). Cancel ran
+  nothing and left the mode at 644.
+
+**Rig** (headless KWin, real helper, disposable folder of copied launchers:
+`da-grid-name-1`, `da-grid-kind-1`, `da-fan-name-1`): app names and icons
+showed in both views, including VLC's absolute icon path with spaces. Kind
+lines read Application and Web link, with no size row. `broken.desktop` (no
+command) and `dpp.desktop` stayed "Desktop entry" files. Name and Kind
+orders were as above.
+
+**Tests:** the adapter's tests cover kinds, localized names, escapes, the
+locale from the environment, file names, and filtering and sorting by app
+name. They also check that a bounded selection with launchers whose names
+repeat equals a full sort, and that unreadable launchers and folders named
+`*.desktop` stay plain. `fileactions-test` checks which entries launch
+(decided only, nothing is run). CTest 6/6, `SourceTest`, InteractionTest and
+GlassBlobTest in the rig (`da-interaction-3`, `da-glassblob-1`), and the
+hosted test (`da-hosted-1`).
+
+That the launched app takes focus was verified only by the user, live on
+2026-10-22. The headless rig has no input devices to give KWin an activation
+serial, and its private D-Bus has no systemd user manager.
+
+## Limitations
+
+- A bare-language locale (`LANG=de`) reads as `de`, where Qt fills in `de_DE`;
+  a `Name[de_DE]` is then missed in favour of `Name[de]`.
+- A repeated `[Desktop Entry]` group after other groups is ignored (KConfig
+  merges it); desktop files keep one.
+- A launcher is read on each opening and not cached: 4.5 µs each, measured
+  above.
+- Dropping a launcher on the dock, Desktop Actions and missing `TryExec` are
+  slices 2 and 3.

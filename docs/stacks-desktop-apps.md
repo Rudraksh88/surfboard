@@ -7,7 +7,10 @@ the app. Before this, a launcher was a plain file named
 handler for `application/x-desktop` (on this machine, `rhun`).
 
 Status: slice 1 (parse, show, sort, filter, launch) is done: package release
-49, verified live by the user on 2026-10-22. Slices 2 and 3 have not started.
+49, verified live by the user on 2026-10-22. That check found the helper
+hanging after some launches; package release 50 fixes it
+([after the live check](#after-the-live-check--2026-10-22)), verified live too.
+Slices 2 and 3 have not started.
 
 ## Decisions (user, 2026-10-21)
 
@@ -148,6 +151,42 @@ hosted test (`da-hosted-1`).
 That the launched app takes focus was verified only by the user, live on
 2026-10-22. The headless rig has no input devices to give KWin an activation
 serial, and its private D-Bus has no systemd user manager.
+
+## After the live check — 2026-10-22
+
+**Bug: a stack sometimes would not open (or close).** The folder tile turned
+into the close arrow, nothing opened, and after eight seconds the dock said
+"Stacks helper did not finish opening within eight seconds" (twice; twice
+more "…closing within three seconds"). Each time, a launch from a stack had
+finished after the stack hid. In two cases that was a D-Bus-activated app
+(Celluloid, Showtime), whose job ends when the activation call returns. In
+the other two, the user answered the untrusted-launcher prompt (`zen.desktop`
+copied into Downloads).
+
+The cause was Qt's quit lock. Quickshell turns off quit-on-last-window-closed,
+but KJobs hold `QEventLoopLocker`s, and Qt quits an app whose last locker goes
+while it shows no window. The resident helper's event loop ended. Its
+teardown then hung in `QQmlEngine::~QQmlEngine` → `deleteChildren` →
+`QThread::wait`, so the process lived on without answering. The host's
+deadline dropped it and started another. Evidence:
+
+- The user's session held four stuck `quickshell` helpers, one per timeout in
+  the journal. Each main thread sat in `futex_do_wait`, and the Wayland event,
+  GPU driver and QML threads were gone. The live helper had all of them.
+- In the rig (`launchprobe/`: a patched UI copy activates a named item, KWin
+  scripting closes the Warning dialog, `ptracer.so` lets eu-stack attach),
+  answering the prompt after the stack hid made the next opening stall
+  (`lp-cancel-1`), with the stack above. The prompt left open never
+  reproduced it (`lp-untrusted-1`).
+
+Fix: `ActionLifetime` turns the quit lock off
+(`QCoreApplication::setQuitLockEnabled(false)`), since the helper quits only
+through `FileActions::finished`. `fileactions-test` checks it. In
+`lp-cancel-2` the same run opened four more times and the helper exited
+cleanly when its input closed. Any KIO job ending after the stack hid could
+do this before, for example opening a file whose handler is D-Bus-activated;
+launchers made it common. The earlier closing timeout on 2026-10-21 02:40
+came from the screen locker engaging mid-close, not from this.
 
 ## Limitations
 

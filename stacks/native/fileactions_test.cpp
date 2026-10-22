@@ -320,6 +320,10 @@ private slots:
         QTRY_COMPARE(finished.count(), 1);
         QVERIFY(QFile::exists(path));
     }
+    void jobsNeverQuitTheHelper() {
+        // A job finishing while no window is visible must not quit the app.
+        QVERIFY(!QCoreApplication::isQuitLockEnabled());
+    }
     void desktopEntriesLaunchOnlyApplications() {
         // Decides, never launches: the same rules as the folder adapter's.
         QTemporaryDir folder;

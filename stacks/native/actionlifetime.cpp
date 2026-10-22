@@ -37,6 +37,13 @@ ActionLifetime *ActionLifetime::instance() {
 }
 
 ActionLifetime::ActionLifetime(QObject *parent) : QObject(parent) {
+    // The helper quits only through FileActions::finished. KJobs hold
+    // QEventLoopLockers, and Qt quits an app whose last locker goes while no
+    // window is visible: a launch ending after the stack hid (a D-Bus
+    // activation, an answered trust prompt) quit the resident helper, whose
+    // QML teardown then hung (QQmlEngine waiting on a QThread) and the host
+    // timed out on it.
+    QCoreApplication::setQuitLockEnabled(false);
     m_previousFactory = KIO::defaultJobUiDelegateFactory();
     m_factory = new DelegateFactory;
     KIO::setDefaultJobUiDelegateFactory(m_factory);

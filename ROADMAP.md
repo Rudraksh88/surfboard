@@ -51,12 +51,13 @@ commit when you do.
   and [video previews](docs/stacks-video-thumbnails.md).
 - **Desktop apps in stacks**, next slices ([record](docs/stacks-desktop-apps.md);
   slice 1, the hang fix and the icon cache are done, see below):
-  2. **Launcher menu extras** _(built 2026-10-23 for package release 52,
-     awaiting the user's live check)_: the entry's Desktop Actions at the top
-     of a launcher's right-click menu (replacing KIO's unfiltered copies, which
-     skipped the trust prompt), and Add to Dock from that menu (before the
-     first separator; refusals and drop refusals show a dock notice) and by
-     dragging a launcher out of a stack onto the dock.
+  2. **Launcher menu extras** _(package release 52, user-verified live
+     2026-10-23, commit 4d21fce; release 53 sends refusals as system
+     notifications)_: the entry's Desktop Actions at the top of a launcher's
+     right-click menu (replacing KIO's unfiltered copies, which skipped the
+     trust prompt), and Add to Dock from that menu (before the first
+     separator; it and drops report refusals) and by dragging a launcher out
+     of a stack onto the dock.
   3. **Not installed state**: a launcher whose `TryExec` is missing is dimmed
      and labelled "Not installed", and a click explains instead of failing
      (Spotify, VLC and Zed Dev on the user's machine).

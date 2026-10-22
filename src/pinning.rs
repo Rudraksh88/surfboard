@@ -31,8 +31,11 @@ impl PinBatch {
     }
 }
 
+/// Summary of the notification for a refused drop or a stack's Add to Dock.
+pub const REFUSED: &str = "Couldn't add to the Dock";
+
 /// Why a request pinned nothing: `Display` is the D-Bus error, `notice` the
-/// line the dock shows after a drop or a stack's Add to Dock.
+/// body of the notification after a drop or a stack's Add to Dock.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PinError {
     /// The target that failed, when one did.
@@ -41,8 +44,6 @@ pub struct PinError {
 }
 
 impl PinError {
-    /// One line in the dock's notice pill, which ellipsizes past about 65
-    /// characters: the reason must survive a long file name.
     pub fn notice(&self) -> String {
         match &self.target {
             Some(target) => format!("“{}”: {}.", target_label(target), self.reason),
@@ -196,8 +197,8 @@ fn pin_from_target(target: &str) -> Result<Pin, String> {
 }
 
 fn desktop_app_id(path: &Path) -> Result<String, String> {
-    let metadata = std::fs::metadata(path)
-        .map_err(|error| format!("the file cannot be read ({error})"))?;
+    let metadata =
+        std::fs::metadata(path).map_err(|error| format!("the file cannot be read ({error})"))?;
     if !metadata.is_file() {
         return Err("not a regular file".to_string());
     }
@@ -270,8 +271,8 @@ fn target_label(target: &str) -> String {
         .basename()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| target.to_string());
-    let mut short: String = name.chars().take(24).collect();
-    if name.chars().count() > 24 {
+    let mut short: String = name.chars().take(60).collect();
+    if name.chars().count() > 60 {
         short.push('…');
     }
     short
@@ -516,8 +517,17 @@ mod tests {
             .ends_with("notes.txt\": only folders and apps can go in the Dock"));
         assert_eq!(
             refuse(&launcher).notice(),
-            "“surfboard-test-not-an-in…”: no installed app has this file name."
+            "“surfboard-test-not-an-installed-app.desktop”: no installed app has this file name."
         );
+        let long = root.join(format!("{}.desktop", "x".repeat(80)));
+        std::fs::write(
+            &long,
+            "[Desktop Entry]\nType=Application\nName=Long\nExec=true\n",
+        )
+        .unwrap();
+        assert!(refuse(&long)
+            .notice()
+            .starts_with(&format!("“{}…”: ", "x".repeat(60))));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

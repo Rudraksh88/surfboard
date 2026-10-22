@@ -5,6 +5,7 @@ mod control;
 mod launcher;
 mod monitor_shim;
 mod mpris;
+mod notify;
 mod pinning;
 mod stacks;
 mod stack_runtime;
@@ -915,10 +916,10 @@ fn build_dock(app: &Application) {
                 at,
             );
             match result {
-                Ok(result) => send_pin_result(&view, &result.already_app_ids, None),
+                Ok(result) => send_pin_result(&view, &result.already_app_ids),
                 Err(error) => {
                     eprintln!("[stack-pin] {error}");
-                    send_pin_result(&view, &[], Some(&error.notice()));
+                    notify::error(pinning::REFUSED, &error.notice());
                 }
             }
         })
@@ -1727,11 +1728,11 @@ fn build_dock(app: &Application) {
                             &webview,
                             &result.added_pin_ids,
                             &result.already_app_ids,
-                            None,
                         ),
                         Err(error) => {
                             eprintln!("[pin-drop] {error}");
-                            send_drop_result(&webview, &[], &[], Some(&error.notice()));
+                            notify::error(pinning::REFUSED, &error.notice());
+                            send_drop_result(&webview, &[], &[]);
                         }
                     }
                 }
@@ -3863,31 +3864,23 @@ fn pin_external(
     Ok(result)
 }
 
-/// Tell the frontend how a drop resolved: stable ids of newly-created pins, app
-/// ids that were already pinned (so it can flash them), and why nothing was
-/// pinned when the drop was refused.
-fn send_drop_result(
-    webview: &WebView,
-    added_pin_ids: &[String],
-    already: &[String],
-    notice: Option<&str>,
-) {
+/// Tell the frontend how a drop resolved: stable ids of newly-created pins, and
+/// app ids that were already pinned (so it can flash them).
+fn send_drop_result(webview: &WebView, added_pin_ids: &[String], already: &[String]) {
     let added_json = serde_json::to_string(added_pin_ids).unwrap_or_else(|_| "[]".into());
     let already_json = serde_json::to_string(already).unwrap_or_else(|_| "[]".into());
-    let notice_json = serde_json::to_string(&notice).unwrap_or_else(|_| "null".into());
     let script = format!(
-        "window.__dock && window.__dock.dropResult && window.__dock.dropResult({added_json}, {already_json}, {notice_json});"
+        "window.__dock && window.__dock.dropResult && window.__dock.dropResult({added_json}, {already_json});"
     );
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }
 
 /// The same for a stack's Add to Dock, which holds no drop gap: the tiles to
-/// flash when the app was already pinned, or why it could not be.
-fn send_pin_result(webview: &WebView, already: &[String], notice: Option<&str>) {
+/// flash when the app was already pinned.
+fn send_pin_result(webview: &WebView, already: &[String]) {
     let already_json = serde_json::to_string(already).unwrap_or_else(|_| "[]".into());
-    let notice_json = serde_json::to_string(&notice).unwrap_or_else(|_| "null".into());
     let script = format!(
-        "window.__dock && window.__dock.pinResult && window.__dock.pinResult({already_json}, {notice_json});"
+        "window.__dock && window.__dock.pinResult && window.__dock.pinResult({already_json});"
     );
     webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
 }

@@ -13,8 +13,9 @@ hanging after some launches; package release 50 fixes it
 Launcher icons are cached on disk, as previews are, in package release 51
 ([icon cache](#launcher-icon-cache--2026-10-22)), verified live by the user on
 2026-10-23.
-Slice 2 (Desktop Actions and Add to Dock in a launcher's menu) is built for
-package release 52 and waits for the user's live check
+Slice 2 (Desktop Actions and Add to Dock in a launcher's menu) is package
+release 52, verified live by the user on 2026-10-23; release 53 moves its
+refusals to system notifications
 ([launcher menu extras](#launcher-menu-extras--2026-10-23)). Slice 3 has not
 started.
 
@@ -305,8 +306,9 @@ any drop does.
    installed app.
 2. Already in the dock: still offered; the dock flashes that tile, as for a
    drop.
-3. A refusal shows in the dock's notice pill, from the menu and from drops
-   (drops failed silently before).
+3. A refusal is reported, from the menu and from drops (drops failed
+   silently before): first in the dock's notice pill, then (after the live
+   check) as a system notification.
 4. From the menu, the app lands before the dock's first separator, or at the
    end without one. Trash is not special: on the user's dock it is their own
    `trash.desktop`, after the separator.
@@ -344,16 +346,21 @@ says nothing when it fails.
   `{event: "pin", uri}` → the host's reader of helper events calls the pin
   callback `Stacks` was built with (not tied to an opening token) →
   `pin_external` in `main.rs` → `pinning::pin_targets` at
-  `pinning::menu_position` → the new pin list, then `pinResult(already,
-  notice)` in the frontend, which flashes or shows the notice. Drops share
-  `pin_external`; `dropResult` gained the notice.
+  `pinning::menu_position` → the new pin list, then `pinResult(already)` in
+  the frontend, which flashes a pinned app's tile. Drops share
+  `pin_external`.
 - **Refusals:** `PinError` keeps the target and the reason. Its `Display` is
-  the D-Bus and CLI text (`"<target>": <reason>`); `notice()` is
-  `“<file name>”: <reason>.` with the name cut at 24 characters, because the
-  pill is one line that ellipsizes at about 65. The reasons now read in both
-  places: "only folders and apps can go in the Dock", "no installed app has
-  this file name", "not a valid app launcher", "not a regular file", "the file
-  cannot be read (…)".
+  the D-Bus and CLI text (`"<target>": <reason>`); `notice()` is the body of
+  the notification `notify::error` posts, `“<file name>”: <reason>.` with the
+  name cut at 60 characters, under the summary "Couldn't add to the Dock".
+  The reasons read in both places: "only folders and apps can go in the
+  Dock", "no installed app has this file name", "not a valid app launcher",
+  "not a regular file", "the file cannot be read (…)".
+- **Notifications** (`src/notify.rs`): the freedesktop `Notify` call that
+  `notify-send` makes, sent through GIO on the session bus without waiting,
+  so libnotify is not a dependency. App name Surfboard, icon `surfboard`, hint
+  `desktop-entry=surfboard` (Plasma's per-app notification settings) and
+  `transient` (it pops up and stays out of the history, as the pill did).
 - **Dragging out of a stack** is unchanged: a `QDrag` with `text/uri-list`, as
   Dolphin's drags, which the dock takes as a pin drop.
 
@@ -375,7 +382,8 @@ says nothing when it fails.
   "“renamed-konsole.desktop”: no installed app has this file name."; a dropped
   `notes.txt` showed "“notes.txt”: only folders and apps can go in the Dock.";
   a dropped launcher from a folder with a space in its name was added where it
-  was dropped; `pins.json` held the result. Both notices fit the pill.
+  was dropped; `pins.json` held the result. Both notices fit the pill (the
+  route before release 53).
 - Tests: `fileactions-test` (`launcherActionsAsKdeListsThem`;
   `launcherMenuOffersActionsAndAddToDock`, which needs CTest's own XDG data
   and cache directories for its installed fixture and skips without them),
@@ -393,8 +401,46 @@ user's live check.
 
 - The helper's installed check reads KSycoca; the host decides with GIO. They
   can disagree for a moment after an install, before KSycoca rebuilds; the
-  host's refusal then shows as a notice.
-- Dolphin's own Add to Dock (the service menu) still appends at the end and
-  says nothing when it fails.
+  host's refusal then shows as a notification.
+- Dolphin's own Add to Dock (the service menu, `surfboard --pin`) still
+  appends at the end and says nothing when it fails. The user keeps it so: a
+  planned "fix pins in place" feature will change how pins move.
 - Removing KIO's copies depends on KIO 6.27's menu layout. If it changes,
   the actions show twice rather than anything else going missing.
+
+### After the live check — 2026-10-23
+
+The user verified release 52 live ("absolutely on point") and asked for two
+things: keep `surfboard --pin` as it is, and report refusals through system
+notifications rather than the dock's pill, as the rest of the system does.
+
+**Release 53:** refusals go through `notify::error` (above); the frontend's
+`dropResult` and `pinResult` lost their notice argument, and the pill stays
+for the dock's other messages. Rig `sp-5` (`stackpin/` with `notifyd.py`, a
+stand-in notification server on the rig's bus that logs each call): the
+renamed launcher and the dropped `notes.txt` each posted one notification
+(app Surfboard, icon `surfboard`, summary "Couldn't add to the Dock", the
+reason in the body, `desktop-entry` and `transient` hints); the pill stayed
+empty; placement, flash and drops as in `sp-3`.
+
+**Reported: an earlier failed launch opening with a later one.** KeePassXC,
+launched from a Fan, failed at a missing shared library. Later, New Incognito
+Window from Brave's launcher menu opened Brave, and KeePassXC opened with it.
+The user journal shows two unrelated events:
+
+- 02:43:39: the stack's launch, `app-org.keepassxc.KeePassXC@….service`,
+  exited with status 127 and its unit failed. Nothing of it remained.
+  (`/usr/bin/keepassxc` 2.8.0-1 still needs `Qt_6.12`; the system holds Qt
+  6.11.1.)
+- 02:45:58: the KeePassXC AppImage in Downloads ran once and installed its
+  own `org.keepassxc.KeePassXC.desktop` in `~/.local/share/applications`.
+  KeePassXC then wrote Brave's native messaging manifest for KeePassXC-Browser
+  with the AppImage as its `path`.
+- 03:34:49: the stack started Brave (`Started Brave - Web Browser`). At
+  03:34:55 Brave's own process started the AppImage with the argument
+  `chrome-extension://oboonakemofpalcgghocfoadofidjkkk/` (the extension's
+  native messaging host), and the AppImage ran the full KeePassXC rather than
+  `keepassxc-proxy`.
+
+So the browser extension opened KeePassXC, not the stack; any Brave start
+would. Not a Surfboard bug.

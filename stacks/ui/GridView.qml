@@ -10,6 +10,8 @@ Item {
     property real arrowX: width/2
     property bool filterPending: false
     property string currentId: ""
+    // The pin's custom name; empty shows the folder's own.
+    property string title: ""
     readonly property int currentIndex: {
         for (let i = 0; i < source.model.count; i++)
             if (source.model.get(i).id === currentId) return i;
@@ -293,6 +295,7 @@ Item {
         height: root.headerHeight
         opacity: root.contentOpacity
         folder: root.source.folder
+        customTitle: root.title
         query: actions.text
         shown: root.source.model.count
         matches: root.source.matches

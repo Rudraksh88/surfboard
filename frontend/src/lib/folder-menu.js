@@ -23,7 +23,8 @@ export function sameFolderState(a, b) {
 }
 
 // `defaults`: Settings → Stacks → New folders, what "Default" means per view.
-export function folderMenuItems(g, defaults = {}) {
+// `presentation`: Rename…, Change Icon… and their resets, beside Unpin.
+export function folderMenuItems(g, defaults = {}, presentation = []) {
   const view = g.stack?.view === 'grid' ? 'grid' : 'fan';
   const defaultLimit = view === 'grid' ? (defaults.grid_limit ?? 50) : (defaults.fan_limit ?? 8);
   const limit = g.stack?.limit ?? null;
@@ -49,6 +50,7 @@ export function folderMenuItems(g, defaults = {}) {
       ...counts.map(n => ({ id: `folder:limit:${n}`, label: String(n), radio: 'folder-limit', checked: limit === n })),
     ] },
     { type: 'sep' },
+    ...presentation,
     { id: 'togglepin', label: 'Unpin' },
   ];
 }

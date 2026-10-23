@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-test('folder pins offer folder actions and unpin without app/window commands', () => {
+test('folder pins offer folder actions, their name and icon, and unpin without app/window commands', () => {
   const items = appMenuItems({ kind: 'folder', id: 'downloads', name: 'Downloads', pinned: true, windows: [] });
   assert.deepEqual(items.filter(item => item.id).map(item => item.id),
     ['folder:stack', 'folder:open', 'folder:sort:name', 'folder:sort:added', 'folder:sort:modified',
-      'folder:sort:created', 'folder:sort:kind', 'folder:view:fan', 'folder:view:grid', 'togglepin']);
+      'folder:sort:created', 'folder:sort:kind', 'folder:view:fan', 'folder:view:grid',
+      'pin:rename', 'pin:icon', 'togglepin']);
+  // Overrides add their resets, as on app pins; a picked file can be reloaded.
+  const custom = appMenuItems({
+    kind: 'folder', id: 'downloads', name: 'Inbox', pinned: true, windows: [],
+    name_override: 'Inbox', icon_override: { src: 'path', value: '/home/u/inbox.svg' },
+  });
+  assert.deepEqual(custom.filter(item => item.id?.startsWith('pin:')).map(item => item.id),
+    ['pin:rename', 'pin:icon', 'pin:reset-name', 'pin:reload-icon', 'pin:reset-icon']);
 });
 
 import {

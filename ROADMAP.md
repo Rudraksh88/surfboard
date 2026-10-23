@@ -64,9 +64,12 @@ commit when you do.
      labelled "Not installed" in the Grid and sorted under that kind, and a
      click posts a notification explaining it and leaves the stack open;
      pinning one is refused.
-  4. **Custom icon and name for folder pins** _(user, 2026-10-23)_: pinned
-     folders show the icon pack's folder icon and the folder's name; let the
-     user set a custom icon and name for them, as regular dock pins allow.
+  4. **Custom icon and name for folder pins** _(user, 2026-10-23; package
+     release 57, user-verified live 2026-10-23;
+     [record](docs/folder-pin-presentation.md))_: Rename… and Change Icon… on
+     folder pins as on app pins; the default icon is the one Dolphin shows
+     (the folder's own, else a special folder's); the Grid's title follows a
+     custom name; the Fan's overflow pill names the actual file manager.
   5. **All dock messages as system notifications** _(user, 2026-10-23; taken
      before slices 3 and 4; release 54 checked live, release 55 with the
      user's change; [record](docs/dock-notifications.md))_: the dock's notice

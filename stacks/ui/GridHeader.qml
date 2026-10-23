@@ -10,6 +10,8 @@ import "surfaces"
 Item {
     id: header
     property string folder: ""
+    // A renamed pin's name, shown instead of the folder's.
+    property string customTitle: ""
     property string query: ""
     property int shown: 0
     property int matches: 0
@@ -40,7 +42,7 @@ Item {
     readonly property real spinnerSize: 15
     readonly property real spinnerGap: 10
 
-    readonly property string title: folder.split("/").filter(part => part.length).pop() || "/"
+    readonly property string title: customTitle || folder.split("/").filter(part => part.length).pop() || "/"
     function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
     readonly property int files: Math.max(0, matches - directories)
     readonly property string subtitle: {

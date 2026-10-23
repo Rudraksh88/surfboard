@@ -17,6 +17,11 @@ Scope {
     readonly property bool hosted: Quickshell.env("SURFBOARD_STACK_HOST") === "1"
     property bool hostGone: false
     property string token: ""
+    // The pin's custom name, for the Grid's title (empty: the folder's name),
+    // and the file manager Open in File Manager launches, for the Fan's
+    // overflow pill. Both come with each opening.
+    property string title: ""
+    property string fileManager: ""
     property string outputName: ""
     property var pendingOpen: null
     // Grid rows the window is sized for, fixed at each opening's first
@@ -152,6 +157,8 @@ Scope {
         requestedLimit = nextLimit;
         source.sort = nextSort;
         source.folder = message.folder;
+        title = typeof message.title === "string" ? message.title : "";
+        fileManager = typeof message.file_manager === "string" ? message.file_manager : "";
         source.query = "";
         source.refresh();
         motion.to = 1;
@@ -381,6 +388,7 @@ Scope {
                 anchors.fill: parent
                 visible: !app.grid
                 source: source
+                fileManager: app.fileManager
                 progress: app.progress
                 nativeFade: surfaceFade.available
                 onActivated: uri => app.activate(uri)
@@ -394,6 +402,7 @@ Scope {
                 visible: app.grid
                 focus: app.grid
                 source: source
+                title: app.title
                 rows: app.gridRows
                 previewScale: app.outputScale
                 subtitleMode: savedState.gridSubtitle

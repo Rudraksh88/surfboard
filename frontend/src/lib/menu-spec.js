@@ -201,25 +201,31 @@ function recentsSection(g, ctx) {
   ];
 }
 
-// Dock-side pin management. Presentation overrides belong to a stable pin,
-// not to transient running apps.
+// A pinned tile's own name and icon (app and folder pins alike).
+// Presentation overrides belong to a stable pin, not to transient running apps.
+function presentationItems(g) {
+  if (!g.pinned || !g.id) return [];
+  const items = [
+    { id: 'pin:rename', label: 'Rename…' },
+    { id: 'pin:icon', label: 'Change Icon…' },
+  ];
+  if (g.name_override != null) items.push({ id: 'pin:reset-name', label: 'Reset Name' });
+  if (g.icon_override != null) {
+    if (g.icon_override.src !== 'dataurl') {
+      items.push({ id: 'pin:reload-icon', label: 'Reload Icon' });
+    }
+    items.push({ id: 'pin:reset-icon', label: 'Reset Icon' });
+  }
+  return items;
+}
+
+// Dock-side pin management.
 function pinSection(g) {
   const items = [];
   if (g.app_id && g.app_id !== SETTINGS_APP_ID && !g.window_scoped) {
     items.push({ id: 'togglepin', label: g.pinned ? 'Unpin from Dock' : 'Pin to Dock' });
   }
-  if (g.pinned && g.id) {
-    items.push({ id: 'pin:rename', label: 'Rename…' });
-    items.push({ id: 'pin:icon', label: 'Change Icon…' });
-    if (g.name_override != null) items.push({ id: 'pin:reset-name', label: 'Reset Name' });
-    if (g.icon_override != null) {
-      if (g.icon_override.src !== 'dataurl') {
-        items.push({ id: 'pin:reload-icon', label: 'Reload Icon' });
-      }
-      items.push({ id: 'pin:reset-icon', label: 'Reset Icon' });
-    }
-  }
-  return items;
+  return [...items, ...presentationItems(g)];
 }
 
 // Window controls + Move to Desktop (context-menu slice 2). Per-window
@@ -291,7 +297,7 @@ function bulkSection(g) {
 // `ctx` carries provider-fed data from App.svelte:
 // { desktops, players, places, recents, menuSettings, stackDefaults }.
 export function appMenuItems(g, ctx = {}) {
-  if (g.kind === 'folder') return folderMenuItems(g, ctx.stackDefaults);
+  if (g.kind === 'folder') return folderMenuItems(g, ctx.stackDefaults, presentationItems(g));
   const sections = [
     windowsSection(g),
     mediaSection(g, ctx),

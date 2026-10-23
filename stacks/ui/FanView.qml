@@ -7,6 +7,8 @@ Item {
     required property var source
     property real progress: 0
     property bool nativeFade: false
+    // Where "N More in …" opens the folder.
+    property string fileManager: ""
     readonly property int iconSize: Layout.iconSize
     readonly property real bend: FanStyle.bend
     readonly property real originX: Layout.originX(width, bend)
@@ -58,7 +60,8 @@ Item {
                 anchors.right: parent.left
                 anchors.rightMargin: Layout.labelGap
                 anchors.verticalCenter: parent.verticalCenter
-                text: pair.more ? (root.source.matches-root.source.model.count) + " More in Dolphin" : pair.record.name
+                text: pair.more ? qsTr("%1 More in %2").arg(root.source.matches-root.source.model.count)
+                    .arg(root.fileManager || qsTr("File Manager")) : pair.record.name
                 maximumWidth: Layout.maximumLabelWidth(root.width, root.bend)
                 elide: pair.more ? Text.ElideRight : Text.ElideMiddle
                 hovered: pair.hovered

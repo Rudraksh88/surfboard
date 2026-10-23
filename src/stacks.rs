@@ -172,6 +172,7 @@ impl Stacks {
         offset_x: f64,
         bottom: f64,
         config: &crate::config::Config,
+        file_manager: Option<&str>,
     ) {
         let Some(surface) = window.surface() else {
             return;
@@ -194,6 +195,7 @@ impl Stacks {
             surface.scale(),
             crate::stack_style::style(config),
             &config.stacks.new_pins,
+            file_manager,
         );
     }
 
@@ -212,6 +214,7 @@ impl Stacks {
         scale: f64,
         style: Value,
         defaults: &crate::config::stacks::PinDefaults,
+        file_manager: Option<&str>,
     ) {
         let x = center + anchor;
         let Some(folder) = pin.folder_path() else {
@@ -236,6 +239,19 @@ impl Stacks {
             "sort":settings.sort});
         if scale.is_finite() && scale > 0.0 {
             open["scale"] = json!(scale);
+        }
+        // The Grid's title follows a renamed pin; the Fan's overflow pill
+        // names the file manager it opens.
+        if let Some(title) = pin
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        {
+            open["title"] = json!(title);
+        }
+        if let Some(name) = file_manager {
+            open["file_manager"] = json!(name);
         }
         if let Some(style) = self.0.style.borrow_mut().changed(style) {
             open["style"] = style;

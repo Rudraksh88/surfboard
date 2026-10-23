@@ -2,6 +2,7 @@ mod apps;
 mod bridge;
 mod config;
 mod control;
+mod folder_icon;
 mod launcher;
 mod monitor_shim;
 mod mpris;
@@ -1470,7 +1471,18 @@ fn build_dock(app: &Application) {
                     if let Some(pin) = pins.borrow().iter().find(|p| p.id == *id && p.folder_path().is_some()) {
                         dismiss_thumbs(&thumb_session, &thumb_gen);
                         surface_send(&tooltip, "tooltip 0 0 1 1 0 _");
-                        stacks.toggle_at(pin, &win, *offset_x, *bottom, &config.borrow());
+                        // Named as the dock names that app (a renamed file manager too).
+                        let file_manager = launcher::file_manager_id()
+                            .map(|id| resolver.borrow_mut().meta(&id).0)
+                            .filter(|name| !name.is_empty());
+                        stacks.toggle_at(
+                            pin,
+                            &win,
+                            *offset_x,
+                            *bottom,
+                            &config.borrow(),
+                            file_manager.as_deref(),
+                        );
                     }
                 }
                 bridge::Command::StackAnchor { id, offset_x } => stacks.anchor(id, *offset_x),
@@ -3941,19 +3953,22 @@ fn send_app_meta(
 /// Push the (enriched) pin list into the frontend: stored pin fields joined with
 /// resolved presentation. App-kind pins derive name/icon from their app_id; other
 /// kinds (later) carry their own — for now non-app pins get empty meta.
+/// What a pin shows without the user's overrides: its app's name and icon,
+/// or its folder's name and the icon Dolphin shows for it.
+fn derived_presentation(resolver: &mut apps::Resolver, pin: &Pin) -> (String, Option<String>) {
+    match (pin.app_id(), pin.folder_path()) {
+        (Some(app_id), _) => resolver.meta(app_id),
+        (None, Some(folder)) => folder_icon::presentation(resolver, folder),
+        (None, None) => (String::new(), None),
+    }
+}
+
 fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[Pin]) {
     let list: Vec<PinDto> = pins
         .iter()
         .map(|p| {
             let app_id = p.app_id().map(str::to_string);
-            let (derived_name, derived_icon) = match &app_id {
-                Some(a) => resolver.meta(a),
-                None => p.folder_path().map(|path| {
-                    let name = std::path::Path::new(path).file_name().and_then(|s| s.to_str()).unwrap_or(path).to_string();
-                    let icon = resolver.resolve_icon_override("theme", "folder").ok();
-                    (name, icon)
-                }).unwrap_or_default(),
-            };
+            let (derived_name, derived_icon) = derived_presentation(resolver, p);
             let desktop_actions = app_id
                 .as_deref()
                 .map(|app_id| {
@@ -4081,6 +4096,54 @@ fn restart_surfboard_service() {
             notify::action_error("Couldn't restart Surfboard", &error);
         });
     });
+}
+
+#[cfg(test)]
+mod folder_presentation_tests {
+    use super::*;
+
+    #[test]
+    fn folder_pins_edit_with_the_folders_name_and_icon() {
+        let root =
+            std::env::temp_dir().join(format!("surfboard-folder-edit-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut pin = pins::folder_pin(root.to_str().unwrap());
+        pin.id = "folder".into();
+        let mut resolver = apps::Resolver::new();
+        let name = root.file_name().unwrap().to_str().unwrap().to_string();
+        let (derived_name, derived_icon) = derived_presentation(&mut resolver, &pin);
+        assert_eq!(derived_name, name);
+        assert!(derived_icon
+            .as_deref()
+            .is_some_and(|icon| icon.starts_with("data:")));
+
+        let spec = |pin: &Pin, resolver: &mut apps::Resolver| {
+            dialog_spec_for_pin(
+                std::slice::from_ref(pin),
+                resolver,
+                "folder",
+                "t",
+                0.0,
+                0.0,
+                "name",
+            )
+            .unwrap()
+        };
+        let plain = spec(&pin, &mut resolver);
+        assert_eq!(plain["title"], format!("Edit \u{201c}{name}\u{201d}"));
+        assert_eq!(plain["fields"][0]["value"], name.as_str());
+        assert_eq!(plain["fields"][0]["placeholder"], name.as_str());
+        assert_eq!(
+            plain["fields"][1]["defaultPreview"],
+            derived_icon.as_deref().unwrap()
+        );
+        // A custom name is edited; the folder's own stays the placeholder.
+        pin.name = Some("Inbox".into());
+        let renamed = spec(&pin, &mut resolver);
+        assert_eq!(renamed["fields"][0]["value"], "Inbox");
+        assert_eq!(renamed["fields"][0]["placeholder"], name.as_str());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -4372,15 +4435,15 @@ fn apply_presentation(
     validate_icon: bool,
 ) -> Result<(), String> {
     let (name, icon) = pins::normalize_presentation(name, icon_input)?;
-    let (current_icon, app_id) = pins
+    let (current_icon, derived_name) = pins
         .borrow()
         .iter()
         .find(|pin| pin.id == id)
-        .map(|pin| (pin.icon.clone(), pin.source.app_id.clone()))
+        .map(|pin| {
+            let derived = derived_presentation(&mut resolver.borrow_mut(), pin).0;
+            (pin.icon.clone(), (!derived.is_empty()).then_some(derived))
+        })
         .ok_or_else(|| "Pin no longer exists".to_string())?;
-    let derived_name = app_id
-        .as_deref()
-        .map(|app_id| resolver.borrow_mut().meta(app_id).0);
     let name = pins::canonicalize_name_override(name, derived_name.as_deref());
     if validate_icon || icon != current_icon {
         if let Some(spec) = &icon {
@@ -4453,11 +4516,7 @@ fn dialog_spec_for_pin(
     focus: &str,
 ) -> Option<serde_json::Value> {
     let pin = pins.iter().find(|pin| pin.id == id)?;
-    let app_id = pin.source.app_id.clone();
-    let (derived_name, derived_icon) = match &app_id {
-        Some(app_id) => resolver.meta(app_id),
-        None => (String::new(), None),
-    };
+    let (derived_name, derived_icon) = derived_presentation(resolver, pin);
     let name_value = pin
         .name
         .clone()

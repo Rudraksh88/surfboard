@@ -116,6 +116,7 @@ Item {
                 mime: pair.record ? pair.record.mime : ""
                 icon: pair.record ? pair.record.icon : "folder"
                 appIcon: pair.record ? pair.record.app_icon || "" : ""
+                missing: pair.record ? pair.record.app === "not-installed" : false
                 onActivated: uri => root.activated(uri)
                 onMenuRequested: (anchor, uri, position) => root.menuRequested(anchor, uri, position)
                 onDragRequested: (uri, icon, preview) => root.dragRequested(uri, icon, preview)

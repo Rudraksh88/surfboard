@@ -437,6 +437,49 @@ private slots:
         for (auto *widget : QApplication::topLevelWidgets())
             QVERIFY2(!widget->isVisible(), qPrintable(widget->metaObject()->className()));
     }
+    void launchersWhoseProgramIsMissingExplain() {
+        // Decides and explains; nothing is launched.
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto path = [&](const char *name) { return folder.filePath(QString::fromLatin1(name)); };
+        writeEntry(path("gone.desktop"), "[Desktop Entry]\nType=Application\nName=Gone\nExec=true\n"
+            "TryExec=/nonexistent/surfboard-gone\nActions=window;\n\n"
+            "[Desktop Action window]\nName=New Window\nExec=true --window\n");
+        writeEntry(path("here.desktop"), "[Desktop Entry]\nType=Application\nName=Here\nExec=true\nTryExec=sh\n");
+        writeEntry(path("plain.desktop"), "[Desktop Entry]\nType=Application\nName=Plain\nExec=true\n");
+        writeEntry(path("link.desktop"), "[Desktop Entry]\nType=Link\nURL=https://example.org\nTryExec=/nonexistent/x\n");
+        QCOMPARE(FileActions::missingProgram(path("gone.desktop")), QStringLiteral("/nonexistent/surfboard-gone"));
+        for (const auto *name : {"here.desktop", "plain.desktop", "link.desktop", "missing.desktop"})
+            QVERIFY2(FileActions::missingProgram(path(name)).isEmpty(), name);
+
+        QQuickWindow window;
+        window.resize(320, 240); window.show();
+        FileActions actions(window.contentItem());
+        actions.setProperty("pinnable", true);
+        QSignalSpy failed(&actions, &FileActions::failed);
+        QSignalSpy accepted(&actions, &FileActions::actionAccepted);
+        // A click explains and leaves the stack open.
+        actions.open(QUrl::fromLocalFile(path("gone.desktop")));
+        QCOMPARE(failed.count(), 1);
+        QCOMPARE(failed.first().at(0).toString(), QStringLiteral("Gone isn't installed"));
+        QVERIFY(failed.first().at(1).toString().contains(QLatin1String("/nonexistent/surfboard-gone")));
+        QCOMPARE(accepted.count(), 0);
+        // Its menu: no actions (KService reads none), Open explains and keeps
+        // the stack, Add to Dock says why it can't.
+        actions.showMenu(window.contentItem(), QUrl::fromLocalFile(path("gone.desktop")), QPointF(50, 50));
+        QTRY_VERIFY(QApplication::activePopupWidget());
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        QVERIFY(menu);
+        QVERIFY(!findAction(menu, QStringLiteral("New Window")));
+        auto *pin = menu->findChild<QAction *>(QStringLiteral("stackAddToDock"));
+        QVERIFY(pin && !pin->isEnabled());
+        QCOMPARE(pin->toolTip(), QStringLiteral("Gone isn't installed, so it can't be added to the Dock."));
+        findAction(menu, QStringLiteral("Open"))->trigger();
+        QCOMPARE(failed.count(), 2);
+        QCOMPARE(accepted.count(), 0);
+        menu->close();
+        QTRY_VERIFY(!actions.interacting());
+    }
     void launcherActionsAsKdeListsThem() {
         // Decides and builds, never launches.
         QTemporaryDir folder;

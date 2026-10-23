@@ -58,9 +58,12 @@ commit when you do.
      trust prompt), and Add to Dock from that menu (before the first
      separator; it and drops report refusals) and by dragging a launcher out
      of a stack onto the dock.
-  3. **Not installed state**: a launcher whose `TryExec` is missing is dimmed
-     and labelled "Not installed", and a click explains instead of failing
-     (Spotify, VLC and Zed Dev on the user's machine).
+  3. **Not installed state** _(package release 56, user-verified live
+     2026-10-23)_: a launcher whose `TryExec` program is
+     missing (Spotify, VLC and Zed Dev on the user's machine) is dimmed,
+     labelled "Not installed" in the Grid and sorted under that kind, and a
+     click posts a notification explaining it and leaves the stack open;
+     pinning one is refused.
   4. **Custom icon and name for folder pins** _(user, 2026-10-23)_: pinned
      folders show the icon pack's folder icon and the folder's name; let the
      user set a custom icon and name for them, as regular dock pins allow.

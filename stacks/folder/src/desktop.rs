@@ -6,10 +6,14 @@
 //! value for the UI locale first (language_TERRITORY over language, otherwise
 //! the last one written), then the plain one; escapes undone.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::CString;
 use std::fs::File;
 use std::io::Read;
 use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 
 /// Larger files are not read; they stay plain files.
 const MAX_BYTES: u64 = 1 << 20;
@@ -17,6 +21,9 @@ const MAX_BYTES: u64 = 1 << 20;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Application,
+    /// An application whose `TryExec` program is not found: KService marks
+    /// it invalid, and a click explains instead of launching.
+    NotInstalled,
     /// A `Type=Link` entry to an http(s) URL.
     WebLink,
     Link,
@@ -27,6 +34,7 @@ impl Kind {
     pub fn id(self) -> &'static str {
         match self {
             Kind::Application => "application",
+            Kind::NotInstalled => "not-installed",
             Kind::WebLink | Kind::Link => "link",
         }
     }
@@ -35,6 +43,7 @@ impl Kind {
     pub fn label(self) -> &'static str {
         match self {
             Kind::Application => "Application",
+            Kind::NotInstalled => "Not installed",
             Kind::WebLink => "Web link",
             Kind::Link => "Link",
         }
@@ -49,6 +58,55 @@ pub struct Entry {
     pub name: String,
     /// A theme icon name or an absolute path, as written.
     pub icon: String,
+    /// The program an application's `TryExec` names, empty without one.
+    pub try_exec: String,
+}
+
+/// `QStandardPaths::findExecutable`, which `KDesktopFile::tryExec` asks: an
+/// absolute path must be an executable file; any other name is looked up in
+/// each `PATH` directory. Answers are kept for one selection, since launchers
+/// often share a program.
+pub struct Programs {
+    path: Vec<PathBuf>,
+    found: RefCell<HashMap<String, bool>>,
+}
+
+impl Programs {
+    pub fn system() -> Self {
+        Self::with_path(std::env::var_os("PATH").unwrap_or_default().as_bytes())
+    }
+
+    fn with_path(path: &[u8]) -> Self {
+        let path = path
+            .split(|&b| b == b':')
+            .filter(|dir| !dir.is_empty())
+            .map(|dir| PathBuf::from(std::ffi::OsStr::from_bytes(dir)))
+            .collect();
+        Programs { path, found: RefCell::default() }
+    }
+
+    pub fn found(&self, program: &str) -> bool {
+        if let Some(&found) = self.found.borrow().get(program) {
+            return found;
+        }
+        let found = if program.starts_with('/') {
+            executable(Path::new(program))
+        } else {
+            self.path.iter().any(|dir| executable(&dir.join(program)))
+        };
+        self.found.borrow_mut().insert(program.to_string(), found);
+        found
+    }
+}
+
+/// An executable file (a directory with the execute bit is not one), as
+/// QFileInfo checks.
+fn executable(path: &Path) -> bool {
+    let Ok(name) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: a NUL-terminated path.
+    path.is_file() && unsafe { libc::access(name.as_ptr(), libc::X_OK) } == 0
 }
 
 /// shared-mime-info's `application/x-desktop` globs, `*.desktop` and
@@ -118,7 +176,7 @@ fn contradicts(maybe: &str, known: &str) -> bool {
 /// What KIO does with the regular file `name` of `size` bytes in `folder`,
 /// or None when it opens as text (or cannot be read). Opened relative to the
 /// folder, as the scan stats, and read in one call: three syscalls a launcher.
-pub fn read(folder: &File, name: &[u8], size: u64, locale: &Locale) -> Option<Entry> {
+pub fn read(folder: &File, name: &[u8], size: u64, locale: &Locale, programs: &Programs) -> Option<Entry> {
     if size > MAX_BYTES {
         return None;
     }
@@ -138,11 +196,15 @@ pub fn read(folder: &File, name: &[u8], size: u64, locale: &Locale) -> Option<En
     if read > size as usize {
         file.take(MAX_BYTES).read_to_end(&mut text).ok()?;
     }
-    parse(&text, name, locale)
+    let mut entry = parse(&text, name, locale)?;
+    if entry.kind == Kind::Application && !entry.try_exec.is_empty() && !programs.found(&entry.try_exec) {
+        entry.kind = Kind::NotInstalled;
+    }
+    Some(entry)
 }
 
 /// The keys read, in the order `parse` unpacks them.
-const KEYS: [&[u8]; 6] = [b"Type", b"Name", b"Icon", b"Exec", b"URL", b"Hidden"];
+const KEYS: [&[u8]; 7] = [b"Type", b"Name", b"Icon", b"Exec", b"URL", b"Hidden", b"TryExec"];
 
 /// One key: its plain value and the best localized one so far.
 #[derive(Default)]
@@ -171,7 +233,7 @@ impl<'a> Value<'a> {
 }
 
 pub fn parse(text: &[u8], file_name: &[u8], locale: &Locale) -> Option<Entry> {
-    let mut values: [Value; 6] = std::array::from_fn(|_| Value::default());
+    let mut values: [Value; 7] = std::array::from_fn(|_| Value::default());
     let mut in_entry = false;
     'lines: for line in text.split(|&b| b == b'\n') {
         let line = line.trim_ascii();
@@ -221,7 +283,7 @@ pub fn parse(text: &[u8], file_name: &[u8], locale: &Locale) -> Option<Entry> {
         }
         values[slot].set(value, localized);
     }
-    let [kind, name, icon, exec, url, hidden] = values;
+    let [kind, name, icon, exec, url, hidden, try_exec] = values;
     let kind = match kind.get().as_str() {
         // KService refuses a hidden entry and KIO then opens it as text.
         "Application" if !exec.get().is_empty() && !truthy(&hidden.get()) => Kind::Application,
@@ -241,7 +303,9 @@ pub fn parse(text: &[u8], file_name: &[u8], locale: &Locale) -> Option<Entry> {
         let stem = file_name.iter().rposition(|&b| b == b'.').map_or(file_name, |dot| &file_name[..dot]);
         name = String::from_utf8_lossy(stem).into_owned();
     }
-    Some(Entry { kind, name, icon: icon.get() })
+    // KDesktopFile reads TryExec plainly (not as a path entry: no ~ or $HOME).
+    let try_exec = if kind == Kind::Application { try_exec.get() } else { String::new() };
+    Some(Entry { kind, name, icon: icon.get(), try_exec })
 }
 
 /// KConfig's bool: anything but false, no, off or 0 (any case) when set.
@@ -299,7 +363,12 @@ mod tests {
         let app = entry("[Desktop Entry]\nType=Application\nName=Files\nIcon=system-file-manager\nExec=files %U\n");
         assert_eq!(
             app,
-            Some(Entry { kind: Kind::Application, name: "Files".into(), icon: "system-file-manager".into() })
+            Some(Entry {
+                kind: Kind::Application,
+                name: "Files".into(),
+                icon: "system-file-manager".into(),
+                try_exec: String::new()
+            })
         );
         let web = entry("[Desktop Entry]\nType=Link\nName=Docs\nURL=HTTPS://example.org\n").unwrap();
         assert_eq!((web.kind, web.kind.label(), web.kind.id()), (Kind::WebLink, "Web link", "link"));
@@ -364,6 +433,42 @@ mod tests {
         assert_eq!(from(&[("LANG", "en_US.UTF-8"), ("LANGUAGE", "de:en")]), pair("de", "de"));
         assert_eq!(from(&[("LANG", "en_US.UTF-8"), ("LANGUAGE", "en_GB:en")]), pair("en_GB", "en"));
         assert_eq!(from(&[("LANG", "en_US.UTF-8"), ("LANGUAGE", "en")]), pair("en_US", "en"));
+    }
+
+    #[test]
+    fn programs_found_as_qstandardpaths_finds_them() {
+        let root = std::env::temp_dir().join(format!("surfboard-programs-{}", std::process::id()));
+        let (bin, other) = (root.join("bin"), root.join("other"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(other.join("tool")).unwrap();
+        let write = |path: &Path, mode: u32| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(path, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        write(&bin.join("tool"), 0o755);
+        write(&bin.join("text"), 0o644);
+        let path = format!("{}::{}", other.display(), bin.display());
+        let programs = Programs::with_path(path.as_bytes());
+        // A PATH name, past a directory of that name earlier on PATH.
+        assert!(programs.found("tool"));
+        assert!(!programs.found("text") && !programs.found("missing"));
+        assert!(programs.found(bin.join("tool").to_str().unwrap()));
+        assert!(!programs.found(bin.join("text").to_str().unwrap()));
+        assert!(!programs.found(other.join("tool").to_str().unwrap()));
+        // Answers are kept: a program removed meanwhile still reads found.
+        std::fs::remove_file(bin.join("tool")).unwrap();
+        assert!(programs.found("tool"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn try_exec_is_read_for_applications_only() {
+        let app = entry("[Desktop Entry]\nType=Application\nName=A\nExec=a\nTryExec=/opt/a/bin/a\n").unwrap();
+        assert_eq!((app.kind, app.try_exec.as_str()), (Kind::Application, "/opt/a/bin/a"));
+        let link = entry("[Desktop Entry]\nType=Link\nURL=https://example.org\nTryExec=x\n").unwrap();
+        assert_eq!(link.try_exec, "");
+        assert_eq!((Kind::NotInstalled.id(), Kind::NotInstalled.label()), ("not-installed", "Not installed"));
     }
 
     #[test]

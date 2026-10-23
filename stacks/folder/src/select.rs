@@ -275,11 +275,12 @@ pub fn select(
     // selected ones are.
     let read_all = !query.is_empty() || matches!(sort, Sort::Name | Sort::Kind);
     let locale = desktop::Locale::system();
+    let programs = desktop::Programs::system();
     // Launchers open relative to the folder, opened once the first needs it.
     let opened = std::cell::OnceCell::new();
     let launcher = |name: &[u8], size: u64| {
         let folder = opened.get_or_init(|| std::fs::File::open(&folder).ok()).as_ref()?;
-        desktop::read(folder, name, size, &locale)
+        desktop::read(folder, name, size, &locale, &programs)
     };
     let matches = |title: &[u8]| query.is_empty() || compat::casefold(&String::from_utf8_lossy(title)).contains(&query);
     for entry in std::fs::read_dir(&folder).map_err(Error::Io)? {
@@ -743,6 +744,7 @@ mod tests {
             ("app.desktop", "Type=Application\nExec=x\nName=Zz"),
             ("dup.desktop", "Type=Application\nExec=x\nName=Zz"),
             ("link.desktop", "Type=Link\nURL=https://example.org\nName=notes"),
+            ("gone.desktop", "Type=Application\nExec=x\nName=img\nTryExec=/nonexistent/surfboard-gone"),
             ("plain.desktop", "Name=Plain"),
         ] {
             let path = folder.join(file);
@@ -751,16 +753,17 @@ mod tests {
             i += 1;
         }
         let (locale, dir) = (desktop::Locale::system(), File::open(&folder).unwrap());
+        let programs = desktop::Programs::system();
         let all: Vec<(Vec<u8>, std::fs::Metadata, Option<Entry>)> = fs::read_dir(&folder)
             .unwrap()
             .map(|e| e.unwrap())
             .map(|e| {
                 let (name, meta) = (e.file_name().into_vec(), e.metadata().unwrap());
-                let app = desktop::named(&name).then(|| desktop::read(&dir, &name, meta.len(), &locale)).flatten();
+                let app = desktop::named(&name).then(|| desktop::read(&dir, &name, meta.len(), &locale, &programs)).flatten();
                 (name, meta, app)
             })
             .collect();
-        assert_eq!(all.iter().filter(|(.., app)| app.is_some()).count(), 4);
+        assert_eq!(all.iter().filter(|(.., app)| app.is_some()).count(), 5);
         for sort in [Sort::Name, Sort::Added, Sort::Modified, Sort::Created, Sort::Kind] {
             let mut reference: Vec<Ranked> = all
                 .iter()
@@ -820,6 +823,32 @@ mod tests {
         let dir = selection.items.iter().find(|i| i.directory).unwrap();
         assert_eq!((dir.mime.as_str(), mime::icon(true, &dir.mime)), ("inode/directory", "folder"));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn launchers_whose_program_is_missing_read_not_installed() {
+        let root = temp();
+        let kinds = kinds_fixture(&root);
+        let folder = root.join("folder");
+        fs::create_dir(&folder).unwrap();
+        let app = |name: &str, try_exec: &str| {
+            let entry = format!("[Desktop Entry]\nType=Application\nName={name}\nExec=x\n{try_exec}\n");
+            fs::write(folder.join(format!("{name}.desktop")), entry).unwrap();
+        };
+        app("Gone", "TryExec=/nonexistent/surfboard-gone");
+        app("Here", "TryExec=sh");
+        app("Plain", "");
+        File::create(folder.join("notes.txt")).unwrap();
+        let selection =
+            select(folder.as_os_str(), 50, "", false, Sort::Kind, &Types::builtin(), &kinds).unwrap();
+        let names: Vec<String> =
+            selection.items.iter().map(|i| String::from_utf8_lossy(&i.name).into_owned()).collect();
+        // Application, then Not installed, then the text file's kind.
+        assert_eq!(names, ["Here.desktop", "Plain.desktop", "Gone.desktop", "notes.txt"]);
+        let json = selection.items[2].json().dump();
+        let fields = "\"app\": \"not-installed\", \"app_kind\": \"Not installed\", \"app_icon\": \"\"}";
+        assert!(json.ends_with(fields), "{json}");
+        assert!(json.contains("\"name\": \"Gone\""), "{json}");
     }
 
     #[test]

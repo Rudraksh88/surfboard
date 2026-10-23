@@ -14,6 +14,9 @@ Item {
     // A launcher's own icon (its desktop entry's Icon): a theme name or an
     // absolute path; empty for every other file.
     property string appIcon: ""
+    // A launcher whose app is not installed (its TryExec program is missing):
+    // its icon is dimmed, and a click explains instead of launching.
+    property bool missing: false
     property string mime: ""
     readonly property bool video: mime.startsWith("video/")
     readonly property real filmstripRailWidth: 6
@@ -83,7 +86,7 @@ Item {
             smooth: true
             mipmap: true
             antialiasing: true // feathered quad edges under the Fan tilt
-            opacity: 1 - frame.opacity
+            opacity: (1 - frame.opacity) * (root.missing ? 0.45 : 1)
             visible: opacity > 0
         }
     }

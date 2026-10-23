@@ -16,8 +16,9 @@ Launcher icons are cached on disk, as previews are, in package release 51
 Slice 2 (Desktop Actions and Add to Dock in a launcher's menu) is package
 release 52, verified live by the user on 2026-10-23; release 53 moves its
 refusals to system notifications
-([launcher menu extras](#launcher-menu-extras--2026-10-23)). Slice 3 has not
-started.
+([launcher menu extras](#launcher-menu-extras--2026-10-23)). Slice 3 (the
+Not installed state) is package release 56, verified live by the user on
+2026-10-23 ([not installed](#not-installed--2026-10-23)).
 
 ## Decisions (user, 2026-10-21)
 
@@ -290,7 +291,9 @@ scheme. Old entries age out.
 - An icon added to a theme without a theme switch or upgrade resolves only
   when KIconLoader looks again (a new helper); the cache follows what it
   resolves.
-- A missing `TryExec` is slice 3.
+- A launcher without `TryExec` whose `Exec` program is gone (the user's
+  `zeditor.desktop`) reads as an application; its click fails with a
+  notification ([not installed](#not-installed--2026-10-23)).
 
 ## Launcher menu extras — 2026-10-23
 
@@ -444,3 +447,90 @@ The user journal shows two unrelated events:
 
 So the browser extension opened KeePassXC, not the stack; any Brave start
 would. Not a Surfboard bug.
+
+## Not installed — 2026-10-23
+
+Slice 3: a launcher whose app is not installed (Spotify, VLC and Zed Dev on
+the user's machine, all with a `TryExec` naming a missing program) is dimmed,
+labelled "Not installed", and a click explains why instead of failing. Before,
+it looked like any app and a click tried the launch: KService reads `Exec`
+before it checks `TryExec`, so KIO ran into "Could not find the program".
+
+**Decisions (user, 2026-10-23):**
+
+1. KDE's rule only: `TryExec` names a program that is not found
+   (`KDesktopFile::tryExec`). Checking `Exec`'s first word as well would catch
+   `zeditor.desktop`, but would have to guess at `env`, Flatpak and
+   D-Bus-activated entries (it would flag `org.kde.kiod6`, which works).
+2. Shown dimmed, never hidden; no setting.
+3. The Fan dims the icon and keeps the name pill; the Grid's second line
+   carries "Not installed".
+4. A click posts a notification and leaves the stack open, since nothing
+   launched.
+
+**How it works:**
+
+- **Adapter** (`desktop.rs`): `TryExec` is read with the other keys, for
+  applications only, plainly as KDesktopFile reads it (no `~` or `$HOME`).
+  `Programs` answers as `QStandardPaths::findExecutable` does: an absolute
+  path must be an executable file, any other name is looked up in each `PATH`
+  directory; answers are kept for the selection. An application whose program
+  is not found becomes `Kind::NotInstalled`: `app` reads `not-installed`,
+  `app_kind` (the Grid's line, and what Sort by Kind ranks by) "Not
+  installed". Launchers are read when they are already read (Name and Kind
+  sorts, a query, the selected ones), so the lookup adds no reads.
+- **UI**: `StackItem.missing` draws the icon at 45 % opacity; the Fan and the
+  Grid set it from `app`.
+- **Click and menu** (`FileActions`): `missingProgram(path)` repeats KDE's
+  check for an application launcher. `open` then posts "*App* isn't
+  installed" with the missing program ("Install the app, or remove this
+  launcher.") through the dock's notifications, and emits no
+  `actionAccepted`, so the stack stays open. The menu's Open does the same
+  and is marked to keep the stack open. The menu has no Desktop Actions for
+  such a launcher (KService stops parsing at `TryExec`), and Add to Dock is
+  disabled with "*App* isn't installed, so it can't be added to the Dock."
+- **Dock**: pinning refuses a launcher whose `TryExec` program is missing,
+  wherever it sits: "“spotify.desktop”: its program, spotify, isn't
+  installed." Before, the applications-folder fallback (for KDE-edited files
+  GIO cannot parse) would have pinned Spotify dragged from a stack on
+  `~/.local/share/applications`.
+
+**Evidence:**
+
+- Rig (`session-grid.sh`, a folder of copies of the user's Spotify, VLC and
+  Zed Dev launchers with Kate and Konsole, Sort by Kind; runs `ni-grid-1`,
+  `ni-fan-1`): the Grid read Kate and Konsole "Application", then Spotify,
+  VLC and Zed Devel "Not installed", dimmed; the Fan dimmed the same three
+  with their name pills unchanged.
+- Offscreen probe on the real module (`ap-3`): opening a copy of the user's
+  `spotify.desktop` posted "Spotify isn't installed" / "Its program, spotify,
+  isn't on this system. …" and launched nothing.
+- Cost (release builds of HEAD and this change, 80 interleaved rounds,
+  medians of `elapsed_ms`, `--limit 50 --no-previews`):
+
+  | folder / sort | before | after |
+  |---|---|---|
+  | `/usr/share/applications` (339 launchers, 20 with `TryExec`), Kind | 4.33 ms | 4.38 ms |
+  | same, Name | 2.88 ms | 2.96 ms |
+  | same, Modified | 1.33 ms | 1.39 ms |
+  | `~/.local/share/applications` (59, 13 with `TryExec`), Kind | 2.37 ms | 2.43 ms |
+  | same, Name | 0.94 ms | 1.00 ms |
+  | same, Modified | 0.85 ms | 0.90 ms |
+
+  Every difference sits inside the interquartile ranges (about 0.2 ms wide).
+- Tests: the adapter's (`Programs` as QStandardPaths finds programs, `TryExec`
+  for applications only, a not-installed launcher's fields and its own Sort
+  by Kind group, and in the bounded-equals-full sort check),
+  `fileactions-test` `launchersWhoseProgramIsMissingExplain` (the check, the
+  click's notification without `actionAccepted`, the menu without actions,
+  Open keeping the stack, Add to Dock's reason), `pinning.rs` (the refusal).
+  Checks: `cargo test`, frontend tests, node tests, CTest 7/7, `SourceTest`,
+  rig InteractionTest, GlassBlobTest and the hosted test.
+
+**Limits:**
+
+- Installing the app shows on the next opening; uninstalling it the same.
+- A launcher without `TryExec` whose program is gone is not caught (decision
+  1); its click fails with "Couldn't open *App*".
+- `TryExec` values that need KConfig's `[$e]` expansion are looked up as
+  written.

@@ -211,6 +211,13 @@ fn desktop_app_id(path: &Path) -> Result<String, String> {
         .map(|id| format!("{id}.desktop"))
         .ok_or_else(|| "only folders and apps can go in the Dock".to_string())?;
 
+    // An app whose TryExec program is gone is not installed, wherever its
+    // launcher sits: GIO refuses it as KService does, and so must the
+    // applications-folder fallback below.
+    if let Some(program) = missing_program(path) {
+        return Err(format!("its program, {program}, isn't installed"));
+    }
+
     // Parse the selected file as well as resolving its id. A renamed text file
     // cannot impersonate an installed launcher, while copies/symlinks of a real
     // launcher (for example on the Desktop) remain useful.
@@ -245,6 +252,18 @@ fn desktop_app_id(path: &Path) -> Result<String, String> {
         .filter(|id| !id.is_empty())
         .map(str::to_string)
         .ok_or_else(|| "installed launcher has an invalid desktop id".to_string())
+}
+
+/// The program a launcher's `TryExec` names when it cannot be found.
+fn missing_program(path: &Path) -> Option<String> {
+    let keyfile = glib::KeyFile::new();
+    keyfile
+        .load_from_file(path, glib::KeyFileFlags::NONE)
+        .ok()?;
+    let program = keyfile.string("Desktop Entry", "TryExec").ok()?;
+    let program = program.trim();
+    (!program.is_empty() && glib::find_program_in_path(program).is_none())
+        .then(|| program.to_string())
 }
 
 fn in_applications_dir(target: &Path) -> bool {
@@ -502,6 +521,12 @@ mod tests {
             "[Desktop Entry]\nType=Application\nName=Copy\nExec=true\n",
         )
         .unwrap();
+        let gone = root.join("gone.desktop");
+        std::fs::write(
+            &gone,
+            "[Desktop Entry]\nType=Application\nName=Gone\nExec=gone\nTryExec=/nonexistent/surfboard-gone\n",
+        )
+        .unwrap();
         let refuse = |path: &Path| {
             let uri = gio::File::for_path(path).uri().to_string();
             pin_targets(&[uri], &mut Vec::new(), None, &Default::default()).unwrap_err()
@@ -518,6 +543,10 @@ mod tests {
         assert_eq!(
             refuse(&launcher).notice(),
             "“surfboard-test-not-an-installed-app.desktop”: no installed app has this file name."
+        );
+        assert_eq!(
+            refuse(&gone).notice(),
+            "“gone.desktop”: its program, /nonexistent/surfboard-gone, isn't installed."
         );
         let long = root.join(format!("{}.desktop", "x".repeat(80)));
         std::fs::write(

@@ -1,5 +1,6 @@
 #include "fileactions.h"
 #include "actionlifetime.h"
+#include <KConfigGroup>
 #include <KDesktopFile>
 #include <KDesktopFileAction>
 #include <KFileItem>
@@ -31,6 +32,7 @@
 #include <QMimeDatabase>
 #include <QQuickWindow>
 #include <QSet>
+#include <QStandardPaths>
 #include <QToolTip>
 
 namespace {
@@ -85,6 +87,14 @@ void dropKioLauncherActions(QMenu *menu, qsizetype from, const QString &path) {
 // Surfboard's Dolphin service menu runs `surfboard --pin`; the stack's own
 // Add to Dock asks the dock that hosts it instead.
 const QString serviceMenuAddToDock = QStringLiteral("addToDock");
+
+// A menu action that leaves the stack open: nothing ran.
+constexpr const char *keepsStackOpen = "surfboardKeepsStackOpen";
+
+QString launcherName(const QString &path) {
+    const auto name = KDesktopFile(path).readName();
+    return name.isEmpty() ? QFileInfo(path).completeBaseName() : name;
+}
 }
 
 KService::Ptr FileActions::applicationFor(const QString &path) {
@@ -111,6 +121,22 @@ QList<KServiceAction> FileActions::launcherActions(const KService::Ptr &service)
         if (!names.contains(action.name())) { names.insert(action.name()); actions << action; }
     }
     return actions;
+}
+
+QString FileActions::missingProgram(const QString &path) {
+    if (!applicationFor(path)) return {};
+    // KService still reads Exec before it checks TryExec, so KIO would try to
+    // launch the program and fail.
+    const auto program = KDesktopFile(path).desktopGroup().readEntry("TryExec", QString());
+    return !program.isEmpty() && QStandardPaths::findExecutable(program).isEmpty() ? program : QString();
+}
+
+bool FileActions::explainMissing(const QUrl &url) {
+    const auto program = url.isLocalFile() ? missingProgram(url.toLocalFile()) : QString();
+    if (program.isEmpty()) return false;
+    emit failed(tr("%1 isn't installed").arg(launcherName(url.toLocalFile())),
+        tr("Its program, %1, isn't on this system. Install the app, or remove this launcher.").arg(program));
+    return true;
 }
 
 bool FileActions::installedLauncher(const QString &path) {
@@ -147,6 +173,7 @@ bool FileActions::validTarget(const QUrl &url) const {
 
 void FileActions::open(const QUrl &url) {
     if (m_closing || !validTarget(url) || !qobject_cast<QApplication *>(QCoreApplication::instance())) return;
+    if (explainMissing(url)) return; // the stack stays open
     launchUrl(url);
     emit actionAccepted();
 }
@@ -191,7 +218,9 @@ void FileActions::buildMenu(QQuickItem *anchor, const KFileItem &item, const QPo
         emit interactingChanged();
     });
     // Triggered actions start their jobs/dialogs before deferred menu deletion.
-    connect(menu, &QMenu::triggered, this, &FileActions::actionAccepted);
+    connect(menu, &QMenu::triggered, this, [this](QAction *action) {
+        if (!action->property(keepsStackOpen).toBool()) emit actionAccepted();
+    });
     auto *actions = new KFileItemActions(menu);
     actions->setItemListProperties(properties);
     connect(actions, &KFileItemActions::error, this, [this](const QString &message) {
@@ -203,9 +232,10 @@ void FileActions::buildMenu(QQuickItem *anchor, const KFileItem &item, const QPo
     for (const auto &action : launcherActions)
         menu->addAction(launcherIcon(action.icon()), action.text(), menu, [action] { launchAction(action); });
     if (!launcherActions.isEmpty()) menu->addSeparator();
-    menu->addAction(QIcon::fromTheme(QStringLiteral("document-open")), tr("Open"), menu, [url] {
-        launchUrl(url);
-    });
+    const bool missing = !missingProgram(url.toLocalFile()).isEmpty();
+    menu->addAction(QIcon::fromTheme(QStringLiteral("document-open")), tr("Open"), this, [this, url] {
+        if (!explainMissing(url)) launchUrl(url);
+    })->setProperty(keepsStackOpen, missing);
     const auto beforeOpenWith = menu->actions().size();
     actions->insertOpenWithActionsTo(nullptr, menu, {});
     if (service) dropKioLauncherActions(menu, beforeOpenWith, url.toLocalFile());
@@ -220,8 +250,10 @@ void FileActions::buildMenu(QQuickItem *anchor, const KFileItem &item, const QPo
         menu->insertAction(last->isSeparator() ? last : nullptr, pin);
         if (!installedLauncher(url.toLocalFile())) {
             pin->setEnabled(false);
-            pin->setToolTip(tr("Only installed apps can be added to the Dock. No installed app is named “%1”.")
-                .arg(url.fileName()));
+            pin->setToolTip(missing
+                ? tr("%1 isn't installed, so it can't be added to the Dock.").arg(launcherName(url.toLocalFile()))
+                : tr("Only installed apps can be added to the Dock. No installed app is named “%1”.")
+                      .arg(url.fileName()));
             menu->installEventFilter(this);
         }
     }

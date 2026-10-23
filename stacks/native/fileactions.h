@@ -36,6 +36,10 @@ public:
     // Whether the dock can pin it: the dock pins apps by desktop id, so the
     // file must be named as an installed app is (src/pinning.rs).
     static bool installedLauncher(const QString &path);
+    // The program a launcher's TryExec names when it is not found, as
+    // KDesktopFile::tryExec checks; empty when the app is installed or the
+    // file is not an application launcher.
+    static QString missingProgram(const QString &path);
 signals:
     void interactingChanged();
     void pinnableChanged();
@@ -50,6 +54,8 @@ signals:
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 private:
+    // A click on a launcher whose app is not installed explains instead.
+    bool explainMissing(const QUrl &url);
     void buildMenu(QQuickItem *anchor, const KFileItem &item, const QPointF &point);
     void checkFinished();
     void cancelLookup();

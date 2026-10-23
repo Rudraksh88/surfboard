@@ -162,7 +162,8 @@ Item {
                 required property string mime
                 required property bool directory
                 required property real size
-                // A launcher's app ("application" or "link"), kind line and icon.
+                // A launcher's app ("application", "not-installed" or "link"),
+                // kind line and icon.
                 required property string app
                 required property string app_kind
                 required property string app_icon
@@ -198,6 +199,7 @@ Item {
                         width: root.thumbnailSize; height: root.thumbnailSize
                         name: cell.name; uri: cell.uri; preview: cell.preview; icon: cell.icon
                         appIcon: cell.app_icon
+                        missing: cell.app === "not-installed"
                         mime: cell.mime
                         directory: cell.directory
                         interactive: false

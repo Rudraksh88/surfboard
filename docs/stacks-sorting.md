@@ -202,3 +202,23 @@ f.txt to a.txt; a Fan on Downloads by Date Modified reversed showed the eight
 oldest files in `ls -tr` order. Tests: the settings' reset and storage
 (`a_reversed_order_lasts_until_the_sort_changes`), the menu's labels, checks
 and dispatch, the retained tile's state.
+
+**Cost** (asked by the user): none measurable. Release builds of the commit
+before (`eb6d0a5`) and of this change, natural and `--reverse`, 60
+interleaved rounds, medians of `elapsed_ms` with interquartile ranges,
+`--limit 50 --no-previews`:
+
+| folder / sort | before | natural | reversed |
+|---|---|---|---|
+| Downloads (10,265 entries), Date Modified | 13.04 ms (12.2–14.1) | 11.82 (11.0–13.6) | 11.70 (10.5–13.5) |
+| Downloads, Name | 12.54 (11.0–14.3) | 12.41 (11.1–14.7) | 12.48 (10.6–14.5) |
+| Downloads, Kind | 15.71 (14.4–17.3) | 15.70 (14.7–17.8) | 15.77 (14.8–17.9) |
+| `/usr/share/applications`, Date Modified | 1.65 (1.58–1.83) | 1.66 (1.52–1.74) | 1.53 (1.45–1.63) |
+| same, Name | 3.25 (3.05–3.39) | 3.21 (2.92–3.51) | 3.17 (3.00–3.41) |
+| same, Kind | 4.58 (4.24–4.93) | 4.79 (4.40–5.07) | 4.71 (3.98–5.00) |
+
+Every difference sits inside overlapping interquartile ranges; the Downloads
+Date Modified gap is disk noise on a large folder (ranges about 2 ms wide).
+As built: one predictable branch per comparison, the same 50-entry heap
+either way, the same skipped name keys for entries that cannot make the cut,
+and no extra reads.

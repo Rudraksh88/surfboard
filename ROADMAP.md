@@ -126,6 +126,13 @@ commit when you do.
 
 ## Done (recent)
 
+- **Sort direction in folder stacks** (2026-10-23, user-verified live,
+  package release 58;
+  [record](docs/stacks-sorting.md#direction--2026-10-23)): each folder's menu
+  offers its sort's two directions under Sort by ("Newest First" / "Oldest
+  First", "A to Z" / "Z to A"); changing the sort starts it over in its
+  natural direction, and the adapter selects the first entries of the
+  reversed order.
 - **Desktop entries in folder stacks launch their apps** (2026-10-21 to
   2026-10-23, user-verified live, package releases 49 to 51; commits
   723b93d, 7cecdc5, 44f0d39; [record](docs/stacks-desktop-apps.md)): a

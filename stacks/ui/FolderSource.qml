@@ -10,6 +10,8 @@ Item {
     // The pin's Sort by (the adapter's --sort): name, added, modified,
     // created or kind; the first `limit` entries in that order.
     property string sort: "modified"
+    // The sort's order turned round (the adapter's --reverse).
+    property bool reversed: false
     property int generation: 0
     // Grid: keep the current rows until a replacement selection arrives, then
     // update them in place (see applySelection), so a filter typed and cleared
@@ -67,6 +69,7 @@ Item {
             "--video-limit", String(Math.max(0, Math.round(videoLimit))),
             "--cache-mib", String(Math.max(1, cacheMib))];
         if (!videoPreviews) command.push("--no-video-previews");
+        if (reversed) command.push("--reverse");
         if (Quickshell.env("SURFBOARD_STACK_CACHE"))
             command = command.concat(["--cache", Quickshell.env("SURFBOARD_STACK_CACHE")]);
         return command;

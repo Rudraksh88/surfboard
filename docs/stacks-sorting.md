@@ -173,3 +173,32 @@ and Date Added (runs `sort-grid-{name,kind,added}-1`).
 - Name order approximates ICU. Scripts other than Latin sort by code point
   within letters. Uncommon punctuation sorts by code point after the listed
   ones. Collator ties are broken where QCollator leaves them in input order.
+
+## Direction — 2026-10-23
+
+Asked by the user after the desktop-apps slices: Sort by had no order to
+choose. Each folder now has its sort's two directions under Sort by in its
+menu. Package release 58, verified live by the user on 2026-10-23.
+
+**Decisions (user, 2026-10-23):** the directions are named for what they give
+("Newest First" / "Oldest First" for the dates, "A to Z" / "Z to A" for Name and
+Kind), since a date sort's natural order, newest first, would read as
+"Descending"; changing Sort by starts the new sort in its natural direction
+(picking the same sort again keeps it); no default direction in Settings →
+Stacks → New folders.
+
+**How it works:** the pin's stack settings keep `reversed`, written only when
+set; anything but `true` reads as the natural order. The open message carries
+it, `FolderSource` passes `--reverse`, and the adapter's selection turns its
+whole total order round, ties included: the bounded heap keeps the first
+`limit` entries of the reversed order, so a reversed Fan shows the oldest
+files, not the newest ones upside down. `select_with` takes the flag; `select`
+stays the natural order for the tests.
+
+**Evidence:** the bounded-equals-full test now also checks every sort
+reversed at limits 1, 2, 7 and 50 against the reversed full sort. Rig
+(`stackpin/` `RIG_SCENARIO=order`, run `so-1`): a Grid by Name reversed read
+f.txt to a.txt; a Fan on Downloads by Date Modified reversed showed the eight
+oldest files in `ls -tr` order. Tests: the settings' reset and storage
+(`a_reversed_order_lasts_until_the_sort_changes`), the menu's labels, checks
+and dispatch, the retained tile's state.

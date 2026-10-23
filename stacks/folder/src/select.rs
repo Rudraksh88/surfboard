@@ -18,7 +18,8 @@ use crate::kinds::{Kinds, Type};
 use crate::mime::{self, Types};
 
 /// Sort by, per folder pin (the folder menu, as macOS's Dock offers it):
-/// dates newest first, Name and Kind A to Z, ties by name.
+/// dates newest first, Name and Kind A to Z, ties by name; `--reverse` turns
+/// the whole order round (oldest first, Z to A).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sort {
     Name,
@@ -159,20 +160,22 @@ struct Ranked {
     meta: std::fs::Metadata,
     app: Option<Entry>,
     key: Key,
+    reverse: bool,
 }
 
 impl Ord for Ranked {
     fn cmp(&self, other: &Self) -> Ordering {
         let (a, b) = (title(&self.name, &self.app), title(&other.name, &other.app));
         let names = |x: &collate::Key, y: &collate::Key| x.cmp(y).then_with(|| collate::tiebreak(a, b));
-        match (&self.key, &other.key) {
+        let order = match (&self.key, &other.key) {
             (Key::Date(x), Key::Date(y)) => y.cmp(x).then_with(|| collate::cmp(a, b)),
             (Key::Name(x), Key::Name(y)) => names(x, y),
             (Key::Kind(i, x), Key::Kind(j, y)) => i.cmp(j).then_with(|| names(x, y)),
             _ => unreachable!("one sort per selection"),
         }
         // Titles can repeat (two launchers of one app); file names cannot.
-        .then_with(|| self.name.cmp(&other.name))
+        .then_with(|| self.name.cmp(&other.name));
+        if self.reverse { order.reverse() } else { order }
     }
 }
 
@@ -203,6 +206,7 @@ enum Pending {
 struct Best {
     limit: usize,
     heap: BinaryHeap<Ranked>,
+    reverse: bool,
 }
 
 impl Best {
@@ -223,6 +227,7 @@ impl Best {
                 _ => unreachable!("one sort per selection"),
             }
             .then_with(|| name.cmp(&last.name));
+            let order = if self.reverse { order.reverse() } else { order };
             if order != Ordering::Less {
                 return;
             }
@@ -233,10 +238,12 @@ impl Best {
             Pending::Name => Key::Name(collate::key(title(&name, &app))),
             Pending::Kind(label) => Key::Kind(label, collate::key(title(&name, &app))),
         };
-        self.heap.push(Ranked { name, meta, app, key });
+        self.heap.push(Ranked { name, meta, app, key, reverse: self.reverse });
     }
 }
 
+/// The selection in each sort's natural order, as most tests ask for it.
+#[cfg(test)]
 pub fn select(
     folder: &OsStr,
     limit: usize,
@@ -246,13 +253,29 @@ pub fn select(
     types: &Types,
     kinds: &Kinds,
 ) -> Result<Selection, Error> {
+    select_with(folder, limit, query, hidden, sort, false, types, kinds)
+}
+
+/// The first `limit` entries in the sort's order, or with `reverse` its
+/// reverse: the last ones, reversed.
+#[allow(clippy::too_many_arguments)]
+pub fn select_with(
+    folder: &OsStr,
+    limit: usize,
+    query: &str,
+    hidden: bool,
+    sort: Sort,
+    reverse: bool,
+    types: &Types,
+    kinds: &Kinds,
+) -> Result<Selection, Error> {
     if !(1..=50).contains(&limit) {
         return Err(Error::Limit);
     }
     let folder = compat::absolute(folder);
     let query = compat::casefold(query);
     let mut totals = Totals::default();
-    let mut best = Best { limit, heap: BinaryHeap::with_capacity(limit + 1) };
+    let mut best = Best { limit, heap: BinaryHeap::with_capacity(limit + 1), reverse };
     // Each kind label's collation key, by MIME type, built on first sight.
     let mut labels: Vec<Option<Rc<collate::Key>>> = Vec::new();
     let mut label = |mime: Type| {
@@ -785,15 +808,22 @@ mod tests {
                             Key::Kind(Rc::new(collate::key(label.as_bytes())), collate::key(title))
                         }
                     };
-                    Ranked { name: name.clone(), meta: meta.clone(), app: app.clone(), key }
+                    Ranked { name: name.clone(), meta: meta.clone(), app: app.clone(), key, reverse: false }
                 })
                 .collect();
             reference.sort();
             let expected: Vec<String> =
                 reference.iter().map(|r| String::from_utf8_lossy(&r.name).into_owned()).collect();
+            // Reversed: the same total order turned round, ties included.
+            let reversed: Vec<String> = expected.iter().rev().cloned().collect();
             for limit in [1, 2, 7, 50] {
                 let got = sorted(&folder, sort, limit, &kinds);
                 assert_eq!(got, expected[..limit.min(expected.len())], "{sort:?} limit {limit}");
+                let got = names(
+                    &select_with(folder.as_os_str(), limit, "", false, sort, true, &Types::builtin(), &kinds)
+                        .unwrap(),
+                );
+                assert_eq!(got, reversed[..limit.min(reversed.len())], "{sort:?} reversed limit {limit}");
             }
         }
         fs::remove_dir_all(root).unwrap();

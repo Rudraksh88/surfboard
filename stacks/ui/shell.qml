@@ -156,6 +156,7 @@ Scope {
         grid = nextGrid;
         requestedLimit = nextLimit;
         source.sort = nextSort;
+        source.reversed = message.reversed === true;
         source.folder = message.folder;
         title = typeof message.title === "string" ? message.title : "";
         fileManager = typeof message.file_manager === "string" ? message.file_manager : "";

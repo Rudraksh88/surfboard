@@ -13,6 +13,28 @@ test('saved preferences invalidate a retained tile even when its name and icon s
   assert.equal(sameFolderState(old, { ...old, folder_path: '/Documents' }), false);
   assert.equal(sameFolderState(old, { ...old, stack: { view: 'fan', limit: null, sort: 'modified' } }), true);
   assert.equal(sameFolderState(old, { ...old, stack: { view: 'fan', limit: null, sort: 'added' } }), false);
+  assert.equal(sameFolderState(old, { ...old, stack: { view: 'fan', limit: null, reversed: true } }), false);
+  assert.equal(sameFolderState(old, { ...old, stack: { view: 'fan', limit: null, reversed: false } }), true);
+});
+
+test('the direction under Sort by says what it gives, natural first', () => {
+  const order = items => items.filter(item => item.radio === 'folder-order');
+  const labels = stack => order(folderMenuItems({ ...pin, stack })).map(item => item.label);
+  for (const sort of ['added', 'modified', 'created'])
+    assert.deepEqual(labels({ sort }), ['Newest First', 'Oldest First']);
+  for (const sort of ['name', 'kind'])
+    assert.deepEqual(labels({ sort }), ['A to Z', 'Z to A']);
+  assert.deepEqual(labels(undefined), ['Newest First', 'Oldest First']);
+  const checked = stack => order(folderMenuItems({ ...pin, stack })).filter(item => item.checked).map(item => item.label);
+  assert.deepEqual(checked({ sort: 'name' }), ['A to Z']);
+  assert.deepEqual(checked({ sort: 'name', reversed: true }), ['Z to A']);
+  // Its own group: separators on both sides.
+  const items = folderMenuItems(pin);
+  const first = items.findIndex(item => item.radio === 'folder-order');
+  assert.equal(items[first - 1].type, 'sep');
+  assert.equal(items[first + 2].type, 'sep');
+  assert.deepEqual(folderPreferenceCommand('folder:order:reversed', pin).change, { setting: 'reversed', value: true });
+  assert.deepEqual(folderPreferenceCommand('folder:order:natural', pin).change, { setting: 'reversed', value: false });
 });
 
 test('Sort by comes first, as macOS orders it, with Date Modified for pins without one', () => {

@@ -48,6 +48,10 @@ pub struct Settings {
     /// None follows the selected view's default (Fan 8, Grid 50).
     pub limit: Option<u8>,
     pub sort: Sort,
+    /// The sort's order turned round (oldest first, Z to A). Changing the
+    /// sort starts it over in its natural order.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reversed: bool,
 }
 
 /// Hand-written and lenient because these settings live inside the pins file:
@@ -69,6 +73,7 @@ impl<'de> Deserialize<'de> for Settings {
                 .filter(|n| (1..=50).contains(n))
                 .map(|n| n as u8),
             sort: Sort::lenient(&value["sort"]),
+            reversed: value["reversed"] == true,
         })
     }
 }
@@ -92,6 +97,7 @@ pub enum Change {
     View(View),
     Limit(Option<u8>),
     Sort(Sort),
+    Reversed(bool),
 }
 
 pub fn update(pins: &mut Vec<Pin>, id: &str, change: &Change) -> Result<(), String> {
@@ -118,7 +124,13 @@ fn update_with(
             }
             settings.limit = limit;
         }
-        Change::Sort(sort) => settings.sort = sort,
+        Change::Sort(sort) => {
+            if settings.sort != sort {
+                settings.sort = sort;
+                settings.reversed = false;
+            }
+        }
+        Change::Reversed(reversed) => settings.reversed = reversed,
     }
     pin.stack = Some(settings);
     save(&next)?;
@@ -192,6 +204,7 @@ mod tests {
                 view: View::Grid,
                 limit: Some(20),
                 sort: Sort::Modified,
+                reversed: false,
             }
         );
         assert!(loaded[1].stack.is_none());
@@ -227,6 +240,41 @@ mod tests {
         assert_eq!(saved[0].stack.unwrap().sort, Sort::Added);
         assert_eq!(saved[0].stack.unwrap().view, View::Fan);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_reversed_order_lasts_until_the_sort_changes() {
+        let mut pins = vec![crate::pins::folder_pin("/folder")];
+        let id = pins[0].id.clone();
+        let save = |_: &[Pin]| Ok(());
+        let change: Change =
+            serde_json::from_str(r#"{"setting":"reversed","value":true}"#).unwrap();
+        update_with(&mut pins, &id, &change, save).unwrap();
+        assert!(pins[0].stack.unwrap().reversed);
+        // Picking the same sort again keeps it; another starts over.
+        update_with(&mut pins, &id, &Change::Sort(Sort::Modified), save).unwrap();
+        assert!(pins[0].stack.unwrap().reversed);
+        update_with(&mut pins, &id, &Change::Sort(Sort::Name), save).unwrap();
+        assert!(!pins[0].stack.unwrap().reversed);
+        // Stored only when set; anything but true reads as the natural order.
+        let natural = serde_json::to_value(Settings::default()).unwrap();
+        assert!(natural.get("reversed").is_none());
+        let reversed = Settings {
+            reversed: true,
+            ..Default::default()
+        };
+        assert_eq!(serde_json::to_value(reversed).unwrap()["reversed"], true);
+        for (json, expected) in [
+            (r#"{"reversed":true}"#, true),
+            (r#"{"reversed":"yes"}"#, false),
+            (r#"{}"#, false),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<Settings>(json).unwrap().reversed,
+                expected,
+                "{json}"
+            );
+        }
     }
 
     #[test]

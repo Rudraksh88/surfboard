@@ -236,7 +236,7 @@ impl Stacks {
         let mut open = json!({"op":"open", "token":token, "folder":folder,
             "screen":screen, "x":x, "bottom":bottom,
             "view":settings.view, "limit":settings.effective_limit(defaults),
-            "sort":settings.sort});
+            "sort":settings.sort, "reversed":settings.reversed});
         if scale.is_finite() && scale > 0.0 {
             open["scale"] = json!(scale);
         }

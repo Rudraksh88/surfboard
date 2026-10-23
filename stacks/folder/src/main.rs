@@ -46,6 +46,8 @@ struct Args {
     limit: usize,
     query: String,
     sort: select::Sort,
+    /// The sort's order turned round (oldest first, Z to A).
+    reverse: bool,
     generation: i64,
     hidden: bool,
     previews: bool,
@@ -66,6 +68,7 @@ fn parse(mut raw: impl Iterator<Item = OsString>) -> Result<Args, String> {
         limit: 50,
         query: String::new(),
         sort: select::Sort::default(),
+        reverse: false,
         generation: 0,
         hidden: false,
         previews: true,
@@ -99,6 +102,7 @@ fn parse(mut raw: impl Iterator<Item = OsString>) -> Result<Args, String> {
             "--generation" => args.generation = number(value()?)?,
             "--hidden" => args.hidden = true,
             "--no-previews" => args.previews = false,
+            "--reverse" => args.reverse = true,
             "--no-video-previews" => args.video_previews = false,
             "--video-limit" => {
                 let limit = number(value()?)?;
@@ -148,7 +152,16 @@ fn main() -> ExitCode {
     let started = Instant::now();
     let types = mime::Types::system();
     let kinds = kinds::Kinds::system();
-    let selection = match select::select(&args.folder, args.limit, &args.query, args.hidden, args.sort, &types, &kinds) {
+    let selection = match select::select_with(
+        &args.folder,
+        args.limit,
+        &args.query,
+        args.hidden,
+        args.sort,
+        args.reverse,
+        &types,
+        &kinds,
+    ) {
         Ok(selection) => selection,
         Err(select::Error::Io(error)) => {
             let message = select::unavailable_reason(&error, &args.folder);

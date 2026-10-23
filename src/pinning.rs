@@ -126,6 +126,7 @@ fn with_defaults(mut pin: Pin, defaults: &crate::config::stacks::PinDefaults) ->
         view: defaults.view,
         limit: None,
         sort: defaults.sort,
+        reversed: false,
     };
     if pin.kind == "folder" && settings != Default::default() {
         pin.stack = Some(settings);

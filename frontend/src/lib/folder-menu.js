@@ -19,7 +19,14 @@ export function sameFolderState(a, b) {
   return a.folder_path === b.folder_path
     && (a.stack?.view ?? 'fan') === (b.stack?.view ?? 'fan')
     && (a.stack?.limit ?? null) === (b.stack?.limit ?? null)
-    && folderSort(a) === folderSort(b);
+    && folderSort(a) === folderSort(b)
+    && !!a.stack?.reversed === !!b.stack?.reversed;
+}
+
+// Each sort's two directions, natural first, named for what they give.
+function directions(sort) {
+  const dates = sort === 'added' || sort === 'modified' || sort === 'created';
+  return dates ? ['Newest First', 'Oldest First'] : ['A to Z', 'Z to A'];
 }
 
 // `defaults`: Settings → Stacks → New folders, what "Default" means per view.
@@ -31,6 +38,8 @@ export function folderMenuItems(g, defaults = {}, presentation = []) {
   const counts = [...new Set([...LIMITS, ...(Number.isInteger(limit) && limit >= 1 && limit <= 50 ? [limit] : [])])]
     .sort((a, b) => a - b);
   const sort = folderSort(g);
+  const reversed = !!g.stack?.reversed;
+  const [natural, reverse] = directions(sort);
   return [
     { type: 'header', label: g.name, icon: g.icon },
     { id: 'folder:stack', label: view === 'grid' ? 'Open Grid' : 'Open Fan' },
@@ -40,6 +49,9 @@ export function folderMenuItems(g, defaults = {}, presentation = []) {
     ...SORTS.map(option => ({
       id: `folder:sort:${option.value}`, label: option.label, radio: 'folder-sort', checked: sort === option.value,
     })),
+    { type: 'sep' },
+    { id: 'folder:order:natural', label: natural, radio: 'folder-order', checked: !reversed },
+    { id: 'folder:order:reversed', label: reverse, radio: 'folder-order', checked: reversed },
     { type: 'sep' },
     { type: 'section', label: 'View as' },
     { id: 'folder:view:fan', label: 'Fan', radio: 'folder-view', checked: view === 'fan' },
@@ -67,6 +79,8 @@ export function folderPreferenceCommand(action, pin) {
     change = { setting: 'limit', value: Number(action.slice('folder:limit:'.length)) };
   } else if (SORTS.some(option => action === `folder:sort:${option.value}`)) {
     change = { setting: 'sort', value: action.slice('folder:sort:'.length) };
+  } else if (action === 'folder:order:natural' || action === 'folder:order:reversed') {
+    change = { setting: 'reversed', value: action === 'folder:order:reversed' };
   } else return null;
   return { type: 'stacksettings', id: pin.id, change };
 }

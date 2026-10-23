@@ -5,8 +5,8 @@ test('folder pins offer folder actions, their name and icon, and unpin without a
   const items = appMenuItems({ kind: 'folder', id: 'downloads', name: 'Downloads', pinned: true, windows: [] });
   assert.deepEqual(items.filter(item => item.id).map(item => item.id),
     ['folder:stack', 'folder:open', 'folder:sort:name', 'folder:sort:added', 'folder:sort:modified',
-      'folder:sort:created', 'folder:sort:kind', 'folder:view:fan', 'folder:view:grid',
-      'pin:rename', 'pin:icon', 'togglepin']);
+      'folder:sort:created', 'folder:sort:kind', 'folder:order:natural', 'folder:order:reversed',
+      'folder:view:fan', 'folder:view:grid', 'pin:rename', 'pin:icon', 'togglepin']);
   // Overrides add their resets, as on app pins; a picked file can be reloaded.
   const custom = appMenuItems({
     kind: 'folder', id: 'downloads', name: 'Inbox', pinned: true, windows: [],

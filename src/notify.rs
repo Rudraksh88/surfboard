@@ -48,7 +48,9 @@ fn post(summary: &str, body: &str, transient: bool) {
 }
 
 /// Posted as Surfboard: its desktop entry gives Plasma the name, the icon and
-/// the per-app notification settings.
+/// the per-app notification settings. Bodies are plain text (KIO's errors,
+/// file names, an app's output); Plasma reads them as markup, so they are
+/// escaped.
 fn parameters(summary: &str, body: &str, transient: bool) -> glib::Variant {
     let mut hints = HashMap::from([("desktop-entry".to_string(), "surfboard".to_variant())]);
     if transient {
@@ -59,12 +61,18 @@ fn parameters(summary: &str, body: &str, transient: bool) -> glib::Variant {
         0u32,
         "surfboard",
         summary,
-        body,
+        escape_markup(body),
         Vec::<String>::new(),
         hints,
         -1i32,
     )
         .to_variant()
+}
+
+fn escape_markup(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 #[cfg(test)]
@@ -91,5 +99,27 @@ mod tests {
         assert_eq!(action["transient"].get::<bool>(), Some(true));
         let background = hints(&parameters("Summary", "Body", false));
         assert!(!background.contains_key("transient"));
+    }
+
+    #[test]
+    fn bodies_are_plain_text() {
+        let body = |text| {
+            parameters("Couldn't open D&D", text, true)
+                .child_value(4)
+                .get::<String>()
+                .unwrap()
+        };
+        assert_eq!(
+            body("Could not find the program 'a<b>'"),
+            "Could not find the program 'a&lt;b&gt;'"
+        );
+        assert_eq!(body("D&D &amp; more"), "D&amp;D &amp;amp; more");
+        // The summary is plain text by the specification.
+        assert_eq!(
+            parameters("Couldn't open D&D", "", true)
+                .child_value(3)
+                .get::<String>(),
+            Some("Couldn't open D&D".to_string())
+        );
     }
 }

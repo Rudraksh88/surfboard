@@ -6,7 +6,7 @@
 # git source array when publishing to the AUR.
 pkgname=surfboard
 pkgver=0.1.0
-pkgrel=59
+pkgrel=60
 pkgdesc="Dock for KDE Plasma (Wayland): Rust + GTK4 layer-shell host, Svelte UI, KIO launching"
 arch=(x86_64)
 url="https://example.invalid/surfboard" # TODO: repository URL when published

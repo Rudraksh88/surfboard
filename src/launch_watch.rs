@@ -385,7 +385,7 @@ fn sibling_running<'a>(unit: &str, running: impl IntoIterator<Item = &'a str>) -
 }
 
 /// The last line with text, without terminal colours or control characters,
-/// bounded, and escaped: Plasma reads notification bodies as markup.
+/// bounded.
 fn reason(output: &str) -> Option<String> {
     let line = output
         .lines()
@@ -396,12 +396,7 @@ fn reason(output: &str) -> Option<String> {
     if bounded.len() < line.len() {
         bounded.push('…');
     }
-    Some(
-        bounded
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;"),
-    )
+    Some(bounded)
 }
 
 fn plain(line: &str) -> String {
@@ -519,7 +514,7 @@ mod tests {
     }
 
     #[test]
-    fn the_reason_is_the_last_line_cleaned_and_escaped() {
+    fn the_reason_is_the_last_line_cleaned() {
         assert_eq!(
             reason("/usr/bin/keepassxc: /usr/lib/libQt6Core.so.6: version `Qt_6.12' not found (required by /usr/bin/keepassxc)\n").as_deref(),
             Some("/usr/bin/keepassxc: /usr/lib/libQt6Core.so.6: version `Qt_6.12' not found (required by /usr/bin/keepassxc)")
@@ -534,7 +529,7 @@ mod tests {
         );
         assert_eq!(
             reason("a < b && c > d\tend").as_deref(),
-            Some("a &lt; b &amp;&amp; c &gt; d end")
+            Some("a < b && c > d end")
         );
         assert_eq!(reason("\n \u{1b}[0m\n"), None);
         assert_eq!(reason(""), None);

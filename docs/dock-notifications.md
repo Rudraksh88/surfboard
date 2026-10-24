@@ -68,8 +68,11 @@ and the reason for a refused pin.
   and a body and post through GIO on the session bus without waiting, never
   replacing an earlier one. App name Surfboard, icon `surfboard`, hint
   `desktop-entry=surfboard` (Plasma's per-app notification settings), and
-  `transient` for action errors. Main thread only; the restart thread hands
-  its error over through the main context.
+  `transient` for action errors. Bodies are plain text, and Plasma advertises
+  `body-markup`, so `&`, `<` and `>` in a body are escaped (added
+  2026-10-24 with [slice 6](launch-early-exit.md); before, a body such as
+  "D&D" or "a<b>" could show wrong or lose text). Main thread only; the
+  restart thread hands its error over through the main context.
 - **Pin store** (`pins::load`): a `pins.json` that exists but cannot be read
   or parsed is renamed beside itself to `pins.unreadable-<time>.json`, and
   the notification names that file and says to rename it back once fixed.
@@ -124,7 +127,7 @@ and the reason for a refused pin.
   Window)" with KIO's reason and no dialog; an untrusted launcher still showed
   KIO's Warning, and Cancel reported nothing.
 - Tests: `notify.rs` (parameters match `(susssasa{sv}i)`, never a
-  replacement, hints by kind), `pins.rs` (an unreadable store is moved aside
+  replacement, hints by kind, bodies escaped and summaries not), `pins.rs` (an unreadable store is moved aside
   once, and the notice names the backup),
   `launcher.rs` (only failure lines count, bounded, name optional),
   `stacks.rs` (helper notices bounded, a summary required),

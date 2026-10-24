@@ -65,9 +65,9 @@ was started for it; Brave and Ghostty were OOM-killed after hours.
 - **The reason.** `journalctl --user _SYSTEMD_USER_UNIT=<unit> --output=cat
   --lines=5`: the app's own lines only (systemd's lines about the unit are
   logged from the manager's unit). The last line with text is taken, without
-  terminal colours or control characters, bounded to 300 characters and
-  escaped, since Plasma reads notification bodies as markup. If the journal has
-  nothing yet, it reads once more after 300 ms.
+  terminal colours or control characters, and bounded to 300 characters
+  (`notify.rs` escapes every body, since Plasma reads them as markup). If the
+  journal has nothing yet, it reads once more after 300 ms.
 - **Posting**: `notify::action_error`, so each quick exit is its own transient
   notification from Surfboard. Every decision on a failed unit is logged
   (`[launch-watch] <unit>: exit 127 after 4 ms`, or why it stayed quiet).
@@ -78,7 +78,7 @@ was started for it; Brave and Ghostty were OOM-killed after hours.
   notify; exit 0, a signal, the OOM killer, a core dump and an exit after 10 s
   do not), settled states, which units count as KIO launches, the running
   sibling (Albert's names), the journal line (colours stripped, the last
-  non-empty line, markup escaped, bounded), launch reports bounded and needing
+  non-empty line, bounded), launch reports bounded and needing
   a name and a real PID. `launcher.rs`: a `launched` line is not a failure.
 - On the real user manager, `cargo test -- --ignored real_launch_units`: seven
   units shaped as KIO's (transient, `Type=simple`, `ExitType=cgroup`,

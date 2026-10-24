@@ -45,6 +45,7 @@ void launchUrl(const QUrl &url) {
         auto *job = new KIO::ApplicationLauncherJob(service);
         job->setProperty(ActionLifetime::subject, service->name());
         job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, nullptr));
+        ActionLifetime::instance()->watchLaunch(job);
         job->start();
         return;
     }
@@ -60,6 +61,7 @@ void launchAction(const KServiceAction &action) {
     auto *job = new KIO::ApplicationLauncherJob(action);
     job->setProperty(ActionLifetime::subject, QStringLiteral("%1 (%2)").arg(action.service()->name(), action.text()));
     job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, nullptr));
+    ActionLifetime::instance()->watchLaunch(job);
     job->start();
 }
 
@@ -158,6 +160,7 @@ FileActions::FileActions(QQuickItem *parent) : QQuickItem(parent) {
     });
     // KIO errors can arrive after the stack hid; FileActions stays resident.
     connect(ActionLifetime::instance(), &ActionLifetime::failed, this, &FileActions::failed);
+    connect(ActionLifetime::instance(), &ActionLifetime::launched, this, &FileActions::launched);
 }
 
 FileActions::~FileActions() {

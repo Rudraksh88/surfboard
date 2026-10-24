@@ -20,9 +20,13 @@
 //   {"event":"failed","id":"<desktop-name>","name":"<app name>","error":"<message>"}
 // (`name` only when the entry is installed: GIO, which the dock reads names
 // with, refuses an entry whose program is missing, the common failure.)
+// A launch that started is reported with its processes, which the dock
+// watches for an app that quits at once (src/launch_watch.rs):
+//   {"event":"launched","id":"<desktop-name>","name":"<app name>","pids":[<pid>,…]}
 // stdin EOF means the dock is gone and the companion exits with it.
 
 #include <QGuiApplication>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSocketNotifier>
@@ -38,6 +42,14 @@
 
 #include <string>
 
+static void writeEvent(const QJsonObject &event)
+{
+    const QByteArray line = QJsonDocument(event).toJson(QJsonDocument::Compact);
+    fwrite(line.constData(), 1, static_cast<size_t>(line.size()), stdout);
+    fputc('\n', stdout);
+    fflush(stdout);
+}
+
 static void reportFailure(const QString &id, const QString &name, const QString &describe,
                           const QString &message)
 {
@@ -48,10 +60,22 @@ static void reportFailure(const QString &id, const QString &name, const QString 
     if (!name.isEmpty()) {
         event.insert(QStringLiteral("name"), name);
     }
-    const QByteArray line = QJsonDocument(event).toJson(QJsonDocument::Compact);
-    fwrite(line.constData(), 1, static_cast<size_t>(line.size()), stdout);
-    fputc('\n', stdout);
-    fflush(stdout);
+    writeEvent(event);
+}
+
+// KIO counts a launch as done once its process runs; the dock watches it.
+static void reportLaunched(const QString &id, const QString &name, const QList<qint64> &pids)
+{
+    QJsonArray processes;
+    for (const qint64 pid : pids) {
+        processes.append(pid);
+    }
+    if (!processes.isEmpty()) {
+        writeEvent({{QStringLiteral("event"), QStringLiteral("launched")},
+                    {QStringLiteral("id"), id},
+                    {QStringLiteral("name"), name},
+                    {QStringLiteral("pids"), processes}});
+    }
 }
 
 static void runJob(KIO::ApplicationLauncherJob *job, const QString &token, const QString &id,
@@ -62,11 +86,13 @@ static void runJob(KIO::ApplicationLauncherJob *job, const QString &token, const
         // it in the child's XDG_ACTIVATION_TOKEN so the new window may focus.
         job->setStartupId(token.toUtf8());
     }
-    QObject::connect(job, &KJob::result, job, [id, name, describe](KJob *finished) {
+    QObject::connect(job, &KJob::result, job, [job, id, name, describe] {
         // A cancelled launch is the user's choice, not a failure.
-        const int error = finished->error();
-        if (error && error != KJob::KilledJobError && error != KIO::ERR_USER_CANCELED) {
-            reportFailure(id, name, describe, finished->errorString());
+        const int error = job->error();
+        if (!error) {
+            reportLaunched(id, name, job->pids());
+        } else if (error != KJob::KilledJobError && error != KIO::ERR_USER_CANCELED) {
+            reportFailure(id, name, describe, job->errorString());
         }
     });
     job->start();

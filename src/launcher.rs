@@ -12,7 +12,8 @@
 //! Each request carries an xdg-activation token minted from the dock's own
 //! surface at click time, so the launched window is allowed to take focus.
 //! A launch that fails comes back on the companion's stdout and becomes a
-//! notification naming the app.
+//! notification naming the app; one that started comes back with its PIDs,
+//! for [`crate::launch_watch`] to catch an app that quits at once.
 
 use std::cell::RefCell;
 use std::io::Write;
@@ -154,9 +155,9 @@ fn app_name(app_id: &str) -> String {
         .unwrap_or_else(|| app_id.to_string())
 }
 
-/// Read the companion's reports of failed launches (one JSON line each) and
-/// post them on the main thread.
-fn watch_failures(child: &mut Child) {
+/// Read the companion's reports of failed and started launches (one JSON
+/// line each) and handle them on the main thread.
+fn watch_reports(child: &mut Child) {
     let Some(stdout) = child.stdout.take() else {
         return;
     };
@@ -178,6 +179,11 @@ fn watch_failures(child: &mut Child) {
                     &format!("Couldn't open {name}"),
                     &failure.error,
                 );
+            } else if let Some(launch) = serde_json::from_str(&line)
+                .ok()
+                .and_then(|event| crate::launch_watch::launched(&event))
+            {
+                crate::launch_watch::watch(launch);
             }
         }
     });
@@ -234,7 +240,7 @@ fn ensure_running(slot: &mut Option<Child>) -> bool {
         .spawn()
     {
         Ok(mut child) => {
-            watch_failures(&mut child);
+            watch_reports(&mut child);
             *slot = Some(child);
             true
         }
@@ -290,7 +296,7 @@ mod tests {
             None
         );
         assert_eq!(
-            parse_failure(r#"{"event":"started","id":"x","error":"y"}"#),
+            parse_failure(r#"{"event":"launched","id":"x","name":"X","pids":[42],"error":"y"}"#),
             None
         );
         assert_eq!(parse_failure(r#"{"event":"failed","id":"x"}"#), None);

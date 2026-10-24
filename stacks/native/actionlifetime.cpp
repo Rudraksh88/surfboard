@@ -1,4 +1,5 @@
 #include "actionlifetime.h"
+#include <KIO/ApplicationLauncherJob>
 #include <KIO/Global>
 #include <KIO/JobUiDelegate>
 #include <KIO/JobUiDelegateFactory>
@@ -82,6 +83,15 @@ void ActionLifetime::track(QObject *object) {
 void ActionLifetime::reportJob(KJob *job, const QString &message) {
     const auto name = job ? job->property(subject).toString() : QString();
     emit failed(name.isEmpty() ? tr("Folder stack action failed") : tr("Couldn't open %1").arg(name), message);
+}
+
+void ActionLifetime::watchLaunch(KIO::ApplicationLauncherJob *job) {
+    connect(job, &KJob::result, this, [this, job] {
+        if (job->error()) return;
+        QVariantList pids;
+        for (const qint64 pid : job->pids()) pids.append(pid);
+        if (!pids.isEmpty()) emit launched(job->property(subject).toString(), pids);
+    });
 }
 
 void ActionLifetime::keepClipboard() {

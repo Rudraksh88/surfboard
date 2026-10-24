@@ -4,6 +4,7 @@ mod config;
 mod control;
 mod folder_icon;
 mod launcher;
+mod launch_watch;
 mod monitor_shim;
 mod mpris;
 mod notify;

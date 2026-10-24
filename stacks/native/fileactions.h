@@ -51,6 +51,8 @@ signals:
     void finished();
     // For a notification through the dock: what failed, and KIO's reason.
     void failed(const QString &summary, const QString &message);
+    // A launcher's app started, with its processes, for the dock to watch.
+    void launched(const QString &name, const QVariantList &pids);
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 private:

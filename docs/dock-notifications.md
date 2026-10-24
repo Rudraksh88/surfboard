@@ -31,7 +31,8 @@ has it, and moves an unreadable `pins.json` aside.
    pins, so the next save cannot overwrite it.
 5. Detecting an app that starts and dies at once (exit 127 from a missing
    library, as KeePassXC did) is a follow-up, logged in ROADMAP: KIO counts
-   such a launch as started.
+   such a launch as started. Done as slice 6
+   ([record](launch-early-exit.md)).
 
 Defaults the user did not change: the stacks helper sends its messages to the
 dock, which posts them (one identity, one place for repeats); a stack's
@@ -46,6 +47,7 @@ prints to its terminal; internal diagnostics stay in the journal.
 | Add to Dock from a stack, a drop on the dock, refused | Couldn't add to the Dock | action |
 | Launch from a dock tile (via `surfboard-klauncher`) | Couldn't open *App* | action |
 | `surfboard-klauncher` missing or unreachable | Couldn't open *App* | action |
+| An app from a dock tile or a stack launcher exits non-zero within 10 s ([slice 6](launch-early-exit.md)) | *App* quit right after it started | action |
 | Open a folder pin without a file manager entry, GIO fails | Couldn't open *folder* | action |
 | Stacks helper: start, readiness, open or close deadline | Folder stack failed | action |
 | Stack menu on a file that is gone, service-menu errors | Couldn't show the menu / Folder stack action failed | action |

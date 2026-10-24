@@ -78,11 +78,14 @@ commit when you do.
      dialog helper, an unreadable `pins.json`, now moved aside first) all post
      through `src/notify.rs`, each failure its own notification. Settings and
      the edit dialog keep their inline messages.
-  6. **Apps that die as they start** _(follow-up to slice 5, user 2026-10-23)_:
-     KIO counts a launch whose process exits at once (exit 127 from a missing
-     library, as KeePassXC did) as started, so the click looks dead. Watch the
-     launch's systemd unit (`app-…@….service`) for a quick failure, for dock
-     and stack launches, and notify "*App* quit right after it started".
+  6. **Apps that die as they start** _(follow-up to slice 5, user 2026-10-23;
+     package release 59, user-verified live 2026-10-24;
+     [record](docs/launch-early-exit.md))_: KIO counts a launch whose process
+     exits at once (KeePassXC: a missing library, then a missing Qt symbol) as
+     started, so the click looked dead. Dock tiles and stack launchers report
+     their launch's PIDs; the dock watches its `app-…@….service` unit and a
+     non-zero exit within 10 s, with no other instance running, posts "*App*
+     quit right after it started" with the app's last journal line.
 
 ## Far Future / On Demand
 

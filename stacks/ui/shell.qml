@@ -64,6 +64,10 @@ Scope {
         if (hosted) host.send({event: "notify", summary: summary, body: body});
         else console.warn(summary + ":", body);
     }
+    // The dock watches a launcher's processes for an app that quits at once.
+    function launched(name, pids) {
+        if (hosted) host.send({event: "launched", name: name, pids: pids});
+    }
     function report(event) {
         const message = {event: event, token: token, view: grid ? "grid" : "fan",
             limit: source.limit, items: source.model.count};
@@ -353,6 +357,7 @@ Scope {
                 }
                 onFinished: Qt.quit()
                 onFailed: (summary, message) => app.notify(summary, message)
+                onLaunched: (name, pids) => app.launched(name, pids)
                 onInteractingChanged: {
                     if (dragging) { filterDelay.stop(); source.cancel(); }
                     if (!interacting && app.pendingOpen) Qt.callLater(() => {

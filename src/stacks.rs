@@ -456,6 +456,10 @@ impl Stacks {
                     }
                     continue;
                 }
+                if let Some(launch) = crate::launch_watch::launched(&message) {
+                    crate::launch_watch::watch(launch);
+                    continue;
+                }
                 let was_closing = inner.requests.borrow().closing;
                 let changed = inner.requests.borrow_mut().report(&message);
                 if changed {

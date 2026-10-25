@@ -6,8 +6,8 @@
 #include <QUrl>
 #include <QtQml/qqmlregistration.h>
 
-class KJob;
-class KFileItem;
+class ItemLookup;
+class KFileItemList;
 class QMenu;
 
 class FileActions : public QQuickItem {
@@ -25,6 +25,12 @@ public:
     Q_INVOKABLE void showMenu(QQuickItem *anchor, const QUrl &url, const QPointF &point);
     Q_INVOKABLE void open(const QUrl &url);
     Q_INVOKABLE void startDrag(const QUrl &url, const QString &iconName, const QUrl &preview = {});
+    // Several items, the Grid's selection, as encoded URIs in its order (each
+    // with its icon and cached preview for a drag). Every one must be a valid
+    // target, or nothing happens. Opening more than five asks first.
+    Q_INVOKABLE void showItemsMenu(QQuickItem *anchor, const QStringList &uris, const QPointF &point);
+    Q_INVOKABLE void openItems(const QStringList &uris);
+    Q_INVOKABLE void startItemsDrag(const QStringList &uris, const QStringList &icons, const QStringList &previews);
     Q_INVOKABLE void dismissPopup();
     Q_INVOKABLE void finishPopup();
     // The application a desktop entry file launches when opened, or null when
@@ -44,8 +50,8 @@ signals:
     void interactingChanged();
     void pinnableChanged();
     void actionAccepted();
-    // Add to Dock on a launcher: its encoded file URI, for the host to pin.
-    void pinRequested(const QString &uri);
+    // Add to Dock on launchers: their encoded file URIs, for the host to pin.
+    void pinRequested(const QStringList &uris);
     // accepted: a target took the drop; false when it was cancelled or refused.
     void dragFinished(bool accepted);
     void finished();
@@ -58,11 +64,16 @@ protected:
 private:
     // A click on a launcher whose app is not installed explains instead.
     bool explainMissing(const QUrl &url);
-    void buildMenu(QQuickItem *anchor, const KFileItem &item, const QPointF &point);
+    void showMenuFor(QQuickItem *anchor, const QList<QUrl> &urls, const QPointF &point);
+    void buildMenu(QQuickItem *anchor, const KFileItemList &items, const QPointF &point);
+    void openSelection(const QList<QUrl> &urls);
+    void openUrls(const QList<QUrl> &urls);
+    void runDrag(const QList<QUrl> &urls, const QPixmap &pixmap, const QPoint &hotSpot);
     void checkFinished();
     void cancelLookup();
     bool validTarget(const QUrl &url) const;
-    QPointer<KJob> m_lookup;
+    QList<QUrl> targets(const QStringList &uris) const;
+    QPointer<ItemLookup> m_lookup;
     QPointer<QMenu> m_menu;
     quint64 m_revision = 0;
     bool m_dragging = false;

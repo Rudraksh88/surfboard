@@ -14,6 +14,12 @@ Scope {
     property int drags: 0
     property int menus: 0
     property string query: ""
+    // Several items: what each request carried, as item numbers.
+    property var itemsOpened: []
+    property var itemsMenu: []
+    property var itemsDrag: []
+    property var dragIcons: []
+    function numbers(uris) { return JSON.stringify(uris.map(uri => Number(uri.split("/").pop()))); }
     ListModel { id: rows }
     QtObject {
         id: source
@@ -44,6 +50,9 @@ Scope {
             onFilterChanged: query => { test.query = query; filterPending = true; }
             onDragRequested: test.drags++
             onMenuRequested: test.menus++
+            onItemsActivated: uris => test.itemsOpened = uris
+            onItemsMenuRequested: (anchor, uris, position) => test.itemsMenu = uris
+            onItemsDragRequested: (uris, icons, previews) => { test.itemsDrag = uris; test.dragIcons = icons; }
         }
     }
     TestEvent { id: events }
@@ -135,7 +144,8 @@ Scope {
             test.is([1, 2, 3], "a press on a marked item keeps the set");
             events.mouseMove(grid, from.x, from.y + 60, 0, Qt.LeftButton, Qt.NoModifier);
             events.mouseRelease(grid, from.x, from.y + 60, Qt.LeftButton, Qt.NoModifier, 0);
-            test.verify(test.drags === 1, "it drags");
+            test.verify(test.drags === 0 && test.numbers(test.itemsDrag) === "[1,2,3]"
+                && test.dragIcons.length === 3, "it drags them all, in order: " + test.numbers(test.itemsDrag));
             test.is([1, 2, 3], "and a drag keeps the set");
             events.mouseClick(grid, from.x, from.y, Qt.LeftButton, Qt.NoModifier, 1000);
             test.is([2], "a click on a marked item leaves only it");
@@ -143,10 +153,12 @@ Scope {
             // unmarked item.
             test.click(5, Qt.ShiftModifier);
             test.click(3, Qt.NoModifier, Qt.RightButton);
-            test.verify(test.menus === 1, "a right click asks for the menu");
-            test.is([2, 3, 4, 5], "a right click on a marked item keeps the set");
+            test.verify(test.menus === 0 && test.numbers(test.itemsMenu) === "[2,3,4,5]",
+                "a right click on a marked item asks for the set's menu: " + test.numbers(test.itemsMenu));
+            test.is([2, 3, 4, 5], "and keeps the set");
             test.click(7, Qt.NoModifier, Qt.RightButton);
             test.is([7], "a right click on an unmarked item marks only it");
+            test.verify(test.menus === 1, "and asks for its own menu");
             // Two quick Ctrl+clicks toggle twice and open nothing.
             const q = test.thumb(6);
             events.mouseDoubleClickSequence(grid, q.x, q.y, Qt.LeftButton, Qt.ControlModifier, 1000);
@@ -211,7 +223,8 @@ Scope {
             events.keyClick(Qt.Key_Home, Qt.ShiftModifier, 0);
             test.is([0, 1, 2, 3, 4], "Shift+Home ranges to the first");
             events.keyClick(Qt.Key_Return, Qt.NoModifier, 0);
-            test.verify(test.activations === 0, "Enter waits for the multi-item actions with several");
+            test.verify(test.activations === 0 && test.numbers(test.itemsOpened) === "[0,1,2,3,4]",
+                "Enter opens every marked item: " + test.numbers(test.itemsOpened));
             events.keyClick(Qt.Key_A, Qt.ControlModifier, 0);
             test.verify(grid.marked.length === 50 && test.query === "", "Ctrl+A marks everything without typing");
             events.keyClick(Qt.Key_Escape, Qt.NoModifier, 0);

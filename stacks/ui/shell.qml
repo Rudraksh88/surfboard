@@ -345,7 +345,7 @@ Scope {
                 id: fileActions
                 objectName: "stackFileActions"
                 pinnable: app.hosted
-                onPinRequested: uri => host.send({event: "pin", uri: uri})
+                onPinRequested: uris => host.send({event: "pin", uris: uris})
                 onActionAccepted: app.close()
                 // A drop somewhere closes the stack; a drag abandoned (Escape,
                 // released over the stack or anywhere nothing takes it) leaves
@@ -422,6 +422,9 @@ Scope {
                 onActivated: uri => app.activate(uri)
                 onMenuRequested: (anchor, uri, position) => fileActions.showMenu(anchor, uri, position)
                 onDragRequested: (uri, icon, preview) => fileActions.startDrag(uri, icon, preview)
+                onItemsActivated: uris => fileActions.openItems(uris)
+                onItemsMenuRequested: (anchor, uris, position) => fileActions.showItemsMenu(anchor, uris, position)
+                onItemsDragRequested: (uris, icons, previews) => fileActions.startItemsDrag(uris, icons, previews)
                 onDismissed: app.close()
                 onFilterChanged: query => {
                     // Reject old results as soon as text changes, including

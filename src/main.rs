@@ -2,6 +2,7 @@ mod apps;
 mod bridge;
 mod config;
 mod control;
+mod drop_files;
 mod folder_icon;
 mod launcher;
 mod launch_watch;
@@ -904,7 +905,7 @@ fn build_dock(app: &Application) {
         let last_tasks = last_tasks.clone();
         let last_json = last_json.clone();
         let config = config.clone();
-        stacks::Stacks::new(&webview, stack_open.clone(), move |uri| {
+        stacks::Stacks::new(&webview, stack_open.clone(), move |uris| {
             let at = pinning::menu_position(&pins.borrow());
             let defaults = config.borrow().stacks.new_pins.clone();
             let result = pin_external(
@@ -914,7 +915,7 @@ fn build_dock(app: &Application) {
                 &last_tasks.borrow(),
                 &last_json,
                 &defaults,
-                &[uri.to_string()],
+                uris,
                 at,
             );
             match result {
@@ -1060,6 +1061,9 @@ fn build_dock(app: &Application) {
         drag.connect_leave(move |_| manager.drag_dock_leave());
         webview.add_controller(drag);
     }
+    // WebKit shows the page only a drop's first file; the host reads the rest.
+    let dropped_files = drop_files::DroppedFiles::default();
+    dropped_files.attach(&webview);
     {
         let manager = visibility_manager.clone();
         edge_target.connect_resize(move |_, _, _| manager.sync_edge_input());
@@ -1165,6 +1169,7 @@ fn build_dock(app: &Application) {
         let recent_request_tx = recent_request_tx.clone();
         let visibility_manager = visibility_manager.clone();
         let icons_stacked = icons_stacked.clone();
+        let dropped_files = dropped_files.clone();
         ucm.connect_script_message_received(Some("dock"), move |_, value| {
             let raw = value.to_str().to_string();
             let Some(cmd) = bridge::parse(&raw) else {
@@ -1734,6 +1739,7 @@ fn build_dock(app: &Application) {
                     dialog_host.open_pin_edit(id, *offset_x, *bottom, focus);
                 }
                 bridge::Command::PinDrop { uris, at } => {
+                    let uris = dropped_files.complete(uris.clone());
                     let defaults = config.borrow().stacks.new_pins.clone();
                     let result = pin_external(
                         &webview,
@@ -1742,7 +1748,7 @@ fn build_dock(app: &Application) {
                         &last_tasks.borrow(),
                         &last_json,
                         &defaults,
-                        uris,
+                        &uris,
                         *at,
                     );
                     match result {

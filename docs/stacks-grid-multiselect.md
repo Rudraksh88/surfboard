@@ -115,9 +115,9 @@ mixed drop.
 
 ## Limitations (slice 1)
 
-- Acting on several items is slice 2: until then Enter with several selected
-  does nothing, and the menu and a drag act on the item under the pointer
-  only.
+- Acting on several items was slice 2 (below): in slice 1, Enter with several
+  selected did nothing, and the menu and a drag acted on the item under the
+  pointer only.
 - The marquee's look and the autoscroll speed are first values (Dolphin's
   curve); the feel is the user's to judge live.
 
@@ -125,4 +125,94 @@ mixed drop.
 
 The user verified every slice 1 behaviour on pkgrel 61. Nits: the border was
 too bright (0.7, now 0.5) and the marquee vanished abruptly on release (now it
-fades out); pkgrel 62.
+fades out); pkgrel 62, committed as `226d92f`.
+
+## Slice 2: acting on several items
+
+- **Grid:** Enter with several marked emits `itemsActivated(uris)`; a right
+  click on a marked item, `itemsMenuRequested(anchor, uris, position)`; a drag
+  from one, `itemsDragRequested(uris, icons, previews)`; all in model order.
+  On an unmarked item (or with one marked) the single-item signals stay, and
+  the Fan never sends the new ones. The shell passes them to `FileActions`.
+- **Native lists:** `showItemsMenu`, `openItems` and `startItemsDrag` take
+  encoded URIs; one that is not a valid local target refuses the whole
+  selection. The single-URL calls are the same paths with one item.
+  `ItemLookup` (`stacks/native/itemlookup.*`) stats every URL at once
+  asynchronously, under the menu's revision guard, and answers once with the
+  items that still exist, in order: a file gone since the Grid listed it is
+  left out of the menu, and with none left the menu says it could not show.
+- **Menu for several:** one `buildMenu` for one item or several. Open opens
+  them all (as Enter); KIO's Open With offers the apps common to them; Cut and
+  Copy put every URL on the clipboard; Rename opens KIO's batch dialog; Move
+  to Trash and Delete Permanently ask once for all; KDE service menus get the
+  whole list; Copy To and Move To carry every URL; Properties opens KDE's
+  dialog for a selection. A launcher's own actions and Paste are one item's.
+  KIO lists the first launcher's actions after Open With whenever every item
+  is a desktop file, so those copies are dropped for several launchers too.
+  Add to Dock shows when every item is an installed launcher and sends them
+  together (`pinRequested(uris)`; the helper's `pin` event carries `uris`,
+  which `src/stacks.rs` reads, at most 50, still taking an older `uri`), so
+  the dock pins them as one batch.
+- **Opening several:** after the stack closes, more than five ask first with
+  Dolphin's question ("Are you sure you want to open N items?", Open N Items
+  or Cancel; `KMessageBox::createKMessageBox`, no exec). Launchers start their
+  apps as a click does (KIO would open them as text, and an uninstalled one
+  explains itself); the other files go to `KFileItemActions::
+  runPreferredApplications`, as Dolphin opens a selection: each app gets every
+  file it opens in one launch, so folders open together in the file manager
+  and images in one viewer.
+- **Drag of several:** every URL in the drag, with Dolphin's image
+  (`stacks/native/dragpixmap.*`): a grid of up to 3, 4 or 5 a row at 32, 22
+  or 16 px as the count passes 9 and 16, as many rows as columns at most, one
+  pixel apart, laid out on whole device pixels; each cell is the item's cached
+  preview (only ones of at most 256 px are decoded), fitted and centred, or
+  its icon. The hot spot is the grid's top centre, as Dolphin's. The previews
+  decode in parallel (`QtConcurrent`; icons are pixmaps and stay on the GUI
+  thread): for 25 real cached previews, interleaved over 30 rounds in two
+  runs on 20 cores, one after another took a median of 15.5 and 15.7 ms (IQR
+  15.2-16.0) at drag start, in parallel 3.2 and 3.6 ms (IQR 3.0-4.5).
+- **Evidence:** `fileactions_test.cpp` adds the menu over two files and a
+  folder (its entries, no Paste with something to paste, Copy carrying all
+  three, Properties for three), Delete Permanently removing exactly the
+  selection after its question, a vanished item left out and all of them gone
+  reported, a non-local target refusing the menu, opening and the drag;
+  several installed launchers' Add to Dock (no launcher actions, both URIs)
+  and none when one is renamed or not a launcher; the drag grid's layouts and
+  image; a drag carrying every URL with the hot spot on top. Opening runs a
+  fixture app for a test-only file type, which records each launch's files:
+  two files reached it in one launch while a launcher among them started its
+  own app, and six asked first, opened nothing on Cancel and arrived together
+  on Open 6 Items. (KSycoca learns a type from its per-type file,
+  `mime/<media>/<type>.xml`, not from the package Qt reads.) Rig
+  `GridSelectionTest.qml` checks the Grid's new signals; in the real shell
+  (`marqueeshot`, `RIG_OPEN=1`) a marquee over six Downloads items and Enter
+  closed the stack and brought up the question.
+
+## Live check of slice 2 — 2026-10-25
+
+The user verified slice 2 on pkgrel 63 except for two points.
+
+- **Several images or videos opened together show one.** Dolphin does the
+  same: both hand every file to the preferred app in one launch
+  (`runPreferredApplications`), and the user's apps take them all (`qview %U`,
+  `mpv ... -- %U`): qView shows the first, mpv queues the rest as a playlist.
+  Copy and Move to Dolphin or other apps carry every file. Left as Dolphin
+  does it.
+- **A drop of several launchers on the dock pinned one.** Not the Grid's
+  drag (Dolphin received every file): any drop of several files on the dock
+  pinned only the first, Dolphin's too. A real drag in the rig showed why:
+  with files in a drop WebKit (2.52) keeps `text/uri-list` from the page
+  (`DataTransfer::getDataForItem` filters `file:` URLs once
+  `shouldSuppressGetAndSetDataToAvoidExposingFilePaths`), and the only path
+  through is the `text/html` link it generates for the first file, which the
+  frontend read. The page saw: types `text/uri-list`, `text/html`; uri-list
+  `""`; html one `<a>` with the first URI; no files. Fix: `src/drop_files.rs`,
+  a passive `DropControllerMotion` on the web view that reads the drag's own
+  file list (`GDK_TYPE_FILE_LIST`) when it enters the dock; the frontend's
+  drop then stands for that list when it holds every file the page saw
+  (compared as paths), once; otherwise, a link or a list still being read, the
+  page's URIs stand. Evidence: unit tests for the rule; in the rig (KWin with
+  `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1` and its fake-input protocol driving
+  the pointer, `~/dev/surfboard-grid-rig/dropprobe/`), a Grid selection of
+  three installed launchers dragged onto the debug dock pinned one before the
+  fix and all three, in order, after it.

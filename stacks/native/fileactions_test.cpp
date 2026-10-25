@@ -1,5 +1,6 @@
 #include "fileactions.h"
 #include "actionlifetime.h"
+#include "dragpixmap.h"
 #include <KIO/ApplicationLauncherJob>
 #include <KIO/Global>
 #include <KIO/JobUiDelegateFactory>
@@ -7,8 +8,11 @@
 #include <KIO/CopyJob>
 #include <KIO/Paste>
 #include <KIO/RenameFileDialog>
+#include <KApplicationTrader>
 #include <KPropertiesDialog>
 #include <QAbstractButton>
+#include <QMimeDatabase>
+#include <QImage>
 #include <algorithm>
 #include <QApplication>
 #include <QClipboard>
@@ -57,6 +61,36 @@ class FileActionsTest : public QObject {
     static bool isolatedDataHome() {
         return qEnvironmentVariable("XDG_DATA_HOME").endsWith(QLatin1String("/fileactions-xdg/data"));
     }
+    // A file type only a fixture app opens, and that app: a script that
+    // records each launch's files on one line, joined by |. Opening never
+    // reaches the user's own apps.
+    static constexpr char fixtureMime[] =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\">\n"
+        "  <mime-type type=\"application/x-surfboard-fixture\"><comment>Surfboard fixture</comment>"
+        "<glob pattern=\"*.surfboard-fixture\"/></mime-type>\n</mime-info>\n";
+    static QString recorder() { return qEnvironmentVariable("XDG_DATA_HOME") + QStringLiteral("/surfboard-record.sh"); }
+    static QString openedLog() { return qEnvironmentVariable("XDG_DATA_HOME") + QStringLiteral("/opened.log"); }
+    static QStringList opened() {
+        QFile file(openedLog());
+        if (!file.open(QIODevice::ReadOnly)) return {};
+        auto lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        lines.sort();
+        return lines;
+    }
+    static void makeExecutable(const QString &path) {
+        QVERIFY(QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+    }
+    static QStringList urisOf(const QStringList &paths) {
+        QStringList uris;
+        for (const auto &path : paths) uris << QString::fromUtf8(QUrl::fromLocalFile(path).toEncoded());
+        return uris;
+    }
+    static QList<QUrl> urlsOf(const QStringList &paths) {
+        QList<QUrl> urls;
+        for (const auto &path : paths) urls << QUrl::fromLocalFile(path);
+        return urls;
+    }
     static void writeEntry(const QString &path, const QByteArray &entry) {
         QFile file(path);
         QVERIFY(file.open(QIODevice::WriteOnly));
@@ -88,6 +122,20 @@ private slots:
             const auto applications = qEnvironmentVariable("XDG_DATA_HOME") + QStringLiteral("/applications");
             QVERIFY(QDir().mkpath(applications));
             writeEntry(applications + QStringLiteral("/surfboard-fixture.desktop"), launcherEntry);
+            writeEntry(applications + QStringLiteral("/surfboard-fixture-two.desktop"),
+                "[Desktop Entry]\nType=Application\nName=Fixture Two\nExec=true\n");
+            const auto data = qEnvironmentVariable("XDG_DATA_HOME");
+            QVERIFY(QDir().mkpath(data + QStringLiteral("/mime/packages")));
+            writeEntry(data + QStringLiteral("/mime/packages/surfboard-fixture.xml"), fixtureMime);
+            // KSycoca learns types from the per-type files update-mime-database
+            // writes (mime/<media>/<type>.xml); Qt reads the package itself.
+            QVERIFY(QDir().mkpath(data + QStringLiteral("/mime/application")));
+            writeEntry(data + QStringLiteral("/mime/application/x-surfboard-fixture.xml"), fixtureMime);
+            writeEntry(recorder(), "#!/bin/sh\nIFS='|'\necho \"$*\" >> '" + openedLog().toUtf8() + "'\n");
+            makeExecutable(recorder());
+            writeEntry(applications + QStringLiteral("/surfboard-fixture-opener.desktop"),
+                "[Desktop Entry]\nType=Application\nName=Fixture Opener\nExec=" + recorder().toUtf8()
+                    + " %F\nMimeType=application/x-surfboard-fixture;\n");
         }
         QApplication::setQuitOnLastWindowClosed(false);
         ActionLifetime::instance();
@@ -550,8 +598,8 @@ private slots:
         QVERIFY(!items.at(items.indexOf(pin) - 1)->isSeparator());
         pin->trigger();
         QCOMPARE(pinned.count(), 1);
-        QCOMPARE(pinned.first().first().toString(), QString::fromUtf8(QUrl::fromLocalFile(installed).toEncoded()));
-        QVERIFY(pinned.first().first().toString().contains(QLatin1String("with%20space")));
+        QCOMPARE(pinned.first().first().toStringList(), urisOf({installed}));
+        QVERIFY(pinned.first().first().toStringList().first().contains(QLatin1String("with%20space")));
         QCOMPARE(accepted.count(), 1);
         closeMenu(menu);
 
@@ -589,6 +637,262 @@ private slots:
         QCOMPARE(countActions(menu, QStringLiteral("New Window")), 1);
         closeMenu(menu);
         QCOMPARE(pinned.count(), 1);
+
+        // Several installed launchers are added together; their own actions
+        // are one launcher's, so none show.
+        actions.setProperty("pinnable", true);
+        const auto second = folder.filePath(QStringLiteral("with space/surfboard-fixture-two.desktop"));
+        writeEntry(second, "[Desktop Entry]\nType=Application\nName=Fixture Two\nExec=true\n");
+        auto showItemsMenu = [&](const QStringList &paths) -> QMenu * {
+            actions.showItemsMenu(window.contentItem(), urisOf(paths), QPointF(50, 50));
+            if (!QTest::qWaitFor([] { return QApplication::activePopupWidget(); })) return nullptr;
+            return qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        };
+        menu = showItemsMenu({installed, second});
+        QVERIFY(menu);
+        QVERIFY(!findAction(menu, QStringLiteral("New Window")));
+        pin = menu->findChild<QAction *>(QStringLiteral("stackAddToDock"));
+        QVERIFY(pin && pin->isEnabled());
+        pin->trigger();
+        QCOMPARE(pinned.count(), 2);
+        QCOMPARE(pinned.last().first().toStringList(), urisOf({installed, second}));
+        closeMenu(menu);
+        // Not when one of them is not an installed app, or not a launcher.
+        for (const auto &paths : {QStringList{installed, renamed}, QStringList{second, text}}) {
+            menu = showItemsMenu(paths);
+            QVERIFY(menu);
+            QVERIFY(!menu->findChild<QAction *>(QStringLiteral("stackAddToDock")));
+            closeMenu(menu);
+        }
+    }
+    void selectionMenuActsOnEveryItem() {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const QStringList paths{folder.filePath(QStringLiteral("a.txt")), folder.filePath(QStringLiteral("b c.txt")),
+            folder.filePath(QStringLiteral("folder"))};
+        writeFile(paths.at(0));
+        writeFile(paths.at(1));
+        QVERIFY(QDir().mkdir(paths.at(2)));
+        // Something to paste, which a menu for several still leaves out.
+        auto *offered = new QMimeData;
+        offered->setUrls({QUrl::fromLocalFile(paths.at(0))});
+        QApplication::clipboard()->setMimeData(offered);
+        QQuickWindow window;
+        window.resize(320, 240); window.show();
+        FileActions actions(window.contentItem());
+        QSignalSpy accepted(&actions, &FileActions::actionAccepted);
+        actions.showItemsMenu(window.contentItem(), urisOf(paths), QPointF(50, 50));
+        QTRY_VERIFY(QApplication::activePopupWidget());
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        QVERIFY(menu);
+        for (const auto *label : {"Open", "Cut", "Copy", "Rename…", "Move to Trash", "Delete Permanently…", "Copy To",
+                 "Move To", "Properties…"})
+            QVERIFY2(findAction(menu, QString::fromUtf8(label)), label);
+        const auto entries = menu->actions();
+        QVERIFY(std::none_of(entries.cbegin(), entries.cend(),
+            [](QAction *action) { return action->icon().name() == QLatin1String("edit-paste"); }));
+        findAction(menu, QStringLiteral("Copy"))->trigger();
+        QCOMPARE(accepted.count(), 1);
+        QCOMPARE(QApplication::clipboard()->mimeData()->urls(), urlsOf(paths));
+        findAction(menu, QStringLiteral("Properties…"))->trigger();
+        menu->close();
+        QTRY_VERIFY(!actions.interacting());
+        QPointer<KPropertiesDialog> dialog;
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (auto *properties = qobject_cast<KPropertiesDialog *>(widget)) dialog = properties;
+        QVERIFY(dialog && dialog->isVisible());
+        QCOMPARE(dialog->items().size(), 3);
+        dialog->close();
+    }
+    void selectionMenuDeletesEveryItem() {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const QStringList paths{folder.filePath(QStringLiteral("one.txt")), folder.filePath(QStringLiteral("two.txt"))};
+        for (const auto &path : paths) writeFile(path);
+        const auto kept = folder.filePath(QStringLiteral("kept.txt"));
+        writeFile(kept);
+        QQuickWindow window;
+        window.resize(320, 240); window.show();
+        FileActions actions(window.contentItem());
+        actions.showItemsMenu(window.contentItem(), urisOf(paths), QPointF(50, 50));
+        QTRY_VERIFY(QApplication::activePopupWidget());
+        QPointer<QMenu> menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        QVERIFY(menu);
+        bool asked = false;
+        QTimer respond;
+        respond.setInterval(50);
+        connect(&respond, &QTimer::timeout, this, [&] {
+            for (auto *widget : QApplication::topLevelWidgets()) {
+                auto *dialog = qobject_cast<QDialog *>(widget);
+                auto *button = dialog && dialog->isVisible() ? findButton(dialog, QStringLiteral("Delete Permanently")) : nullptr;
+                if (!button) continue;
+                respond.stop();
+                asked = true;
+                QTest::mouseClick(button, Qt::LeftButton);
+                return;
+            }
+        });
+        respond.start();
+        findAction(menu, QStringLiteral("Delete Permanently…"))->trigger();
+        if (menu) menu->close();
+        QTRY_VERIFY(asked);
+        QTRY_VERIFY(!QFile::exists(paths.at(0)) && !QFile::exists(paths.at(1)));
+        QVERIFY(QFile::exists(kept));
+    }
+    void selectionMenuLeavesOutGoneItemsAndRefusesInvalidOnes() {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const QStringList paths{folder.filePath(QStringLiteral("here.txt")), folder.filePath(QStringLiteral("gone.txt"))};
+        writeFile(paths.at(0));
+        QQuickWindow window;
+        window.resize(320, 240); window.show();
+        FileActions actions(window.contentItem());
+        QSignalSpy failed(&actions, &FileActions::failed);
+        // One of them gone since the Grid listed it: the menu is the rest's.
+        actions.showItemsMenu(window.contentItem(), urisOf(paths), QPointF(50, 50));
+        QTRY_VERIFY(QApplication::activePopupWidget());
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        QVERIFY(menu);
+        findAction(menu, QStringLiteral("Copy"))->trigger();
+        QCOMPARE(QApplication::clipboard()->mimeData()->urls(), urlsOf({paths.at(0)}));
+        menu->close();
+        QTRY_VERIFY(!actions.interacting());
+        QCOMPARE(failed.count(), 0);
+        // All of them gone: it says so.
+        actions.showItemsMenu(window.contentItem(), urisOf({paths.at(1), folder.filePath(QStringLiteral("x"))}),
+            QPointF(50, 50));
+        QTRY_COMPARE(failed.count(), 1);
+        QCOMPARE(failed.first().at(0).toString(), QStringLiteral("Couldn't show the menu"));
+        QVERIFY(!QApplication::activePopupWidget());
+        // One target that is not a local file refuses the whole selection.
+        actions.showItemsMenu(window.contentItem(), urisOf({paths.at(0)}) << QStringLiteral("https://example.org/a"),
+            QPointF(50, 50));
+        QTest::qWait(100);
+        QVERIFY(!QApplication::activePopupWidget());
+        QCOMPARE(failed.count(), 1);
+    }
+    void openingSeveralGivesEachAppItsFilesAndAsksAboveFive() {
+        if (!isolatedDataHome()) QSKIP("Run through ctest: the fixture opener needs a data home of its own.");
+        QFile::remove(openedLog());
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        QStringList files;
+        for (int i = 0; i < 6; ++i) {
+            files << folder.filePath(QStringLiteral("item %1.surfboard-fixture").arg(i));
+            writeFile(files.last());
+        }
+        // A launcher among them starts its own app, not the files' opener
+        // (KIO would open it as text). Executable, so KIO trusts it.
+        const auto launcher = folder.filePath(QStringLiteral("recorder.desktop"));
+        writeEntry(launcher, "[Desktop Entry]\nType=Application\nName=Recorder\nExec=" + recorder().toUtf8() + " launcher\n");
+        makeExecutable(launcher);
+        QCOMPARE(QMimeDatabase().mimeTypeForFile(files.at(0)).name(), QStringLiteral("application/x-surfboard-fixture"));
+        const auto opener = KApplicationTrader::preferredService(QStringLiteral("application/x-surfboard-fixture"));
+        QVERIFY(opener);
+        QCOMPARE(opener->desktopEntryName(), QStringLiteral("surfboard-fixture-opener"));
+        QQuickWindow window;
+        FileActions actions(window.contentItem());
+        QSignalSpy accepted(&actions, &FileActions::actionAccepted);
+        QSignalSpy failed(&actions, &FileActions::failed);
+        actions.openItems(urisOf({files.at(0), launcher, files.at(1)}));
+        QCOMPARE(accepted.count(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(opened().size(), 2, 10000);
+        QCOMPARE(opened(), (QStringList{files.at(0) + QLatin1Char('|') + files.at(1), QStringLiteral("launcher")}));
+        QCOMPARE(failed.count(), 0);
+
+        // Six ask first, after the stack has closed; Cancel opens nothing.
+        QFile::remove(openedLog());
+        auto answer = [&](const QString &label) {
+            bool asked = false;
+            QTimer respond;
+            respond.setInterval(50);
+            connect(&respond, &QTimer::timeout, this, [&] {
+                for (auto *widget : QApplication::topLevelWidgets()) {
+                    auto *dialog = qobject_cast<QDialog *>(widget);
+                    if (!dialog || !dialog->isVisible() || !findButton(dialog, QStringLiteral("Open 6 Items"))) continue;
+                    respond.stop();
+                    asked = true;
+                    QTest::mouseClick(findButton(dialog, label), Qt::LeftButton);
+                    return;
+                }
+            });
+            respond.start();
+            actions.openItems(urisOf(files));
+            QTRY_VERIFY(asked);
+        };
+        answer(QStringLiteral("Cancel"));
+        QCOMPARE(accepted.count(), 2);
+        QTest::qWait(500);
+        QVERIFY(opened().isEmpty());
+        answer(QStringLiteral("Open 6 Items"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened().size(), 1, 10000);
+        QCOMPARE(opened().first(), files.join(QLatin1Char('|')));
+        // One target that is not a local file refuses them all.
+        actions.openItems(urisOf({files.at(0)}) << QStringLiteral("https://example.org/a"));
+        QCOMPARE(accepted.count(), 3);
+    }
+    void dragGridFollowsDolphin() {
+        const QList<std::array<int, 4>> layouts{
+            // count, columns, rows, size
+            {2, 2, 1, 32}, {3, 3, 1, 32}, {4, 3, 2, 32}, {9, 3, 3, 32}, {10, 4, 3, 22},
+            {16, 4, 4, 22}, {17, 5, 4, 16}, {50, 5, 5, 16}};
+        for (const auto &expected : layouts) {
+            const auto layout = DragPixmap::layoutFor(expected[0]);
+            QVERIFY2(layout.columns == expected[1] && layout.rows == expected[2] && layout.size == expected[3],
+                qPrintable(QString::number(expected[0])));
+        }
+        // Cached previews where there are, icons elsewhere, on whole device
+        // pixels: two 32 px cells, two pixels apart at 1.5.
+        QTemporaryDir folder;
+        const auto preview = folder.filePath(QStringLiteral("preview.png"));
+        QImage red(100, 50, QImage::Format_ARGB32);
+        red.fill(Qt::red);
+        QVERIFY(red.save(preview));
+        const auto pixmap = DragPixmap::grid({QStringLiteral("text-plain"), QStringLiteral("text-plain")},
+            {QUrl::fromLocalFile(preview), QUrl()}, 1.5);
+        QCOMPARE(pixmap.size(), QSize(98, 48));
+        QCOMPARE(pixmap.devicePixelRatio(), 1.5);
+        const auto image = pixmap.toImage();
+        QCOMPARE(image.pixelColor(24, 24), QColor(Qt::red));
+        // The 2:1 preview fits its cell's width, centred in its height.
+        QCOMPARE(image.pixelColor(24, 5).alpha(), 0);
+    }
+    void selectionDragCarriesEveryUrl() {
+        QTemporaryDir folder;
+        const QStringList paths{folder.filePath(QStringLiteral("one.txt")), folder.filePath(QStringLiteral("two.txt")),
+            folder.filePath(QStringLiteral("three.txt"))};
+        for (const auto &path : paths) writeFile(path);
+        QQuickWindow window;
+        window.resize(320, 240); window.show();
+        FileActions actions(window.contentItem());
+        QSignalSpy dragFinished(&actions, &FileActions::dragFinished);
+        // A target that is not a local file refuses the whole drag.
+        actions.startItemsDrag(urisOf(paths) << QStringLiteral("https://example.org/a"), {}, {});
+        QCOMPARE(dragFinished.count(), 0);
+        QVERIFY(!actions.dragging());
+        QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, QPoint(30, 30));
+        QList<QUrl> carried;
+        QSize image;
+        QPoint hotSpot;
+        connect(&actions, &FileActions::interactingChanged, &actions, [&] {
+            if (!actions.dragging()) return;
+            const auto drags = window.findChildren<QDrag *>();
+            if (!drags.isEmpty()) {
+                carried = drags.last()->mimeData()->urls();
+                image = drags.last()->pixmap().deviceIndependentSize().toSize();
+                hotSpot = drags.last()->hotSpot();
+            }
+            QTimer::singleShot(50, &actions, [] { QDrag::cancel(); });
+        });
+        actions.startItemsDrag(urisOf(paths), {QStringLiteral("text-plain"), QStringLiteral("text-plain"),
+            QStringLiteral("text-plain")}, {QString(), QString(), QString()});
+        QCOMPARE(dragFinished.count(), 1);
+        QCOMPARE(carried, urlsOf(paths));
+        // Three across, hanging below the pointer.
+        const auto layout = DragPixmap::layoutFor(3);
+        QCOMPARE(image.height(), layout.size);
+        QCOMPARE(hotSpot, QPoint(image.width() / 2, 0));
+        QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, QPoint(30, 30));
     }
 };
 

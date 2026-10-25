@@ -98,8 +98,9 @@ commit when you do.
   together. The stacks product contract deferred multi-selection
   ([docs/stacks-plan.md](docs/stacks-plan.md), "Product contract"). Decisions,
   slices and progress: [docs/stacks-grid-multiselect.md](docs/stacks-grid-multiselect.md).
-  Slice 1 (selection, marquee, Escape, subtitle) built for the user's live
-  check; next, the native menu, opening and drag for several items.
+  Slice 1 (selection, marquee, Escape, subtitle) done; slice 2 (the menu,
+  opening and drag for several items) built for the user's live check; next,
+  the dock pinning what it can of a mixed drop.
 
 ## Far Future / On Demand
 

@@ -111,6 +111,21 @@ impl Requests {
     }
 }
 
+/// The files of a helper's Add to Dock request: a selection's (`uris`), or
+/// one launcher's (`uri`, from a helper that predates selections). As many as
+/// a Grid shows at most.
+fn pin_uris(message: &Value) -> Vec<String> {
+    let uris: Vec<String> = match message["uris"].as_array() {
+        Some(uris) => uris
+            .iter()
+            .filter_map(|uri| uri.as_str().map(str::to_string))
+            .take(50)
+            .collect(),
+        None => message["uri"].as_str().map(str::to_string).into_iter().collect(),
+    };
+    uris.into_iter().filter(|uri| !uri.is_empty()).collect()
+}
+
 /// A helper's notification request, bounded: the summary and KIO's reason.
 fn notice(message: &Value) -> Option<(String, String)> {
     let summary: String = message["summary"].as_str()?.chars().take(200).collect();
@@ -129,9 +144,9 @@ struct Inner {
     style: RefCell<crate::stack_style::SentStyle>,
     held: Rc<Cell<bool>>,
     webview: WebView,
-    /// Add to Dock on a launcher in the stack, with the file's URI. Not tied
-    /// to an opening: the stack closes as the request arrives.
-    pin: Box<dyn Fn(&str)>,
+    /// Add to Dock on launchers in the stack, with their files' URIs. Not
+    /// tied to an opening: the stack closes as the request arrives.
+    pin: Box<dyn Fn(&[String])>,
 }
 
 impl Drop for Inner {
@@ -152,7 +167,7 @@ fn reap(mut child: Child) {
 }
 
 impl Stacks {
-    pub fn new(webview: &WebView, held: Rc<Cell<bool>>, pin: impl Fn(&str) + 'static) -> Self {
+    pub fn new(webview: &WebView, held: Rc<Cell<bool>>, pin: impl Fn(&[String]) + 'static) -> Self {
         Self(Rc::new(Inner {
             child: RefCell::new(None),
             process_generation: Cell::new(0),
@@ -445,8 +460,9 @@ impl Stacks {
                     inner.ready.set(true);
                 }
                 if message["event"] == "pin" {
-                    if let Some(uri) = message["uri"].as_str() {
-                        (inner.pin)(uri);
+                    let uris = pin_uris(&message);
+                    if !uris.is_empty() {
+                        (inner.pin)(&uris);
                     }
                     continue;
                 }
@@ -500,6 +516,22 @@ impl Stacks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pin_requests_carry_a_selection_or_one_launcher() {
+        assert_eq!(
+            pin_uris(&json!({"event":"pin", "uris":["file:///a.desktop", "file:///b.desktop"]})),
+            vec!["file:///a.desktop".to_string(), "file:///b.desktop".to_string()]
+        );
+        assert_eq!(
+            pin_uris(&json!({"event":"pin", "uri":"file:///a.desktop"})),
+            vec!["file:///a.desktop".to_string()]
+        );
+        assert!(pin_uris(&json!({"event":"pin", "uris":["", 3]})).is_empty());
+        assert!(pin_uris(&json!({"event":"pin"})).is_empty());
+        let many: Vec<String> = (0..80).map(|i| format!("file:///{i}.desktop")).collect();
+        assert_eq!(pin_uris(&json!({"event":"pin", "uris":many})).len(), 50);
+    }
 
     #[test]
     fn helper_notices_are_bounded_and_need_a_summary() {

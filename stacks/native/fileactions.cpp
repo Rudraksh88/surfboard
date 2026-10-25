@@ -1,5 +1,7 @@
 #include "fileactions.h"
 #include "actionlifetime.h"
+#include "dragpixmap.h"
+#include "itemlookup.h"
 #include <KConfigGroup>
 #include <KDesktopFile>
 #include <KDesktopFileAction>
@@ -7,7 +9,10 @@
 #include <KFileItemActions>
 #include <KFileItemListProperties>
 #include <KFileCopyToMenu>
+#include <KGuiItem>
+#include <KMessageBox>
 #include <KPropertiesDialog>
+#include <KStandardGuiItem>
 #include <KWindowEffects>
 #include <KIO/ApplicationLauncherJob>
 #include <KIO/CopyJob>
@@ -18,22 +23,24 @@
 #include <KIO/Paste>
 #include <KIO/PasteJob>
 #include <KIO/RenameFileDialog>
-#include <KIO/StatJob>
 #include <KIO/WidgetsAskUserActionHandler>
 #include <QApplication>
 #include <QClipboard>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QDrag>
 #include <QFileInfo>
 #include <QIcon>
-#include <QImageReader>
 #include <QMenu>
 #include <QMimeData>
 #include <QMimeDatabase>
+#include <QPushButton>
 #include <QQuickWindow>
 #include <QSet>
 #include <QStandardPaths>
 #include <QToolTip>
+#include <algorithm>
 
 namespace {
 void launchUrl(const QUrl &url) {
@@ -181,36 +188,112 @@ void FileActions::open(const QUrl &url) {
     emit actionAccepted();
 }
 
+QList<QUrl> FileActions::targets(const QStringList &uris) const {
+    QList<QUrl> urls;
+    for (const auto &uri : uris) {
+        const QUrl url(uri);
+        if (!validTarget(url)) return {};
+        if (!urls.contains(url)) urls << url;
+    }
+    return urls;
+}
+
+void FileActions::openItems(const QStringList &uris) {
+    if (m_closing || !qobject_cast<QApplication *>(QCoreApplication::instance())) return;
+    const auto urls = targets(uris);
+    if (urls.size() == 1) { open(urls.first()); return; }
+    if (urls.isEmpty()) return;
+    openSelection(urls);
+    emit actionAccepted();
+}
+
+void FileActions::openSelection(const QList<QUrl> &urls) {
+    if (urls.size() <= 5) { openUrls(urls); return; }
+    // Dolphin's question (DolphinView::slotItemsActivated), asked after the
+    // stack has closed, as a deletion's is.
+    auto *dialog = new QDialog;
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("Open Items"));
+    auto *buttons = new QDialogButtonBox(dialog);
+    buttons->setStandardButtons(QDialogButtonBox::Yes | QDialogButtonBox::Cancel);
+    KGuiItem::assign(buttons->button(QDialogButtonBox::Yes),
+        KGuiItem(tr("Open %1 Items").arg(urls.size()), QStringLiteral("document-open")));
+    KGuiItem::assign(buttons->button(QDialogButtonBox::Cancel), KStandardGuiItem::cancel());
+    KMessageBox::createKMessageBox(dialog, buttons, QMessageBox::Warning,
+        tr("Are you sure you want to open %1 items?").arg(urls.size()), {}, {}, nullptr, KMessageBox::NoExec);
+    buttons->button(QDialogButtonBox::Yes)->setDefault(true);
+    connect(dialog, &QDialog::finished, this, [this, urls](int result) {
+        if (result == QDialogButtonBox::Yes) openUrls(urls);
+    });
+    ActionLifetime::instance()->track(dialog);
+    dialog->show();
+}
+
+void FileActions::openUrls(const QList<QUrl> &urls) {
+    // Launchers start their apps, as a click on one does; KIO would open them
+    // as text.
+    QList<QUrl> files;
+    for (const auto &url : urls) {
+        if (!applicationFor(url.toLocalFile())) files << url;
+        else if (!explainMissing(url)) launchUrl(url);
+    }
+    if (files.size() == 1) launchUrl(files.first());
+    if (files.size() < 2) return;
+    // The rest as Dolphin opens a selection (KFileItemActions::
+    // runPreferredApplications): each app gets all the files it opens at
+    // once, so folders open together in the file manager and images in one
+    // viewer. Its jobs report through ActionLifetime's delegates.
+    auto *lookup = new ItemLookup(files, [this](const KFileItemList &items, const QString &error) {
+        if (items.isEmpty()) { emit failed(tr("Couldn't open the items"), error); return; }
+        KFileItemActions actions;
+        connect(&actions, &KFileItemActions::error, this, [this](const QString &message) {
+            emit failed(tr("Couldn't open the items"), message);
+        });
+        actions.runPreferredApplications(items);
+    }, this);
+    ActionLifetime::instance()->track(lookup);
+}
+
 void FileActions::cancelLookup() {
     ++m_revision;
-    if (m_lookup) m_lookup->kill(KJob::Quietly);
+    if (m_lookup) m_lookup->cancel();
     m_lookup = nullptr;
 }
 
 void FileActions::showMenu(QQuickItem *anchor, const QUrl &url, const QPointF &point) {
-    if (m_closing || interacting() || !anchor || !anchor->window() || !validTarget(url)) return;
+    if (validTarget(url)) showMenuFor(anchor, {url}, point);
+}
+
+void FileActions::showItemsMenu(QQuickItem *anchor, const QStringList &uris, const QPointF &point) {
+    showMenuFor(anchor, targets(uris), point);
+}
+
+void FileActions::showMenuFor(QQuickItem *anchor, const QList<QUrl> &urls, const QPointF &point) {
+    if (m_closing || interacting() || !anchor || !anchor->window() || urls.isEmpty()) return;
     if (!qobject_cast<QApplication *>(QCoreApplication::instance())) {
         emit failed(tr("Couldn't show the menu"), tr("Native file actions require QApplication."));
         return;
     }
     cancelLookup();
     const auto revision = m_revision;
-    // Stat one captured URL asynchronously; never scan the folder to build a menu.
-    auto *job = KIO::stat(url, KIO::StatJob::SourceSide,
-        KIO::StatDefaultDetails | KIO::StatMimeType, KIO::HideProgressInfo);
-    m_lookup = job;
     QPointer<QQuickItem> target(anchor);
-    connect(job, &KJob::result, this, [this, job, revision, target, url, point] {
+    // Stat the captured URLs asynchronously; never scan the folder to build a
+    // menu. Items gone meanwhile are left out.
+    m_lookup = new ItemLookup(urls, [this, revision, target, point](const KFileItemList &items, const QString &error) {
         if (m_closing || revision != m_revision || !target || !target->window()) return;
         m_lookup = nullptr;
-        if (job->error()) { emit failed(tr("Couldn't show the menu"), job->errorString()); return; }
-        buildMenu(target, KFileItem(job->statResult(), url), point);
-    });
+        if (items.isEmpty()) { emit failed(tr("Couldn't show the menu"), error); return; }
+        buildMenu(target, items, point);
+    }, this);
 }
 
-void FileActions::buildMenu(QQuickItem *anchor, const KFileItem &item, const QPointF &point) {
+// One item's menu, or the selection's: the same entries for every item, minus
+// those that only make sense for one.
+void FileActions::buildMenu(QQuickItem *anchor, const KFileItemList &items, const QPointF &point) {
+    const bool single = items.size() == 1;
+    const KFileItem item = items.first();
     const QUrl url = item.url();
-    const KFileItemList items{item};
+    const auto urls = items.urlList();
     const KFileItemListProperties properties(items);
     auto *menu = new QMenu;
     m_menu = menu;
@@ -229,29 +312,43 @@ void FileActions::buildMenu(QQuickItem *anchor, const KFileItem &item, const QPo
     connect(actions, &KFileItemActions::error, this, [this](const QString &message) {
         emit failed(tr("Folder stack action failed"), message);
     });
-    const auto service = url.isLocalFile() ? applicationFor(url.toLocalFile()) : KService::Ptr();
+    // Launcher actions, Paste into a folder and Add to Dock's explanations
+    // are one item's.
+    const auto service = single && url.isLocalFile() ? applicationFor(url.toLocalFile()) : KService::Ptr();
     // A launcher's own actions come first, as in KDE's launchers.
     const auto launcherActions = FileActions::launcherActions(service);
     for (const auto &action : launcherActions)
         menu->addAction(launcherIcon(action.icon()), action.text(), menu, [action] { launchAction(action); });
     if (!launcherActions.isEmpty()) menu->addSeparator();
-    const bool missing = !missingProgram(url.toLocalFile()).isEmpty();
-    menu->addAction(QIcon::fromTheme(QStringLiteral("document-open")), tr("Open"), this, [this, url] {
-        if (!explainMissing(url)) launchUrl(url);
+    const bool missing = single && !missingProgram(url.toLocalFile()).isEmpty();
+    // Open: one item as a click opens it, several as Enter opens them.
+    menu->addAction(QIcon::fromTheme(QStringLiteral("document-open")), tr("Open"), this, [this, url, urls, single] {
+        if (!single) openSelection(urls);
+        else if (!explainMissing(url)) launchUrl(url);
     })->setProperty(keepsStackOpen, missing);
     const auto beforeOpenWith = menu->actions().size();
     actions->insertOpenWithActionsTo(nullptr, menu, {});
-    if (service) dropKioLauncherActions(menu, beforeOpenWith, url.toLocalFile());
-    if (service && m_pinnable) {
-        const auto uri = QString::fromUtf8(url.toEncoded());
+    // KIO lists the first item's actions whenever every item is a desktop
+    // file, several launchers included; theirs are one launcher's.
+    if (service || (!single && properties.mimeType() == QLatin1String("application/x-desktop") && item.isLocalFile()))
+        dropKioLauncherActions(menu, beforeOpenWith, url.toLocalFile());
+    // Several launchers are added together only when every one is an
+    // installed app.
+    const bool launchers = std::all_of(items.cbegin(), items.cend(), [single](const KFileItem &each) {
+        const auto path = each.url().toLocalFile();
+        return each.isLocalFile() && applicationFor(path) && (single || installedLauncher(path));
+    });
+    if (launchers && m_pinnable) {
+        QStringList uris;
+        for (const auto &each : urls) uris << QString::fromUtf8(each.toEncoded());
         // The service menu's icon, so both read as one action. In the Open
         // group: before the separator Open With ends on.
         auto *pin = new QAction(QIcon::fromTheme(QStringLiteral("list-add")), tr("Add to Dock"), menu);
         pin->setObjectName(QStringLiteral("stackAddToDock"));
-        connect(pin, &QAction::triggered, this, [this, uri] { emit pinRequested(uri); });
+        connect(pin, &QAction::triggered, this, [this, uris] { emit pinRequested(uris); });
         const auto last = menu->actions().constLast();
         menu->insertAction(last->isSeparator() ? last : nullptr, pin);
-        if (!installedLauncher(url.toLocalFile())) {
+        if (single && !installedLauncher(url.toLocalFile())) {
             pin->setEnabled(false);
             pin->setToolTip(missing
                 ? tr("%1 isn't installed, so it can't be added to the Dock.").arg(launcherName(url.toLocalFile()))
@@ -261,10 +358,10 @@ void FileActions::buildMenu(QQuickItem *anchor, const KFileItem &item, const QPo
         }
     }
     menu->addSeparator();
-    auto clipboardAction = [menu, url](const QString &label, const QString &icon, bool cut) {
-        return menu->addAction(QIcon::fromTheme(icon), label, menu, [url, cut] {
+    auto clipboardAction = [menu, urls](const QString &label, const QString &icon, bool cut) {
+        return menu->addAction(QIcon::fromTheme(icon), label, menu, [urls, cut] {
             auto *mime = new QMimeData;
-            mime->setUrls({url});
+            mime->setUrls(urls);
             KIO::setClipboardDataCut(mime, cut);
             QApplication::clipboard()->setMimeData(mime);
             ActionLifetime::instance()->keepClipboard();
@@ -272,7 +369,7 @@ void FileActions::buildMenu(QQuickItem *anchor, const KFileItem &item, const QPo
     };
     clipboardAction(tr("Cut"), QStringLiteral("edit-cut"), true)->setEnabled(properties.supportsMoving());
     clipboardAction(tr("Copy"), QStringLiteral("edit-copy"), false)->setEnabled(properties.supportsReading());
-    if (item.isDir()) {
+    if (single && item.isDir()) {
         bool enabled = false;
         const auto text = KIO::pasteActionText(QApplication::clipboard()->mimeData(), &enabled, item);
         menu->addAction(QIcon::fromTheme(QStringLiteral("edit-paste")), text, menu, [url] {
@@ -280,32 +377,33 @@ void FileActions::buildMenu(QQuickItem *anchor, const KFileItem &item, const QPo
             ActionLifetime::instance()->track(job);
         })->setEnabled(enabled);
     }
+    // Several: KIO's batch dialog, a name and a number for each.
     menu->addAction(QIcon::fromTheme(QStringLiteral("edit-rename")), tr("Rename…"), menu, [items] {
         auto *dialog = new KIO::RenameFileDialog(items, nullptr);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         ActionLifetime::instance()->track(dialog);
         dialog->show();
     })->setEnabled(properties.supportsMoving());
-    auto addDelete = [menu, url, properties](const QString &label, bool permanent) {
+    auto addDelete = [menu, urls, properties](const QString &label, bool permanent) {
         menu->addAction(QIcon::fromTheme(permanent ? QStringLiteral("edit-delete") : QStringLiteral("user-trash")),
-            label, menu, [url, permanent] {
+            label, menu, [urls, permanent] {
                 auto *handler = new KIO::WidgetsAskUserActionHandler;
                 ActionLifetime::instance()->track(handler);
                 QObject::connect(handler, &KIO::AskUserActionInterface::askUserDeleteResult, handler,
-                    [handler, url, permanent](bool allowed) {
+                    [handler, urls, permanent](bool allowed) {
                         if (allowed) {
                             KIO::Job *job;
-                            if (permanent) job = KIO::del({url});
+                            if (permanent) job = KIO::del(urls);
                             else {
-                                auto *trash = KIO::trash({url});
-                                KIO::FileUndoManager::self()->recordJob(KIO::FileUndoManager::Trash, {url}, QUrl(QStringLiteral("trash:/")), trash);
+                                auto *trash = KIO::trash(urls);
+                                KIO::FileUndoManager::self()->recordJob(KIO::FileUndoManager::Trash, urls, QUrl(QStringLiteral("trash:/")), trash);
                                 job = trash;
                             }
                             ActionLifetime::instance()->track(job);
                         }
                         handler->deleteLater();
                     });
-                handler->askUserDelete({url}, permanent ? KIO::AskUserActionInterface::Delete : KIO::AskUserActionInterface::Trash,
+                handler->askUserDelete(urls, permanent ? KIO::AskUserActionInterface::Delete : KIO::AskUserActionInterface::Trash,
                     permanent ? KIO::AskUserActionInterface::ForceConfirmation : KIO::AskUserActionInterface::DefaultConfirmation);
             })->setEnabled(properties.supportsDeleting());
     };
@@ -317,13 +415,15 @@ void FileActions::buildMenu(QQuickItem *anchor, const KFileItem &item, const QPo
     // Its dialog parent must not be the short-lived menu.
     auto *copyTo = new KFileCopyToMenu(nullptr);
     copyTo->setParent(menu);
-    copyTo->setUrls({url});
+    copyTo->setUrls(urls);
     copyTo->setReadOnly(!properties.supportsMoving());
     copyTo->setAutoErrorHandlingEnabled(true);
     copyTo->addActionsTo(menu);
     menu->addSeparator();
-    menu->addAction(QIcon::fromTheme(QStringLiteral("document-properties")), tr("Properties…"), menu, [item] {
-        auto *dialog = new KPropertiesDialog(item);
+    menu->addAction(QIcon::fromTheme(QStringLiteral("document-properties")), tr("Properties…"), menu, [items] {
+        // Several: KDE's dialog for a selection (their total size and the
+        // permissions they share).
+        auto *dialog = new KPropertiesDialog(items);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         ActionLifetime::instance()->track(dialog);
         dialog->show();
@@ -352,31 +452,32 @@ bool FileActions::eventFilter(QObject *watched, QEvent *event) {
 
 void FileActions::startDrag(const QUrl &url, const QString &iconName, const QUrl &preview) {
     if (m_closing || interacting() || !window() || !validTarget(url)) return;
+    const qreal dpr = window()->devicePixelRatio();
+    const auto pixmap = DragPixmap::single(iconName, preview, dpr);
+    runDrag({url}, pixmap, QPoint(qRound(pixmap.width()/dpr/2), qRound(pixmap.height()/dpr/2)));
+}
+
+void FileActions::startItemsDrag(const QStringList &uris, const QStringList &icons, const QStringList &previews) {
+    if (m_closing || interacting() || !window()) return;
+    const auto urls = targets(uris);
+    if (urls.size() != uris.size() || urls.isEmpty()) return;
+    QList<QUrl> previewUrls;
+    for (const auto &preview : previews) previewUrls << QUrl(preview);
+    if (urls.size() == 1) { startDrag(urls.first(), icons.value(0), previewUrls.value(0)); return; }
+    const qreal dpr = window()->devicePixelRatio();
+    const auto pixmap = DragPixmap::grid(icons, previewUrls, dpr);
+    // Dolphin's hot spot: the grid hangs below the pointer.
+    runDrag(urls, pixmap, QPoint(qRound(pixmap.width()/dpr/2), 0));
+}
+
+void FileActions::runDrag(const QList<QUrl> &urls, const QPixmap &pixmap, const QPoint &hotSpot) {
     cancelLookup();
     auto *drag = new QDrag(window());
     auto *mime = new QMimeData;
-    mime->setUrls({url});
+    mime->setUrls(urls);
     drag->setMimeData(mime);
-    const qreal dpr = window()->devicePixelRatio();
-    const QSize size(qRound(64*dpr), qRound(64*dpr));
-    QPixmap pixmap;
-    if (preview.isLocalFile()) {
-        // Only decode the small cached preview, never the original file here.
-        QImageReader reader(preview.toLocalFile());
-        const auto dimensions = reader.size();
-        if (dimensions.isValid() && dimensions.width() <= 256 && dimensions.height() <= 256)
-            pixmap = QPixmap::fromImage(reader.read());
-    }
-    if (pixmap.isNull()) {
-        // A missing launcher icon reads as a program.
-        auto icon = launcherIcon(iconName);
-        if (icon.isNull()) icon = QIcon::fromTheme(QStringLiteral("application-x-executable"));
-        pixmap = icon.pixmap(size);
-    }
-    else pixmap = pixmap.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    pixmap.setDevicePixelRatio(dpr);
     drag->setPixmap(pixmap);
-    drag->setHotSpot(QPoint(qRound(pixmap.width()/dpr/2), qRound(pixmap.height()/dpr/2)));
+    drag->setHotSpot(hotSpot);
     m_dragging = true;
     emit interactingChanged();
     QPointer<FileActions> self(this);

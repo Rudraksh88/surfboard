@@ -67,6 +67,11 @@ Item {
     signal activated(string uri)
     signal menuRequested(var anchor, string uri, point position)
     signal dragRequested(string uri, string icon, string preview)
+    // Several marked items, in model order: opened together, their menu, and
+    // a drag of them all (with each one's icon and cached preview).
+    signal itemsActivated(var uris)
+    signal itemsMenuRequested(var anchor, var uris, point position)
+    signal itemsDragRequested(var uris, var icons, var previews)
     signal dismissed()
     signal filterChanged(string query)
     // The header's subtitle mode; the shell stores the user's choice.
@@ -156,11 +161,35 @@ Item {
         Marks.clear(marks);
         syncMarks();
     }
-    // One marked item opens; several wait for the multi-item actions.
+    // The marked items' rows, in model order.
+    function markedItems() {
+        const items = [];
+        for (let i = 0; i < source.model.count; i++) {
+            const row = source.model.get(i);
+            if (markedSet[row.id]) items.push(row);
+        }
+        return items;
+    }
     function activateSelection() {
-        if (filterPending || marked.length !== 1) return;
-        const index = indexOf(marked[0]);
-        if (index >= 0) activated(source.model.get(index).uri);
+        if (filterPending) return;
+        const items = markedItems();
+        if (items.length === 1) activated(items[0].uri);
+        else if (items.length > 1) itemsActivated(items.map(item => item.uri));
+    }
+    // A right click or a drag on a marked item takes every marked item along;
+    // on any other item, just that one.
+    function requestMenu(id, anchor, uri, position) {
+        const items = markedSet[id] ? markedItems() : [];
+        if (items.length > 1) itemsMenuRequested(anchor, items.map(item => item.uri), position);
+        else menuRequested(anchor, uri, position);
+    }
+    function requestDrag(id, uri, icon, preview) {
+        collapseId = "";
+        const items = markedSet[id] ? markedItems() : [];
+        if (items.length > 1)
+            itemsDragRequested(items.map(item => item.uri), items.map(item => item.app_icon || item.icon),
+                               items.map(item => item.preview));
+        else dragRequested(uri, icon, preview);
     }
     // The cells' thumbnail squares and label rows in the rows' coordinates,
     // for the marquee.
@@ -349,8 +378,8 @@ Item {
                     onSelectRequested: (modifiers, button) => root.pressItem(cell.index, modifiers, button)
                     onSelectClicked: root.itemClicked()
                     onActivated: uri => root.activated(uri)
-                    onMenuRequested: (anchor, uri, position) => root.menuRequested(anchor, uri, position)
-                    onDragRequested: (uri, icon, preview) => { root.collapseId = ""; root.dragRequested(uri, icon, preview); }
+                    onMenuRequested: (anchor, uri, position) => root.requestMenu(cell.itemId, anchor, uri, position)
+                    onDragRequested: (uri, icon, preview) => root.requestDrag(cell.itemId, uri, icon, preview)
                 }
             }
         }

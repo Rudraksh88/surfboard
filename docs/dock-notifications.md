@@ -38,13 +38,15 @@ Defaults the user did not change: the stacks helper sends its messages to the
 dock, which posts them (one identity, one place for repeats); a stack's
 content states ("Unavailable", "This folder is empty", "No matching files")
 stay in the stack, since they describe what it shows; `surfboard --pin`
-prints to its terminal; internal diagnostics stay in the journal.
+prints to its terminal, and since 2026-10-26 also posts its refusals (Dolphin's
+Add to Dock runs it with no terminal); internal diagnostics stay in the
+journal.
 
 ## What posts what
 
 | Source | Summary | Kind |
 |---|---|---|
-| Add to Dock from a stack, a drop on the dock, refused | Couldn't add to the Dock | action |
+| Add to Dock from a stack or Dolphin (`surfboard --pin`), a drop on the dock, refused | Couldn't add to the Dock | action |
 | Launch from a dock tile (via `surfboard-klauncher`) | Couldn't open *App* | action |
 | `surfboard-klauncher` missing or unreachable | Couldn't open *App* | action |
 | An app from a dock tile or a stack launcher exits non-zero within 10 s ([slice 6](launch-early-exit.md)) | *App* quit right after it started | action |
@@ -60,10 +62,11 @@ prints to its terminal; internal diagnostics stay in the journal.
 | Window previews switch off for the session | Window previews are off | background |
 
 The body carries the reason: KIO's error string, the helper's, or the file
-and the reason for a refused pin. A drop or Add to Dock of several files pins
-what it can and posts one notification for the rest, a line per reason naming
-up to three files and counting the others (`pinning::refusal_notice`);
-`surfboard --pin` still refuses the whole request at its first refusal.
+and the reason for a refused pin. A drop, a stack's Add to Dock or `surfboard
+--pin` (D-Bus `PinAvailable`) of several files pins what it can and posts one
+notification for the rest, a line per reason naming up to three files and
+counting the others (`pinning::refusal_notice`). The documented D-Bus `Pin`
+method stays all or nothing and posts nothing: its caller gets the error.
 
 ## How it works
 

@@ -246,3 +246,23 @@ The user verified the drop fix on pkgrel 64; slices 1 and 2 committed as
 
 The user verified slice 3 on pkgrel 65; multi-selection in the Grid is
 complete.
+
+## After slice 3: `surfboard --pin` pins what it can — 2026-10-26
+
+Slice 3 left `surfboard --pin` all or nothing, printing its error to the
+terminal. Dolphin's Add to Dock (service menu `surfboard-add.desktop`, shown
+when every selected item is a desktop file) runs it with no terminal, so a
+selection with one launcher that is not an installed app's (a renamed copy, an
+uninstalled app) pinned nothing and said nothing. The user chose to make it
+behave as a drop: the D-Bus endpoint gained `PinAvailable(as) -> (as, as,
+a(ss))` beside the documented `Pin`, which stays all or nothing for direct
+clients; `--pin` calls `PinAvailable`, prints `not pinned <target>: <reason>`
+for each refusal and exits non-zero, and the dock posts the grouped
+notification. Against a dock older than the method, the client falls back to
+`Pin`. Placement is unchanged (appended at the end, the user's 2026-10-23
+choice). Rig (`dropprobe/pinprobe.py`, debug dock on a disposable config):
+`--pin` with Kate, a renamed Konsole copy and a text file pinned Kate, exited
+1 with both refusals on stderr and posted one notification naming both;
+`Pin` over gdbus with a text file and KCalc pinned nothing and posted
+nothing; the new client against the installed package 65 dock fell back to
+`Pin` and failed as before.

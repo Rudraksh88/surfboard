@@ -349,7 +349,15 @@ fn main() -> glib::ExitCode {
                 for app_id in result.already_app_ids {
                     println!("already pinned {app_id}");
                 }
-                glib::ExitCode::SUCCESS
+                // The rest are pinned; a refusal still fails the command.
+                for (target, reason) in &result.refused {
+                    eprintln!("not pinned {target}: {reason}");
+                }
+                if result.refused.is_empty() {
+                    glib::ExitCode::SUCCESS
+                } else {
+                    glib::ExitCode::FAILURE
+                }
             }
             Err(error) => {
                 eprintln!("pin failed: {error}");
@@ -858,9 +866,25 @@ fn build_dock(app: &Application) {
                 let result = {
                     let mut current = pins.borrow_mut();
                     let defaults = config.borrow().stacks.new_pins.clone();
-                    pinning::pin_targets(&request.targets, &mut current, None, &defaults)
+                    if request.partial {
+                        pinning::pin_available(&request.targets, &mut current, None, &defaults)
+                    } else {
+                        pinning::pin_targets(&request.targets, &mut current, None, &defaults)
+                            .map(|batch| (batch, Vec::new()))
+                    }
                 };
-                if result.as_ref().is_ok_and(pinning::PinBatch::changed) {
+                // `surfboard --pin`, as Dolphin's Add to Dock runs it, has no
+                // terminal to print to: refusals are named as a drop's are.
+                if request.partial {
+                    match &result {
+                        Ok((_, refused)) if !refused.is_empty() => {
+                            notify::action_error(pinning::REFUSED, &pinning::refusal_notice(refused))
+                        }
+                        Err(error) => notify::action_error(pinning::REFUSED, &error.notice()),
+                        Ok(_) => {}
+                    }
+                }
+                if result.as_ref().is_ok_and(|(batch, _)| batch.changed()) {
                     send_pin_state(
                         &webview,
                         &mut resolver.borrow_mut(),

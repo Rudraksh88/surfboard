@@ -408,8 +408,10 @@ user's live check.
   can disagree for a moment after an install, before KSycoca rebuilds; the
   host's refusal then shows as a notification.
 - Dolphin's own Add to Dock (the service menu, `surfboard --pin`) still
-  appends at the end and says nothing when it fails. The user keeps it so: a
-  planned "fix pins in place" feature will change how pins move.
+  appends at the end. The user keeps it so: a planned "fix pins in place"
+  feature will change how pins move. It no longer fails silently: since
+  2026-10-26 it pins what it can and names the rest in a notification
+  ([stacks-grid-multiselect.md](stacks-grid-multiselect.md), after slice 3).
 - Removing KIO's copies depends on KIO 6.27's menu layout. If it changes,
   the actions show twice rather than anything else going missing.
 

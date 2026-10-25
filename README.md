@@ -45,12 +45,19 @@ a shell:
 ```
 
 `--pin` is a headless client for the dock's session D-Bus control endpoint. The
-running dock validates that every input is a local, parseable, installed desktop
-launcher and deduplicates the complete batch before updating `pins.json`.
-Direct clients can call `Pin(as) -> (as, as)` on
+running dock checks that each input is a local folder or a parseable, installed
+desktop launcher, pins those that are (deduplicated, in order) and refuses the
+rest: `--pin` prints each refusal with its reason and exits non-zero, and the
+dock names them in a notification, as for a drop. Direct clients can call, on
 `org.surfboard.Control`, object `/org/surfboard/Control`, interface
-`org.surfboard.Control`; the returned arrays are newly pinned and
-already-pinned application IDs, respectively.
+`org.surfboard.Control`:
+
+- `PinAvailable(as) -> (as, as, a(ss))`: newly pinned and already-pinned IDs
+  (application IDs or folder paths), and each refused target with its reason
+  (what `--pin` uses).
+- `Pin(as) -> (as, as)`: all or nothing; a target that cannot be pinned
+  refuses the whole request with an `InvalidArgs` error, and nothing is
+  posted.
 
 ## Run (dev)
 

@@ -44,6 +44,16 @@ pub struct PinError {
 }
 
 impl PinError {
+    /// The target refused, when one was, and why: what `surfboard --pin`
+    /// prints.
+    pub fn target(&self) -> Option<&str> {
+        self.target.as_deref()
+    }
+
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+
     pub fn notice(&self) -> String {
         match &self.target {
             Some(target) => format!("“{}”: {}.", target_label(target), self.reason),

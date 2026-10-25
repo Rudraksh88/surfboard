@@ -216,3 +216,33 @@ The user verified slice 2 on pkgrel 63 except for two points.
   the pointer, `~/dev/surfboard-grid-rig/dropprobe/`), a Grid selection of
   three installed launchers dragged onto the debug dock pinned one before the
   fix and all three, in order, after it.
+
+The user verified the drop fix on pkgrel 64; slices 1 and 2 committed as
+`226d92f` and `33746f7`.
+
+## Slice 3: a mixed drop pins what it can
+
+- **Before:** `pinning::pin_targets` validated every target and refused the
+  whole request at the first that could not be pinned, so a selection with
+  one stray text file pinned none of its launchers or folders.
+- **Now:** drops on the dock and a stack's Add to Dock go through
+  `pin_available` (`pin_external` in `main.rs`): every target that can be
+  pinned is, in order, and the rest come back refused, each with its reason.
+  One notification ("Couldn't add to the Dock") names them, a line per
+  reason, up to three files each and the rest counted (`refusal_notice`):
+  "“a.txt” and “b.png”: only folders and apps can go in the Dock." A single
+  refusal reads as before. `surfboard --pin` (D-Bus, also Dolphin's service
+  menu) keeps the all-or-nothing `pin_targets`: a scripting call, which
+  prints its error to the terminal. Both share `validate`, so the rules
+  cannot drift apart.
+- **Evidence:** unit tests for the split (a folder pinned, a text file and a
+  missing path refused in order; the D-Bus path still refusing at the first;
+  nothing saved when nothing could be pinned) and for the grouped notice. In
+  the rig, a real drag of a Grid selection of three launchers and a text file
+  onto the debug dock pinned the three, in order, and posted one notification:
+  "“notes.txt”: only folders and apps can go in the Dock." (The probe first
+  aimed beside the last tile, outside the dock's input region, which only a
+  drop gap opened on the way in widens; it now aims at the last tile.)
+
+The user verified slice 3 on pkgrel 65; multi-selection in the Grid is
+complete.

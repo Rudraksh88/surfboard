@@ -311,7 +311,9 @@ any drop does.
    drop.
 3. A refusal is reported, from the menu and from drops (drops failed
    silently before): first in the dock's notice pill, then (after the live
-   check) as a system notification.
+   check) as a system notification. Since 2026-10-25 a drop of several files
+   pins what it can and names the rest in one notification
+   ([stacks-grid-multiselect.md](stacks-grid-multiselect.md), slice 3).
 4. From the menu, the app lands before the dock's first separator, or at the
    end without one. Trash is not special: on the user's dock it is their own
    `trash.desktop`, after the separator.

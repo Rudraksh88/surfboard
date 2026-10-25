@@ -60,7 +60,10 @@ prints to its terminal; internal diagnostics stay in the journal.
 | Window previews switch off for the session | Window previews are off | background |
 
 The body carries the reason: KIO's error string, the helper's, or the file
-and the reason for a refused pin.
+and the reason for a refused pin. A drop or Add to Dock of several files pins
+what it can and posts one notification for the rest, a line per reason naming
+up to three files and counting the others (`pinning::refusal_notice`);
+`surfboard --pin` still refuses the whole request at its first refusal.
 
 ## How it works
 

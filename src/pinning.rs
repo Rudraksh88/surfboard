@@ -78,7 +78,8 @@ pub fn menu_position(pins: &[Pin]) -> Option<usize> {
 
 /// Validate all external targets, remove aliases/repeats within the request,
 /// insert any missing app/folder pins, and persist once. Validation is atomic: an
-/// invalid target leaves the pin list untouched.
+/// invalid target leaves the pin list untouched. The D-Bus endpoint
+/// (`surfboard --pin`) takes this.
 /// `defaults` is Settings → Stacks → New folders: what a newly pinned folder
 /// opens as and how it sorts. Fan by Date Modified is what a pin without
 /// stored settings shows anyway.
@@ -88,6 +89,32 @@ pub fn pin_targets(
     at: Option<usize>,
     defaults: &crate::config::stacks::PinDefaults,
 ) -> Result<PinBatch, PinError> {
+    let (candidates, refused) = validate(targets, defaults)?;
+    if let Some(error) = refused.into_iter().next() {
+        return Err(error);
+    }
+    commit(candidates, current, at)
+}
+
+/// A drop on the dock or a stack's Add to Dock: everything that can be pinned
+/// is, and the rest come back refused, for one notification
+/// (`refusal_notice`) instead of refusing the whole drop.
+pub fn pin_available(
+    targets: &[String],
+    current: &mut Vec<Pin>,
+    at: Option<usize>,
+    defaults: &crate::config::stacks::PinDefaults,
+) -> Result<(PinBatch, Vec<PinError>), PinError> {
+    let (candidates, refused) = validate(targets, defaults)?;
+    Ok((commit(candidates, current, at)?, refused))
+}
+
+/// The pins the targets make, in order without repeats or aliases, and the
+/// targets refused, each with its reason.
+fn validate(
+    targets: &[String],
+    defaults: &crate::config::stacks::PinDefaults,
+) -> Result<(Vec<Pin>, Vec<PinError>), PinError> {
     if targets.is_empty() {
         return Err("No folders or desktop files were provided"
             .to_string()
@@ -96,14 +123,18 @@ pub fn pin_targets(
 
     let mut seen = HashSet::new();
     let mut candidates = Vec::new();
+    let mut refused = Vec::new();
     for target in targets {
-        let pin = with_defaults(
-            pin_from_target(target).map_err(|reason| PinError {
-                target: Some(target.clone()),
-                reason,
-            })?,
-            defaults,
-        );
+        let pin = match pin_from_target(target) {
+            Ok(pin) => with_defaults(pin, defaults),
+            Err(reason) => {
+                refused.push(PinError {
+                    target: Some(target.clone()),
+                    reason,
+                });
+                continue;
+            }
+        };
         let key = (
             pin.kind.clone(),
             pin.folder_path().or(pin.app_id()).unwrap().to_string(),
@@ -112,6 +143,10 @@ pub fn pin_targets(
             candidates.push(pin);
         }
     }
+    Ok((candidates, refused))
+}
+
+fn commit(candidates: Vec<Pin>, current: &mut Vec<Pin>, at: Option<usize>) -> Result<PinBatch, PinError> {
     let mut next = current.clone();
     let result = insert_pins(candidates, &mut next, at);
     if result.changed() {
@@ -119,6 +154,40 @@ pub fn pin_targets(
         *current = next;
     }
     Ok(result)
+}
+
+/// One notification body for every target a drop could not pin: the files
+/// grouped by reason, a line each, three named per reason and the rest
+/// counted.
+pub fn refusal_notice(refused: &[PinError]) -> String {
+    let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
+    for error in refused {
+        let label = error.target.as_deref().map(target_label);
+        match groups.iter_mut().find(|(reason, _)| *reason == error.reason) {
+            Some((_, labels)) => labels.extend(label),
+            None => groups.push((&error.reason, label.into_iter().collect())),
+        }
+    }
+    groups
+        .iter()
+        .map(|(reason, labels)| {
+            let named: Vec<String> = labels.iter().take(3).map(|label| format!("“{label}”")).collect();
+            let names = match (named.as_slice(), labels.len()) {
+                ([], _) => return reason.to_string(),
+                ([one], 1) => one.clone(),
+                (named, count) if count > named.len() => {
+                    format!("{} and {} more", named.join(", "), count - named.len())
+                }
+                (named, _) => format!(
+                    "{} and {}",
+                    named[..named.len() - 1].join(", "),
+                    named[named.len() - 1]
+                ),
+            };
+            format!("{names}: {reason}.")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn with_defaults(mut pin: Pin, defaults: &crate::config::stacks::PinDefaults) -> Pin {
@@ -506,6 +575,68 @@ mod tests {
         assert_eq!(menu_position(&plain), None);
         insert_app_ids(vec!["org.example.New".to_string()], &mut plain, None);
         assert_eq!(plain[2].app_id(), Some("org.example.New"));
+    }
+
+    #[test]
+    fn a_drop_pins_what_it_can_and_refuses_the_rest_by_name() {
+        let root = std::env::temp_dir().join(format!("surfboard-pin-partial-{}", std::process::id()));
+        let folder = root.join("Folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        let text = root.join("notes.txt");
+        std::fs::write(&text, "notes\n").unwrap();
+        let uri = |path: &Path| gio::File::for_path(path).uri().to_string();
+        let targets = vec![
+            uri(&text),
+            uri(&folder),
+            folder.to_string_lossy().into_owned(),
+            uri(&root.join("missing")),
+        ];
+        let (candidates, refused) = validate(&targets, &Default::default()).unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].folder_path(), folder.to_str());
+        assert_eq!(
+            refused.iter().map(|error| error.target.clone().unwrap()).collect::<Vec<_>>(),
+            vec![uri(&text), uri(&root.join("missing"))]
+        );
+        // The D-Bus endpoint still refuses the whole request, at its first refusal.
+        let error = pin_targets(&targets, &mut Vec::new(), None, &Default::default()).unwrap_err();
+        assert_eq!(error, refused[0]);
+        // Nothing pinnable: no change, so nothing is saved, and every refusal returns.
+        let mut current = vec![pins::app_pin("org.kde.dolphin")];
+        let (batch, refused) =
+            pin_available(&[uri(&text), uri(&root.join("missing"))], &mut current, None, &Default::default())
+                .unwrap();
+        assert!(!batch.changed());
+        assert_eq!(refused.len(), 2);
+        assert_eq!(current.len(), 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn one_notice_groups_the_refused_files_by_reason() {
+        let refusal = |name: &str, reason: &str| PinError {
+            target: Some(format!("file:///tmp/{name}")),
+            reason: reason.to_string(),
+        };
+        let only = "only folders and apps can go in the Dock";
+        let not_installed = "no installed app has this file name";
+        // One refusal reads as it always has.
+        let one = [refusal("notes.txt", only)];
+        assert_eq!(refusal_notice(&one), one[0].notice());
+        assert_eq!(
+            refusal_notice(&[refusal("a.txt", only), refusal("copy.desktop", not_installed), refusal("b.png", only)]),
+            "“a.txt” and “b.png”: only folders and apps can go in the Dock.\n\
+             “copy.desktop”: no installed app has this file name."
+        );
+        let five: Vec<_> = ["a", "b", "c", "d", "e"].iter().map(|name| refusal(name, only)).collect();
+        assert_eq!(
+            refusal_notice(&five),
+            "“a”, “b”, “c” and 2 more: only folders and apps can go in the Dock."
+        );
+        assert_eq!(
+            refusal_notice(&five[..3]),
+            "“a”, “b” and “c”: only folders and apps can go in the Dock."
+        );
     }
 
     #[test]

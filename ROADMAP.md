@@ -92,15 +92,15 @@ commit when you do.
      non-zero exit within 10 s, with no other instance running, posts "*App*
      quit right after it started" with the app's last journal line.
 
-- **Multi-selection in the Grid** _(in progress, user 2026-10-25)_: as in
+- **Multi-selection in the Grid** _(done, user-verified 2026-10-26)_: as in
   Dolphin, Ctrl and Shift clicks, keys and a marquee dragged from empty space
   select several items, for opening, the context menu and dragging out
   together. The stacks product contract deferred multi-selection
   ([docs/stacks-plan.md](docs/stacks-plan.md), "Product contract"). Decisions,
   slices and progress: [docs/stacks-grid-multiselect.md](docs/stacks-grid-multiselect.md).
-  Slice 1 (selection, marquee, Escape, subtitle) done; slice 2 (the menu,
-  opening and drag for several items) built for the user's live check; next,
-  the dock pinning what it can of a mixed drop.
+  Slices 1 (selection, marquee, Escape, subtitle), 2 (the menu, opening and
+  drag for several items, and drops of several files on the dock) and 3 (a
+  mixed drop pins what it can) done.
 
 ## Far Future / On Demand
 

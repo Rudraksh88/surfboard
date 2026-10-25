@@ -3878,7 +3878,12 @@ fn pin_external(
     uris: &[String],
     at: Option<usize>,
 ) -> Result<pinning::PinBatch, pinning::PinError> {
-    let result = pinning::pin_targets(uris, &mut pins.borrow_mut(), at, defaults)?;
+    // What can be pinned is; the rest are named in one notification.
+    let (result, refused) = pinning::pin_available(uris, &mut pins.borrow_mut(), at, defaults)?;
+    if !refused.is_empty() {
+        eprintln!("[pin-drop] refused {} of {}", refused.len(), uris.len());
+        notify::action_error(pinning::REFUSED, &pinning::refusal_notice(&refused));
+    }
     if result.changed() {
         send_pin_state(
             webview,

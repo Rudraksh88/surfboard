@@ -109,7 +109,8 @@ release. They are not a file-manager replacement.
   model. Fan has no search. Escape clears Grid filtering first, then dismisses.
 - Choose Fan/Grid in settings or the folder pin menu. No in-popup mode switch.
 - Opening a child folder launches the file manager. Native single-file menus and
-  drag-out are required; recursive navigation, multi-selection and drop-in defer.
+  drag-out are required; recursive navigation and drop-in defer. Multi-selection
+  in the Grid was lifted on 2026-10-25 ([stacks-grid-multiselect.md](stacks-grid-multiselect.md)).
 - Preserve existing window-count badges. Unread providers and an external plugin
   framework are not dependencies of this work.
 

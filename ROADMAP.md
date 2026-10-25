@@ -19,14 +19,19 @@ commit when you do.
 
 ## Backlog
 
-1. **[NIT/BUG] Stabilize intermittent tooltip blur-layer changes**
-   _(moderate — external Better Blur DX work)_
-   Roughly 20% of tooltip appearances show a subtly different blur layer,
-   possibly when the effect's blur cache updates. Reproduce and fix this at the
-   compositor-effect layer in Better Blur DX
-   (`/home/rtx/Desktop/kwin-effects-better-blur-dx-2.2.0/`) unless investigation
-   finds a dock-side trigger; keep Surfboard changes limited to a verified
-   integration fix.
+1. **[NIT/BUG] Tooltip background visibly updates while scrubbing**
+   _(moderate; parked by the user 2026-10-25)_
+   Scrubbing icons, the tooltip's background sometimes visibly updates, mostly
+   lightening (Spectacle -> Telegram); the user sees it with Better Blur DX
+   disabled too, so it is not the blur. Measured so far
+   (`~/dev/surfboard-grid-rig/tipstale/`, README): a 120 fps recording (blur
+   on) shows the fill ~10% too dark after many label changes, snapping lighter
+   1-23 frames (up to ~190 ms) later; the headless rig with the tooltip helper
+   alone (the user's settings and wallpaper, lossless captures every 4.4 ms)
+   shows no snap with or without blur, and a jump onto lighter wallpaper
+   lightens the 32% fill at once, as translucency should. Next: ask whether the
+   lightening is instant or a beat late; if late, run the whole dock in the rig
+   with that capture path.
 
 5. **Window matching editor** _(meaty)_
    Keep match-rule authoring in the full Settings window, not the dock surface.
@@ -86,6 +91,15 @@ commit when you do.
      their launch's PIDs; the dock watches its `app-…@….service` unit and a
      non-zero exit within 10 s, with no other instance running, posts "*App*
      quit right after it started" with the app's last journal line.
+
+- **Multi-selection in the Grid** _(in progress, user 2026-10-25)_: as in
+  Dolphin, Ctrl and Shift clicks, keys and a marquee dragged from empty space
+  select several items, for opening, the context menu and dragging out
+  together. The stacks product contract deferred multi-selection
+  ([docs/stacks-plan.md](docs/stacks-plan.md), "Product contract"). Decisions,
+  slices and progress: [docs/stacks-grid-multiselect.md](docs/stacks-grid-multiselect.md).
+  Slice 1 (selection, marquee, Escape, subtitle) built for the user's live
+  check; next, the native menu, opening and drag for several items.
 
 ## Far Future / On Demand
 

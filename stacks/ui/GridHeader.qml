@@ -19,6 +19,8 @@ Item {
     property real bytes: 0
     property bool ready: false
     property bool busy: false
+    // Marked items in the Grid; two or more replace the subtitle.
+    property int marked: 0
     // Subtitle mode; the shell keeps the user's last choice on disk. A tap
     // asks for the next one through modeChosen.
     property int mode: 0
@@ -46,6 +48,7 @@ Item {
     function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
     readonly property int files: Math.max(0, matches - directories)
     readonly property string subtitle: {
+        if (marked > 1) return qsTr("%1 selected").arg(marked);
         if (!ready && !searching) return "";
         if (searching)
             return searchEmpty ? qsTr("No results for ‘%1’").arg(query) : qsTr("Search Results for ‘%1’").arg(query);
@@ -126,9 +129,10 @@ Item {
         }
     }
     // Crossfade when the subtitle changes meaning (another mode, entering or
-    // leaving a search, results versus none); new numbers or query text of the
-    // same kind update in place.
-    readonly property string subtitleKind: searching ? (searchEmpty ? "none" : "results") : modes[mode % modes.length]
+    // leaving a search, results versus none, a count of marked items); new
+    // numbers or query text of the same kind update in place.
+    readonly property string subtitleKind: marked > 1 ? "marked"
+        : searching ? (searchEmpty ? "none" : "results") : modes[mode % modes.length]
     property string shownKind: ""
     onSubtitleChanged: {
         if (subtitleKind !== shownKind) swap.restart();

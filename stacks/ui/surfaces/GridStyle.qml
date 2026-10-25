@@ -77,6 +77,14 @@ QtObject {
     readonly property real hoverOpacity: 0.5
     readonly property real highlightRadius: 6
     readonly property int highlightFadeMs: 150
+    // The marquee (Marquee.qml) in the selection colour's hue at these
+    // opacities, whatever the colour's own (System accent is opaque), with
+    // a border of one whole device pixel at the window's scale, rounded; the
+    // border toned down from 0.7 (user, 2026-10-25). Released, it fades out.
+    readonly property real marqueeFillOpacity: 0.2
+    readonly property real marqueeBorderOpacity: 0.5
+    readonly property real marqueeRadius: 4
+    readonly property int marqueeFadeMs: 200
     // The header's action pill (HeaderActions): a light fill in place of the
     // tooltip's, and the glass's dark ring at this share of its strength.
     readonly property color pillFillColor: Qt.rgba(1, 1, 1, 0.1)

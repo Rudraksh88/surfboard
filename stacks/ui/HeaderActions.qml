@@ -43,6 +43,9 @@ Item {
     signal returnFocus()
     // Escape with nothing left to clear and the field closed.
     signal dismissed()
+    // Escape clears several marked Grid items before the search.
+    property bool itemsMarked: false
+    signal unmarkItems()
     width: size + gap + fieldWidth
     height: size
 
@@ -218,10 +221,12 @@ Item {
             renderType: Text.NativeRendering
             onTextChanged: actions.textEdited(text)
             onActiveFocusChanged: if (!activeFocus && !text) actions.searchOpen = false
-            // Escape clears the text and closes the field, closes an empty
-            // one, and only then dismisses the Grid.
+            // Escape clears several marked items, then clears the text and
+            // closes the field, closes an empty one, and only then dismisses
+            // the Grid.
             Keys.onEscapePressed: {
-                if (text) actions.clearAndClose();
+                if (actions.itemsMarked) actions.unmarkItems();
+                else if (text) actions.clearAndClose();
                 else if (actions.searchOpen) actions.returnFocus();
                 else actions.dismissed();
             }

@@ -1,6 +1,7 @@
 import QtQuick
 import Surfboard.Stacks.Native
 import "surfaces"
+import "Marks.js" as Marks
 
 Item {
     id: root
@@ -9,7 +10,18 @@ Item {
     property real contentOpacity: progress
     property real arrowX: width/2
     property bool filterPending: false
+    // The keyboard cursor: the item last clicked or moved to, marked or not.
     property string currentId: ""
+    // Items selected with Ctrl and Shift clicks, keys and the marquee, as in
+    // Dolphin (Marks.js has the rules): their ids in model order, reassigned
+    // on every change, and as a lookup for the cells.
+    property var marks: Marks.create()
+    property var marked: []
+    readonly property var markedSet: {
+        const set = {};
+        for (const id of marked) set[id] = true;
+        return set;
+    }
     // The pin's custom name; empty shows the folder's own.
     property string title: ""
     readonly property int currentIndex: {
@@ -64,42 +76,101 @@ Item {
 
     function resetSession() {
         actions.reset();
-        currentId = "";
+        Marks.clear(marks);
+        syncMarks();
         scroll.scrollTo(0);
     }
-    function select(index, reveal) {
+    function order() {
+        const ids = [];
+        for (let i = 0; i < source.model.count; i++) ids.push(source.model.get(i).id);
+        return ids;
+    }
+    function indexOf(id) {
+        for (let i = 0; i < source.model.count; i++)
+            if (source.model.get(i).id === id) return i;
+        return -1;
+    }
+    function syncMarks() {
+        marked = marks.marked.slice();
+        currentId = marks.cursor;
+    }
+    function modifiersOf(modifiers) {
+        return { ctrl: !!(modifiers & Qt.ControlModifier), shift: !!(modifiers & Qt.ShiftModifier) };
+    }
+    // Marks only the item at `index` (keys, search results), or with `extend`
+    // runs the range there.
+    function select(index, reveal, extend) {
         const count = source.model.count;
-        if (!count) { currentId = ""; return; }
+        if (!count) { Marks.clear(marks); syncMarks(); return; }
         index = Math.max(0, Math.min(count - 1, index));
-        currentId = source.model.get(index).id;
-        if (reveal) {
-            const top = Math.floor(index / columns) * cellHeight;
-            let y = scroll.contentY;
-            if (top < y) y = top;
-            else if (top + cellHeight > y + scroll.bodyHeight) y = top + cellHeight - scroll.bodyHeight;
-            scroll.scrollTo(Math.max(0, Math.min(scroll.bounds.hi, y)));
-        }
+        Marks.move(marks, order(), source.model.get(index).id, !!extend);
+        syncMarks();
+        if (reveal) revealIndex(index);
     }
-    function moveSelection(delta) {
+    function revealIndex(index) {
+        const top = Math.floor(index / columns) * cellHeight;
+        let y = scroll.contentY;
+        if (top < y) y = top;
+        else if (top + cellHeight > y + scroll.bodyHeight) y = top + cellHeight - scroll.bodyHeight;
+        scroll.scrollTo(Math.max(0, Math.min(scroll.bounds.hi, y)));
+    }
+    function moveSelection(delta, extend) {
         if (filterPending) return;
-        // With nothing selected, keys start at the first item (End: the last).
+        // With no cursor, keys start at the first item (End: the last).
         if (currentIndex < 0) select(delta >= source.model.count ? source.model.count - 1 : 0, true);
-        else select(currentIndex + delta, true);
+        else select(currentIndex + delta, true, extend);
     }
-    // A press on an item selects it and takes focus from the search field,
-    // which then closes if empty; a press on empty space clears the selection
-    // the same way. Hover only highlights.
-    function pick(index) {
+    function selectAll() {
+        if (filterPending) return;
+        Marks.all(marks, order());
+        syncMarks();
+    }
+    // A press on an item marks it as Dolphin does and takes focus from the
+    // search field, which then closes if empty. A plain press on a marked
+    // item keeps the others marked for a drag or the menu until it ends as a
+    // click (itemClicked). Hover only highlights.
+    property string collapseId: ""
+    function pressItem(index, modifiers, button) {
         forceActiveFocus();
-        select(index, false);
+        const id = source.model.get(index).id;
+        collapseId = Marks.press(marks, order(), id, modifiersOf(modifiers), button === Qt.RightButton) ? id : "";
+        syncMarks();
+    }
+    function itemClicked() {
+        if (collapseId) { Marks.collapse(marks, order(), collapseId); syncMarks(); }
+        collapseId = "";
+    }
+    // A press on empty space clears the selection the same way, unless Ctrl
+    // or Shift is held; a left press there may start the marquee.
+    function pressEmpty(mouse, startsMarquee) {
+        forceActiveFocus();
+        const modifiers = modifiersOf(mouse.modifiers);
+        if (!modifiers.ctrl && !modifiers.shift) { Marks.clear(marks); syncMarks(); }
+        if (startsMarquee && mouse.button === Qt.LeftButton) {
+            const point = mapToItem(band, mouse.x, mouse.y);
+            band.begin(point.x, point.y, modifiers);
+        }
     }
     function clearSelection() {
         forceActiveFocus();
-        currentId = "";
+        Marks.clear(marks);
+        syncMarks();
     }
+    // One marked item opens; several wait for the multi-item actions.
     function activateSelection() {
-        if (!filterPending && currentIndex >= 0)
-            activated(source.model.get(currentIndex).uri);
+        if (filterPending || marked.length !== 1) return;
+        const index = indexOf(marked[0]);
+        if (index >= 0) activated(source.model.get(index).uri);
+    }
+    // The cells' thumbnail squares and label rows in the rows' coordinates,
+    // for the marquee.
+    function cellRects() {
+        const cells = [];
+        for (let i = 0; i < cellRepeater.count; i++) {
+            const cell = cellRepeater.itemAt(i);
+            if (cell) cells.push({ id: cell.itemId, rects: cell.hitRects() });
+        }
+        return cells;
     }
     Connections {
         target: root.source
@@ -108,22 +179,39 @@ Item {
         // select their first match, so Enter in the field opens it; either way
         // the rows start at the top (revealing would measure the viewport
         // before the window grows to Grid size).
+        function onErrorChanged() { root.pruneMarks(); }
         function onSelectionReady() {
             root.emptySearch = !!root.source.query;
-            if (root.currentIndex >= 0) { root.select(root.currentIndex, true); return; }
+            root.pruneMarks();
+            if (root.marked.length) {
+                root.revealIndex(root.currentIndex >= 0 ? root.currentIndex : root.indexOf(root.marked[0]));
+                return;
+            }
             if (actions.text) root.select(0, false);
             scroll.scrollTo(0);
         }
     }
+    // Items that leave the rows (a search, a refresh, a folder that fails and
+    // empties them) leave the selection. The Grid's rows change only with a
+    // new selection or an error (FolderSource.incremental).
+    function pruneMarks() {
+        Marks.prune(marks, order());
+        syncMarks();
+    }
     Keys.onPressed: event => {
+        // Shift extends the range with the arrows, Home and End.
+        const extend = !!(event.modifiers & Qt.ShiftModifier);
         if (event.key === Qt.Key_Escape) {
-            if (actions.text) actions.clearAndClose(); else root.dismissed();
-        } else if (event.key === Qt.Key_Right) moveSelection(1);
-        else if (event.key === Qt.Key_Left) moveSelection(-1);
-        else if (event.key === Qt.Key_Down) moveSelection(columns);
-        else if (event.key === Qt.Key_Up) moveSelection(-columns);
-        else if (event.key === Qt.Key_Home) moveSelection(-source.model.count);
-        else if (event.key === Qt.Key_End) moveSelection(source.model.count);
+            // Several marked items clear first, then the search.
+            if (marked.length > 1) clearSelection();
+            else if (actions.text) actions.clearAndClose(); else root.dismissed();
+        } else if (event.key === Qt.Key_Right) moveSelection(1, extend);
+        else if (event.key === Qt.Key_Left) moveSelection(-1, extend);
+        else if (event.key === Qt.Key_Down) moveSelection(columns, extend);
+        else if (event.key === Qt.Key_Up) moveSelection(-columns, extend);
+        else if (event.key === Qt.Key_Home) moveSelection(-source.model.count, extend);
+        else if (event.key === Qt.Key_End) moveSelection(source.model.count, extend);
+        else if (event.key === Qt.Key_A && (event.modifiers & Qt.ControlModifier)) selectAll();
         else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) actions.openSearch();
         else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             activateSelection();
@@ -138,7 +226,18 @@ Item {
         anchors.fill: parent
         arrowX: root.arrowX
         opacity: root.contentOpacity
-        MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onPressed: root.clearSelection() }
+        // Empty space: the plate, the gaps and the cells' own empty parts.
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            onPressed: mouse => root.pressEmpty(mouse, true)
+            onPositionChanged: mouse => {
+                const point = mapToItem(band, mouse.x, mouse.y);
+                band.drag(point.x, point.y);
+            }
+            onReleased: band.finish()
+            onCanceled: band.finish()
+        }
     }
     // Rows scroll under the header and down to the bottom edge (GridScroll):
     // the body spans the panel, on whole device pixels for its edge effect.
@@ -153,9 +252,11 @@ Item {
         rowsHeight: Math.ceil(root.source.model.count / root.columns) * root.cellHeight
         glassBackdrop: backdrop
         Repeater {
+            id: cellRepeater
             model: root.visible ? root.source.model : null
             delegate: Item {
                 id: cell
+                required property var model
                 required property int index
                 required property string name
                 required property string uri
@@ -169,7 +270,8 @@ Item {
                 required property string app
                 required property string app_kind
                 required property string app_icon
-                readonly property bool current: index === root.currentIndex
+                readonly property string itemId: model.id
+                readonly property bool current: root.markedSet[itemId] === true
                 readonly property bool hovered: cellPointer.containsMouse
                 width: root.cellWidth; height: root.cellHeight
                 readonly property real targetX: root.snap((index % root.columns) * width)
@@ -180,6 +282,14 @@ Item {
                 y: targetY * root.progress + (scroll.contentY+scroll.bodyHeight-height/2) * (1-root.progress)
                 opacity: root.contentOpacity
                 scale: 0.5 + 0.5 * root.progress
+                function hitRects() {
+                    const rects = [{ left: targetX + box.x, top: targetY + box.y,
+                                     right: targetX + box.x + box.width, bottom: targetY + box.y + box.height }];
+                    for (const row of cellLabel.rowRects)
+                        rects.push({ left: targetX + cellLabel.x + row.left, top: targetY + cellLabel.y + row.top,
+                                     right: targetX + cellLabel.x + row.right, bottom: targetY + cellLabel.y + row.bottom });
+                    return rects;
+                }
                 Item {
                     id: box
                     x: root.snap((cell.width - width) / 2)
@@ -236,13 +346,27 @@ Item {
                     enabled: !root.filterPending
                     uri: cell.uri; icon: cell.app_icon || cell.icon; preview: cell.preview
                     clickSelects: true
-                    onSelectRequested: root.pick(cell.index)
+                    onSelectRequested: (modifiers, button) => root.pressItem(cell.index, modifiers, button)
+                    onSelectClicked: root.itemClicked()
                     onActivated: uri => root.activated(uri)
                     onMenuRequested: (anchor, uri, position) => root.menuRequested(anchor, uri, position)
-                    onDragRequested: (uri, icon, preview) => root.dragRequested(uri, icon, preview)
+                    onDragRequested: (uri, icon, preview) => { root.collapseId = ""; root.dragRequested(uri, icon, preview); }
                 }
             }
         }
+    }
+    // Over the visible rows, below the header.
+    Marquee {
+        id: band
+        objectName: "stackGridMarquee"
+        scroll: scroll
+        x: scroll.x
+        y: scroll.y + root.headerHeight
+        width: scroll.width
+        height: scroll.bodyHeight
+        onStarted: modifiers => Marks.marqueeStart(root.marks, modifiers)
+        onMoved: rect => { Marks.marqueeMove(root.marks, root.order(), Marks.hits(rect, root.cellRects())); root.syncMarks(); }
+        onFinished: Marks.marqueeEnd(root.marks)
     }
     // The header pill's own blur, shown by the scroll edges while rows are
     // scrolled under the header.
@@ -286,10 +410,11 @@ Item {
         width: parent.width; height: root.headerHeight
         hoverEnabled: true
         acceptedButtons: Qt.AllButtons
-        onPressed: root.clearSelection()
+        onPressed: mouse => root.pressEmpty(mouse, false)
     }
     GridHeader {
         id: header
+        objectName: "stackGridHeader"
         x: 30
         width: actions.x - x - 16
         height: root.headerHeight
@@ -303,6 +428,7 @@ Item {
         bytes: root.source.bytes
         ready: root.source.selected
         busy: root.filterPending || root.source.busy
+        marked: root.marked.length
         onModeChosen: mode => root.subtitleModeChosen(mode)
     }
     // Open in file manager and Search, from 25 px in and 23 px down (mockup).
@@ -315,7 +441,13 @@ Item {
         onOpenFolder: root.activated(root.source.folderUri)
         onTextEdited: text => root.filterChanged(text)
         onActivate: root.activateSelection()
-        onLeave: { root.forceActiveFocus(); root.moveSelection(0); }
+        itemsMarked: root.marked.length > 1
+        onUnmarkItems: { Marks.clear(root.marks); root.syncMarks(); }
+        // Back from the field: the first result if nothing is marked.
+        onLeave: {
+            root.forceActiveFocus();
+            if (!root.marked.length) root.moveSelection(0);
+        }
         onReturnFocus: root.forceActiveFocus()
         onDismissed: root.dismissed()
     }

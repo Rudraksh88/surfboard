@@ -133,6 +133,13 @@ private slots:
             writeEntry(data + QStringLiteral("/mime/application/x-surfboard-fixture.xml"), fixtureMime);
             writeEntry(recorder(), "#!/bin/sh\nIFS='|'\necho \"$*\" >> '" + openedLog().toUtf8() + "'\n");
             makeExecutable(recorder());
+            // The packaged service menu, shadowing an installed one of the
+            // same name. KIO runs only executable local service menus.
+            const auto serviceMenus = data + QStringLiteral("/kio/servicemenus");
+            QVERIFY(QDir().mkpath(serviceMenus));
+            QFile::remove(serviceMenus + QStringLiteral("/surfboard-add.desktop"));
+            QVERIFY(QFile::copy(QStringLiteral(SURFBOARD_SERVICE_MENU), serviceMenus + QStringLiteral("/surfboard-add.desktop")));
+            makeExecutable(serviceMenus + QStringLiteral("/surfboard-add.desktop"));
             writeEntry(applications + QStringLiteral("/surfboard-fixture-opener.desktop"),
                 "[Desktop Entry]\nType=Application\nName=Fixture Opener\nExec=" + recorder().toUtf8()
                     + " %F\nMimeType=application/x-surfboard-fixture;\n");
@@ -664,6 +671,65 @@ private slots:
             QVERIFY(!menu->findChild<QAction *>(QStringLiteral("stackAddToDock")));
             closeMenu(menu);
         }
+
+        // Folders go in as stacks: one alone (once, the service menu's own
+        // left out), or with installed launchers; not with anything else.
+        const auto subfolder = folder.filePath(QStringLiteral("with space/Sub folder"));
+        QVERIFY(QDir().mkpath(subfolder));
+        menu = showMenu(subfolder);
+        QVERIFY(menu);
+        QCOMPARE(countActions(menu, QStringLiteral("Add to Dock")), 1);
+        pin = menu->findChild<QAction *>(QStringLiteral("stackAddToDock"));
+        QVERIFY(pin && pin->isEnabled());
+        pin->trigger();
+        QCOMPARE(pinned.count(), 3);
+        QCOMPARE(pinned.last().first().toStringList(), urisOf({subfolder}));
+        closeMenu(menu);
+        menu = showItemsMenu({subfolder, installed});
+        QVERIFY(menu);
+        pin = menu->findChild<QAction *>(QStringLiteral("stackAddToDock"));
+        QVERIFY(pin && pin->isEnabled());
+        pin->trigger();
+        QCOMPARE(pinned.last().first().toStringList(), urisOf({subfolder, installed}));
+        closeMenu(menu);
+        for (const auto &paths : {QStringList{subfolder, text}, QStringList{subfolder, renamed}}) {
+            menu = showItemsMenu(paths);
+            QVERIFY(menu);
+            QVERIFY(!menu->findChild<QAction *>(QStringLiteral("stackAddToDock")));
+            closeMenu(menu);
+        }
+    }
+    void dolphinServiceMenuTakesLaunchersAndFolders() {
+        if (!isolatedDataHome()) QSKIP("Run through ctest: the service menu needs a data home of its own.");
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto launcher = folder.filePath(QStringLiteral("surfboard-fixture.desktop"));
+        writeEntry(launcher, launcherEntry);
+        const auto sub = folder.filePath(QStringLiteral("Sub"));
+        QVERIFY(QDir().mkdir(sub));
+        const auto text = folder.filePath(QStringLiteral("notes.txt"));
+        writeFile(text);
+        // Outside the dock (not pinnable) the stack shows KIO's service menus
+        // as they are, so its Add to Dock is the service menu's.
+        QQuickWindow window;
+        window.resize(320, 240); window.show();
+        FileActions actions(window.contentItem());
+        auto offered = [&](const QStringList &paths) {
+            actions.showItemsMenu(window.contentItem(), urisOf(paths), QPointF(50, 50));
+            if (!QTest::qWaitFor([] { return QApplication::activePopupWidget(); })) return -1;
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            const auto count = int(countActions(menu, QStringLiteral("Add to Dock")));
+            menu->close();
+            QTest::qWaitFor([&] { return !actions.interacting(); });
+            return count;
+        };
+        // Every selected item must match one of its types, each its own.
+        QCOMPARE(offered({launcher}), 1);
+        QCOMPARE(offered({sub}), 1);
+        QCOMPARE(offered({sub, launcher}), 1);
+        QCOMPARE(offered({sub, text}), 0);
+        QCOMPARE(offered({launcher, text}), 0);
+        QCOMPARE(offered({text}), 0);
     }
     void selectionMenuActsOnEveryItem() {
         QTemporaryDir folder;

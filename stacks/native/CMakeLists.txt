@@ -58,6 +58,9 @@ if(BUILD_TESTING)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     qt_add_executable(fileactions-test fileactions_test.cpp)
     target_link_libraries(fileactions-test PRIVATE stacks-native Qt6::Test Qt6::Widgets KF6::KIOWidgets)
+    # The packaged Dolphin service menu, tested against KIO's own matching.
+    target_compile_definitions(fileactions-test PRIVATE
+        SURFBOARD_SERVICE_MENU="${CMAKE_CURRENT_SOURCE_DIR}/../../packaging/surfboard-add.desktop")
     add_test(NAME fileactions COMMAND fileactions-test)
     # KSycoca indexes a fixture app in a data home of its own and caches there.
     set_tests_properties(fileactions PROPERTIES

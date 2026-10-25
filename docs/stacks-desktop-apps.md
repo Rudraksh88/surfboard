@@ -408,7 +408,8 @@ user's live check.
   can disagree for a moment after an install, before KSycoca rebuilds; the
   host's refusal then shows as a notification.
 - Dolphin's own Add to Dock (the service menu, `surfboard --pin`) still
-  appends at the end. The user keeps it so: a planned "fix pins in place"
+  appends at the end. Since 2026-10-26 it and the stack menu also take
+  folders ([stacks-grid-multiselect.md](stacks-grid-multiselect.md)). The user keeps it so: a planned "fix pins in place"
   feature will change how pins move. It no longer fails silently: since
   2026-10-26 it pins what it can and names the rest in a notification
   ([stacks-grid-multiselect.md](stacks-grid-multiselect.md), after slice 3).

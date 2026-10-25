@@ -266,3 +266,29 @@ choice). Rig (`dropprobe/pinprobe.py`, debug dock on a disposable config):
 `Pin` over gdbus with a text file and KCalc pinned nothing and posted
 nothing; the new client against the installed package 65 dock fell back to
 `Pin` and failed as before.
+
+## Add to Dock on folders — 2026-10-26
+
+A mix with a text file shows no Add to Dock in Dolphin or in the stack menu,
+by design: KIO shows a service menu only when every selected item matches one
+of its types (`KFileItemActions` `checkTypesMatch`: each item any-of the
+`MimeType` list, items may match different entries), and the stack menu
+offers it only when every item can be pinned; a mixed selection goes by drag.
+Neither offered folders, which drops and `surfboard --pin` pin as stacks. The
+user chose to add them:
+
+- `packaging/surfboard-add.desktop` (and `scripts/install-desktop.sh`'s copy)
+  declare `MimeType=application/x-desktop;inode/directory;`: launchers and
+  folders, alone or together. Dolphin also offers service menus for folders on
+  the empty-space menu, applied to the folder on view, so Add to Dock there
+  pins the folder you are in (accepted by the user as useful).
+- The stack menu offers Add to Dock when every selected item is a folder or an
+  installed launcher (one launcher not installed still shows it disabled,
+  saying why). Folders land where a stack's Add to Dock puts apps, before the
+  dock's first separator.
+- Evidence: `fileactions_test.cpp`, a folder alone (once: the service menu's
+  copy is left out in the dock-hosted stack), a folder with an installed
+  launcher (both URIs), none with a text file or a renamed launcher; and the
+  packaged service menu itself under KIO's matching, from the test's own data
+  home: shown for a launcher, a folder, both; not with a text file. The same
+  test fails with the old `MimeType` (a folder alone got none).

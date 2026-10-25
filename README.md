@@ -36,7 +36,8 @@ Ctrl+C. Keep it beside `surfboard` when packaging or copying binaries; if it
 is missing, launches fail loudly on stderr (there is no unisolated fallback).
 
 The installer also adds Dolphin's top-level **Add to Dock** service-menu action
-for `.desktop` launchers. With the dock running, the same path is available from
+for `.desktop` launchers and folders, alone or together (on a folder's empty
+space it pins that folder). With the dock running, the same path is available from
 a shell:
 
 ```

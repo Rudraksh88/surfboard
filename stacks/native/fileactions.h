@@ -15,7 +15,7 @@ class FileActions : public QQuickItem {
     QML_ELEMENT
     Q_PROPERTY(bool interacting READ interacting NOTIFY interactingChanged)
     Q_PROPERTY(bool dragging READ dragging NOTIFY interactingChanged)
-    // Whether a launcher's menu offers Add to Dock (only a dock-hosted stack).
+    // Whether menus offer Add to Dock (only a dock-hosted stack).
     Q_PROPERTY(bool pinnable MEMBER m_pinnable NOTIFY pinnableChanged)
 public:
     explicit FileActions(QQuickItem *parent = nullptr);
@@ -50,7 +50,8 @@ signals:
     void interactingChanged();
     void pinnableChanged();
     void actionAccepted();
-    // Add to Dock on launchers: their encoded file URIs, for the host to pin.
+    // Add to Dock on launchers and folders: their encoded file URIs, for the
+    // host to pin.
     void pinRequested(const QStringList &uris);
     // accepted: a target took the drop; false when it was cancelled or refused.
     void dragFinished(bool accepted);

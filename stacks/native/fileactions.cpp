@@ -332,13 +332,14 @@ void FileActions::buildMenu(QQuickItem *anchor, const KFileItemList &items, cons
     // file, several launchers included; theirs are one launcher's.
     if (service || (!single && properties.mimeType() == QLatin1String("application/x-desktop") && item.isLocalFile()))
         dropKioLauncherActions(menu, beforeOpenWith, url.toLocalFile());
-    // Several launchers are added together only when every one is an
-    // installed app.
-    const bool launchers = std::all_of(items.cbegin(), items.cend(), [single](const KFileItem &each) {
+    // Folders (as stacks) and launchers; several only when every one is a
+    // folder or an installed app, as the Dolphin service menu shows for
+    // folders and launchers alone.
+    const bool addable = std::all_of(items.cbegin(), items.cend(), [single](const KFileItem &each) {
         const auto path = each.url().toLocalFile();
-        return each.isLocalFile() && applicationFor(path) && (single || installedLauncher(path));
+        return each.isLocalFile() && (each.isDir() || (applicationFor(path) && (single || installedLauncher(path))));
     });
-    if (launchers && m_pinnable) {
+    if (addable && m_pinnable) {
         QStringList uris;
         for (const auto &each : urls) uris << QString::fromUtf8(each.toEncoded());
         // The service menu's icon, so both read as one action. In the Open
@@ -348,7 +349,7 @@ void FileActions::buildMenu(QQuickItem *anchor, const KFileItemList &items, cons
         connect(pin, &QAction::triggered, this, [this, uris] { emit pinRequested(uris); });
         const auto last = menu->actions().constLast();
         menu->insertAction(last->isSeparator() ? last : nullptr, pin);
-        if (single && !installedLauncher(url.toLocalFile())) {
+        if (single && !item.isDir() && !installedLauncher(url.toLocalFile())) {
             pin->setEnabled(false);
             pin->setToolTip(missing
                 ? tr("%1 isn't installed, so it can't be added to the Dock.").arg(launcherName(url.toLocalFile()))

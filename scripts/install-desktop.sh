@@ -67,13 +67,15 @@ install_entry surfboard-thumbnailer zkde_screencast_unstable_v1 0
 
 # Current KDE service menus live under GenericDataLocation/kio/servicemenus.
 # Keep this action top-level and local-file-only: the host deliberately accepts
-# desktop launcher paths/file URIs, not arbitrary remote KIO URLs.
+# desktop launcher and folder paths/file URIs, not arbitrary remote KIO URLs.
+# Launchers and folders, alone or together (KIO shows it when every selected
+# item matches one of the types); on a folder's empty space it pins that folder.
 dock_bin="$(readlink -f "$(dirname "$0")/../target/${profile}/surfboard")"
 mkdir -p "$service_menus"
 cat > "$service_menus/surfboard-add.desktop" <<EOF
 [Desktop Entry]
 Type=Service
-MimeType=application/x-desktop;
+MimeType=application/x-desktop;inode/directory;
 Actions=addToDock;
 X-KDE-Priority=TopLevel
 X-KDE-Protocols=file

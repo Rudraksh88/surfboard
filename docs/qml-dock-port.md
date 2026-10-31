@@ -1105,6 +1105,45 @@ Restart Surfboard only.
 "Asterisk Badge actually looks better than it was in webkit." "Settings
 feels just like before."
 
+**The count badge's label (releases 83–84, user-verified).**
+The user saw the count off centre and pixellated (the asterisk was crisp).
+
+- Pixellated: the label was `Text.NativeRendering`, a FreeType bitmap at
+  the resting size inside the art, which the zoom scales; magnified, the
+  rig shows the "3" as stretched texels. WebKit drew the badge in a
+  full-zoom box (parity 25.6), so its glyph never upsampled. The label is
+  now `Text.CurveRendering`: the outlines are drawn in the shader, sharp at
+  any scale, as the asterisk's shapes are. Unhinted
+  (`PreferNoHinting`), so its metrics match the outlines.
+- Off centre: the page centred the line box and the user had added a lift
+  by hand (parity 26.14); the port carried the lift onto Qt's different line
+  box, and `anchors.centerIn` rounds to whole logical px (1.5 device px).
+  The label is now placed so its ink (`TextMetrics.tightBoundingRect` of
+  the string) is centred on the badge, with explicit x/y and no offsets.
+- Measured, the ink box's centre against the badge circle's, device px
+  (dx right, dy down):
+
+  | | Rest | Magnified |
+  |---|---|---|
+  | WebKit (`web-fix1`) | 0, −2 | −0.5, −2 |
+  | Release 82 (`qml-s5full`) | +1, −2 | +1.5, −3.5 |
+  | Release 83 (`qml-s6badge1`, `qml-pkg83`) | 0, −1 | 0, −1 |
+
+  The remaining −1 is within the threshold measure's noise. Release 83's
+  stare shots differ from release 82 only on the digit.
+- **Release 84.** Live, the user kept the lighter outlines ("looks exactly
+  like macOS") but saw 2 and 4 sit lower than 3 and 5. The rig's new
+  `badgecounts` step (counts 2–9) shows the rule is the digit's bottom, not
+  its parity: ink boxes come back whole-pixel, so a round bottom (3, 5, 6,
+  8, 9) rounds a pixel below the baseline and a flat one (2, 4, 7) does
+  not. Centred on their own boxes, the flat digits sat 1–1.5 device px
+  lower when magnified (dy +0.5 to +1.0 against −0.5). Now the vertical
+  centre is one band for every digit (the ink of "0123456789") and the
+  horizontal centre is the count's advance (tabular digits are drawn centred
+  in it; their ink boxes put 2, 5 and 7 up to 1 px right). Release 84,
+  every digit 2–9 at rest and magnified: dx −0.5 to +0.5, dy −1 to −0.5.
+  The user, live: "Its fixed."
+
 **Not covered:**
 
 - Deleting the WebKit dock path (App.svelte's dock half, `DockView::web()`,

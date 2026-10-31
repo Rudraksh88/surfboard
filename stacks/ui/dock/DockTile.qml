@@ -347,18 +347,42 @@ Item {
                                         border.width: 1
                                         border.color: tile.badgeSettings.outline_color || "#585858"
                                     }
+                                    // The count's ink, centred on the badge: the line box
+                                    // the page centred (plus its hand-tuned lift) left the
+                                    // digits off centre. Drawn as outlines, so the zoom's
+                                    // scale keeps it sharp, as the asterisk's shapes are;
+                                    // unhinted, so the metrics match the outlines.
+                                    // Not on each count's own ink box: those come back
+                                    // whole-pixel, so a round bottom (3, 5, 6, 8, 9) rounds a
+                                    // pixel below the baseline and a flat one (2, 4, 7) does
+                                    // not, and the flat digits sat 1-1.5 device px lower.
+                                    // Across: the count's advance (tabular digits are drawn
+                                    // centred in it). Up and down: one band for every digit.
+                                    TextMetrics {
+                                        id: ink
+                                        font: label.font
+                                        text: label.text
+                                    }
+                                    TextMetrics {
+                                        id: digits
+                                        font: label.font
+                                        text: "0123456789"
+                                    }
                                     Text {
                                         id: label
                                         visible: !badge.asterisk
-                                        anchors.centerIn: parent
-                                        anchors.verticalCenterOffset: -0.5
+                                        // Explicit, not anchored: a centring anchor rounds to
+                                        // whole logical px (alignWhenCentered).
+                                        x: (badge.width - ink.advanceWidth) / 2
+                                        y: badge.height / 2 - baselineOffset - (digits.tightBoundingRect.y + digits.tightBoundingRect.height / 2)
                                         text: tile.badgeLabel === "\u0000" ? "" : tile.badgeLabel
                                         color: tile.badgeSettings.text_color || "#ECECEC"
                                         font.family: tile.fontFamily
                                         font.pixelSize: badge.fontSize
                                         font.weight: Font.DemiBold
                                         font.features: { "tnum": 1 }
-                                        renderType: Text.NativeRendering
+                                        font.hintingPreference: Font.PreferNoHinting
+                                        renderType: Text.CurveRendering
                                     }
                                     // The page's asterisk SVG: a 24-unit box with three
                                     // 14-unit strokes, width 3, round caps, through its

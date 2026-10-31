@@ -948,6 +948,44 @@ causes, user-verified ("Now it feels correct").
   - stare, dodge and cold-hidden shots are unchanged, in both the checkout
     run and the installed release 79.
 
+**The track's length, from the keyframes (release 81, user-verified).**
+
+- **Tried and rejected: front-loading the track.** Spending the extra travel
+  while the row is below the edge does not work. The hidden row sits only
+  the 12 px gap below the edge, so a hop at its apex is back on screen 25–67
+  ms into a reveal. Simulated for the user's geometry, `(1 − p)^k` with k =
+  2–4 hides almost none of the travel, and raises the bouncing icon's
+  visible peak speed from 1.33× to 1.6–2.3× the row's.
+- **Release 80 (test, not committed): only what the hop needs.** The page's
+  clearance has a 30 px floor, takes every bounce variant, and ignores the
+  edge gap. The running variant's exact hop, beyond the gap, plus 2 px is
+  17 px instead of 30 at base 58 (speed 1.19× instead of 1.33×). The user:
+  the same to the eye, no glitches.
+- **Release 81: both values come from the keyframe data that plays the
+  bounce.** `lib/keyframes.mjs` gains `peakOverflow`, the highest point of
+  the face's top during one iteration, read at every keyframe plus 240
+  samples (for curves that overshoot), and `hopAbove`, which adds the
+  magnified face's own growth. Three places use it instead of hand-written
+  variant terms:
+  - the slide's track, for the hops that can be running (those playing
+    now, and the one a launch would start) at the zoom at the ramp's end;
+  - the parked hidden track: every launch animation at full zoom, so a
+    launch starting or the setting changing while hidden needs no re-park;
+  - the window's bounce headroom.
+  - On top: an explicit allowance for anything a launching tile draws
+    above its face (`launchBleed`, 0 today; icon shadows' upward reach goes
+    there once they are drawn) and 2 px for device-pixel rounding.
+  - Adding, removing or tuning a launch animation is then a change to its
+    keyframes only. The table in `lib/slide.mjs` from release 80 is gone.
+- **Measured:**
+  - unit tests match the hand-written rises (a 27 px, c 0.42·size, m
+    0.38·size);
+  - the window height is unchanged (240);
+  - variants a, c and m held at their apex while parked hidden show
+    nothing;
+  - the installed release 81 equals release 79 on stare, the held startup,
+    dodge, the bounce held while hidden, and the cold-hidden start.
+
 **Not covered yet:**
 
 - The login's real timing (the rig's `hoststart` is a warm restart).
@@ -971,7 +1009,8 @@ causes, user-verified ("Now it feels correct").
 ## Fix in the port (user, 2026-10-31)
 
 Behaviour of the current dock that the port changes on purpose. These are not
-fixed in the WebKit build. All three are implemented in slice 3 (see its log).
+fixed in the WebKit build. The first three are implemented in slice 3, the
+last in slice 5 (see their logs).
 
 - **A launch keeps bouncing after its process ends.** The user confirmed this
   live on 2026-10-31.
@@ -1011,3 +1050,11 @@ fixed in the WebKit build. All three are implemented in slice 3 (see its log).
   - Duration and curve start from the row slide (220 ms,
     `cubic-bezier(0.22, 1, 0.36, 1)`); the user judges them live.
   - Parity for this item is "smooth", not "same as WebKit".
+- **A bouncing icon races its row through a hide or reveal** (user,
+  2026-10-31, under hide/reveal spam). The page's hidden track scales a
+  clearance at the live zoom by `(1 − p)`. With the zoom arming under the
+  pointer, that clearance triples mid-reveal (30 → 107 px at a maximum
+  zoom of 2): the icon drops while the row rises, then rushes up.
+  - Port: the track is linear in each ramp's progress, from where it was to
+    where the ramp must end.
+  - Its lengths are the exact hop heights read from the launch keyframes.

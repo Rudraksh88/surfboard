@@ -10,6 +10,7 @@ import Quickshell
 import Quickshell.Wayland
 import Surfboard.Stacks.Native
 import "lib/dock-geometry.mjs" as Geometry
+import "lib/keyframes.mjs" as Keyframes
 import "lib/task-groups.mjs" as Groups
 
 Scope {
@@ -145,7 +146,7 @@ Scope {
         const tooltipH = 20 + 2 * ((surfaceSettings.tooltip || {}).padding_y || 6);
         const hover = g.plateHeight + Math.ceil(g.zoomBump * g.base) + tooltipH + g.tooltipGap + 8;
         const drag = 150 + g.padBottom + g.base / 2 + (g.base * 1.25) / 2 + 4;
-        const bounce = g.padBottom + g.base + Geometry.hiddenLaunchBounceClearance(g.base, g.base * (1 + g.zoomBump));
+        const bounce = g.padBottom + g.base + Math.ceil(hopAbove(Keyframes.launchNames(), g.base, 1 + g.zoomBump));
         return Math.ceil(Math.max(hover, drag, bounce)) + fill;
     }
 
@@ -418,6 +419,24 @@ Scope {
     // A drag holds the row's arrangement; drags and drops freeze the zoom.
     function dragHeld() { return drag.active; }
     function zoomFrozen() { return drag.active || externalDrop.active || tileSet.dropSettling; }
+    // How far above a tile's resting BASE box a launch hop of `names` reaches
+    // at icon scale `scale`, read from the keyframes (lib/keyframes.mjs), plus
+    // what a launching tile draws above its face.
+    function hopAbove(names, base, scale) {
+        return Keyframes.hopAbove(names, base, scale, Geometry.launchBounceRise(scale)) + launchBleed;
+    }
+    // Drawn above a launching tile's face: nothing today. Icon shadows' upward
+    // reach goes here once they are drawn (a launching tile has no badge).
+    readonly property real launchBleed: 0
+    // The hops a slide must clear: those playing now and the one a launch
+    // would start.
+    function hopNames() {
+        const names = motion.names("bounce");
+        const next = tileSet.bounceName();
+        if (names.indexOf(next) < 0) names.push(next);
+        return names;
+    }
+
     // Every tile's raster decoded (the startup reveal's decode wait).
     function iconsDecoded() {
         for (let i = 0; i < tileRepeater.count; i++) {

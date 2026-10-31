@@ -50,6 +50,16 @@ Item {
         records = next;
     }
 
+    // The animation names playing in `slot` on any tile.
+    function names(slot) {
+        const out = [];
+        for (const key in records) {
+            const record = records[key][slot];
+            if (record && out.indexOf(record.name) < 0) out.push(record.name);
+        }
+        return out;
+    }
+
     function running(key, slot) {
         const entry = records[key];
         return Boolean(entry && entry[slot]);

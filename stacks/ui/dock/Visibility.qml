@@ -5,7 +5,7 @@
 // host gates the stream and the acks by generation.
 import QtQuick
 import "lib/slide.mjs" as Slide
-import "lib/dock-geometry.mjs" as Geometry
+import "lib/keyframes.mjs" as Keyframes
 
 Item {
     id: vis
@@ -40,18 +40,28 @@ Item {
     // The row's offset below its rest: the hidden class, or the ramp's inline
     // translate. No opacity is involved, as in the page.
     readonly property real offset: hidden ? liveTravel : Slide.slideOffset(progress, travel)
-    // A bouncing tile's extra track below the edge (parity 10a): the worst case
-    // while parked hidden; during a ramp, linear in its progress from where
-    // the track was to where it must end (lib/slide.mjs trackOffset).
+    // A bouncing tile's extra track below the edge (parity 10a), so its hop
+    // stays under the edge with the row at its hidden rest, which is the
+    // edge gap below it. Parked hidden: any launch animation at full zoom, so
+    // a launch starting or the setting changing needs no re-park. During a
+    // ramp: linear in its progress from where the track was to where it must
+    // end (lib/slide.mjs trackOffset), so the icon keeps a constant ratio of
+    // the row's speed. Hop heights come from the keyframes (dock.hopAbove).
     property real trackFrom: 0
     property real trackEnd: 0
+    // Device-pixel rounding of the row and the tile.
+    readonly property real trackMargin: 2
+    readonly property real parkedTrack: trackFor(Keyframes.launchNames(), 1)
     readonly property real bounceOffset: hidden && progress === 0
-        ? clearanceAt(1)
+        ? parkedTrack
         : Slide.trackOffset(progress, from, target, trackFrom, trackEnd)
-    function clearanceAt(zoom) {
-        const base = dock.layoutGeometry.base;
-        return Geometry.hiddenLaunchBounceClearance(base, base * (1 + dock.geometry.zoomBump * zoom));
+    function trackFor(names, zoom) {
+        const above = dock.hopAbove(names, dock.layoutGeometry.base, 1 + dock.geometry.zoomBump * zoom);
+        return Math.max(0, Math.ceil(above - Slide.VISIBILITY_EDGE_GAP + trackMargin));
     }
+    // What a ramp's hidden end needs: the hops that can be running, at the
+    // zoom then.
+    function needAt(zoom) { return trackFor(dock.hopNames(), zoom); }
 
     // SURFBOARD_REVEAL_DEBUG=1 ([slide] lines) and the SURFBOARD_SLIDE_STALL_MS
     // test scaffold: a main-thread stall between scheduling a reveal ramp and
@@ -125,12 +135,12 @@ Item {
         if (hidden) {
             // The hidden pose becomes the identical inline start pose in the
             // same frame. A bouncing tile's track drops from the parked worst
-            // case to what the zoom needs now, still off screen.
+            // case to what its hop needs at this zoom, still off screen.
             progress = 0;
             travel = liveTravel;
             from = 0;
             target = 0;
-            trackFrom = clearanceAt(magnifier.zoomAmount);
+            trackFrom = needAt(magnifier.zoomAmount);
             trackEnd = trackFrom;
             hidden = false;
         }
@@ -152,7 +162,7 @@ Item {
         progress = shown ? 1 : 0;
         from = progress;
         target = progress;
-        trackFrom = shown ? 0 : clearanceAt(1);
+        trackFrom = shown ? 0 : parkedTrack;
         trackEnd = trackFrom;
     }
     function cancelRamp() {
@@ -176,7 +186,7 @@ Item {
         // Hidden at its end, the track must clear a bounce at the zoom then.
         // A hide eases the zoom out, so one at least as long as that ease
         // ends at rest.
-        trackEnd = to === 1 ? 0 : clearanceAt(duration >= magnifier.zoomOutMs ? 0 : magnifier.zoomAmount);
+        trackEnd = to === 1 ? 0 : needAt(duration >= magnifier.zoomOutMs ? 0 : magnifier.zoomAmount);
         travel = liveTravel;
         lastStreamed = -1;
         // Always a fresh schedule: a pending finish belongs to the old ramp.

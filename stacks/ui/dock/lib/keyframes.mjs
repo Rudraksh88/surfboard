@@ -223,3 +223,41 @@ export function nextBoundary(name, start, at) {
   if (duration <= 0) return at;
   return start + Math.ceil(Math.max(0, at - start) / duration) * duration;
 }
+
+// --- how high a launch hop reaches ---------------------------------------
+// The launch animations, by name (TileSet picks the running one from the
+// launch_animation setting).
+export function launchNames() {
+  return Object.keys(ANIMATIONS).filter(name => name.startsWith('launch-'));
+}
+
+// The highest the face's top edge reaches above its resting top during one
+// iteration of `name` with live variables `vars` ({ rise, size }): a launch
+// animation scales about the face's bottom centre, so the top sits at
+// size·sy − ty above the bottom. Read from the keyframes themselves (every
+// keyframe, plus 240 samples for a curve that overshoots between them), so
+// adding or tuning an animation needs nothing else kept in sync.
+export function peakOverflow(name, vars) {
+  const animation = ANIMATIONS[name];
+  if (!animation) return 0;
+  const size = vars.size;
+  const offsets = animation.frames.map(frame => frame.at);
+  for (let i = 0; i <= 240; i++) offsets.push(i / 240);
+  let peak = 0;
+  for (const at of offsets) {
+    const pose = sample(name, Math.min(at, 0.999999) * animation.duration, vars);
+    if (!pose || !pose.transform) continue;
+    peak = Math.max(peak, size * (pose.transform.sy - 1) - pose.transform.ty);
+  }
+  return peak;
+}
+
+// How far above a tile's resting BASE box a hop of any of `names` reaches at
+// icon scale `scale`: the magnified face's own growth plus the hop. `rise`
+// is the tile's live --bounce-rise at that scale (launchBounceRise).
+export function hopAbove(names, base, scale, rise) {
+  const vars = { rise: rise, size: base * scale };
+  let peak = 0;
+  for (const name of names) peak = Math.max(peak, peakOverflow(name, vars));
+  return base * (scale - 1) + peak;
+}

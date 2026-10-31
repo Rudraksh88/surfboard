@@ -68,7 +68,10 @@ commit when you do.
     track), is user-verified at 120 Hz (release 78). In the rig, startup is
     about 95 ms quicker than WebKit to `startuprevealdone` and the dance
     starts about 265 ms sooner. The nit about a bouncing or hovered icon
-    during hide/reveal spam is fixed in release 79 (user-verified).
+    during hide/reveal spam is fixed in release 79 (user-verified). Release 81
+    reads the bounce's hidden clearance and the window's bounce headroom from
+    the launch keyframes, so adding or tuning a launch animation needs no
+    other change (user-verified).
   - QML stays opt-in (`SURFBOARD_DOCK_FRONTEND=qml`).
 - **Later.** Settings moves to QML progressively, after cutover.
 

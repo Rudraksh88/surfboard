@@ -155,3 +155,19 @@ test('startup-icon: both fill holds frame 0 through the delay and the end after'
   // The residual the page holds until it cancels the springs.
   assert.ok(Math.abs(after.transform.ty) < 0.1);
 });
+
+test('a hop height is read from the launch keyframes', async () => {
+  const { peakOverflow, hopAbove, launchNames } = await load();
+  assert.deepStrictEqual(launchNames().sort(), ['launch-bounce-a', 'launch-bounce-c', 'launch-bounce-m']);
+  const vars = { rise: 27, size: 58 };
+  // a: translate up by the rise; c: 30% up, stretched 12% from the bottom;
+  // m: 38% up.
+  close(peakOverflow('launch-bounce-a', vars), 27);
+  close(peakOverflow('launch-bounce-c', vars), 58 * 0.42);
+  close(peakOverflow('launch-bounce-m', vars), 58 * 0.38);
+  // A non-launch name or an unknown one reaches nothing.
+  assert.strictEqual(peakOverflow('nope', vars), 0);
+  // Full zoom 2 at base 58: the face grows 58 px; c's hop is the highest.
+  close(hopAbove(launchNames(), 58, 2, 40.5), 58 + 116 * 0.42);
+  close(hopAbove(['launch-bounce-a'], 58, 1, 27), 27);
+});

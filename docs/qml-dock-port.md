@@ -296,7 +296,7 @@ display at the start of slice 2.
   - Land the bounce on every end of a launch (Fix in the port).
 - **Shadows.** Settle parity open question 1 when implementing them.
 
-## Slice 1 log — 2026-10-31 (in progress)
+## Slice 1 log — 2026-10-31 (done; package releases 69–70, user-verified)
 
 **Host seam (`src/dock_view.rs`).**
 
@@ -414,7 +414,7 @@ square master PNG under `~/.cache/surfboard/dock-icons`.
 - **Pointer and drag handling in QML mode** (the host's motion and drop
   controllers have no WebView to attach to): slices 2 and 4.
 
-## Slice 2 log — 2026-10-31 (in progress)
+## Slice 2 log — 2026-10-31 (done; package release 71, user-verified)
 
 **Magnifier (`stacks/ui/dock/Magnifier.qml`).** App.svelte's
 `magnify`/`recompute`/`applyHoverForTiles`, ported line for line:
@@ -484,12 +484,23 @@ square master PNG under `~/.cache/surfboard/dock-icons`.
   - its periodic ~120 ms stalls show up in the WebKit sweeps' input too, so
     they belong to the rig, not the surface.
 
-**Open:**
+**Live, release 71 (user, 2026-10-31):** "Absolutely no shimmer", "solid
+120Hz", and the response is felt to be quicker and smoother.
 
-- **120 Hz on the user's display:** compare with the page's documented 111 fps,
-  9 ms median and 8% late frames (docs/high-refresh-rendering.md).
-- **Shimmer and mip quality,** judged live.
-- **Anchors:** the thumbnail, menu and stack anchors stream with slice 3.
+Frame statistics from 10 hover sessions (3,429 frames) on the 120 Hz panel:
+
+| | Page (docs/high-refresh-rendering.md) | QML surface |
+|---|---|---|
+| Average fps | 111 | 119.8–121.6 |
+| Median interval | 9 ms | 8.25–8.37 ms |
+| 95th percentile | – | at most 9.41 ms |
+| Worst interval | 21 ms spikes | 10.54 ms |
+| Late (over 1.5× median) | 8% | 0 in every session |
+
+- **Mips:** Qt's GPU-generated box mips sampled trilinearly are enough. The
+  host-built area-average alternative is not needed.
+- **Carried to slice 3:** the thumbnail, menu and stack anchors stream with
+  their surfaces.
 
 ## Risks and open questions
 

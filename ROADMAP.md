@@ -49,8 +49,13 @@ commit when you do.
   at the true output scale.
 - **Plan and slices:** [docs/qml-dock-port.md](docs/qml-dock-port.md).
   **Checklist:** [docs/qml-dock-parity.md](docs/qml-dock-parity.md).
-- **Status.** Slice 0 is done (parity rig and WebKit reference captures,
-  2026-10-31); slice 1 (host seam and static QML dock) is next.
+- **Status.** All three slices so far are user-verified (2026-10-31):
+  - slice 0, the parity rig and WebKit reference captures;
+  - slice 1, the host seam and static QML dock (releases 69–70);
+  - slice 2, magnification at a solid 120 Hz with no late frames and no
+    shimmer (release 71).
+  - QML stays opt-in (`SURFBOARD_DOCK_FRONTEND=qml`). Slice 3, interaction,
+    is next.
 - **Later.** Settings moves to QML progressively, after cutover.
 
 ## Active — bounded folder stacks (2026-09-21)

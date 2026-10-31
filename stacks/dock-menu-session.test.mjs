@@ -7,7 +7,7 @@ import {
   resolveCurrentMenuGroup,
   resolveOriginalWindow,
   resolveOriginalWindows,
-} from './menu-session.js';
+} from './ui/dock/lib/menu-session.mjs';
 
 test('menu tokens are monotonic within a frontend session', () => {
   const next = createMenuTokenSource({ sessionId: 'session-a' });

@@ -5,7 +5,6 @@ mod control;
 mod dock_icons;
 mod dock_qml;
 mod dock_view;
-mod drop_files;
 mod folder_icon;
 mod launcher;
 mod launch_watch;
@@ -53,10 +52,8 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::Connection;
 use wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_window::OrgKdePlasmaWindow;
-use webkit6::prelude::*;
 use dock_view::DockView;
 use settings_view::SettingsView;
-use webkit6::{UserContentManager, WebView};
 
 use pins::{Pin, PinDto};
 
@@ -189,8 +186,6 @@ struct AdvancedRuntimeStatus {
     durable_sync: RuntimeChannelStatus,
     settings_surface_mask: bool,
     thumbnail_renderer: bool,
-    /// The dock is the WebKit page, so the Web Inspector has a page to open.
-    web_inspector: bool,
 }
 
 impl AdvancedRuntimeStatus {
@@ -204,7 +199,6 @@ impl AdvancedRuntimeStatus {
             ),
             settings_surface_mask: false,
             thumbnail_renderer: sibling_binary_available("surfboard-thumbnailer"),
-            web_inspector: false,
         }
     }
 
@@ -619,15 +613,11 @@ fn main() -> glib::ExitCode {
     app.run()
 }
 
-/// What every GTK window of this executable needs, the dock's and the Settings
-/// process's alike.
+/// What every GTK window of this executable needs, the dock host's and the
+/// Settings process's alike.
 fn prepare_display() {
-    // Report true EDID physical size to WebKit's DRM vblank monitor (see monitor_shim)
-    // so it binds a real CRTC and renders at the display refresh rate instead of 60fps.
-    monitor_shim::init();
-
-    // transparent windows (the icon window is a transparent overlay). Also kill
-    // any GTK-theme CSD border/shadow (e.g. Mojave's .solid-csd 1px border).
+    // Transparent windows (the edge strip, the Settings glass). Also kill any
+    // GTK-theme CSD border/shadow (e.g. Mojave's .solid-csd 1px border).
     let provider = gtk4::CssProvider::new();
     provider.load_from_string(
         "window, window.background, window.csd, window.solid-csd { \
@@ -665,7 +655,7 @@ fn build_dock(app: &Application) {
     // a pipe write, not a spawn.
     launcher::warm_up();
     // The plate emits "PLATE_MAPPED" on stdout once its surface is really on
-    // screen; read below to re-raise the icon window above it (ZPR-25).
+    // screen; read below so the dock surface maps above it (ZPR-25).
     let plate_stdout = plate.borrow_mut().as_mut().and_then(|c| c.stdout.take());
 
     // Restore the persisted dock float mode (ZPR-9). Tell the plate NOW — before its
@@ -716,116 +706,15 @@ fn build_dock(app: &Application) {
     let _ = surface_sync_tx.try_send(SurfaceSyncRequest::from_config(&config.borrow()));
     let _ = surface_preview_tx.try_send(config.borrow().surfaces.clone());
 
-    // --- icon window: transparent webview on the Top layer, same as the plate, so
-    // the whole dock is covered by fullscreen apps like a stock Plasma panel
-    // (ZPR-25) instead of hovering over them. Sharing a layer means their relative
-    // stacking is decided by map order, so the icon window re-asserts itself above
-    // the plate via the PLATE_MAPPED handshake below. exclusive_zone(-1) lets it sit
-    // at the very bottom, over the plate (the plate window reserves the space). ---
-    let window = ApplicationWindow::builder()
-        .application(app)
-        .default_height(120)
-        .default_width(300)
-        .build();
-    window.init_layer_shell();
-    window.set_layer(Layer::Top);
-    window.set_anchor(Edge::Bottom, true);
-    // Sit flush with the screen edge (not floated up 8px like the plate) so the
-    // floating gap below the dock is still inside the window and can capture
-    // hover/click — the frontend re-floats the row with padding and extends the
-    // input region down to here (ZPR-10). The window grows by that fill; its top is
-    // unchanged, so top-anchored content doesn't shift.
-    window.set_margin(Edge::Bottom, 0);
-    window.set_exclusive_zone(-1);
-    // KWin types a layer surface from its NAMESPACE: LayerShellV1Window runs the
-    // scope string through a fixed table ("dock", "desktop", "notification", …) and
-    // anything unrecognised becomes WindowType::Normal. Normal is why the dock used
-    // to fly away — Overview/Grid/Present Windows put every non-Dock window in their
-    // heap (we animated into a tile and vanished) and Peek at Desktop flung us to a
-    // screen corner. "dock" buys the Plasma-panel treatment: excluded from the heap,
-    // drawn at our real position and faded in place by the effect, and skipped
-    // outright by Show Desktop. Stacking is unchanged (belongsToLayer() switches on
-    // the layer-shell layer, not the type), and so is the KWin window class — that
-    // comes from the executable name, so every class-keyed effect rule
-    // (better-blur-dx, Round-Corners, kinetic_*) still matches.
-    window.set_namespace(Some("dock"));
-
-    // --- webview + bridge plumbing ---
-    // Everything that talks to the dock surface goes through DockView. The
-    // surface is a QML window in its own Quickshell process
-    // (docs/qml-dock-port.md): no WebKit object exists in this process and this
-    // GTK window never maps. SURFBOARD_DOCK_FRONTEND=web selects the WebKit
-    // page instead, kept as the fallback for one release: the WebView is then
-    // `dock_web` (page load, controllers, inspector).
-    let web_surface = std::env::var("SURFBOARD_DOCK_FRONTEND").is_ok_and(|v| v == "web");
-    let ucm = web_surface.then(|| {
-        let ucm = UserContentManager::new();
-        ucm.register_script_message_handler("dock", None);
-        ucm
-    });
-    let dock_web = ucm.as_ref().map(|ucm| {
-        WebView::builder()
-            .user_content_manager(ucm)
-            .web_context(&webhost::web_context())
-            .build()
-    });
-    let webview = match &dock_web {
-        Some(dock_web) => DockView::Web(dock_web.clone()),
-        None => DockView::Qml(dock_qml::QmlDock::new()),
-    };
-    if let Some(dock_web) = &dock_web {
-        dock_web.set_background_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
-        // dev tools stay enabled, but the inspector is now reached via the dock menu's
-        // Dev section (ZPR-11), not WebKit's built-in context menu.
-        if let Some(settings) = webkit6::prelude::WebViewExt::settings(dock_web) {
-            settings.set_enable_developer_extras(true);
-            unlock_high_refresh(&settings);
-            if hover_debug_enabled() || reveal_debug_enabled() {
-                // the frontend's [hover js] / [reveal] lines, into this process's stdout
-                settings.set_enable_write_console_messages_to_stdout(true);
-            }
-        }
-        // Suppress WebKit's own right-click menu (it renders GTK-styled and clips off the
-        // bottom-anchored surface). The frontend owns every right-click: icon menu, or the
-        // dock menu on empty area — both drawn by the native Qt helper.
-        dock_web.connect_context_menu(|_, _, _| true);
-        // WebKitGTK treats trackpad pinches as native page-zoom gestures. Consume just
-        // that GDK event before WebKit's bubble-phase GtkGestureZoom sees it; ordinary
-        // wheel/trackpad scrolling must still reach the dock's window-cycling handlers.
-        let pinch_guard = gtk4::EventControllerLegacy::new();
-        pinch_guard.set_propagation_phase(gtk4::PropagationPhase::Capture);
-        pinch_guard.connect_event(|_, event| {
-            if event.event_type() == gdk::EventType::TouchpadPinch {
-                glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
-            }
-        });
-        dock_web.add_controller(pinch_guard);
-    }
-
-    // Repush the output's fractional scale whenever the compositor changes it
-    // (display-settings scale change, or the dock migrating to another output).
-    // The initial value is pushed from the Ready arm below — the page has to have
-    // a `__dock` to receive it — but scale changes after that only announce
-    // themselves here.
-    {
-        let webview = webview.clone();
-        window.connect_realize(move |win| {
-            let Some(surface) = win.surface() else {
-                return;
-            };
-            let webview = webview.clone();
-            let win = win.clone();
-            surface.connect_scale_notify(move |_| push_output_scale(&webview, &win));
-        });
-    }
+    // The dock surface: the QML dock in its own Quickshell process
+    // (src/dock_qml.rs, docs/qml-dock-port.md). Everything that talks to it goes
+    // through DockView; no WebKit object exists in this process.
+    let webview = DockView::new();
 
     // one Wayland connection, shared: dispatched on the wl thread, requests
     // (activate/close) sent from this thread. None if not on Wayland.
     let conn = Connection::connect_to_env().ok();
     let advanced_status = Rc::new(RefCell::new(AdvancedRuntimeStatus::new()));
-    advanced_status.borrow_mut().web_inspector = dock_web.is_some();
     let proxies: ProxyMap = Rc::new(RefCell::new(HashMap::new()));
     let last_json: Rc<RefCell<String>> = Rc::new(RefCell::new("[]".into()));
     let last_desktops_json: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
@@ -858,8 +747,8 @@ fn build_dock(app: &Application) {
     let sent_meta: Rc<RefCell<HashSet<String>>> = Rc::new(RefCell::new(HashSet::new()));
     let resolver = Rc::new(RefCell::new(apps::Resolver::new()));
     let pins: Rc<RefCell<Vec<Pin>>> = Rc::new(RefCell::new(pins::load()));
-    // D-Bus methods run off-thread, but pin storage and WebKit state stay on the
-    // GTK thread. Requests cross this channel and receive a synchronous reply.
+    // D-Bus methods run off-thread, but pin storage and the dock surface's
+    // channel stay on the GTK thread. Requests cross this channel and receive a synchronous reply.
     let (control_tx, control_rx) = async_channel::unbounded::<control::PinRequest>();
     {
         let webview = webview.clone();
@@ -974,18 +863,15 @@ fn build_dock(app: &Application) {
     let anchor: Rc<RefCell<Option<WlSurface>>> = Rc::new(RefCell::new(None));
     let min_geoms: Rc<RefCell<HashMap<String, (i32, i32, i32, i32)>>> =
         Rc::new(RefCell::new(HashMap::new()));
-    // last icon-window size (from Layout) so Input can centre its rect, and the
-    // last input-region dims so the region can be restored after the icon window is
-    // re-mapped to re-raise it above the plate (a re-map drops the region — ZPR-25).
+    // The dock surface's size (from Layout) and its input rect's (from Input):
+    // the edge strip's hole and the hover silhouette are computed from them.
     let icon_size: Rc<Cell<(i32, i32)>> = Rc::new(Cell::new((0, 0)));
     let last_input: Rc<Cell<(i32, i32)>> = Rc::new(Cell::new((0, 0)));
-    // Set once the icon window sits above the plate (the re-raise below, or no
-    // plate to wait for). The page holds its startup icon reveal until then, so
-    // the re-raise's brief unmap can only ever happen while the icons are
-    // invisible.
+    // Set once the plate has mapped (or there is no plate to wait for). The
+    // surface maps its window only then, so map order puts it above the plate
+    // on the shared Top layer (ZPR-25), and it holds its startup reveal until.
     let icons_stacked = Rc::new(Cell::new(false));
-    // The settings page is a lazy related WebView. Keeping only this slot means
-    // close drops the page/DOM/window buffers instead of parking them resident.
+    // The Settings process while Settings is open (src/settings_view.rs).
     let settings_session: SettingsSlot = Rc::new(RefCell::new(None));
     // The preset store scans its directory lazily and only the Settings window
     // ever asks it anything, so a session that never opens Settings does no
@@ -1011,7 +897,6 @@ fn build_dock(app: &Application) {
     let (edge_window, edge_target) = create_edge_trigger(app, &visibility_settings);
     let visibility_manager = DockVisibilityManager::new(
         config.clone(),
-        window.clone(),
         webview.clone(),
         edge_window.clone(),
         edge_target.clone(),
@@ -1029,53 +914,6 @@ fn build_dock(app: &Application) {
     {
         let manager = visibility_manager.clone();
         let motion = gtk4::EventControllerMotion::new();
-        motion.connect_enter(move |_, x, y| manager.pointer_enter(x, y));
-        let manager = visibility_manager.clone();
-        motion.connect_leave(move |_| manager.pointer_leave());
-        let manager = visibility_manager.clone();
-        motion.connect_motion(move |_, x, y| manager.pointer_motion(x, y));
-        if let Some(dock_web) = &dock_web {
-            dock_web.add_controller(motion);
-        }
-        // Tracing only: a pointer grab is what keeps motion coming here after the
-        // pointer has left (see pointer_motion), and the button press that opens a
-        // menu is the obvious candidate for holding one — so log the raw buttons and
-        // a throttled motion pulse, which together say who owns the pointer when.
-        if hover_debug_enabled() {
-            let legacy = gtk4::EventControllerLegacy::new();
-            legacy.set_propagation_phase(gtk4::PropagationPhase::Capture);
-            let last_motion = Cell::new(std::time::Instant::now());
-            legacy.connect_event(move |_, event| {
-                match event.event_type() {
-                    gdk::EventType::ButtonPress | gdk::EventType::ButtonRelease => {
-                        let button = event
-                            .downcast_ref::<gdk::ButtonEvent>()
-                            .map_or(0, gdk::ButtonEvent::button);
-                        hover_debug(&format!("{:?} button={button}", event.event_type()));
-                    }
-                    gdk::EventType::MotionNotify => {
-                        if last_motion.get().elapsed().as_millis() >= 250 {
-                            last_motion.set(std::time::Instant::now());
-                            let (x, y) = event.position().unwrap_or((f64::NAN, f64::NAN));
-                            // The button mask the compositor stamps on the event: whether
-                            // it still believes a button is down is exactly the question
-                            // when the pointer cannot reach the menu.
-                            let held = event.modifier_state();
-                            hover_debug(&format!("still fed motion {x:.0},{y:.0} buttons={held:?}"));
-                        }
-                    }
-                    _ => {}
-                }
-                glib::Propagation::Proceed
-            });
-            if let Some(dock_web) = &dock_web {
-                dock_web.add_controller(legacy);
-            }
-        }
-    }
-    {
-        let manager = visibility_manager.clone();
-        let motion = gtk4::EventControllerMotion::new();
         motion.connect_enter(move |_, x, y| manager.edge_enter(x, y));
         let manager = visibility_manager.clone();
         motion.connect_motion(move |_, x, y| manager.edge_motion(x, y));
@@ -1085,29 +923,14 @@ fn build_dock(app: &Application) {
     }
     {
         // A DnD session never produces pointer crossings, so the motion
-        // controllers above are blind to drags. These observe the drag the
-        // same way: dwell at the strip reveals the dock, presence over the
-        // icon window holds it up until WebKit's drop path finishes.
+        // controller above is blind to drags. Dwell at the strip reveals the
+        // dock; the surface reports a drag over itself (`surfacedrag`).
         let manager = visibility_manager.clone();
         let drag = gtk4::DropControllerMotion::new();
         drag.connect_enter(move |_, x, y| manager.drag_strip_enter(x, y));
         let manager = visibility_manager.clone();
         drag.connect_leave(move |_| manager.drag_strip_leave());
         edge_target.add_controller(drag);
-
-        let manager = visibility_manager.clone();
-        let drag = gtk4::DropControllerMotion::new();
-        drag.connect_enter(move |_, _, _| manager.drag_dock_enter());
-        let manager = visibility_manager.clone();
-        drag.connect_leave(move |_| manager.drag_dock_leave());
-        if let Some(dock_web) = &dock_web {
-            dock_web.add_controller(drag);
-        }
-    }
-    // WebKit shows the page only a drop's first file; the host reads the rest.
-    let dropped_files = drop_files::DroppedFiles::default();
-    if let Some(dock_web) = &dock_web {
-        dropped_files.attach(dock_web);
     }
     {
         let manager = visibility_manager.clone();
@@ -1176,7 +999,7 @@ fn build_dock(app: &Application) {
         });
     }
 
-    // Svelte -> Rust
+    // Dock surface -> host
     {
         let proxies = proxies.clone();
         let last_json = last_json.clone();
@@ -1188,7 +1011,6 @@ fn build_dock(app: &Application) {
         let webview = webview.clone();
         let resolver = resolver.clone();
         let pins = pins.clone();
-        let win = window.clone();
         let plate = plate.clone();
         let tooltip = tooltip.clone();
         let menu_helper = menu_helper.clone();
@@ -1213,7 +1035,6 @@ fn build_dock(app: &Application) {
         let recent_request_tx = recent_request_tx.clone();
         let visibility_manager = visibility_manager.clone();
         let icons_stacked = icons_stacked.clone();
-        let dropped_files = dropped_files.clone();
         let dock_surface = webview.clone();
         let on_dock_message: Rc<dyn Fn(&str)> = Rc::new(move |raw: &str| {
             let raw = raw.to_string();
@@ -1280,14 +1101,10 @@ fn build_dock(app: &Application) {
                     push_system_font(&webview);
                     push_layout_settings(&webview, &config.borrow().layout);
                     push_behavior_settings(&webview, &config.borrow().behavior);
-                    push_output_scale(&webview, &win);
                     if icons_stacked.get() {
                         push_icons_stacked(&webview);
                     }
                     visibility_manager.sync_frontend();
-                    if hover_debug_enabled() {
-                        webview.call("setHoverDebug", "true");
-                    }
                     if let Some(ms) = std::env::var("SURFBOARD_SLIDE_STALL_MS")
                         .ok()
                         .and_then(|v| v.parse::<u32>().ok())
@@ -1362,30 +1179,6 @@ fn build_dock(app: &Application) {
                     push_thumbs_config(&webview, &config.borrow());
                     settings_changed(&settings_session, &settings_revision, &config.borrow());
                 }
-                bridge::Command::SetSurfaceSettings { settings } => {
-                    let next = apply_surface_settings(
-                        settings.clone(),
-                        &config,
-                        &webview,
-                        &plate,
-                        &tooltip,
-                        &surface_preview_tx,
-                        &settings_session,
-                        &settings_revision,
-                    );
-                    persist_surface_settings(&config, &surface_sync_tx, &next);
-                }
-                bridge::Command::SetLayoutSettings { settings } => {
-                    apply_layout_settings(
-                        settings.clone(),
-                        &config,
-                        &webview,
-                        &settings_session,
-                        &settings_revision,
-                        &visibility_manager,
-                    );
-                    persist_layout_settings(&config);
-                }
                 bridge::Command::SetBehaviorSettings { settings } => {
                     apply_behavior_settings(
                         settings.clone(),
@@ -1396,12 +1189,6 @@ fn build_dock(app: &Application) {
                         &visibility_manager,
                     );
                     persist_behavior_settings(&config);
-                }
-                bridge::Command::SetMenuSettings { settings } => {
-                    config.borrow_mut().menus = settings.clone();
-                    push_menu_settings(&webview, &config.borrow().menus);
-                    config::save(&config.borrow());
-                    settings_changed(&settings_session, &settings_revision, &config.borrow());
                 }
                 bridge::Command::SetRecentsLimit { limit } => {
                     {
@@ -1414,16 +1201,8 @@ fn build_dock(app: &Application) {
                     settings_changed(&settings_session, &settings_revision, &config.borrow());
                 }
                 bridge::Command::Layout { w, h, zone, margin } => {
-                    // fixed icon window (max zoom); the plate reserves the space
+                    // The surface's size (max zoom); the plate reserves the space.
                     let (iw, ih) = ((*w as i32).max(1), (*h as i32).max(1));
-                    // Startup sends several layouts as settings land (235, 205,
-                    // then the settled 240 at defaults). With size_request alone
-                    // the window usually stayed at 205, so the surface height and
-                    // the row's device-pixel position varied between starts. Move
-                    // the default size with it (as the edge strip does) so the
-                    // surface always follows the last layout.
-                    win.set_size_request(iw, ih);
-                    win.set_default_size(iw, ih);
                     icon_size.set((iw, ih));
                     surface_send(&plate, &format!("margin {}", margin.round() as i32));
                     let zone = *zone as i32;
@@ -1559,11 +1338,6 @@ fn build_dock(app: &Application) {
                 bridge::Command::OpenFolder { id } => {
                     if let Some(path) = pins.borrow().iter().find(|p| p.id == *id).and_then(Pin::folder_path) {
                         launcher::open_folder(path);
-                    }
-                }
-                bridge::Command::Inspector => {
-                    if let Some(inspector) = webview.web().and_then(|web| web.inspector()) {
-                        inspector.show();
                     }
                 }
                 bridge::Command::ReloadDock => {
@@ -1788,7 +1562,7 @@ fn build_dock(app: &Application) {
                     dialog_host.open_pin_edit(id, *offset_x, *bottom, focus);
                 }
                 bridge::Command::PinDrop { uris, at } => {
-                    let uris = dropped_files.complete(uris.clone());
+                    let uris = uris.clone();
                     let defaults = config.borrow().stacks.new_pins.clone();
                     let result = pin_external(
                         &webview,
@@ -1846,21 +1620,10 @@ fn build_dock(app: &Application) {
                 }
             }
         });
-        match &dock_surface {
-            DockView::Web(_) => {
-                let on_dock_message = on_dock_message.clone();
-                if let Some(ucm) = &ucm {
-                    ucm.connect_script_message_received(Some("dock"), move |_, value| {
-                        on_dock_message(&value.to_str());
-                    });
-                }
-            }
-            DockView::Qml(dock) => dock.start(on_dock_message.clone()),
-        }
+        dock_surface.start(on_dock_message);
     }
 
-    // A dock launch's process ended, however it ended: its bounce lands
-    // (QML dock; the WebKit page has no such entry and keeps its timeout).
+    // A dock launch's process ended, however it ended: its bounce lands.
     {
         let webview = webview.clone();
         launch_watch::on_launch_end(move |id| {
@@ -2012,14 +1775,8 @@ fn build_dock(app: &Application) {
         });
     }
 
-    if let Some(dock_web) = &dock_web {
-        dock_web.load_uri(&webhost::page_url("index.html"));
-        window.set_child(Some(dock_web));
-        window.present();
-    }
-
-    // Development/profiling hook: exercise the lazy related-view lifecycle
-    // without synthesizing a native context-menu click.
+    // Development/profiling hook: open Settings without synthesizing a native
+    // context-menu click.
     if std::env::var_os("SURFBOARD_OPEN_SETTINGS").is_some() {
         open_settings(
             &webview,
@@ -2040,11 +1797,10 @@ fn build_dock(app: &Application) {
         );
     }
 
-    // ZPR-25: the plate shares the Top layer with this icon window. KWin stacks
+    // ZPR-25: the plate shares the Top layer with the dock surface. KWin stacks
     // same-layer surfaces by map order, and the plate maps last (it waits for the
-    // frontend's first size), so it lands ON TOP of the icons. When the plate
-    // signals it's really mapped, re-map this window once so it re-appends above the
-    // plate, then restore its input region.
+    // surface's first size). The surface maps its own window on setIconsStacked,
+    // so sending it once the plate has mapped puts the icons above the plate.
     if let Some(stdout) = plate_stdout {
         let (mtx, mrx) = async_channel::bounded::<()>(1);
         std::thread::spawn(move || {
@@ -2058,51 +1814,13 @@ fn build_dock(app: &Application) {
                 }
             }
         });
-        let window = window.clone();
-        let icon_size = icon_size.clone();
-        let last_input = last_input.clone();
-        let visibility_manager = visibility_manager.clone();
         let icons_stacked = icons_stacked.clone();
         let webview = webview.clone();
         glib::spawn_future_local(async move {
-            if mrx.recv().await.is_err() || webview.web().is_none() {
-                // The plate exited without mapping: nothing to wait for. A QML
-                // surface maps its own window on setIconsStacked, which puts it
-                // above the plate by map order.
-                icons_stacked.set(true);
-                push_icons_stacked(&webview);
-                return;
-            }
-            // Unmap now; re-map on the next main-loop idle so GTK processes a real
-            // unmap->map (rather than coalescing it away) and the new surface is
-            // re-appended at the top of the Top layer. Deferring to idle — not a
-            // fixed delay — means the unmap is already flushed by the time we
-            // present. The brief hidden window lands inside the startup phase where
-            // the icons are still invisible, so there's no visible blink.
-            window.set_visible(false);
-            glib::idle_add_local_once(move || {
-                window.present();
-                // Every frame the page draws from here on lands on the
-                // re-mapped surface, above the plate.
-                icons_stacked.set(true);
-                push_icons_stacked(&webview);
-                // The re-mapped surface starts with no input region. Restore it from
-                // the window's first frame tick, when the surface is guaranteed
-                // realised — a fixed timer could fire before it exists and silently
-                // no-op in apply_input_region.
-                let win = window.clone();
-                let visibility_manager = visibility_manager.clone();
-                window.add_tick_callback(move |_, _| {
-                    let (iw, ih) = last_input.get();
-                    let input_active = visibility_manager.icon_input_active();
-                    if iw > 0 && ih > 0 && input_active {
-                        apply_input_region(&win, iw, ih, icon_size.get());
-                    } else if !input_active {
-                        visibility_manager.set_icon_input_active(false);
-                    }
-                    glib::ControlFlow::Break
-                });
-            });
+            // Mapped, or the plate exited without mapping: nothing to wait for.
+            let _ = mrx.recv().await;
+            icons_stacked.set(true);
+            push_icons_stacked(&webview);
         });
     } else {
         icons_stacked.set(true);
@@ -2119,16 +1837,16 @@ fn host_vis_debug(message: &str) {
 }
 
 /// Hover-path tracing for the stuck-magnification hunt (ZPR-29). With
-/// SURFBOARD_HOVER_DEBUG=1 the host logs the GTK pointer crossings it sees and routes
-/// the frontend's own console output to stdout, so both halves of the path — GDK
-/// crossing vs DOM mouseleave vs the ease-out's frame supply — land in one stream.
+/// SURFBOARD_HOVER_DEBUG=1 the host logs the pointer events it sees (the edge
+/// strip's crossings, the surface's `surfacepointer` reports) and its silhouette
+/// decisions.
 fn hover_debug_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("SURFBOARD_HOVER_DEBUG").is_some())
 }
 
-/// Reveal-path frame tracing: with SURFBOARD_REVEAL_DEBUG=1 the frontend records the
-/// frame timeline after every hide -> reveal cycle and logs it to this process's stdout.
+/// Reveal-path tracing: with SURFBOARD_REVEAL_DEBUG=1 the dock surface logs its
+/// `[slide]` lines (to its Quickshell instance log).
 fn reveal_debug_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("SURFBOARD_REVEAL_DEBUG").is_some())
@@ -2143,24 +1861,6 @@ fn hover_debug(message: &str) {
         .map(|d| d.as_millis() % 100_000)
         .unwrap_or(0);
     eprintln!("[hover gtk {ms}] {message}");
-}
-
-/// Restrict the icon window's input to the dock silhouette (given width x height,
-/// centred on the bottom of the `win_w` x `win_h` window) so clicks in the
-/// transparent margins fall through to whatever is behind the dock.
-fn apply_input_region(win: &ApplicationWindow, w: i32, h: i32, (win_w, win_h): (i32, i32)) {
-    if win_w <= 0 || win_h <= 0 {
-        return;
-    }
-    let Some(surface) = win.surface() else {
-        return;
-    };
-    let iw = w.clamp(1, win_w);
-    let ih = h.clamp(1, win_h);
-    let x = ((win_w - iw) / 2).max(0);
-    let y = (win_h - ih).max(0);
-    let rect = gtk4::cairo::RectangleInt::new(x, y, iw, ih);
-    surface.set_input_region(&gtk4::cairo::Region::create_rectangle(&rect));
 }
 
 /// Push a task-list JSON array into the frontend.
@@ -2234,31 +1934,15 @@ fn push_layout_settings(webview: &DockView, settings: &config::LayoutSettings) {
 
 /// The family CSS `system-ui` resolves to on the GTK side (the font Pango loads
 /// for the fontconfig alias, src/tooltip_measure.rs). The QML surface measures
-/// and draws its text (tooltip widths, the badge) in it; the page ignores the
-/// call.
+/// and draws its text (tooltip widths, the badge) in it.
 fn push_system_font(webview: &DockView) {
     let family = tooltip_measure::system_family();
     webview.call("setSystemFont", &serde_json::json!({ "family": family }).to_string());
 }
 
-/// The icon window is above the plate: the page may reveal its icons.
+/// The plate has mapped: the surface may map above it and reveal its icons.
 fn push_icons_stacked(webview: &DockView) {
     webview.call("setIconsStacked", "");
-}
-
-/// Push the output's fractional scale (1.5 on a 150% display). The page cannot
-/// see it — WebKitGTK rasters at the integer ceiling (devicePixelRatio 2) and GTK
-/// composites the surplus away — but the frontend needs the real grid to
-/// band-limit icon rasters to it (see App.svelte's icon pipeline).
-fn push_output_scale(webview: &DockView, window: &ApplicationWindow) {
-    let Some(surface) = window.surface() else {
-        return;
-    };
-    let scale = surface.scale();
-    if !(scale.is_finite() && scale > 0.0) {
-        return;
-    }
-    webview.call("setOutputScale", &scale.to_string());
 }
 
 fn push_behavior_settings(webview: &DockView, settings: &config::BehaviorSettings) {
@@ -2346,14 +2030,6 @@ fn open_settings(
                 | bridge::SettingsCommand::Minimize
                 | bridge::SettingsCommand::Zoom
                 | bridge::SettingsCommand::OverlayState { .. } => {}
-                bridge::SettingsCommand::Inspector => {
-                    // Match the dock context menu's developer action. Profiling
-                    // helpers such as __magProfile() live in the dock page, not
-                    // this related Settings page.
-                    if let Some(inspector) = dock_webview.web().and_then(|web| web.inspector()) {
-                        inspector.show();
-                    }
-                }
                 bridge::SettingsCommand::SurfacePreview { patch } => {
                     let mut next = config.borrow().surfaces.clone();
                     next.apply_patch(&patch);
@@ -3663,11 +3339,11 @@ fn send_pin_state(
     push_matched_tasks(webview, tasks, pins, last_json, force_tasks);
 }
 
-/// Refresh externally editable dock content before reloading the page. Only a
-/// successfully decoded pin store replaces the live layout; resolver caches are
-/// reset either way so changed desktop files and icon sources are picked up.
-/// The page's typed Ready handshake then rehydrates pins, tasks, settings, and
-/// provider snapshots while the native surface helpers remain resident.
+/// Refresh externally editable dock content before restarting the dock surface.
+/// Only a successfully decoded pin store replaces the live layout; resolver
+/// caches are reset either way so changed desktop files and icon sources are
+/// picked up. The surface's Ready handshake then rehydrates pins, tasks,
+/// settings, and provider snapshots while the native helpers remain resident.
 fn reload_dock_webview(
     webview: &DockView,
     tooltip: &SurfaceChild,
@@ -3793,38 +3469,6 @@ fn send_match_result(webview: &DockView, id: &str, error: Option<&str>) {
     let payload = serde_json::json!({ "id": id, "error": error });
     let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
     webview.call("matchResult", &json);
-}
-
-/// WebKitGTK clamps page rendering updates (rAF, CSS animations, compositing) to
-/// ~60fps by default via the internal `PreferPageRenderingUpdatesNear60FPSEnabled`
-/// feature — even on a 120Hz panel. GDK reports the true refresh, but the WebProcess
-/// runs its rendering-update scheduler at the clamped 60. Turn the feature off so the
-/// dock animates at the display's real refresh rate. Best-effort: no-op if this
-/// WebKit build doesn't expose the feature.
-fn unlock_high_refresh(settings: &webkit6::Settings) {
-    let Some(features) = webkit6::Settings::all_features() else {
-        eprintln!("[refresh] no WebKit feature list; leaving refresh at default");
-        return;
-    };
-    let mut disabled = false;
-    for i in 0..features.length() {
-        let Some(feature) = features.get(i) else {
-            continue;
-        };
-        let id = feature
-            .identifier()
-            .map(|g| g.to_string())
-            .unwrap_or_default();
-        // matches PreferPageRenderingUpdatesNear60FPSEnabled
-        if id.to_lowercase().contains("60fps") {
-            settings.set_feature_enabled(&feature, false);
-            eprintln!("[refresh] disabled '{id}' -> render at display refresh rate");
-            disabled = true;
-        }
-    }
-    if !disabled {
-        eprintln!("[refresh] no 60fps-clamp feature found; nothing to unlock");
-    }
 }
 
 /// True when a live resident menu helper (existing or freshly spawned) holds
@@ -5714,7 +5358,6 @@ mod reveal_state_tests {
 
 struct DockVisibilityInner {
     config: Rc<RefCell<config::Config>>,
-    window: ApplicationWindow,
     webview: DockView,
     edge_window: ApplicationWindow,
     // The strip's child. GTK caches render nodes per widget, so invalidating
@@ -5791,7 +5434,7 @@ struct DockVisibilityInner {
     last_icon_pointer: Cell<Option<(f64, f64)>>,
     input_occlusions: RefCell<Vec<visibility::Rect>>,
     edge_handoff_generation: Cell<u64>,
-    // A drag-and-drop is hovering the strip / the icon window. Tracked apart
+    // A drag-and-drop is hovering the strip / the dock surface. Tracked apart
     // from the pointer flags because the compositor routes a DnD session
     // through wl_data_device: no pointer crossings or motion arrive while a
     // drag is live, so the hover machinery above is blind to it. Two flags,
@@ -5864,7 +5507,6 @@ impl DockVisibilityManager {
     #[allow(clippy::too_many_arguments)]
     fn new(
         config: Rc<RefCell<config::Config>>,
-        window: ApplicationWindow,
         webview: DockView,
         edge_window: ApplicationWindow,
         edge_target: gtk4::DrawingArea,
@@ -5889,7 +5531,6 @@ impl DockVisibilityManager {
         };
         Self(Rc::new(DockVisibilityInner {
             config,
-            window,
             webview,
             edge_window,
             edge_target,
@@ -6070,13 +5711,11 @@ impl DockVisibilityManager {
             return;
         }
         *self.0.input_occlusions.borrow_mut() = occlusions;
-        let pointer_occluded = if let Some((x, y)) = self.0.edge_pointer.get() {
-            self.pointer_occluded(&self.0.edge_window, x, y)
-        } else if let Some((x, y)) = self.0.last_icon_pointer.get() {
-            self.pointer_occluded(&self.0.window, x, y)
-        } else {
-            false
-        };
+        let pointer_occluded = self
+            .0
+            .edge_pointer
+            .get()
+            .is_some_and(|(x, y)| self.pointer_occluded(&self.0.edge_window, x, y));
         if pointer_occluded {
             self.release_occluded_pointer();
         }
@@ -6148,27 +5787,11 @@ impl DockVisibilityManager {
         self.0.edge_target.queue_draw();
     }
 
-    fn set_icon_input_active(&self, active: bool) {
-        if active {
-            let (width, height) = self.0.last_input.get();
-            apply_input_region(&self.0.window, width, height, self.0.icon_size.get());
-        } else if let Some(surface) = self.0.window.surface() {
-            surface.set_input_region(&gtk4::cairo::Region::create());
-        }
-        // Input regions are double-buffered Wayland state. Without a render,
-        // the region above remains staged and the overlay strip can release
-        // pointer focus before the icon surface is able to receive it.
-        if let Some(surface) = self.0.window.surface() {
-            surface.queue_render();
-        }
-    }
-
     fn update_icon_input(&self, width: i32, height: i32) {
         self.0.last_input.set((width, height));
         if !self.icon_input_active() {
             return;
         }
-        apply_input_region(&self.0.window, width, height, self.0.icon_size.get());
         // The lingering strip's hole follows the latest interactive width,
         // except while its cross-surface commit handoff still owns the region.
         self.sync_edge_input_if_lingering();
@@ -6405,7 +6028,6 @@ impl DockVisibilityManager {
             self.cancel_edge_handoff();
             surface_send(&self.0.plate, "slidehold");
             surface_send(&self.0.plate, "hidden 1");
-            self.set_icon_input_active(false);
             // A dynamic trigger may have been intentionally frozen while the
             // dock was visible. It matters again now, so catch it up once.
             self.sync_edge_geometry();
@@ -6597,7 +6219,6 @@ impl DockVisibilityManager {
         Self::cancel_timer(&self.0.reveal_finish_timer);
         host_vis_debug(&format!("reveal finished gen={generation}"));
         surface_send(&self.0.plate, "slidedone");
-        self.set_icon_input_active(true);
         if self.0.edge_revealed.get() {
             // Keep the trigger's old full-width region until the icon
             // surface has committed its restored input region.
@@ -6820,10 +6441,6 @@ impl DockVisibilityManager {
     }
 
     fn pointer_enter(&self, x: f64, y: f64) {
-        if self.pointer_occluded(&self.0.window, x, y) {
-            self.release_occluded_pointer();
-            return;
-        }
         hover_debug(&format!(
             "enter {x:.0},{y:.0} hidden={} edge_inside={}",
             self.hidden(),
@@ -6880,10 +6497,6 @@ impl DockVisibilityManager {
     /// deliberately hover-only — `pointer_inside`, and with it auto-hide, still
     /// follows the real crossings.
     fn pointer_motion(&self, x: f64, y: f64) {
-        if self.pointer_occluded(&self.0.window, x, y) {
-            self.release_occluded_pointer();
-            return;
-        }
         self.0.last_icon_pointer.set(Some((x, y)));
         let outside = !self.inside_silhouette(x, y);
         let committed_icon = self
@@ -6924,9 +6537,9 @@ impl DockVisibilityManager {
         }
     }
 
-    /// Is this motion coordinate inside the dock's own shape? Mirrors
-    /// `apply_input_region`: the frontend's last requested w x h, centred
-    /// horizontally on the bottom of the window. Before either size is published
+    /// Is this motion coordinate inside the dock's own shape? The surface's
+    /// last input rect (`input` w x h), centred horizontally on the bottom of
+    /// the surface. Before either size is published
     /// there is no silhouette to be outside of, so the crossings have it alone.
     fn inside_silhouette(&self, x: f64, y: f64) -> bool {
         let (win_w, win_h) = self.0.icon_size.get();
@@ -6942,10 +6555,6 @@ impl DockVisibilityManager {
     }
 
     fn send_pointer_seed(&self, x: f64, y: f64) {
-        if self.pointer_occluded(&self.0.window, x, y) {
-            self.release_occluded_pointer();
-            return;
-        }
         self.0.last_icon_pointer.set(Some((x, y)));
         Self::cancel_timer(&self.0.pointer_gone_timer);
         self.0.last_pointer_seed.set(Some(std::time::Instant::now()));
@@ -7164,10 +6773,8 @@ impl DockVisibilityManager {
         }
     }
 
-    /// The drag moved onto the icon window itself (revealed by the strip
-    /// dwell, or the dock was already up). Hold the reveal; WebKit's own
-    /// HTML5 drop path handles the actual drop from here.
-    /// The QML surface's drag presence, onto the WebView controller's calls.
+    /// A drag is over the dock surface itself (revealed by the strip dwell, or
+    /// the dock was already up): hold the reveal; the surface handles the drop.
     fn surface_drag(&self, inside: bool) {
         if inside {
             self.drag_dock_enter();
@@ -7410,10 +7017,10 @@ impl DockVisibilityManager {
         }
     }
 
-    /// A host surface on the dock's output: the GTK dock window, or, when a
-    /// QML dock surface leaves it unmapped, the edge strip beside it.
+    /// A host surface on the dock's output: the edge strip, beside the dock
+    /// surface (which lives in its own process).
     fn dock_surface(&self) -> Option<gdk::Surface> {
-        self.0.window.surface().or_else(|| self.0.edge_window.surface())
+        self.0.edge_window.surface()
     }
 
     fn refresh_obstruction(&self) {
@@ -7539,9 +7146,17 @@ fn create_edge_trigger(
     window.set_anchor(Edge::Bottom, true);
     window.set_exclusive_zone(-1);
     window.set_keyboard_mode(KeyboardMode::None);
-    // WindowType::Dock, as for the icon window above — without it this invisible strip
-    // gets its own tile in the Overview/Present Windows heap. Overlay stacking is
-    // unaffected by the type.
+    // KWin types a layer surface from its NAMESPACE: LayerShellV1Window runs the
+    // scope string through a fixed table ("dock", "desktop", "notification", …) and
+    // anything unrecognised becomes WindowType::Normal. Normal is why the dock used
+    // to fly away: Overview/Grid/Present Windows put every non-Dock window in their
+    // heap and Peek at Desktop flung it to a screen corner. "dock" buys the
+    // Plasma-panel treatment: excluded from the heap, drawn at its real position
+    // and faded in place by the effect, skipped by Show Desktop. Every surfboard
+    // surface uses it (the dock surface sets its own, stacks/ui/dock/shell.qml);
+    // without it this invisible strip gets its own tile in the heap. Stacking is
+    // unaffected (it follows the layer-shell layer), and so is the KWin window
+    // class (the executable's name), so class-keyed effect rules still match.
     window.set_namespace(Some("dock"));
     let target = gtk4::DrawingArea::new();
     target.set_hexpand(true);

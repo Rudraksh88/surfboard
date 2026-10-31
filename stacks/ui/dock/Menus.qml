@@ -108,8 +108,6 @@ QtObject {
             tooltipHeight: tooltipHeight(),
             items: MenuSpec.dockMenuItems({
                 dockMode: dock.mode,
-                debug: false,
-                webTools: false,
                 bounceVariant: dock.behaviorSettings.launch_animation,
                 recentFilesEnabled: recentFilesConfig.enabled,
                 thumbSingleWindow: popups.singleWindow,
@@ -195,10 +193,8 @@ QtObject {
         case "sep:remove":
             if (sepId && tileSet.displayTiles.some(t => t.id === sepId && tileSet.isSeparator(t))) send({ type: "removepin", id: sepId });
             return;
-        case "dev:inspector": send({ type: "inspector" }); return;
         case "dev:reload": send({ type: "reloaddock" }); return;
         case "dev:restart": send({ type: "restartsurfboard" }); return;
-        case "dev:debug": return;
         case "dev:bounce:a": case "dev:bounce:c": case "dev:bounce:m":
             send({ type: "setbehaviorsettings", settings: Object.assign({}, dock.behaviorSettings, { launch_animation: id.slice(-1) }) });
             return;

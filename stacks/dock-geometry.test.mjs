@@ -9,8 +9,8 @@ import {
   hiddenLaunchBounceClearance,
   hiddenLaunchBounceOffset,
   launchBounceRise,
-} from './dock-geometry.js';
-import { maxZoomMass } from './zoom-envelope.js';
+} from './ui/dock/lib/dock-geometry.mjs';
+import { maxZoomMass } from './ui/dock/lib/zoom-envelope.mjs';
 
 test('default geometry preserves the tuned dock proportions', () => {
   assert.deepEqual(dockGeometry(), {

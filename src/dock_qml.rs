@@ -1,6 +1,5 @@
-//! The QML dock surface's process (docs/qml-dock-port.md, slice 1): Quickshell
-//! on `stacks/ui/dock/shell.qml`, the dock's surface unless
-//! `SURFBOARD_DOCK_FRONTEND=web` selects the WebKit page.
+//! The dock surface's process (docs/qml-dock-port.md): Quickshell on
+//! `stacks/ui/dock/shell.qml`.
 //!
 //! JSON lines over stdio. Host → surface: `{"call": entry, "args": [..]}`,
 //! plus `"reply": n` for the one call whose result the host reads. Surface →

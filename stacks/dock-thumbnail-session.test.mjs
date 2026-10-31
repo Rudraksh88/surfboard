@@ -7,7 +7,7 @@ import {
   resolveThumbnailPick,
   thumbnailAnchors,
   thumbnailSpecKey,
-} from './thumbnail-session.js';
+} from './ui/dock/lib/thumbnail-session.mjs';
 
 const keyOf = (group) => group.key;
 

@@ -10,14 +10,20 @@ export default defineConfig({
   // pin one address so a stray second `pnpm dev` fails on strictPort instead of
   // silently binding the other IP stack (localhost -> 127.0.0.1 vs ::1 roulette,
   // which served a stale bundle to the WebView)
-  server: { host: '127.0.0.1', port: 5173, strictPort: true },
+  // fs.allow: Settings shares the folder menu's Sort by list with the QML
+  // dock (stacks/ui/dock/lib).
+  server: {
+    host: '127.0.0.1',
+    port: 5173,
+    strictPort: true,
+    fs: { allow: ['.', '../stacks/ui/dock/lib'] },
+  },
   build: {
     outDir: 'dist',
     assetsDir: 'assets',
     emptyOutDir: true,
     rollupOptions: {
       input: {
-        dock: resolve(process.cwd(), 'index.html'),
         settings: resolve(process.cwd(), 'settings.html'),
       },
     },

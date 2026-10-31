@@ -549,8 +549,8 @@ Scope {
         visible: dock.iconsStacked
         onWidthChanged: Qt.callLater(dock.publish)
 
-        // The input region the host would apply to its own window: centred on
-        // the bottom (src/main.rs apply_input_region).
+        // The input rect the host reads as the dock's silhouette: centred on
+        // the bottom (src/main.rs inside_silhouette).
         mask: Region {
             x: Math.max(0, Math.floor((panel.width - dock.inputW) / 2))
             y: panel.height - dock.inputH
@@ -665,7 +665,7 @@ Scope {
             }
 
             // The host's visibility logic (auto-hide, dodge, the ZPR-29 keep
-            // zone) reads the pointer as the WebView's motion controller gave it.
+            // zone) reads the pointer from these reports (`surfacepointer`).
             HoverHandler {
                 id: hover
                 // Qt re-delivers hover every frame while items move under a

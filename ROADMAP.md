@@ -73,14 +73,15 @@ commit when you do.
     the launch keyframes, so adding or tuning a launch animation needs no
     other change (user-verified).
   - Slice 6, the cutover (release 82, user-verified). QML is
-    the default; `SURFBOARD_DOCK_FRONTEND=web` selects the WebKit page for
-    one release, then the WebKit dock path is deleted. Settings runs in its
+    the dock; the WebKit dock path is deleted in release 85 (user-verified).
+    Settings runs in its
     own process (`surfboard --settings-surface`) that exits on close: the
     in-host Settings left its WebKit web and network processes running after
     every close (about 200 MiB per open, measured), now none remain. The
     asterisk badge draws the page's glyph; the QML dock menu and Settings
     leave out the web-only developer tools; icon shadows stay unimplemented
-    in QML (user decision).
+    in QML (user decision). Release 84 draws the badge count sharp and
+    centred (user-verified).
 - **Next.** Slice 7 moves Settings to Quickshell/QML (the direction for
   Settings; the parked WebKit Settings-opening work is not resumed). Later,
   measured: the host diet and folding the dock into the stacks process.

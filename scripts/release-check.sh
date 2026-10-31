@@ -11,7 +11,7 @@ echo "== frontend tests + production build"
 (cd frontend && bun run test && bun run build)
 echo "== stacks logic"
 python3 -m unittest discover -s stacks -p 'test_*.py'
-node --test stacks/fan-layout.test.cjs stacks/label-shape.test.cjs stacks/split-motion.test.cjs stacks/scroll-motion.test.cjs stacks/marks.test.cjs stacks/dock-libs.test.cjs
+node --test stacks/*.test.cjs stacks/*.test.mjs
 echo "== stacks native build + tests"
 scripts/stacks-run.sh --check
 ctest --test-dir build/stacks-native --output-on-failure
@@ -29,7 +29,7 @@ for bin in surfboard surfboard-plate surfboard-tooltip surfboard-menu \
     exit 1
   fi
 done
-[[ -f frontend/dist/index.html && -f frontend/dist/settings.html ]] \
+[[ -f frontend/dist/settings.html ]] \
   && echo "  ok frontend dist" || { echo "  MISSING frontend dist" >&2; exit 1; }
 
 echo "== grant sanity"

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { WHOLE_BAND, parseMenuZone, tooltipObstructed, tooltipOverlapsSpan } from './tooltip-zones.js';
+import { WHOLE_BAND, parseMenuZone, tooltipObstructed, tooltipOverlapsSpan } from './ui/dock/lib/tooltip-zones.mjs';
 
 test('tooltips hide only where they would overlap the stack zone', () => {
   const zone = [-150, 32]; // Fan bottom row: pill to the left of the folder, icon over it

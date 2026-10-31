@@ -21,7 +21,7 @@ import {
   desktopActionUsesLaunchFeedback,
   dockMenuItems,
   playerForTile,
-} from './menu-spec.js';
+} from './ui/dock/lib/menu-spec.mjs';
 
 const group = (over = {}) => ({
   id: 'pin-1',
@@ -541,17 +541,15 @@ test('recents sits after Places and before pin management', () => {
   assert.ok(placesAt < recentsAt && recentsAt < pinAt);
 });
 
-test('dock menu reflects mode/debug/bounce/recents/thumbnail state', () => {
+test('dock menu reflects mode/bounce/recents/thumbnail state', () => {
   const items = dockMenuItems({
     dockMode: 'docked',
-    debug: true,
     bounceVariant: 'c',
     recentFilesEnabled: false,
     thumbSingleWindow: true,
   });
   assert.ok(items.find((i) => i.id === 'dock:mode:docked').checked);
   assert.ok(!items.find((i) => i.id === 'dock:mode:floating').checked);
-  assert.ok(items.find((i) => i.id === 'dev:debug').checked);
   assert.ok(items.find((i) => i.id === 'dev:bounce:c').checked);
   assert.ok(!items.find((i) => i.id === 'dev:bounce:a').checked);
   assert.ok(!items.find((i) => i.id === 'dev:bounce:m').checked);
@@ -563,7 +561,6 @@ test('dock menu reflects mode/debug/bounce/recents/thumbnail state', () => {
 test('dock menu keeps its user controls, settings, and developer tools in distinct groups', () => {
   const items = dockMenuItems({
     dockMode: 'floating',
-    debug: false,
     bounceVariant: 'a',
   });
 
@@ -587,8 +584,6 @@ test('dock menu keeps its user controls, settings, and developer tools in distin
       ['dev:bounce:m', 'macOS'],
       ['sep', undefined],
       ['section', 'Dev Tools'],
-      ['dev:inspector', 'Open Web Inspector'],
-      ['dev:debug', 'Show Layout Bounds Overlay'],
       ['dev:reload', 'Reload Dock UI'],
       ['dev:restart', 'Restart Surfboard'],
       ['sep', undefined],
@@ -597,27 +592,9 @@ test('dock menu keeps its user controls, settings, and developer tools in distin
   );
 });
 
-test('a dock without the WebKit page leaves out its web-only developer tools', () => {
-  const items = dockMenuItems({
-    dockMode: 'floating',
-    debug: false,
-    bounceVariant: 'a',
-    webTools: false,
-  });
-  const ids = items.map((item) => item.id).filter(Boolean);
-  assert.ok(!ids.includes('dev:inspector'));
-  assert.ok(!ids.includes('dev:debug'));
-  const section = items.findIndex((item) => item.label === 'Dev Tools');
-  assert.deepEqual(
-    items.slice(section + 1, section + 3).map((item) => item.id),
-    ['dev:reload', 'dev:restart'],
-  );
-});
-
 test('dock menu exposes the macOS launch bounce as its own choice', () => {
   const items = dockMenuItems({
     dockMode: 'floating',
-    debug: false,
     bounceVariant: 'm',
   });
   assert.ok(items.find((item) => item.id === 'dev:bounce:m').checked);
@@ -628,7 +605,6 @@ test('dock menu exposes the macOS launch bounce as its own choice', () => {
 test('dock menu keeps separator actions in one flat context-aware group', () => {
   const menu = (removableSeparator) => dockMenuItems({
     dockMode: 'floating',
-    debug: false,
     bounceVariant: 'a',
     removableSeparator,
   });
@@ -648,7 +624,7 @@ test('dock menu keeps separator actions in one flat context-aware group', () => 
 });
 
 test('dock menu header carries the app icon when provided', () => {
-  const base = { dockMode: 'floating', debug: false, bounceVariant: 'a' };
+  const base = { dockMode: 'floating', bounceVariant: 'a' };
   const icon = 'data:image/png;base64,AAAA';
   assert.equal(dockMenuItems({ ...base, appIcon: icon })[0].icon, icon);
   assert.equal(dockMenuItems(base)[0].icon, '');

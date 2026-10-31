@@ -311,7 +311,6 @@
         onresync={() => send({ type: 'resyncbetterblur' })}
         onreload={() => send({ type: 'reloaddock' })}
         onrestart={() => send({ type: 'restartsurfboard' })}
-        oninspector={() => send({ type: 'inspector' })}
       />
     {:else if selectedSection === 'presets'}
       <PresetsSection

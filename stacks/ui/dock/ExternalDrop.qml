@@ -1,8 +1,6 @@
 // Files dragged onto the dock from elsewhere (docs/qml-dock-parity.md section
 // 16): the row opens a slot where the drop would land and holds it until the
-// pins the host creates arrive. Qt hands over the drag's whole URI list, so
-// the host's GDK file-list workaround (src/drop_files.rs, for WebKit hiding
-// it) passes these through as they are.
+// pins the host creates arrive. Qt hands over the drag's whole URI list.
 import QtQuick
 
 DropArea {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createStackAnchor, createStackControl } from './stack-control.js';
+import { createStackAnchor, createStackControl } from './ui/dock/lib/stack-control.mjs';
 
 test('the arrow follows the open folder through replacement, closing and failure', () => {
   const control = createStackControl();

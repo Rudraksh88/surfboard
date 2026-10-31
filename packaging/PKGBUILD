@@ -6,7 +6,7 @@
 # git source array when publishing to the AUR.
 pkgname=surfboard
 pkgver=0.1.0
-pkgrel=84
+pkgrel=85
 pkgdesc="Dock for KDE Plasma (Wayland): Rust + GTK4 layer-shell host, Svelte UI, KIO launching"
 arch=(x86_64)
 url="https://example.invalid/surfboard" # TODO: repository URL when published
@@ -31,7 +31,7 @@ check() {
   cd "$startdir/.."
   cargo test --release
   (cd frontend && bun run test)
-  node --test stacks/fan-layout.test.cjs stacks/label-shape.test.cjs stacks/split-motion.test.cjs stacks/scroll-motion.test.cjs stacks/marks.test.cjs stacks/dock-libs.test.cjs
+  node --test stacks/*.test.cjs stacks/*.test.mjs
   ctest --test-dir "$srcdir/stacks-native-build" --output-on-failure
 }
 

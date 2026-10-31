@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { counterBadgeLabel } from './counter-badge.js';
+import { counterBadgeLabel } from './ui/dock/lib/counter-badge.mjs';
 
 test('old settings still show the real multi-window count', () => {
   assert.equal(counterBadgeLabel(2), '2');

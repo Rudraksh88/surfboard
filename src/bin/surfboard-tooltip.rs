@@ -317,7 +317,7 @@ fn build(app: &Application) {
     window.set_anchor(Edge::Bottom, true);
     window.set_exclusive_zone(0);
     // WindowType::Dock so a parked tooltip fades with the dock instead of flying
-    // into an effect's window heap; see the icon window in main.rs. ("tooltip" would
+    // into an effect's window heap; see create_edge_trigger in main.rs. ("tooltip" would
     // not do — the heap only excludes Dock/Desktop/Notification.)
     window.set_namespace(Some("dock"));
 

@@ -1,10 +1,12 @@
-//! The dock's WebKit context: frontend serving + web-process memory policy.
+//! The Settings window's WebKit context (src/settings_window.rs): frontend
+//! serving + web-process memory policy. The dock itself is QML since slice 6 of
+//! the QML dock port; Settings moves to QML in slice 7.
 //!
 //! Serving: `DOCK_URL` overrides everything (any http base, e.g. a vite dev
 //! server). Without it, debug builds default to the local vite server —
 //! unchanged dev workflow — while release builds serve the built frontend
 //! (`frontend/dist`, or the packaged copy under /usr/share) in-process over
-//! the custom `dock://` scheme, so the shipped dock needs no server at all.
+//! the custom `dock://` scheme, so the shipped build needs no server at all.
 //!
 //! Memory: the pressure settings supply WebKit with a policy base for deciding
 //! when to reclaim memory. A zero kill threshold disables pressure-triggered
@@ -29,8 +31,7 @@ use webkit6::{MemoryPressureSettings, WebContext};
 const WEB_PROCESS_MEMORY_LIMIT_MIB: u32 = 1024;
 const VITE_BASE: &str = "http://127.0.0.1:5173";
 
-/// The one WebContext every dock webview attaches to (dock + settings), so the
-/// scheme handler and the memory policy govern all of them.
+/// The Settings WebView's context: the scheme handler and the memory policy.
 pub fn web_context() -> WebContext {
     // 0 drops the pressure settings entirely (WebKit's own default: RAM size,
     // capped at 3GB) — the control arm when re-measuring the reveal cost.
@@ -54,7 +55,7 @@ pub fn web_context() -> WebContext {
     context
 }
 
-/// URL for one of the frontend's pages ("index.html", "settings.html").
+/// URL for one of the frontend's pages ("settings.html").
 pub fn page_url(page: &str) -> String {
     if let Ok(base) = std::env::var("DOCK_URL") {
         // 127.0.0.1 (not localhost) so we always hit the same vite server
@@ -76,11 +77,11 @@ fn dist_dir() -> Option<PathBuf> {
     let repo = std::env::current_exe()
         .ok()
         .and_then(|exe| Some(exe.parent()?.parent()?.parent()?.join("frontend/dist")));
-    if let Some(repo) = repo.filter(|dir| dir.join("index.html").is_file()) {
+    if let Some(repo) = repo.filter(|dir| dir.join("settings.html").is_file()) {
         return Some(repo);
     }
     let share = PathBuf::from("/usr/share/surfboard/frontend");
-    share.join("index.html").is_file().then_some(share)
+    share.join("settings.html").is_file().then_some(share)
 }
 
 fn register_dist_scheme(context: &WebContext) {
@@ -94,7 +95,7 @@ fn register_dist_scheme(context: &WebContext) {
     context.register_uri_scheme("dock", move |request| {
         let path = request.path().map(|p| p.to_string()).unwrap_or_default();
         let rel = path.trim_start_matches('/');
-        let rel = if rel.is_empty() { "index.html" } else { rel };
+        let rel = if rel.is_empty() { "settings.html" } else { rel };
         if rel.split('/').any(|segment| segment == "..") {
             request.finish_error(&mut glib::Error::new(
                 gio::IOErrorEnum::NotFound,
@@ -146,18 +147,11 @@ mod tests {
         if std::env::var_os("DOCK_URL").is_some() {
             return;
         }
-        let (index, settings) = if cfg!(debug_assertions) {
-            (
-                format!("{VITE_BASE}/index.html"),
-                format!("{VITE_BASE}/settings.html"),
-            )
+        let settings = if cfg!(debug_assertions) {
+            format!("{VITE_BASE}/settings.html")
         } else {
-            (
-                "dock://app/index.html".to_string(),
-                "dock://app/settings.html".to_string(),
-            )
+            "dock://app/settings.html".to_string()
         };
-        assert_eq!(page_url("index.html"), index);
         assert_eq!(page_url("settings.html"), settings);
     }
 

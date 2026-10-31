@@ -1,8 +1,10 @@
 # Surfboard
 
-A KDE Plasma (Wayland) dock. Native host in **Rust** (GTK4 + gtk4-layer-shell +
-WebKitGTK 6); frontend in **Svelte**. The host owns system integration
-(window management, launchers, D-Bus); the WebView owns the UI.
+A KDE Plasma (Wayland) dock. Native host in **Rust** (GTK4 + gtk4-layer-shell);
+the dock surface in **QML** on Quickshell (`stacks/ui/dock/`); the Settings
+window in **Svelte** on WebKitGTK 6, in its own process while it is open. The
+host owns system integration (window management, launchers, D-Bus); the
+surfaces own the UI.
 
 ## Status
 
@@ -67,22 +69,21 @@ Folder stacks also need the system `quickshell` package
 that `scripts/stacks-run.sh` builds; see
 [stacks packaging and development setup](docs/stacks-packaging.md).
 
-Terminal A — Svelte dev server:
+The dock surface is QML (`stacks/ui/dock/`); `scripts/stacks-run.sh --check`
+builds the native module it loads. A debug host serves the Settings page from
+the vite dev server, so for Settings also run Terminal A:
 
 ```
 cd frontend
-pnpm install
-pnpm dev          # vite on http://localhost:5173
+bun install
+bun run dev       # vite on http://127.0.0.1:5173
 ```
 
 Terminal B — the dock host:
 
 ```
-cargo run         # loads DOCK_URL, default http://localhost:5173
+cargo run         # Settings loads DOCK_URL, default http://127.0.0.1:5173
 ```
-
-A translucent bar anchors to the bottom screen edge and reserves space.
-Clicking an icon posts a message the host prints to stdout — proves the bridge.
 
 Enable **Show menu arrows** in **Settings → Files and menus → Context menus**
 to add a tooltip-style pointer to root icon and dock menus. The setting

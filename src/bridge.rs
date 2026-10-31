@@ -1,4 +1,4 @@
-//! Svelte -> Rust command protocol (arrives via the "dock" script message handler).
+//! Dock surface -> host command protocol (the QML dock's messages, src/dock_qml.rs).
 
 use std::collections::HashMap;
 
@@ -13,7 +13,7 @@ use crate::wl::{
 #[derive(serde::Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Command {
-    /// Frontend finished loading; resend the current task + pin lists.
+    /// The surface finished loading; resend the current task + pin lists.
     Ready,
     /// The startup layout settled (row at resting width; the icon reveal
     /// choreography itself waits for visibility).
@@ -23,7 +23,7 @@ pub enum Command {
     StartupRevealStarted,
     /// The one-time icon-entry choreography finished (or there were no icons).
     StartupRevealDone,
-    /// WebKit crossed a frame boundary while holding a generation-matched
+    /// The surface crossed a frame boundary while holding a generation-matched
     /// reveal off screen. The host may now start both visual layers.
     RevealReady {
         generation: u64,
@@ -71,9 +71,8 @@ pub enum Command {
     ReorderDrag {
         on: bool,
     },
-    /// The QML dock surface's pointer (docs/qml-dock-port.md): what the GTK
-    /// motion controller on the WebView reports for the page. `inside` false is
-    /// a leave; otherwise enter (first) or motion, in surface coordinates.
+    /// The dock surface's pointer: `inside` false is a leave; otherwise enter
+    /// (first) or motion, in surface coordinates.
     SurfacePointer {
         inside: bool,
         #[serde(default)]
@@ -81,8 +80,8 @@ pub enum Command {
         #[serde(default)]
         y: f64,
     },
-    /// The QML dock surface: a drag-and-drop session is over it (`inside`) or
-    /// has left or dropped, as the DropControllerMotion on the WebView reports.
+    /// A drag-and-drop session is over the dock surface (`inside`) or has left
+    /// or dropped.
     SurfaceDrag { inside: bool },
     /// Add a separator pin (ZPR-26) at `at` (among the pinned entries; None = end).
     AddSeparator {
@@ -166,15 +165,13 @@ pub enum Command {
     StackHelper { warm: bool },
     StackSettings { id: String, change: crate::stack_settings::Change },
     OpenFolder { id: String },
-    /// Open the WebKit web inspector on the icon webview (Dev menu, ZPR-11).
-    Inspector,
     /// Re-read externally editable dock content, refresh presentation caches,
-    /// then reload only the dock WebView. Native helpers stay resident.
+    /// then restart only the dock surface. Native helpers stay resident.
     ReloadDock,
     /// Ask the user service manager to replace the complete Surfboard service,
     /// including every native helper process in its control group.
     RestartSurfboard,
-    /// Open or raise the lazy related Settings WebView.
+    /// Open or raise the Settings window (its own process).
     OpenSettings,
     /// Dock float mode (ZPR-9). Forwarded to the plate so it repositions
     /// (docked = flush + flat lower corners); the frontend geometry keys off
@@ -262,31 +259,16 @@ pub enum Command {
     SetThumbsSingle {
         enabled: bool,
     },
-    /// Replace the complete native/compositor surface geometry contract.
-    SetSurfaceSettings {
-        settings: crate::config::SurfaceSettings,
-    },
-    /// Replace the complete semantic layout contract. Derived window and
-    /// surface geometry remains frontend-owned and is echoed through Layout.
-    SetLayoutSettings {
-        settings: crate::config::LayoutSettings,
-    },
     /// Replace the complete interaction/animation contract.
     SetBehaviorSettings {
         settings: crate::config::BehaviorSettings,
     },
-    /// Replace optional context-menu provider visibility.
-    SetMenuSettings {
-        settings: crate::config::MenuSettings,
-    },
     /// Open a provider-supplied URI through the app's own desktop entry.
-    /// `openplace` remains accepted as a compatibility alias for older builds.
-    #[serde(alias = "openplace")]
     OpenUri {
         app_id: String,
         uri: String,
     },
-    /// Icon window size to reserve (max zoom) + exclusive-zone height
+    /// The dock surface's size (max zoom) + exclusive-zone height
     /// (resting, applied to the plate window). Sent on tile-count changes only.
     Layout {
         w: f64,
@@ -369,7 +351,6 @@ pub enum SettingsCommand {
     /// macOS-style zoom (green traffic light): grow the window to the
     /// monitor's full working height, keeping the current width.
     Zoom,
-    Inspector,
     /// A custom WebView overlay is open. The native titlebar gesture yields
     /// its next press so the page can perform normal outside-click dismissal.
     OverlayState {

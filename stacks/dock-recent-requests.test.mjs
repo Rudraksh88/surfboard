@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createRecentRequestGate, recentsEnabledFor } from './recent-requests.js';
+import { createRecentRequestGate, recentsEnabledFor } from './ui/dock/lib/recent-requests.mjs';
 
 test('matching response resolves its request and carries a session-scoped id', async () => {
   const sent = [];

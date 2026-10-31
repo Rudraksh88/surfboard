@@ -1,7 +1,9 @@
 # Dock surface port: parity checklist
 
 Recorded 2026-10-31 against the working tree at `4900e7e`
-(`frontend/src/App.svelte`, 5,581 lines). This is the list the QML dock in
+(`frontend/src/App.svelte`, 5,581 lines). The WebKit dock was deleted in
+package release 85 (QML dock port, slice 6): read the file and line
+references here at that commit, e.g. `git show 4900e7e:frontend/src/App.svelte`. This is the list the QML dock in
 [qml-dock-port.md](qml-dock-port.md) is built and verified against. Every row
 states what the WebKit dock does today, literally. The Parity note column says
 what a port must watch; empty means "port as written".

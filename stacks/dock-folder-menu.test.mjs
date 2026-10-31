@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { folderMenuItems, folderPreferenceCommand, sameFolderState } from './folder-menu.js';
+import { folderMenuItems, folderPreferenceCommand, sameFolderState } from './ui/dock/lib/folder-menu.mjs';
 
 const pin = { id: 'stable-folder', kind: 'folder', name: 'Downloads' };
 const limits = items => items.find(item => item.label === 'Maximum items').items;

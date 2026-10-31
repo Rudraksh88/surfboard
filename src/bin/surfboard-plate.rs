@@ -554,9 +554,9 @@ fn build(app: &Application) {
     // Top layer: KWin stacks fullscreen windows above Top but below Overlay, so a
     // Top-layer dock is covered by fullscreen apps — the desired default (the dock
     // shouldn't hover over fullscreen; it behaves like a stock Plasma panel, ZPR-25).
-    // The icon window shares this Top layer; KWin stacks same-layer surfaces by map
-    // order, so the icons re-assert themselves above this plate via a readiness
-    // handshake (see main.rs).
+    // The dock surface shares this Top layer; KWin stacks same-layer surfaces by
+    // map order, so it maps only after this plate does, via a readiness handshake
+    // (see main.rs).
     window.set_layer(Layer::Top);
     window.set_anchor(Edge::Bottom, true);
     window.set_margin(
@@ -564,7 +564,7 @@ fn build(app: &Application) {
         DEFAULT_WINDOW_MARGIN_BOTTOM - STARTUP_PLATE_Y_OFFSET,
     );
     window.set_exclusive_zone(60);
-    // WindowType::Dock — the effects survival bit; see the icon window in main.rs.
+    // WindowType::Dock — the effects survival bit; see create_edge_trigger in main.rs.
     window.set_namespace(Some("dock"));
 
     let plate_canvas = gtk4::DrawingArea::new();
@@ -1162,12 +1162,12 @@ fn build(app: &Application) {
                         ));
                         window.present();
                         plate_presented = true;
-                        // Tell the host our surface is up so it can re-raise
-                        // the icon window above us (ZPR-25), once KWin has
+                        // Tell the host our surface is up so the dock surface
+                        // can map above us (ZPR-25), once KWin has
                         // really stacked it. A tick runs before its frame
                         // paints, so the first one is too early: a slow first
-                        // paint (a busy login) let the re-raise win and left
-                        // the plate over the icons for good. GTK holds the
+                        // paint (a busy login) let the icons map first and left
+                        // the plate over them for good. GTK holds the
                         // frame after a commit until KWin's frame callback, so
                         // the first tick after the canvas painted is safe.
                         let plate_mask = plate_mask.clone();

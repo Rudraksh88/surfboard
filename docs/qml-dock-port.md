@@ -1144,10 +1144,43 @@ The user saw the count off centre and pixellated (the asterisk was crisp).
   every digit 2–9 at rest and magnified: dx −0.5 to +0.5, dy −1 to −0.5.
   The user, live: "Its fixed."
 
+**The WebKit dock path deleted (release 85, user-verified).**
+
+- **Frontend:** the dock page (`index.html`, `main.js`, `App.svelte`,
+  `app.css`) and its raster-worker libraries are gone; the frontend builds
+  Settings alone. The pure libraries the QML dock shares have their source
+  in `stacks/ui/dock/lib/*.mjs` now (`sync-dock-libs.sh` and the drift test
+  are gone), with their tests moved to `stacks/dock-*.test.mjs`. Settings
+  takes the folder menu's Sort by list from there (vite's dev server is
+  allowed that folder).
+- **Host:** `DockView` is the QML dock (an alias of `QmlDock`). Gone: the
+  page's WebView and controllers, the GTK dock window (never mapped under
+  QML) with its input-region code and the plate handshake's re-map half,
+  the output-scale push, `src/drop_files.rs`, and the commands only the page
+  sent (`inspector`, `setsurfacesettings`, `setlayoutsettings`,
+  `setmenusettings`, the `openplace` alias). `dock_surface()` is the edge
+  strip's surface, as QML always got. `unlock_high_refresh` and the EDID
+  shim's start-up moved to the Settings process, the only WebKit user left;
+  the host's `main.rs` no longer imports WebKit.
+- **Dev tools:** Open Web Inspector and Show Layout Bounds Overlay are gone
+  from the dock menu's spec and from Settings' Advanced section.
+- **Kept, unchanged in behaviour:** the host's pointer-occlusion check only
+  ever looked at the GTK dock window's bounds, which do not exist under QML,
+  so it never fired for the QML surface's pointer reports; those calls are
+  removed. The edge strip's checks stay. KWin moves pointer focus to a
+  covering window itself: live, switching to a keep-above window with the
+  pointer on a zoomed dock moved the pointer to that window, and the user
+  has never seen the edge-reveal case misbehave. No change planned.
+- Rig: full runs of the release 84 and 85 packages back to back
+  (`qml-full84`, `qml-full85b`, 136 states each): 130 equal within 2
+  levels; the other six are icons caught at different moments of a launch
+  bounce or a drop landing. Settings leaves no WebKit or Settings process
+  after closing, and none after the host is killed.
+- Two commands neither surface sends (`setmatch`, `setrecentslimit`) are
+  not WebKit code and stay for now.
+
 **Not covered:**
 
-- Deleting the WebKit dock path (App.svelte's dock half, `DockView::web()`,
-  the WebKit-only host code) is the release after the user is satisfied.
 - Later, not slice 6: the host diet (a `malloc_trim` after startup would
   take the host about 7 MiB lower, from the trim experiment) and folding the
   dock into the stacks process.

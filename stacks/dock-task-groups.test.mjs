@@ -16,7 +16,7 @@ import {
   buildTaskGroups,
   launchSatisfiedByRunningSibling,
   tasksOnCurrentDesktop,
-} from './task-groups.js';
+} from './ui/dock/lib/task-groups.mjs';
 
 const pin = (id, appId) => ({
   id,

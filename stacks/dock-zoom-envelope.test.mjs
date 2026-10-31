@@ -8,7 +8,7 @@ import {
   maxZoomMass,
   zoomFalloff,
   zoomRuns,
-} from './zoom-envelope.js';
+} from './ui/dock/lib/zoom-envelope.mjs';
 
 // The shipped default layout and the user-tuned one that exposed the ripple.
 const LAYOUTS = {

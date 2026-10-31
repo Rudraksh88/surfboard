@@ -65,6 +65,10 @@ fn send(message: Value) {
 }
 
 fn build(app: &Application, requested: &SettingsWindowSettings) {
+    // Report the true EDID physical size to WebKit's DRM vblank monitor
+    // (src/monitor_shim.rs) so it binds a real CRTC and renders at the
+    // display's refresh rate instead of 60fps.
+    crate::monitor_shim::init();
     crate::prepare_display();
     let content = UserContentManager::new();
     content.register_script_message_handler("settings", None);
@@ -76,7 +80,7 @@ fn build(app: &Application, requested: &SettingsWindowSettings) {
     webview.connect_context_menu(|_, _, _| true);
     if let Some(settings) = webkit6::prelude::WebViewExt::settings(&webview) {
         settings.set_enable_developer_extras(true);
-        crate::unlock_high_refresh(&settings);
+        unlock_high_refresh(&settings);
     }
 
     let window = ApplicationWindow::builder()
@@ -302,6 +306,38 @@ fn build(app: &Application, requested: &SettingsWindowSettings) {
         glib::timeout_add_local_once(std::time::Duration::from_millis(delay), move || {
             window.close();
         });
+    }
+}
+
+/// WebKitGTK clamps page rendering updates (rAF, CSS animations, compositing) to
+/// ~60fps by default via the internal `PreferPageRenderingUpdatesNear60FPSEnabled`
+/// feature — even on a 120Hz panel. GDK reports the true refresh, but the WebProcess
+/// runs its rendering-update scheduler at the clamped 60. Turn the feature off so the
+/// page animates at the display's real refresh rate. Best-effort: no-op if this
+/// WebKit build doesn't expose the feature.
+fn unlock_high_refresh(settings: &webkit6::Settings) {
+    let Some(features) = webkit6::Settings::all_features() else {
+        eprintln!("[refresh] no WebKit feature list; leaving refresh at default");
+        return;
+    };
+    let mut disabled = false;
+    for i in 0..features.length() {
+        let Some(feature) = features.get(i) else {
+            continue;
+        };
+        let id = feature
+            .identifier()
+            .map(|g| g.to_string())
+            .unwrap_or_default();
+        // matches PreferPageRenderingUpdatesNear60FPSEnabled
+        if id.to_lowercase().contains("60fps") {
+            settings.set_feature_enabled(&feature, false);
+            eprintln!("[refresh] disabled '{id}' -> render at display refresh rate");
+            disabled = true;
+        }
+    }
+    if !disabled {
+        eprintln!("[refresh] no 60fps-clamp feature found; nothing to unlock");
     }
 }
 

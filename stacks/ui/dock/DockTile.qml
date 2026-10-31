@@ -162,7 +162,8 @@ Item {
                             // No icon: a letter; its box grows with the face, its text not.
                             Rectangle {
                                 anchors.fill: parent
-                                visible: raster.status !== Image.Ready
+                                // Only without a usable icon, as the page's.
+                                visible: !tile.group.icon || raster.status === Image.Error
                                 opacity: tile.stackClose ? 0 : 1
                                 Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.Bezier; easing.bezierCurve: [0, 0, 0.58, 1, 1, 1] } }
                                 radius: 12
@@ -212,10 +213,10 @@ Item {
                                     opacity: tile.stackClose ? 0 : 1
                                     Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.Bezier; easing.bezierCurve: [0, 0, 0.58, 1, 1, 1] } }
 
-                                    Image {
+                                    IconImage {
                                         id: raster
                                         anchors.fill: parent
-                                        visible: status === Image.Ready && (tile.restingRaster || zoomed.status !== Image.Ready)
+                                        visible: painted && (tile.restingRaster || !zoomed.painted)
                                         source: tile.group.icon || ""
                                         // The exact device raster, drawn 1:1 on the snapped face
                                         // (the page's rest raster). In device px: Qt multiplies
@@ -223,23 +224,17 @@ Item {
                                         // formats (SVG/PDF), and these masters are PNG.
                                         sourceSize: Qt.size(tile.faceDevice, tile.faceDevice)
                                         fillMode: Image.PreserveAspectFit
-                                        smooth: true
-                                        asynchronous: true
-                                        retainWhileLoading: true
                                     }
                                     // Magnified: the full-zoom device raster, mipmapped, so the
                                     // GPU samples it trilinearly at every intermediate size.
-                                    Image {
+                                    IconImage {
                                         id: zoomed
                                         anchors.fill: parent
-                                        visible: status === Image.Ready && !tile.restingRaster && !(tile.stareWanted && stare.status === Image.Ready)
+                                        visible: painted && !tile.restingRaster && !(tile.stareWanted && stare.status === Image.Ready)
                                         source: tile.group.icon || ""
                                         sourceSize: Qt.size(tile.fullDevice, tile.fullDevice)
                                         fillMode: Image.PreserveAspectFit
-                                        smooth: true
                                         mipmap: true
-                                        asynchronous: true
-                                        retainWhileLoading: true
                                     }
                                 }
 
@@ -250,26 +245,20 @@ Item {
                                     visible: tile.folder && opacity > 0
                                     opacity: tile.stackClose ? 1 : 0
                                     Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.Bezier; easing.bezierCurve: [0, 0, 0.58, 1, 1, 1] } }
-                                    Image {
+                                    IconImage {
                                         id: arrowRest
                                         anchors.fill: parent
-                                        visible: status === Image.Ready && (tile.restingRaster || arrowZoomed.status !== Image.Ready)
+                                        visible: painted && (tile.restingRaster || !arrowZoomed.painted)
                                         source: tile.folder ? tile.arrowSource : ""
                                         sourceSize: Qt.size(tile.faceDevice, tile.faceDevice)
-                                        smooth: true
-                                        asynchronous: true
-                                        retainWhileLoading: true
                                     }
-                                    Image {
+                                    IconImage {
                                         id: arrowZoomed
                                         anchors.fill: parent
-                                        visible: status === Image.Ready && !tile.restingRaster
+                                        visible: painted && !tile.restingRaster
                                         source: tile.folder ? tile.arrowSource : ""
                                         sourceSize: Qt.size(tile.fullDevice, tile.fullDevice)
-                                        smooth: true
                                         mipmap: true
-                                        asynchronous: true
-                                        retainWhileLoading: true
                                     }
                                 }
 

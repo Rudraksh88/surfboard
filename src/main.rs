@@ -927,6 +927,12 @@ fn build_dock(app: &Application) {
                         false,
                     );
                 }
+                // An app already pinned flashes, as from a stack's Add to Dock.
+                if let Ok((batch, _)) = &result {
+                    if !batch.already_app_ids.is_empty() {
+                        send_pin_result(&webview, &batch.already_app_ids);
+                    }
+                }
                 request.respond(result.map_err(|error| error.to_string()));
             }
         });

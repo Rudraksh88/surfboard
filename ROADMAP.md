@@ -57,9 +57,9 @@ commit when you do.
   - Slice 3, interaction (clicks, wheel, menus, the thumbnail popup, stacks,
     launch bounces, enter/exit, pin flash, press darkening) and the port
     fixes (a launch ends with its process, every end lands, auto-fit eases)
-    are user-verified on release 74; two nits open (auto-fit flashes the
-    fallback letter for a frame; Dolphin's Add to Dock does not flash an
-    already pinned app).
+    are user-verified (releases 74–75: release 75 fixed a one-frame
+    fallback-letter flash on auto-fit and the missing pin flash from
+    Dolphin's Add to Dock). Slice 4, drag, is next.
   - QML stays opt-in (`SURFBOARD_DOCK_FRONTEND=qml`).
 - **Later.** Settings moves to QML progressively, after cutover.
 

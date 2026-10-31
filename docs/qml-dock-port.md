@@ -541,7 +541,7 @@ Frame statistics from 10 hover sessions (3,429 frames) on the 120 Hz panel:
 - **Carried to slice 3:** the thumbnail, menu and stack anchors stream with
   their surfaces.
 
-## Slice 3 log — 2026-10-31 (package release 74, user-verified)
+## Slice 3 log — 2026-10-31 (package releases 74–75, user-verified)
 
 **Modules** (`stacks/ui/dock/`), each App.svelte's code ported as written:
 
@@ -670,14 +670,25 @@ press darkening) → the art scaled by the zoom.
 
 **Live, release 74 (user, 2026-10-31):** "Verified all and all flawless",
 including the wheel on a mouse and the touchpad, bounce landing on process
-end, menus with header icons, the popup and stacks. Two nits, open:
+end, menus with header icons, the popup and stacks. Two nits, fixed in
+release 75 (user-verified):
 
-- **Auto-fit flashes the fallback letter for a frame** on every fitted-size
-  change (and when the icon size setting changes); the scale itself is
-  smooth.
+- **Auto-fit flashed the fallback letter for a frame** on every fitted-size
+  change (and when the icon size setting changed); the scale itself was
+  smooth. A new `sourceSize` reloads every raster, and the tile hid a raster
+  and showed the letter whenever its status was not `Ready`, so
+  `retainWhileLoading` never got to show the old image. Rasters are
+  `IconImage` now, which counts a reload of an image it already had as
+  painted, and the letter shows only without a usable icon, as the page's
+  (no `icon`, or a decode error). Rig, the auto-fit variant's two fit
+  changes, measured once each event settles: the old rule showed the letter
+  on 34 tile reloads, the new one leaves no tile blank.
 - **No pin flash from Dolphin's Add to Dock** on an app already pinned; the
-  stacks menu's Add to Dock does flash. (A drop on the dock also flashes in
-  the page; drag is slice 4.)
+  stacks menu's Add to Dock did flash. The D-Bus path behind
+  `surfboard --pin` never sent `pinResult`; it does now, for both frontends.
+  Rig step `flash` (new): the flash arms from `--pin`, and its 8 held phases
+  match WebKit's (icon size per phase within 1 device px, whole frames at
+  the rest baseline). (A drop on the dock flashes too; drag is slice 4.)
 
 **Not covered yet:**
 

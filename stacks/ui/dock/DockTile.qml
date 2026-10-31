@@ -50,9 +50,11 @@ Item {
             anchors.fill: parent
             visible: status === Image.Ready
             source: tile.group.icon || ""
-            // Loaded at sourceSize × devicePixelRatio: the exact device raster,
-            // drawn 1:1 on the snapped face (the page's rest raster).
-            sourceSize: Qt.size(tile.face, tile.face)
+            // The exact device raster, drawn 1:1 on the snapped face (the page's
+            // rest raster). In device px: Qt multiplies sourceSize by the
+            // devicePixelRatio only for scalable formats (SVG/PDF), and these
+            // masters are PNG — a logical size loaded 58 px and stretched it.
+            sourceSize: Qt.size(tile.faceDevice, tile.faceDevice)
             fillMode: Image.PreserveAspectFit
             smooth: true
             asynchronous: true

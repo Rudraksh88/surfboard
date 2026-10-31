@@ -71,6 +71,16 @@ pub enum Command {
     ReorderDrag {
         on: bool,
     },
+    /// The QML dock surface's pointer (docs/qml-dock-port.md): what the GTK
+    /// motion controller on the WebView reports for the page. `inside` false is
+    /// a leave; otherwise enter (first) or motion, in surface coordinates.
+    SurfacePointer {
+        inside: bool,
+        #[serde(default)]
+        x: f64,
+        #[serde(default)]
+        y: f64,
+    },
     /// Add a separator pin (ZPR-26) at `at` (among the pinned entries; None = end).
     AddSeparator {
         #[serde(default)]

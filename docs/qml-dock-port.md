@@ -378,9 +378,17 @@ square master PNG under `~/.cache/surfboard/dock-icons`.
   - dots band 0.22;
   - per-icon best shift 0 or +1 device px, which is the half-pixel rounding
     between WebKit's 2×·0.75 grid and true 1.5;
-  - icon edges sharper, as decided.
   - Overall: max 202, mean 0.9, 5.4% of band pixels over 2 levels, all on
     edges.
+- **Correction, release 69:** this log first claimed sharper edges without
+  measuring them. The user saw the icons blurrier than WebKit live, and they
+  were.
+  - Cause: Qt's `Image` multiplies `sourceSize` by the device pixel ratio only
+    for scalable formats (SVG, PDF). The PNG masters were therefore loaded at
+    58 px and stretched to 87 device px.
+  - Fix: `sourceSize` is given in device px (`DockTile.qml`).
+  - Mean gradient inside the icon boxes, rest: WebKit 16.82, release 69 QML
+    15.02, fixed 17.62. That is the true-scale sharpness, now measured.
 
 **Open for slice 1 acceptance and after:**
 
@@ -391,10 +399,18 @@ square master PNG under `~/.cache/surfboard/dock-icons`.
   likely a large part. The QML path needs only paths.
 - **glycin loaders:** one loader process lingers after a cold-cache decode,
   2–12 MiB. Check whether it exits on its own in live use.
-- **Missing in QML mode:** surface-relative monitor lookups (stack open
-  position, thumbnails, plate obstruction). They read the GTK dock window,
-  which does not map in QML mode. Slices 3 and 5 move them to the edge strip
-  or to the surface.
+- **Dodge (user, live, release 69): the QML dock never hid.**
+  - `refresh_obstruction` found the output through the GTK dock window, which
+    does not map in QML mode. It now falls back to the edge strip, a host
+    surface on the same output.
+  - The QML surface forwards its pointer as `surfacepointer` (enter, motion,
+    leave), which the host maps onto the motion controller's handlers. A
+    revealed dock therefore stays up under the pointer, and the ZPR-29 keep
+    zone applies.
+  - Rig `qml-fix2`: hides over a maximized window, reveals at the edge,
+    re-hides when the pointer leaves, as `web-fix1` does.
+- **Still missing in QML mode:** the other surface-relative monitor lookups
+  (stack open position, thumbnails). Slice 3.
 - **Pointer and drag handling in QML mode** (the host's motion and drop
   controllers have no WebView to attach to): slices 2 and 4.
 

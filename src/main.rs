@@ -1449,6 +1449,9 @@ fn build_dock(app: &Application) {
                 bridge::Command::ReorderDrag { on } => {
                     visibility_manager.set_reorder_drag_active(*on);
                 }
+                bridge::Command::SurfacePointer { inside, x, y } => {
+                    visibility_manager.surface_pointer(*inside, *x, *y);
+                }
                 bridge::Command::Tooltip {
                     visible,
                     cx,
@@ -6194,6 +6197,8 @@ struct DockVisibilityInner {
     // relay throttles on it, and the enter-seed suppression trusts a prior
     // seed only while it is fresh enough to still match the pointer.
     last_pointer_seed: Cell<Option<std::time::Instant>>,
+    // Whether the QML surface last reported the pointer inside (surface_pointer).
+    surface_pointer_inside: Cell<bool>,
     // Retain a synthetic handoff position even if GTK drops the icon enter;
     // a covering window must still be able to retire that hover seed.
     last_icon_pointer: Cell<Option<(f64, f64)>>,
@@ -6327,6 +6332,7 @@ impl DockVisibilityManager {
             edge_handoff_hole_open: Cell::new(false),
             edge_handoff_pointer_seeded: Cell::new(false),
             last_pointer_seed: Cell::new(None),
+            surface_pointer_inside: Cell::new(false),
             last_icon_pointer: Cell::new(None),
             input_occlusions: RefCell::new(Vec::new()),
             edge_handoff_generation: Cell::new(0),
@@ -7383,6 +7389,17 @@ impl DockVisibilityManager {
         }
     }
 
+    /// The QML surface's pointer, mapped onto the motion controller's calls:
+    /// the first inside report is the enter, later ones motion.
+    fn surface_pointer(&self, inside: bool, x: f64, y: f64) {
+        match (inside, self.0.surface_pointer_inside.replace(inside)) {
+            (true, false) => self.pointer_enter(x, y),
+            (true, true) => self.pointer_motion(x, y),
+            (false, true) => self.pointer_leave(),
+            (false, false) => {}
+        }
+    }
+
     fn pointer_leave(&self) {
         hover_debug(&format!(
             "leave hidden={} edge_inside={}",
@@ -7797,7 +7814,9 @@ impl DockVisibilityManager {
 
     fn refresh_obstruction(&self) {
         let obstructed = (|| {
-            let surface = self.0.window.surface()?;
+            // A QML dock surface leaves this window unmapped; the edge strip
+            // is a host surface on the same output.
+            let surface = self.0.window.surface().or_else(|| self.0.edge_window.surface())?;
             let monitor = surface.display().monitor_at_surface(&surface)?;
             let geometry = monitor.geometry();
             let config = self.0.config.borrow();

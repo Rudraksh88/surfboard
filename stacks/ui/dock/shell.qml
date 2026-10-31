@@ -231,9 +231,16 @@ Scope {
                 }
             }
 
+            // The host's visibility logic (auto-hide, dodge, the ZPR-29 keep
+            // zone) reads the pointer as the WebView's motion controller gave it.
             HoverHandler {
                 id: hover
-                onPointChanged: rig.pointerMoved(point.position.x, point.position.y)
+                onHoveredChanged: if (!hovered) dock.send({ type: "surfacepointer", inside: false });
+                onPointChanged: {
+                    if (!hovered) return;
+                    dock.send({ type: "surfacepointer", inside: true, x: point.position.x, y: point.position.y });
+                    rig.pointerMoved(point.position.x, point.position.y);
+                }
             }
         }
     }

@@ -414,6 +414,83 @@ square master PNG under `~/.cache/surfboard/dock-icons`.
 - **Pointer and drag handling in QML mode** (the host's motion and drop
   controllers have no WebView to attach to): slices 2 and 4.
 
+## Slice 2 log — 2026-10-31 (in progress)
+
+**Magnifier (`stacks/ui/dock/Magnifier.qml`).** App.svelte's
+`magnify`/`recompute`/`applyHoverForTiles`, ported line for line:
+
+- **Envelope:** 200 ms quadratic in and out. The first frame of an opening
+  shows rest; reversal mid-ramp continues from where it got to; a watchdog at
+  450 ms covers frames that stop.
+- **Shape:** cell-averaged falloff (`zoom-envelope.mjs`), smoothed per icon
+  with α = 1 − exp(−dt/62), dt capped at 64 ms.
+- **Spread:** symmetric, with rigid gaps.
+- **Nearest icon:** from the raw cursor.
+- **Plate:** 16 ms lead, only while expanding; `snap` while magnifying.
+- **Input:** the keep-zone height while hovering.
+- **Host pointer seed and leave,** with the page's veto once the host has
+  spoken.
+- **Clock:** `FrameAnimation`'s vsync-driven time. Across a stop it advances
+  by wall time, so the first frame after a parked cursor smooths over the
+  same capped gap as the page's `performance.now()`.
+
+**Tiles.**
+
+- The face scales about its bottom centre, on top of the rest snap, which is
+  carried through the zoom (parity 14).
+- The exact rest raster holds until an icon grows by half a device px (1 px to
+  leave it). After that, a raster of the full-zoom device size with
+  `mipmap: true` takes over: Qt generates GPU box mips and samples
+  trilinearly. The user judges shimmer live; host-built area-average levels
+  remain the alternative.
+
+**Tooltip text measurement.**
+
+- The host sends GTK's font family (`setSystemFont`), which is what WebKitGTK
+  resolves CSS `system-ui` to. The live font is GitLab Sans; the rig uses
+  Adwaita Sans.
+- Measured with the rig's `measure` command, plain weight 660 matches the
+  page's text widths within 0.1 px for both fonts.
+- The CSS `'opsz' 19` does not reach either font in WebKit; setting the Qt
+  axis made widths 1–4 px narrower.
+- All 22 tooltip widths, heights and bottoms now equal the page's.
+
+**Edge reveal.**
+
+- The host's edge handoff waited for the GTK dock window's after-paint. That
+  window has no surface in QML mode, so the handoff now takes the edge
+  strip's frame clock.
+- `startVisibilityReveal` now seeds the hover from the pointer it carries, as
+  the page does.
+- `dodge-revealed` matches `web-fix1`: magnified under the edge pointer, with
+  a tooltip.
+
+**Measured in the rig** (`qml-s2a`/`qml-s2b`, `trace.py parity`):
+
+- Two QML runs are identical in every state, rest through dodge.
+- **Stare positions:**
+  - the plate's left and right edges equal WebKit's to the pixel in every
+    stare state (one state differs by 1 px);
+  - the remaining difference is edge sampling (mean about 1.0, against 0.9 at
+    rest).
+- **Ramp:**
+  - same curve and end width as the page;
+  - QML's first frame comes about one frame (60 Hz) sooner after the pointer
+    arrives, a latency gain;
+  - up to 9 px apart at matched times for that reason.
+- **Frame statistics (`SURFBOARD_DOCK_FRAME_STATS=1`):**
+  - logged per hover as `[dock-frames]` in the Quickshell instance log;
+  - the rig is fixed at 60 Hz, and the median interval is 16.6–16.9 ms;
+  - its periodic ~120 ms stalls show up in the WebKit sweeps' input too, so
+    they belong to the rig, not the surface.
+
+**Open:**
+
+- **120 Hz on the user's display:** compare with the page's documented 111 fps,
+  9 ms median and 8% late frames (docs/high-refresh-rendering.md).
+- **Shimmer and mip quality,** judged live.
+- **Anchors:** the thumbnail, menu and stack anchors stream with slice 3.
+
 ## Risks and open questions
 
 - **SVG rasterizer differences** (resvg vs WebKit's Skia). The 512 px → 100–180 px

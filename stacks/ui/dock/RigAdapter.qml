@@ -53,6 +53,25 @@ QtObject {
             return { tiles: tiles() };
         case "lastmove":
             return { move: lastMove };
+        case "measure": {
+            // Tooltip-text widths under Qt font variants, against the page's CSS.
+            const family = command.family || dock.systemFont || Qt.application.font.family;
+            const variants = {
+                plain: "font.weight: 660",
+                opsz: "font.weight: 660; font.variableAxes: ({ \"opsz\": 19 })",
+                wght: "font.weight: 660; font.variableAxes: ({ \"wght\": 660 })",
+                both: "font.weight: 660; font.variableAxes: ({ \"wght\": 660, \"opsz\": 19 })",
+                w700: "font.weight: 700"
+            };
+            const widths = {};
+            for (const key in variants) {
+                const metrics = Qt.createQmlObject(`import QtQuick; TextMetrics { font.family: "${family}"; font.pixelSize: 14; font.letterSpacing: -0.2; ${variants[key]} }`, rig);
+                widths[key] = {};
+                for (const name of command.names) { metrics.text = name; widths[key][name] = metrics.advanceWidth; }
+                metrics.destroy();
+            }
+            return { widths: widths, family: family };
+        }
         case "trace_start":
             events = [];
             tracing = true;

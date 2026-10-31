@@ -11,8 +11,18 @@ Item {
     required property var geometry
     required property var badgeSettings
     required property real dpr
+    property string fontFamily: Qt.application.font.family
     // Logical size of the BASE box; the face is snapped to whole device px.
     property real boxWidth: geometry.base
+    // Magnified scale (1 at rest), about the face's bottom centre.
+    property real zoom: 1
+    // The exact rest raster holds while the icon has grown at most half a
+    // device px (1 px to leave it), as the page's resting-raster hysteresis.
+    property bool restingRaster: true
+    onZoomChanged: {
+        const growth = geometry.base * (zoom - 1) * dpr;
+        restingRaster = growth <= (restingRaster ? 1 : 0.5);
+    }
     readonly property bool separator: group.kind === "separator"
     readonly property var windows: group.windows || []
     readonly property bool running: windows.length > 0
@@ -44,11 +54,13 @@ Item {
         height: tile.face
         anchors.bottom: parent.bottom
         anchors.horizontalCenter: parent.horizontalCenter
+        transformOrigin: Item.Bottom
+        scale: tile.zoom
 
         Image {
             id: raster
             anchors.fill: parent
-            visible: status === Image.Ready
+            visible: status === Image.Ready && (tile.restingRaster || zoomed.status !== Image.Ready)
             source: tile.group.icon || ""
             // The exact device raster, drawn 1:1 on the snapped face (the page's
             // rest raster). In device px: Qt multiplies sourceSize by the
@@ -57,6 +69,21 @@ Item {
             sourceSize: Qt.size(tile.faceDevice, tile.faceDevice)
             fillMode: Image.PreserveAspectFit
             smooth: true
+            asynchronous: true
+        }
+        // Magnified: the full-zoom device raster, mipmapped, so the GPU samples
+        // it trilinearly at every intermediate size (no shimmer from 4-tap
+        // bilinear minification).
+        Image {
+            id: zoomed
+            anchors.fill: parent
+            visible: status === Image.Ready && !tile.restingRaster
+            source: tile.group.icon || ""
+            sourceSize: Qt.size(Math.round(tile.geometry.base * (1 + tile.geometry.zoomBump) * tile.dpr),
+                                Math.round(tile.geometry.base * (1 + tile.geometry.zoomBump) * tile.dpr))
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+            mipmap: true
             asynchronous: true
         }
 
@@ -70,6 +97,7 @@ Item {
                 anchors.centerIn: parent
                 text: ((tile.group.name || "").trim()[0] || "?").toUpperCase()
                 color: "white"
+                font.family: tile.fontFamily
                 font.pixelSize: 20
                 font.weight: Font.DemiBold
                 renderType: Text.NativeRendering
@@ -116,6 +144,7 @@ Item {
                 anchors.verticalCenterOffset: -0.5
                 text: tile.badgeLabel === "\u0000" ? "" : tile.badgeLabel
                 color: tile.badgeSettings.text_color || "#ECECEC"
+                font.family: tile.fontFamily
                 font.pixelSize: badge.fontSize
                 font.weight: Font.DemiBold
                 font.features: { "tnum": 1 }

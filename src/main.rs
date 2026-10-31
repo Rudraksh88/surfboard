@@ -1283,6 +1283,7 @@ fn build_dock(app: &Application) {
                     push_stack_defaults(&webview, &config.borrow().stacks.new_pins);
                     push_thumbs_config(&webview, &config.borrow());
                     push_surface_settings(&webview, &config.borrow().surfaces);
+                    push_system_font(&webview);
                     push_layout_settings(&webview, &config.borrow().layout);
                     push_behavior_settings(&webview, &config.borrow().behavior);
                     push_output_scale(&webview, &win);
@@ -2223,6 +2224,19 @@ fn push_surface_settings(webview: &DockView, settings: &config::SurfaceSettings)
 fn push_layout_settings(webview: &DockView, settings: &config::LayoutSettings) {
     let json = serde_json::to_string(settings).unwrap_or_else(|_| "{}".into());
     webview.call("setLayoutSettings", &json);
+}
+
+/// The family CSS `system-ui` resolves to in WebKitGTK: GTK's font name. The
+/// QML surface measures and draws its text (tooltip widths, the badge) in it;
+/// the page ignores the call.
+fn push_system_font(webview: &DockView) {
+    let Some(name) = gtk4::Settings::default().and_then(|settings| settings.gtk_font_name()) else {
+        return;
+    };
+    let family = gtk4::pango::FontDescription::from_string(&name).family().map(|f| f.to_string());
+    if let Some(family) = family.filter(|f| !f.is_empty()) {
+        webview.call("setSystemFont", &serde_json::json!({ "family": family }).to_string());
+    }
 }
 
 /// The icon window is above the plate: the page may reveal its icons.
@@ -6701,7 +6715,9 @@ impl DockVisibilityManager {
         let generation = self.0.edge_handoff_generation.get();
         self.0.edge_handoff_pending.set(true);
 
-        if let Some(surface) = self.0.window.surface() {
+        // A QML dock surface leaves this window unrealized: the strip's frame
+        // clock (a host surface on the same output) paces the handoff instead.
+        if let Some(surface) = self.0.window.surface().or_else(|| self.0.edge_window.surface()) {
             let clock = surface.frame_clock();
             let handler = Rc::new(RefCell::new(None));
             let handler_for_signal = handler.clone();

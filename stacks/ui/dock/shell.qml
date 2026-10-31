@@ -22,6 +22,8 @@ Scope {
     property var surfaceSettings: ({})
     property var behaviorSettings: ({})
     property string mode: "floating"
+    // CSS system-ui as WebKitGTK resolves it (the host sends GTK's font family).
+    property string systemFont: ""
     property bool iconsStacked: false
     property bool layoutReceived: false
     property bool hidden: false
@@ -69,6 +71,13 @@ Scope {
     readonly property real rowCx: Math.round((panel.width - plateWidth) / 2)
     readonly property real plateHeight: geometry.plateHeight
     readonly property real inputHeight: plateHeight + bottomFill
+    // The hover keep-zone height (App.svelte INPUT_HOVER_H).
+    readonly property real inputHoverHeight: Math.max(inputHeight,
+        bottomFill + geometry.padBottom + Math.ceil(geometry.base * (1 + geometry.zoomBump)) + 3)
+    readonly property real panelWidth: panel.width
+    // The input region last sent, which is also this surface's mask.
+    property real inputW: 0
+    property real inputH: 0
     readonly property real windowHeight: {
         const g = configured;
         const fill = mode === "docked" ? 0 : g.marginBottom;
@@ -102,7 +111,10 @@ Scope {
         setMode: mode => { dock.mode = mode === "docked" ? "docked" : "floating"; },
         setIconsStacked: () => { dock.iconsStacked = true; },
         setVisibilityState: (hidden, generation) => dock.visibilityState(hidden, generation),
-        startVisibilityReveal: generation => dock.startReveal(generation)
+        startVisibilityReveal: (generation, x, y) => dock.startReveal(generation, x, y),
+        setSystemFont: font => { dock.systemFont = (font && font.family) || ""; },
+        seedPointer: (x, y) => magnifier.hostSeed(x, y),
+        pointerLeft: () => magnifier.hostLeft()
     })
 
     HostChannel {
@@ -130,8 +142,13 @@ Scope {
             revealReady.restart();
         }
     }
-    function startReveal(generation) {
+    function startReveal(generation, x, y) {
+        if (!generation || generation !== revealReady.generation) return false;
         dock.hidden = false;
+        // An edge reveal carries the compositor's pointer: arm the hover ramp
+        // with the reveal (App.svelte startVisibilityReveal).
+        if (x !== null && y !== null && x !== undefined && isFinite(x) && isFinite(y))
+            magnifier.hostSeed(Number(x), Number(y));
         Qt.callLater(() => dock.send({ type: "revealfinished", generation: generation }));
         return true;
     }
@@ -160,12 +177,13 @@ Scope {
         const layout = { type: "layout", w: Math.round(panel.width), h: windowHeight, zone: zone, margin: g.marginBottom };
         const layoutKey = `${layout.w}:${layout.h}:${zone}:${layout.margin}`;
         if (layoutKey !== lastLayout) { lastLayout = layoutKey; lastInput = ""; send(layout); }
-        const plate = { type: "plate", w: Math.max(1, Math.round(plateWidth)), h: Math.max(1, Math.round(plateHeight)), snap: false };
-        const plateKey = `${plate.w}:${plate.h}`;
-        if (plateKey !== lastPlate) { lastPlate = plateKey; send(plate); }
-        const input = { type: "input", w: Math.max(1, Math.ceil(plateWidth)), h: Math.max(1, Math.round(inputHeight)) };
-        const inputKey = `${input.w}:${input.h}`;
-        if (inputKey !== lastInput) { lastInput = inputKey; send(input); }
+        // While hovering the frame loop owns the plate and input streams.
+        if (magnifier.hoverActive || magnifier.magnifying) {
+            magnifier.schedule();
+        } else {
+            sendPlate(plateWidth, false);
+            sendInput(plateWidth, inputHeight);
+        }
         const rects = [];
         let centre = -rowTotal / 2;
         tiles.forEach((tile, i) => {
@@ -179,6 +197,70 @@ Scope {
         const minGeom = JSON.stringify(rects);
         if (minGeom !== lastMinGeom) { lastMinGeom = minGeom; send({ type: "mingeom", rects: rects }); }
     }
+    // `snap`: the width is already a frame of the ramp, so the plate takes it
+    // as-is; step changes at rest go out with false and the plate eases.
+    function sendPlate(w, snap) {
+        const plate = { type: "plate", w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(plateHeight)), snap: snap };
+        const key = `${plate.w}:${plate.h}`;
+        if (key === lastPlate) return;
+        lastPlate = key;
+        send(plate);
+    }
+    // Ceil, never round: the region must not sit inside the visible pill.
+    function sendInput(w, h) {
+        const input = { type: "input", w: Math.max(1, Math.ceil(w)), h: Math.max(1, Math.round(h)) };
+        inputW = input.w;
+        inputH = input.h;
+        const key = `${input.w}:${input.h}`;
+        if (key === lastInput) return;
+        lastInput = key;
+        send(input);
+    }
+
+    // --- tooltip (parity 5c): the native helper draws it; this measures ------
+    property string lastTooltip: ""
+    TextMetrics {
+        id: tooltipMetrics
+        font.family: dock.systemFont || Qt.application.font.family
+        font.pixelSize: 14
+        font.weight: 660
+        font.letterSpacing: -0.2
+        // No variable axes: measured against the page (rig `measure`), weight
+        // 660 alone matches its widths within 0.1 px for Adwaita Sans and
+        // GitLab Sans; the CSS 'opsz' 19 does not reach either font in WebKit.
+
+    }
+    function setTooltip(index, x) {
+        const tile = index >= 0 ? tiles[index] : null;
+        const name = tile && tile.kind !== "separator" ? (tile.name || "") : "";
+        if (!startupSent || !magnifier.hoverInside || !name) {
+            if (lastTooltip !== "0") {
+                lastTooltip = "0";
+                send({ type: "tooltip", visible: false, cx: 0, w: 1, h: 1, bottom: 0, name: "" });
+            }
+            return;
+        }
+        const pad = surfaceSettings.tooltip || {};
+        const padX = pad.padding_x === undefined ? 15 : pad.padding_x;
+        const padY = pad.padding_y === undefined ? 6 : pad.padding_y;
+        tooltipMetrics.text = name;
+        const offsetWidth = Math.round(tooltipMetrics.advanceWidth + 2 * padX);
+        const w = Math.min(340, Math.max(1, Math.ceil(offsetWidth + 4)));
+        const h = Math.max(1, Math.ceil(18 + 2 * padY));
+        const cx = Math.round(x - plateWidth / 2);
+        const g = geometry;
+        const bottom = Math.round(g.padBottom + g.base * (1 + g.zoomBump) + g.tooltipGap + bottomFill);
+        const key = `1:${cx}:${w}:${h}:${bottom}:${name}`;
+        if (key === lastTooltip) return;
+        lastTooltip = key;
+        send({ type: "tooltip", visible: true, cx: cx, w: w, h: h, bottom: bottom, name: name });
+    }
+
+    Magnifier {
+        id: magnifier
+        dock: dock
+    }
+
     onGeometryChanged: Qt.callLater(publish)
     onTilesChanged: Qt.callLater(publish)
     onWindowHeightChanged: Qt.callLater(publish)
@@ -202,11 +284,13 @@ Scope {
         onWidthChanged: Qt.callLater(dock.publish)
         onVisibleChanged: if (visible) startup.start()
 
+        // The input region the host would apply to its own window: centred on
+        // the bottom (src/main.rs apply_input_region).
         mask: Region {
-            x: Math.floor((panel.width - Math.ceil(dock.plateWidth)) / 2)
-            y: panel.height - Math.round(dock.inputHeight)
-            width: dock.hidden ? 0 : Math.ceil(dock.plateWidth)
-            height: dock.hidden ? 0 : Math.round(dock.inputHeight)
+            x: Math.max(0, Math.floor((panel.width - dock.inputW) / 2))
+            y: panel.height - dock.inputH
+            width: dock.hidden ? 0 : dock.inputW
+            height: dock.hidden ? 0 : dock.inputH
         }
 
         Item {
@@ -223,10 +307,13 @@ Scope {
                     group: modelData
                     geometry: dock.geometry
                     badgeSettings: dock.surfaceSettings.counter_badge || {}
+                    fontFamily: dock.systemFont || Qt.application.font.family
                     dpr: content.dpr
                     boxWidth: dock.widths[index] || dock.geometry.base
-                    // Rest snap: the BASE box on whole device px.
-                    x: Math.round(dock.tileLeft(index) * content.dpr) / content.dpr
+                    zoom: magnifier.scales[index] || 1
+                    // Rest snap: the BASE box on whole device px, carried through
+                    // the zoom unchanged (parity 14); the spread adds to it.
+                    x: Math.round(dock.tileLeft(index) * content.dpr) / content.dpr + (magnifier.tx[index] || 0)
                     y: Math.round((content.height - dock.geometry.padBottom - dock.bottomFill - dock.geometry.base) * content.dpr) / content.dpr
                 }
             }
@@ -235,10 +322,14 @@ Scope {
             // zone) reads the pointer as the WebView's motion controller gave it.
             HoverHandler {
                 id: hover
-                onHoveredChanged: if (!hovered) dock.send({ type: "surfacepointer", inside: false });
+                onHoveredChanged: if (!hovered) {
+                    dock.send({ type: "surfacepointer", inside: false });
+                    magnifier.surfaceLeft();
+                }
                 onPointChanged: {
                     if (!hovered) return;
                     dock.send({ type: "surfacepointer", inside: true, x: point.position.x, y: point.position.y });
+                    magnifier.magnify(point.position.x);
                     rig.pointerMoved(point.position.x, point.position.y);
                 }
             }

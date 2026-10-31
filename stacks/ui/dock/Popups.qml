@@ -67,7 +67,7 @@ QtObject {
     }
 
     function open(key, viaHover) {
-        if (!dock.startupSent || menus.menu) return;
+        if (!dock.startupDone || menus.menu) return;
         if (hoverKey !== key) return;   // the cursor moved on during the dwell
         const index = tileSet.slotOf(key);
         const g = index >= 0 ? tileSet.displayTiles[index] : null;
@@ -251,7 +251,7 @@ QtObject {
 
     property var helperWarm: null
     function syncHelper() {
-        if (!dock.startupSent) return;
+        if (!dock.startupDone) return;
         const warm = dock.pins.some(pin => pin.kind === "folder");
         if (warm === helperWarm) return;
         helperWarm = warm;

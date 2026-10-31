@@ -104,3 +104,54 @@ test('a lingering bounce lands on the next cycle boundary', async () => {
   assert.strictEqual(nextBoundary('launch-bounce-a', 1000, 2200), 2200);
   assert.strictEqual(nextBoundary('launch-bounce-m', 0, 1500), 2240);
 });
+
+// App.svelte's startupIconFrames, as the page computes each keyframe.
+function pageStartupFrame(i) {
+  const p = i / 76;
+  const t = p * 0.76;
+  const wd = 18.5 * Math.sqrt(1 - 0.43 * 0.43);
+  const resp = Math.exp(-0.43 * 18.5 * t) * (Math.cos(wd * t) + ((0.43 * 18.5) / wd) * Math.sin(wd * t));
+  const stretch = 0.035 * resp;
+  return {
+    opacity: p < 0.18 ? p / 0.18 : 1,
+    ty: Number((18 * resp).toFixed(3)),
+    sx: Number((1 + (0.9 - 1) * resp).toFixed(4)) * Number((1 + stretch).toFixed(4)),
+    sy: Number((1 + (0.9 - 1) * resp).toFixed(4)) * Number((1 - 0.72 * stretch).toFixed(4)),
+  };
+}
+
+test('startup-icon: the spring sampled at 77 offsets, linear between them', async () => {
+  const { sample } = await load();
+  for (const i of [0, 1, 13, 14, 38, 76]) {
+    const want = pageStartupFrame(i);
+    const got = sample('startup-icon', (760 * i) / 76);
+    close(got.opacity, want.opacity, 1e-9);
+    close(got.transform.ty, want.ty, 1e-9);
+    close(got.transform.sx, want.sx, 1e-9);
+    close(got.transform.sy, want.sy, 1e-9);
+  }
+  // Frame 0: invisible, 18 px down at 0.9 (resp 1).
+  const first = sample('startup-icon', 0);
+  close(first.opacity, 0);
+  close(first.transform.ty, 18);
+  close(first.transform.sx, 0.9 * 1.035, 1e-6);
+  // Halfway between two samples: halfway between their values.
+  const a = pageStartupFrame(20);
+  const b = pageStartupFrame(21);
+  const mid = sample('startup-icon', (760 * 20.5) / 76);
+  close(mid.transform.ty, (a.ty + b.ty) / 2, 1e-9);
+  assert.strictEqual(mid.blur, undefined);
+});
+
+test('startup-icon: both fill holds frame 0 through the delay and the end after', async () => {
+  const { sample } = await load();
+  const before = sample('startup-icon', -300);
+  close(before.opacity, 0);
+  close(before.transform.ty, 18);
+  const after = sample('startup-icon', 5000);
+  const last = pageStartupFrame(76);
+  close(after.transform.ty, last.ty, 1e-9);
+  close(after.opacity, 1);
+  // The residual the page holds until it cancels the springs.
+  assert.ok(Math.abs(after.transform.ty) < 0.1);
+});

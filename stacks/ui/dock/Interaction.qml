@@ -117,7 +117,7 @@ QtObject {
     // The tile under the pointer: an icon itself, or (ZPR-10) the strip below
     // the icons routed to the column above. { g, strip } or null.
     function targetAt(x, y) {
-        if (!dock.startupSent || dock.hidden) return null;
+        if (!dock.startupDone || dock.hidden) return null;
         const index = tiles.hitAt(x, y);
         if (index >= 0) {
             const g = tileSet.displayTiles[index];
@@ -130,7 +130,7 @@ QtObject {
 
     // --- events -------------------------------------------------------------
     function pressed(x, y, button) {
-        if (!dock.startupSent || dock.hidden) return;
+        if (!dock.startupDone || dock.hidden) return;
         const target = targetAt(x, y);
         const g = target ? target.g : null;
         const left = button === Qt.LeftButton;

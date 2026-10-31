@@ -3,7 +3,8 @@
 // page's window.__dock entries by name; this answers them and posts the page's
 // messages back. Tiles and their animations live in TileSet and Motion, input
 // in Interaction, menus in Menus, the popup and stacks in Popups, the zoom in
-// Magnifier.
+// Magnifier, the hide/reveal slide in Visibility, the startup reveal in
+// Startup.
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
@@ -30,8 +31,10 @@ Scope {
     property var assets: ({})
     property bool iconsStacked: false
     property bool layoutReceived: false
-    property bool hidden: false
-    property bool startupSent: false
+    // The row parked off screen (the page's dockHidden), and the startup
+    // reveal over (startupDone): hover, the dots and row transitions wait.
+    readonly property bool hidden: visibility.hidden
+    readonly property bool startupDone: startup.done
 
     // Mirrors App.svelte's GEOMETRY_OPTIONS / FIT_ICON_SIZE / GEOMETRY.
     readonly property var options: ({
@@ -67,7 +70,7 @@ Scope {
         : Geometry.fitIconSize(options, {
             iconCount: tileSet.display.length - separatorCount,
             separatorCount: separatorCount,
-            availableWidth: panel.width
+            availableWidth: dock.surfaceWidth
         })
     readonly property var geometry: Geometry.dockGeometry(Object.assign({}, options, { iconSize: fitSize }))
     // The surface is sized from the configured, unfitted icon size, so an
@@ -119,7 +122,7 @@ Scope {
     readonly property var widths: displayTiles.map(t => t.kind === "separator" ? geometry.separatorWidth : layoutGeometry.base)
     readonly property real rowTotal: widths.reduce((sum, w) => sum + w, 0) + Math.max(0, displayTiles.length - 1) * geometry.tileGap
     readonly property real plateWidth: rowTotal + 2 * geometry.padX
-    readonly property real rowCx: Math.round((panel.width - plateWidth) / 2)
+    readonly property real rowCx: Math.round((surfaceWidth - plateWidth) / 2)
     readonly property real plateHeight: layoutGeometry.plateHeight
     readonly property real inputHeight: plateHeight + bottomFill
     // The hover keep-zone height (App.svelte INPUT_HOVER_H).
@@ -127,7 +130,11 @@ Scope {
         bottomFill + geometry.padBottom + Math.ceil(layoutGeometry.base * (1 + geometry.zoomBump)) + 3)
     readonly property real envelopeHeight: geometry.plateHeight + Math.ceil(geometry.zoomBump * geometry.base)
     readonly property real tooltipAnchorBottom: Math.round(geometry.padBottom + geometry.base * (1 + geometry.zoomBump) + geometry.tooltipGap + bottomFill)
-    readonly property real panelWidth: panel.width
+    // The window spans its screen. It maps above the plate, once the startup
+    // reveal has sent the plate its width, and reports a placeholder width
+    // until then: the screen's fits and places that first width as it shows.
+    readonly property real surfaceWidth: panel.screen && panel.screen.width > 0 ? panel.screen.width : panel.width
+    readonly property real panelWidth: surfaceWidth
     readonly property real panelHeight: panel.height
     // The input region last sent, which is also this surface's mask.
     property real inputW: 0
@@ -181,16 +188,17 @@ Scope {
         let index = 0;
         let left = -total / 2;
         for (let i = 0; i < pinned && i < list.length; i++) {
-            if (panel.width / 2 + left + bw[i] / 2 < x) index = i + 1;
+            if (surfaceWidth / 2 + left + bw[i] / 2 < x) index = i + 1;
             else break;
             left += bw[i] + g.tileGap;
         }
         return Math.max(0, Math.min(pinned, index));
     }
 
-    // Row slide (parity 15f): the row eases to a new centre once rowCx has held
-    // steady after startup; startup itself snaps. A step of an auto-fit ease
-    // is already a frame of motion and passes straight through.
+    // Row slide (parity 15f): the row eases to a new centre once startup is
+    // done; startup itself snaps. `slideReady` arms once rowCx has held steady
+    // for 300 ms, which the startup reveal waits for. A step of an auto-fit
+    // ease is already a frame of motion and passes straight through.
     property bool slideReady: false
     property real rowShift: 0
     readonly property real rowX: rowCx + rowShift
@@ -208,7 +216,7 @@ Scope {
     }
     onRowCxChanged: {
         const structural = lastRowTiles !== displayTiles || shownBase === lastRowBase;
-        if (slideReady && structural && !isNaN(lastRowCx)) {
+        if (slideReady && startup.done && structural && !isNaN(lastRowCx)) {
             rowSlide.stop();
             rowShift += lastRowCx - rowCx;
             rowSlide.start();
@@ -216,7 +224,10 @@ Scope {
         lastRowCx = rowCx;
         lastRowTiles = displayTiles;
         lastRowBase = shownBase;
-        if (!slideReady && startupSent) slideArm.restart();
+        armSlide();
+    }
+    function armSlide() {
+        if (!slideReady && surfaceWidth > 0) slideArm.restart();
     }
     Timer {
         id: slideArm
@@ -277,8 +288,10 @@ Scope {
         launchEnded: appId => tileSet.launchEnded(appId),
         setMode: mode => dock.applyDockMode(mode),
         setIconsStacked: () => { dock.iconsStacked = true; },
-        setVisibilityState: (hidden, generation) => dock.visibilityState(hidden, generation),
-        startVisibilityReveal: (generation, x, y) => dock.startReveal(generation, x, y),
+        setVisibilityState: (hidden, generation) => visibility.setState(hidden, generation),
+        startVisibilityReveal: (generation, x, y) => visibility.startReveal(generation, x, y),
+        setRevealDebug: on => { visibility.revealDebug = Boolean(on); startup.revealDebug = Boolean(on); },
+        setSlideStall: ms => { visibility.stallMs = Math.max(0, Math.trunc(Number(ms) || 0)); },
         setSystemFont: font => { dock.systemFont = (font && font.family) || ""; },
         setDockAssets: assets => { dock.assets = assets || {}; },
         seedPointer: (x, y) => magnifier.hostSeed(x, y),
@@ -315,42 +328,15 @@ Scope {
     }
     function primary(g) { interaction.primary(g); }
 
-    // --- visibility (slice 5 animates it; here it is instant) ---------------
-    function visibilityState(hidden, generation) {
-        if (hidden) {
-            dock.hidden = true;
-            popups.dismiss();
-            dock.send({ type: "hidefinished", generation: generation });
-        } else {
-            revealReady.generation = generation;
-            revealReady.restart();
-        }
-    }
-    function startReveal(generation, x, y) {
-        if (!generation || generation !== revealReady.generation) return false;
-        dock.hidden = false;
-        // An edge reveal carries the compositor's pointer: arm the hover ramp
-        // with the reveal (App.svelte startVisibilityReveal).
-        if (x !== null && y !== null && x !== undefined && isFinite(x) && isFinite(y))
-            magnifier.hostSeed(Number(x), Number(y));
-        Qt.callLater(() => dock.send({ type: "revealfinished", generation: generation }));
-        return true;
-    }
-    Timer {
-        // The page crosses two frames before revealready.
-        id: revealReady
-        property real generation: 0
-        interval: 34
-        onTriggered: dock.send({ type: "revealready", generation: generation })
-    }
-
     // --- streams to the host (deduped like the page) ------------------------
     property string lastLayout: ""
     property string lastPlate: ""
     property string lastInput: ""
     property string lastMinGeom: ""
-    function publish() {
-        if (!layoutReceived || panel.width <= 0) return;
+    // `restPlate`: the zoom's teardown, which sends the resting plate even
+    // before the startup reveal does (App.svelte resetZoomState).
+    function publish(restPlate) {
+        if (!layoutReceived || surfaceWidth <= 0) return;
         const g = geometry;
         const zone = Geometry.dockExclusiveZone({
             restingHeight: g.plateHeight,
@@ -358,9 +344,10 @@ Scope {
             floatingMargin: g.marginBottom,
             topClearance: g.reservedTopClearance
         });
-        const layout = { type: "layout", w: Math.round(panel.width), h: windowHeight, zone: zone, margin: g.marginBottom };
+        const layout = { type: "layout", w: Math.round(surfaceWidth), h: windowHeight, zone: zone, margin: g.marginBottom };
         const layoutKey = `${layout.w}:${layout.h}:${zone}:${layout.margin}`;
         if (layoutKey !== lastLayout) { lastLayout = layoutKey; lastInput = ""; send(layout); }
+        armSlide();
         // While hovering the frame loop owns the plate and input streams. A
         // frame of an auto-fit ease goes out as-is (snap), like a zoom frame.
         // A drag holds the whole window as input from the lift until the
@@ -369,7 +356,8 @@ Scope {
         if (!zoomFrozen() && (magnifier.hoverActive || magnifier.magnifying)) {
             magnifier.schedule();
         } else {
-            sendPlate(drawnPlateWidth, fitEasing);
+            // The plate waits for the startup reveal's resting width.
+            if (startup.done || startup.plateShown || restPlate === true) sendPlate(drawnPlateWidth, fitEasing);
             if (drag.active) sendInput(panel.width, panel.height);
             else sendInput(drawnPlateWidth, inputHeight);
             restPlateShown = drawnPlateWidth;
@@ -378,7 +366,7 @@ Scope {
         const rects = [];
         displayTiles.forEach((tile, i) => {
             for (const w of tile.windows || []) {
-                rects.push({ uuid: w.uuid, x: Math.round(panel.width / 2 + restCentre(i) - g.base / 2),
+                rects.push({ uuid: w.uuid, x: Math.round(surfaceWidth / 2 + restCentre(i) - g.base / 2),
                              y: 256 - bottomFill - g.padBottom - g.base, w: g.base, h: g.base });
             }
         });
@@ -430,12 +418,39 @@ Scope {
     // A drag holds the row's arrangement; drags and drops freeze the zoom.
     function dragHeld() { return drag.active; }
     function zoomFrozen() { return drag.active || externalDrop.active || tileSet.dropSettling; }
+    // Every tile's raster decoded (the startup reveal's decode wait).
+    function iconsDecoded() {
+        for (let i = 0; i < tileRepeater.count; i++) {
+            const item = tileRepeater.itemAt(i);
+            if (item && !item.iconSettled) return false;
+        }
+        return true;
+    }
     function dropLanded(x) { magnifier.dropLanded(x); }
     function keyOf(g) { return tileSet.keyOf(g); }
 
+    // requestAnimationFrame for the modules.
+    readonly property alias frameQueue: queue
+    FrameQueue {
+        id: queue
+    }
     Magnifier {
         id: magnifier
         dock: dock
+    }
+    Visibility {
+        id: visibility
+        dock: dock
+        magnifier: magnifier
+        popups: popups
+    }
+    Startup {
+        id: startup
+        dock: dock
+        tileSet: tileSet
+        motion: motion
+        magnifier: magnifier
+        visibility: visibility
     }
     Tooltip {
         id: tooltip
@@ -484,6 +499,17 @@ Scope {
     }
 
     onDisplayTilesChanged: Qt.callLater(structureChanged)
+    onSurfaceWidthChanged: Qt.callLater(publish)
+    // The page's startup effect re-runs on the row, slideReady and dockHidden.
+    onSlideReadyChanged: Qt.callLater(startup.evaluate)
+    onHiddenChanged: Qt.callLater(startup.evaluate)
+    Connections {
+        target: tileSet
+        function onDisplayChanged() { Qt.callLater(startup.evaluate); }
+        function onReadyChanged() { Qt.callLater(startup.evaluate); }
+    }
+    // The stacks helper warms once the startup choreography is over.
+    onStartupDoneChanged: if (startupDone) popups.syncHelper()
     onWindowHeightChanged: Qt.callLater(publish)
     onBottomFillChanged: Qt.callLater(structureChanged)
     onLayoutReceivedChanged: Qt.callLater(publish)
@@ -503,21 +529,19 @@ Scope {
         // by map order, so the icons land above the plate.
         visible: dock.iconsStacked
         onWidthChanged: Qt.callLater(dock.publish)
-        onVisibleChanged: if (visible) startup.start()
 
         // The input region the host would apply to its own window: centred on
         // the bottom (src/main.rs apply_input_region).
         mask: Region {
             x: Math.max(0, Math.floor((panel.width - dock.inputW) / 2))
             y: panel.height - dock.inputH
-            width: dock.hidden ? 0 : dock.inputW
-            height: dock.hidden ? 0 : dock.inputH
+            width: visibility.inputGated ? 0 : dock.inputW
+            height: visibility.inputGated ? 0 : dock.inputH
         }
 
         Item {
             id: content
             anchors.fill: parent
-            opacity: dock.hidden ? 0 : 1
             readonly property real dpr: Window.window ? Window.window.devicePixelRatio : 1
             focus: true
             Keys.onEscapePressed: event => { event.accepted = interaction.escapePressed(); }
@@ -531,80 +555,91 @@ Scope {
                 return -1;
             }
 
-            Repeater {
-                id: tileRepeater
-                model: tileSet.model
-                delegate: DockTile {
-                    id: tileItem
-                    required property string tileKey
-                    readonly property int slot: tileSet.slots[tileKey] === undefined ? -1 : tileSet.slots[tileKey]
-                    readonly property var rest: dock.restLayout[tileKey] || null
-                    readonly property real restLeft: rest ? rest.left : 0
-                    // Flip (parity 15f): a kept tile whose slot moved eases from
-                    // where it was, 180 ms cubicOut.
-                    property real flip: 0
-                    property real lastRestLeft: NaN
-                    NumberAnimation {
-                        id: flipAnimation
-                        target: tileItem
-                        property: "flip"
-                        to: 0
-                        duration: 180
-                        easing.type: Easing.OutCubic
-                    }
-                    property int lastSlot: -1
-                    onRestChanged: {
-                        if (!rest) return;
-                        // Only a move to another slot flips (not a geometry
-                        // change), and not mid-drag: the dragged row hands over
-                        // without one.
-                        if (!isNaN(lastRestLeft) && dock.slideReady && !drag.active && rest.slot !== lastSlot && lastSlot >= 0) {
-                            flipAnimation.stop();
-                            flip = flip + lastRestLeft - rest.left;
-                            flipAnimation.start();
+            // The row's slide (parity 17a): parked below the edge while
+            // hidden, else the ramp's offset. Input coordinates stay the
+            // surface's; tile positions are in this item's untransformed ones.
+            Item {
+                anchors.fill: parent
+                transform: Translate { y: visibility.offset }
+
+                Repeater {
+                    id: tileRepeater
+                    model: tileSet.model
+                    delegate: DockTile {
+                        id: tileItem
+                        required property string tileKey
+                        readonly property int slot: tileSet.slots[tileKey] === undefined ? -1 : tileSet.slots[tileKey]
+                        readonly property var rest: dock.restLayout[tileKey] || null
+                        readonly property real restLeft: rest ? rest.left : 0
+                        // Flip (parity 15f): a kept tile whose slot moved eases from
+                        // where it was, 180 ms cubicOut.
+                        property real flip: 0
+                        property real lastRestLeft: NaN
+                        NumberAnimation {
+                            id: flipAnimation
+                            target: tileItem
+                            property: "flip"
+                            to: 0
+                            duration: 180
+                            easing.type: Easing.OutCubic
                         }
-                        lastRestLeft = rest.left;
-                        lastSlot = rest.slot;
+                        property int lastSlot: -1
+                        onRestChanged: {
+                            if (!rest) return;
+                            // Only a move to another slot flips (not a geometry
+                            // change), and not mid-drag: the dragged row hands over
+                            // without one.
+                            if (!isNaN(lastRestLeft) && startup.done && !drag.active && rest.slot !== lastSlot && lastSlot >= 0) {
+                                flipAnimation.stop();
+                                flip = flip + lastRestLeft - rest.left;
+                                flipAnimation.start();
+                            }
+                            lastRestLeft = rest.left;
+                            lastSlot = rest.slot;
+                        }
+                        Component.onCompleted: {
+                            if (!rest) return;
+                            lastRestLeft = rest.left;
+                            lastSlot = rest.slot;
+                        }
+                        group: tileSet.displayTiles[slot] || ({ kind: "app", windows: [] })
+                        geometry: dock.geometry
+                        fit: dock.layoutGeometry.base / dock.geometry.base
+                        badgeSettings: dock.surfaceSettings.counter_badge || {}
+                        fontFamily: dock.systemFont || Qt.application.font.family
+                        dpr: content.dpr
+                        boxWidth: dock.widths[slot] || dock.geometry.base
+                        zoom: magnifier.scales[slot] || 1
+                        settled: magnifier.settled
+                        pressed: tileSet.pressedKey !== "" && tileSet.pressedKey === tileKey
+                        held: !startup.done && !startup.reveal
+                        startupDone: startup.done
+                        track: visibility.bounceOffset
+                        dragging: drag.dragKey === tileKey
+                        dropMark: externalDrop.active
+                        stackClose: group.kind === "folder" && popups.stackPin === group.id
+                        arrowSource: dock.assets.stack_arrow || ""
+                        pose: motion.active(tileKey)
+                            ? (motion.tick, motion.pose(tileKey, { rise: Geometry.launchBounceRise(zoom), size: dock.geometry.base * zoom }))
+                            : null
+                        // Rest snap: the BASE box on whole device px, carried through
+                        // the zoom, the row slide and a flip unchanged (parity 14);
+                        // the spread adds to it.
+                        readonly property real restX: dock.rowCx + restLeft
+                        // The spread and a drag's neighbour shift, eased 110 ms
+                        // ease-out except while the zoom drives the spread per frame
+                        // or a release hands the shifted row over (the page's .icon
+                        // transition): a drag's abrupt rest snaps the icons' size
+                        // and eases their positions.
+                        property real shift: (magnifier.tx[slot] || 0) + drag.shiftFor(slot, tileKey)
+                        Behavior on shift {
+                            enabled: !magnifier.magnifying && !drag.handoff
+                            NumberAnimation { duration: 110; easing.type: Easing.Bezier; easing.bezierCurve: [0, 0, 0.58, 1, 1, 1] }
+                        }
+                        x: dock.rowX + restLeft + (Math.round(restX * content.dpr) / content.dpr - restX) + flip + shift
+                        y: Math.round((content.height - dock.geometry.padBottom - dock.bottomFill - dock.geometry.base) * content.dpr) / content.dpr
+                            + dock.geometry.base - dock.layoutGeometry.base
                     }
-                    Component.onCompleted: {
-                        if (!rest) return;
-                        lastRestLeft = rest.left;
-                        lastSlot = rest.slot;
-                    }
-                    group: tileSet.displayTiles[slot] || ({ kind: "app", windows: [] })
-                    geometry: dock.geometry
-                    fit: dock.layoutGeometry.base / dock.geometry.base
-                    badgeSettings: dock.surfaceSettings.counter_badge || {}
-                    fontFamily: dock.systemFont || Qt.application.font.family
-                    dpr: content.dpr
-                    boxWidth: dock.widths[slot] || dock.geometry.base
-                    zoom: magnifier.scales[slot] || 1
-                    settled: magnifier.settled
-                    pressed: tileSet.pressedKey !== "" && tileSet.pressedKey === tileKey
-                    dragging: drag.dragKey === tileKey
-                    dropMark: externalDrop.active
-                    stackClose: group.kind === "folder" && popups.stackPin === group.id
-                    arrowSource: dock.assets.stack_arrow || ""
-                    pose: motion.active(tileKey)
-                        ? (motion.tick, motion.pose(tileKey, { rise: Geometry.launchBounceRise(zoom), size: dock.geometry.base * zoom }))
-                        : null
-                    // Rest snap: the BASE box on whole device px, carried through
-                    // the zoom, the row slide and a flip unchanged (parity 14);
-                    // the spread adds to it.
-                    readonly property real restX: dock.rowCx + restLeft
-                    // The spread and a drag's neighbour shift, eased 110 ms
-                    // ease-out except while the zoom drives the spread per frame
-                    // or a release hands the shifted row over (the page's .icon
-                    // transition): a drag's abrupt rest snaps the icons' size
-                    // and eases their positions.
-                    property real shift: (magnifier.tx[slot] || 0) + drag.shiftFor(slot, tileKey)
-                    Behavior on shift {
-                        enabled: !magnifier.magnifying && !drag.handoff
-                        NumberAnimation { duration: 110; easing.type: Easing.Bezier; easing.bezierCurve: [0, 0, 0.58, 1, 1, 1] }
-                    }
-                    x: dock.rowX + restLeft + (Math.round(restX * content.dpr) / content.dpr - restX) + flip + shift
-                    y: Math.round((content.height - dock.geometry.padBottom - dock.bottomFill - dock.geometry.base) * content.dpr) / content.dpr
-                        + dock.geometry.base - dock.layoutGeometry.base
                 }
             }
 
@@ -681,21 +716,6 @@ Scope {
         send({ type: "surfacepointer", inside: true, x: x, y: y });
         magnifier.magnify(x);
         rig.pointerMoved(x, y);
-    }
-
-    // The page's startup messages, once the icons are on screen above the plate.
-    Timer {
-        id: startup
-        interval: 50
-        onTriggered: {
-            if (dock.startupSent) return;
-            dock.startupSent = true;
-            dock.send({ type: "startupdone" });
-            dock.send({ type: "startuprevealstarted" });
-            dock.send({ type: "startuprevealdone" });
-            popups.syncHelper();
-            slideArm.restart();
-        }
     }
 
     RigAdapter {

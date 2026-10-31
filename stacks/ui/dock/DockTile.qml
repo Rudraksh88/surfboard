@@ -27,6 +27,13 @@ Item {
     // bounce, flash }, or null.
     property var pose: null
     property bool pressed: false
+    // Before the startup reveal: invisible (`.dock:not(.startup-done)
+    // .icon-enter`), the dot too; the springs cover it once they run.
+    property bool held: false
+    property bool startupDone: true
+    // A bouncing tile's extra track below the edge while the dock hides
+    // (parity 10a).
+    property real track: 0
     // A folder pin whose stack is open shows the close arrow instead.
     property bool stackClose: false
     property string arrowSource: ""
@@ -62,11 +69,14 @@ Item {
         return label === null ? "\u0000" : label;
     }
 
-    // Live keyframe values.
-    readonly property var enterPose: pose ? (pose.exit || pose.enter || null) : null
+    // Live keyframe values. The startup spring plays on the enter layer too.
+    readonly property var enterPose: pose ? (pose.exit || pose.enter || pose.startup || null) : null
     // A bounce outranks the flash (the page's selector specificity).
     readonly property var hopPose: pose ? (pose.bounce || pose.flash || null) : null
     readonly property bool bouncing: Boolean(pose && pose.bounce)
+    // The raster is decoded (or there is none to wait for): the startup
+    // reveal waits for every tile's, up to 90 ms.
+    readonly property bool iconSettled: !group.icon || raster.painted || raster.status === Image.Error
 
     width: boxWidth
     height: geometry.base * fit
@@ -81,14 +91,26 @@ Item {
         return px >= fx && px < fx + faceFrame.width && py >= fy && py < fy + faceFrame.height;
     }
 
-    // Separator: a 2 px line, 0.8 of BASE, centred in the box.
+    // Separator: a 2 px line, 0.8 of BASE, centred in the box. It springs in
+    // at startup with the icons, about its centre.
     Rectangle {
+        id: line
         visible: tile.separator && !tile.dragging
         anchors.centerIn: parent
         width: 2
         height: tile.geometry.base * tile.fit * 0.8
         radius: 2
         color: Qt.rgba(1, 1, 1, 0.22)
+        opacity: tile.held ? 0 : tile.enterPose && tile.enterPose.opacity !== undefined ? tile.enterPose.opacity : 1
+        transform: tile.enterPose ? [lineScale, lineTranslate] : []
+        Scale {
+            id: lineScale
+            origin.x: line.width / 2
+            origin.y: line.height / 2
+            xScale: tile.enterPose ? tile.enterPose.transform.sx : 1
+            yScale: tile.enterPose ? tile.enterPose.transform.sy : 1
+        }
+        Translate { id: lineTranslate; y: tile.enterPose ? tile.enterPose.transform.ty : 0 }
     }
 
     // The slot a drop opens: a faint rounded box while the drag is over it.
@@ -114,25 +136,31 @@ Item {
         Item {
             id: enter
             anchors.fill: parent
-            readonly property real s: tile.enterPose ? tile.enterPose.transform.sx : 1
-            // Group opacity, over the blurred layer below.
-            opacity: tile.enterPose && tile.enterPose.opacity !== undefined ? tile.enterPose.opacity : 1
-            // translate3d(0, y, 0) scale(s) about the face centre; none at
-            // rest, so the scene keeps no transform node there.
+            // Group opacity, over the layer below.
+            opacity: tile.held ? 0 : tile.enterPose && tile.enterPose.opacity !== undefined ? tile.enterPose.opacity : 1
+            // translate3d(0, y, 0) scale(sx, sy) about the face centre; none
+            // at rest, so the scene keeps no transform node there.
             transform: tile.enterPose ? [enterScale, enterTranslate] : []
-            Scale { id: enterScale; origin.x: enter.width / 2; origin.y: enter.height / 2; xScale: enter.s; yScale: enter.s }
+            Scale {
+                id: enterScale
+                origin.x: enter.width / 2
+                origin.y: enter.height / 2
+                xScale: tile.enterPose ? tile.enterPose.transform.sx : 1
+                yScale: tile.enterPose ? tile.enterPose.transform.sy : 1
+            }
             Translate { id: enterTranslate; y: tile.enterPose ? tile.enterPose.transform.ty : 0 }
 
             // blur() in the face's own coordinates, before the transform (CSS
             // applies filter, then transform), padded 3σ so it is not clipped.
             // A layer maps its texture onto its item's bounds, so the padding
-            // is the item's own.
+            // is the item's own. Also while a pose without blur (the startup
+            // spring) fades, for group opacity (the badge over the icon).
             Item {
                 x: -30
                 y: -30
                 width: enter.width + 60
                 height: enter.height + 60
-                layer.enabled: tile.enterPose !== null
+                layer.enabled: tile.enterPose !== null && (tile.enterPose.blur !== undefined || enter.opacity < 1)
                 layer.smooth: true
                 layer.effect: DockBlur { blur: tile.enterPose && tile.enterPose.blur !== undefined ? tile.enterPose.blur : 0 }
 
@@ -143,7 +171,11 @@ Item {
                     width: enter.width
                     height: enter.height
                     readonly property var t: tile.hopPose ? tile.hopPose.transform : null
-                    transform: hop.t ? [hopScale, hopTranslate] : []
+                    // The hidden track wraps the bounce (.launch-visibility-track).
+                    readonly property bool tracked: tile.bouncing && tile.track > 0
+                    transform: hop.t ? (hop.tracked ? [hopScale, hopTranslate, trackTranslate] : [hopScale, hopTranslate])
+                        : hop.tracked ? [trackTranslate] : []
+                    Translate { id: trackTranslate; y: tile.track }
                     // Bounces scale about the bottom centre, the flash about
                     // the face centre.
                     Scale {
@@ -362,7 +394,8 @@ Item {
         x: (tile.width - size) / 2
         y: tile.height - tile.geometry.indicatorBottom - size
         color: tile.active ? "white" : Qt.rgba(1, 1, 1, 0.45)
-        opacity: on ? 1 : 0
+        // Opacity 0 before startup is done; scale and colour already set.
+        opacity: on && tile.startupDone ? 1 : 0
         scale: on ? 1 : 0.35
         Behavior on opacity {
             NumberAnimation {
@@ -371,13 +404,15 @@ Item {
                 easing.bezierCurve: dot.leaving ? [0, 0, 0.58, 1, 1, 1] : [0.25, 0.1, 0.25, 1, 1, 1]
             }
         }
+        // No transitions before startup is done, but the fade in at done.
         Behavior on scale {
+            enabled: tile.startupDone
             NumberAnimation {
                 duration: dot.leaving ? 180 : 220
                 easing.type: Easing.Bezier
                 easing.bezierCurve: dot.leaving ? [0, 0, 0.58, 1, 1, 1] : [0.2, 0.9, 0.25, 1.35, 1, 1]
             }
         }
-        Behavior on color { ColorAnimation { duration: 220; easing.type: Easing.Bezier; easing.bezierCurve: [0.25, 0.1, 0.25, 1, 1, 1] } }
+        Behavior on color { enabled: tile.startupDone; ColorAnimation { duration: 220; easing.type: Easing.Bezier; easing.bezierCurve: [0.25, 0.1, 0.25, 1, 1, 1] } }
     }
 }

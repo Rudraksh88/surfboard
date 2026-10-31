@@ -781,6 +781,151 @@ other while the row moved.
   flips exactly one slot, no unflipped jump. Drop and drag shots are
   unchanged. User-verified live; auto-fit "feels smoother too".
 
+## Slice 5 log — 2026-10-31 (package release 78, user-verified)
+
+App.svelte's visibility and startup code, ported as written (parity sections
+17, 18, 10a, 6, 14, 21a, 24):
+
+- **`Visibility.qml`:** the slide ramp and the reveal gate.
+  - One frame clock moves the row and streams `slideprogress {generation, p,
+    travel}`, evaluated 16 ms ahead and deduped. The curve is the page's own
+    Newton solver for `cubic-bezier(0.4, 0, 0.2, 1)` (`lib/slide.mjs`, tested
+    in `stacks/dock-slide.test.cjs`). Duration is `animation_ms × |target −
+    from|`, travel is measured at ramp start (`BASE + PAD_BOTTOM + bottomFill
+    + 12`), t0 is the first frame, and every ramp cancels and reschedules.
+  - The reveal gate as the page has it: prepare (hidden pose, two frames,
+    `revealready`), a mid-hide reversal answering at once,
+    `startVisibilityReveal` refusing a stale generation, `revealfinished` and
+    `hidefinished` one frame after the last ramp frame, and the 80 ms
+    post-hide normalize.
+  - The hidden pose is the row translated off screen (a `Translate` on the
+    tile layer, not on the input handlers), never opacity.
+  - **Input.** The host's input gate acts on the WebKit window and never
+    reaches this surface, so the surface's mask carries it. The mask is empty
+    from a hide until the reveal lands. It is restored on the last ramp frame,
+    so the region commits before `revealfinished` and before the host opens
+    the edge strip's hole.
+  - A streamed hide eases the zoom out with the slide (ordinary leave). An
+    edge reveal with a pointer seeds the hover with the slide.
+  - A bouncing tile gets its hidden clearance track (`clearance·(1 − p)` at
+    the live zoom, the worst case while parked) on the layer around its
+    bounce.
+  - `SURFBOARD_REVEAL_DEBUG` logs `[slide]` lines. `SURFBOARD_SLIDE_STALL_MS`
+    is kept as the test scaffold: it blocks the thread between scheduling a
+    reveal and its first frame.
+- **`Startup.qml`:** the startup reveal sequence.
+  - The sequence: wait for the row and `slideReady`; with no tiles, done at
+    once. Otherwise `startupdone` one frame after the tiles are marked
+    mounted; the decode wait (every raster painted, or 90 ms); the resting
+    plate; the 55 ms plate lead and the stacked gate (or 2 s); two frames;
+    `startuprevealstarted`; the springs. Done comes at `760 + min(n − 1,
+    100)·22 + 90` ms. Tiles that arrived during the reveal then enter, and
+    the stored pointer is replayed a frame later.
+  - **The spring is data:** `startup-icon` in `lib/keyframes.mjs`, sampled
+    from `dampedSpring` at 77 offsets with the page's `toFixed` rounding and
+    played linearly between them. Motion gained a per-tile delay (`both`
+    fill holds frame 0 through it). Tests check it against the page's
+    formula.
+  - **Before startup is done:** the tiles are invisible; the dots stay at
+    opacity 0 with their scale and colour transitions off, then fade in
+    over 180 ms `ease` at done; the row slide and flips are off; hover is
+    suppressed and a host seed is stored. The plate waits for the startup's
+    resting width, except that the zoom's teardown sends it, as the page's
+    `resetZoomState` does: a cold hide therefore sends the plate at once.
+  - The reveal draws only the tiles it froze, in their order (the page's
+    `visualTiles`). The stacks helper warms at done.
+  - The spring has no blur, so its layer exists only while its opacity is
+    under 1 (group opacity: the badge over the icon), with the blur effect
+    passing through at σ 0.
+- **Map order.** The window maps on `setIconsStacked`, which follows the
+  plate's map; the plate maps on its first width, which the startup sends.
+  So the sequence runs before the window maps. Until then `PanelWindow`
+  reports a placeholder width of 100, so the screen's width fits and centres
+  that first plate (`surfaceWidth`). The first build deadlocked here: the
+  plate was gated behind a sequence that waited for the map.
+- **Shared helpers:** `FrameQueue.qml` (`requestAnimationFrame`) and
+  `FrameStats.qml`. `[dock-frames]` lines now name their motion: `hover`,
+  `slide-in`, `slide-out` (with `-cut` for a retargeted ramp) and
+  `startup`.
+
+**Rig additions** (`~/dev/surfboard-grid-rig/parity`, README updated):
+`startup` (surface restart, spring held at 8 phases), `coldhidden`, `bouncehide`
+(both frontends), `hoststart` (warm restart of the whole host, timed through
+each adapter's wall-clock `origin`), and a `restart-startup` trace.
+
+**Measured in the rig:**
+
+- **Slides against WebKit** (dodge trace, per generation, 60 Hz virtual
+  output, `animation_ms` 300):
+  - same travel (90), same first and last values, and the acks one frame
+    after the last ramp frame;
+  - 18–20 frames over about 300 ms;
+  - worst |Δp| at matched times 0.05–0.16, which is one 60 Hz frame of
+    phase.
+- **Dodge shots** equal release 77: hidden and rehidden identical to WebKit,
+  revealed at the baseline.
+- **Bounce while hidden** (`bouncehide`, the bounce held at its apex):
+  - the hidden shot is identical to WebKit's and empty (only the screen's
+    last row differs, the window's edge);
+  - the revealed apex is at the baseline (mean 0.90).
+- **Cold start hidden** (`coldhidden`): the surface restarted under a
+  maximized window sends the resting plate and `startupdone`, nothing shows,
+  and the edge reveal slides up. The dance starts 84 ms into the slide; the
+  stored pointer is replayed after `startuprevealdone` (the row magnifies
+  with its tooltip); the next hide eases the zoom out with the slide.
+- **Startup springs** (`startup`): all 23 tiles held. At t = 0 only the plate
+  shows; the icons fade, rise and grow through t = 40–140 ms; the badge fades
+  with its icon; no dots before done, dots after. The held final frame
+  differs from rest only by the spring's 0.0024 residual, which the page
+  also holds until it cancels the springs.
+- **Startup time**, warm restart of the whole host (`hoststart`, release
+  host, the user's dodge config, so every start is a cold-hidden start,
+  4 runs each), in ms from spawn:
+
+  | | `ready` | `startupdone` | `startuprevealstarted` | `revealfinished` | `startuprevealdone` |
+  |---|---|---|---|---|---|
+  | QML | 306–332 | 738–923 | 871–1054 (mean 936) | 1119–1288 | 2340–2539 (mean 2447) |
+  | WebKit | 346–374 | 904–967 | 1161–1235 (mean 1202) | 1409–1497 | 2501–2575 (mean 2541) |
+
+  The 300 ms row-stability wait and the 1.3 s dance dominate both.
+- **Memory** at rest just after that start (the dock's process tree): QML
+  372–385 MiB PSS, WebKit 582–605.
+- **Full runs** of the checkout and of the installed layout (release 78):
+  - rest, stare, the zoom ramp (ends 1659/1658 px), all 22 tooltips and
+    dodge equal release 77;
+  - only live-motion states differ.
+  - With the release host, `drop-new-settling` already shows the landed pin
+    (the references used the debug host).
+- **The first start in any rig run is degenerate, in both frontends.** The
+  debug host's Ready burst takes about 370 ms (2.3 s on a cold icon cache),
+  longer than the 300 ms `slideReady`. So startup finishes on an empty row,
+  with no dance, and the tiles then enter with `icon-enter`. WebKit's
+  reference trace shows the same. With a warm release host (`hoststart`,
+  `startup`) the dance plays.
+- **Frames** (60 Hz virtual output):
+  - slides 19–21 frames, p50 16.4–17.1 ms;
+  - the startup springs 63–72 frames;
+  - the rig's periodic ~120 ms stall hits about one slide in three.
+  - 120 Hz is for the real display.
+
+**Live, release 78 (user, 2026-10-31):** "Verified and stress tested live.
+Everything flawless. All native refresh (120Hz)." Their log of a hide/reveal
+spam session (90 lines):
+
+- every slide at 119.3–121.5 fps, p50 8.23–8.66 ms, max 10.66 ms, no late
+  frame: full slides 28–36 frames, retargeted ones (`-cut`) 17–34;
+- the hovers between them at 119.6–120.1 fps; one late frame in all of them
+  (15.44 ms).
+
+One nit, open: during hide/reveal spam a bouncing icon can look sped up,
+and an icon under the cursor can snap (or snap at peak zoom).
+
+**Not covered yet:**
+
+- The login's real timing (the rig's `hoststart` is a warm restart).
+- `shell.qml` is at 729 lines, past the ~500-line review mark. Candidates to
+  split out: the host streams (`publish`) and the tile delegate.
+
 ## Risks and open questions
 
 - **SVG rasterizer differences** (resvg vs WebKit's Skia). The 512 px → 100–180 px

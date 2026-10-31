@@ -55,7 +55,7 @@ Item {
     function refresh() {
         const tile = index >= 0 ? dock.displayTiles[index] : null;
         const name = tile && tile.kind !== "separator" ? (tile.name || "") : "";
-        if (popups.thumbs || !dock.startupSent || !magnifier.hoverInside || !name) {
+        if (popups.thumbs || !dock.startupDone || !magnifier.hoverInside || !name) {
             hide();
             return;
         }

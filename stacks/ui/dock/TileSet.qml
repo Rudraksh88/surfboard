@@ -23,6 +23,9 @@ QtObject {
     readonly property var slots: row.slots
     property bool ready: false
     readonly property string gapKey: "__dropgap__"
+    // During the startup reveal only the tiles it froze are drawn, in its
+    // order (App.svelte visualTiles); null otherwise.
+    property var revealKeys: null
 
     // A drop holds its gap until the pins it created arrive (beginDropSettle).
     property bool dropSettling: false
@@ -109,7 +112,7 @@ QtObject {
 
     // --- the row (App.svelte's displayTiles effect) --------------------------
     function apply(tiles) {
-        const animateNew = ready && dock.startupSent;
+        const animateNew = ready && dock.startupDone;
         const incoming = new Map();
         for (const g of tiles) {
             const key = keyOf(g);
@@ -179,9 +182,14 @@ QtObject {
         render();
     }
 
-    // The drawn row: the display with the drop placeholder spliced in.
+    // The drawn row: the display (or the startup reveal's tiles) with the drop
+    // placeholder spliced in.
     function render() {
-        const tiles = display.slice();
+        let tiles = display.slice();
+        if (revealKeys) {
+            const byKey = new Map(tiles.map(g => [keyOf(g), g]));
+            tiles = revealKeys.map(key => byKey.get(key)).filter(Boolean);
+        }
         if (gapIndex >= 0)
             tiles.splice(Math.max(0, Math.min(tiles.length, gapIndex)), 0,
                          { placeholder: true, kind: "placeholder", render_key: gapKey, windows: [] });
@@ -190,6 +198,21 @@ QtObject {
         tiles.forEach((g, i) => { map[keyOf(g)] = i; });
         row = { tiles: tiles, slots: map };
         sync(tiles.map(keyOf));
+    }
+
+    function setRevealKeys(keys) {
+        revealKeys = keys;
+        render();
+    }
+    // Tiles that arrived during the startup reveal enter once it is done.
+    function enterLate(keys) {
+        if (keys.length === 0) return;
+        const late = new Set(keys);
+        display = display.map(g => late.has(keyOf(g)) ? Object.assign({}, g, { entering: true, exiting: false }) : g);
+        for (const key of keys) {
+            motion.stop(key, "enter");
+            motion.start(key, "enter", "icon-enter");
+        }
     }
 
     // Drag release: move the dragged tile to `target`, clamped to the pinned

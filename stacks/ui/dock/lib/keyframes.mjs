@@ -50,6 +50,39 @@ export const linear = t => t;
 
 const translate = (ty, sx = 1, sy = sx) => ({ transform: { ty, sx, sy } });
 
+// App.svelte dampedSpring: the unit step response of a damped spring.
+export function dampedSpring(t, zeta, omega) {
+  const wd = omega * Math.sqrt(1 - zeta * zeta);
+  const env = Math.exp(-zeta * omega * t);
+  return env * (Math.cos(wd * t) + ((zeta * omega) / wd) * Math.sin(wd * t));
+}
+
+// The startup reveal's spring (App.svelte startupIconFrames, parity 18c):
+// the response sampled at 77 offsets over 760 ms, played linearly between
+// them as WAAPI does. The page writes each value with toFixed, so the
+// samples are rounded the same way; scale(b) scaleX(x) scaleY(y) is b·x, b·y.
+function startupIconFrames() {
+  const steps = 76;
+  const durationMs = 760;
+  const frames = [];
+  for (let i = 0; i <= steps; i++) {
+    const p = i / steps;
+    const resp = dampedSpring(p * (durationMs / 1000), 0.43, 18.5);
+    const y = 18 * resp;
+    const baseScale = 1 + (0.9 - 1) * resp;
+    const stretch = 0.035 * resp;
+    const scaleX = 1 + stretch;
+    const scaleY = 1 - 0.72 * stretch;
+    const base = Number(baseScale.toFixed(4));
+    frames.push({
+      at: p,
+      opacity: p < 0.18 ? p / 0.18 : 1,
+      transform: { ty: Number(y.toFixed(3)), sx: base * Number(scaleX.toFixed(4)), sy: base * Number(scaleY.toFixed(4)) },
+    });
+  }
+  return frames;
+}
+
 // Keyframes verbatim from App.svelte (offsets as fractions).
 export const ANIMATIONS = {
   'launch-bounce-a': {
@@ -97,6 +130,12 @@ export const ANIMATIONS = {
       { at: 0, opacity: 1, blur: 0, transform: { ty: 0, sx: 1, sy: 1 } },
       { at: 1, opacity: 0, blur: 8, transform: { ty: 20, sx: 0.3, sy: 0.3 } },
     ],
+  },
+  // Per tile with a delay of min(i, 100) · 22 ms; `both` holds frame 0
+  // through the delay.
+  'startup-icon': {
+    duration: 760, timing: linear, iterations: 1, fill: 'both',
+    frames: startupIconFrames(),
   },
   'pin-flash': {
     duration: 460, timing: cubicBezier(0.3, 0, 0.2, 1), iterations: 1, fill: 'none',
@@ -147,7 +186,11 @@ export function sample(name, time, vars = {}) {
   if (progress === null) return null;
   const out = {};
   for (const property of Object.keys(NEUTRAL)) {
-    const frames = animation.frames.filter(frame => frame[property] !== undefined);
+    // Each property's keyframes, filtered once per animation (the startup
+    // spring has 77, sampled per tile per frame).
+    const byProperty = animation.byProperty || (animation.byProperty = {});
+    const frames = byProperty[property]
+      || (byProperty[property] = animation.frames.filter(frame => frame[property] !== undefined));
     if (frames.length === 0) continue;
     let k = 0;
     while (k < frames.length - 2 && progress >= frames[k + 1].at) k++;

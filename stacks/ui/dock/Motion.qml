@@ -5,6 +5,9 @@
 // its first keyframe. Finite ones report `finished` when they end; a bounce
 // told to `linger` ends at its next cycle boundary, the rest pose.
 //
+// A `delay` (the startup springs' stagger) starts the clock that much later;
+// `both` fills show the first keyframe meanwhile.
+//
 // The parity rig holds a named animation at a local time (`hold`), as the
 // WebKit adapter pauses and seeks a CSS animation.
 import QtQuick
@@ -28,10 +31,10 @@ Item {
         return records[key] !== undefined;
     }
 
-    function start(key, slot, name) {
+    function start(key, slot, name, delay) {
         const next = Object.assign({}, records);
         next[key] = Object.assign({}, next[key] || {});
-        next[key][slot] = { name: name, start: NaN, until: Infinity };
+        next[key][slot] = { name: name, start: NaN, delay: delay || 0, until: Infinity };
         records = next;
         run();
     }
@@ -148,7 +151,7 @@ Item {
             for (const slot in records[key]) {
                 const record = records[key][slot];
                 if (isNaN(record.start)) {
-                    record.start = now;
+                    record.start = now + record.delay;
                     continue;
                 }
                 if (hold && hold.name === record.name) continue;

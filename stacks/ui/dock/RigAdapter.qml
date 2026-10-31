@@ -14,7 +14,9 @@ QtObject {
     required property var tileSet
     readonly property string url: Quickshell.env("SURFBOARD_DOCK_RIG") || ""
     property var lastMove: null
-    property bool tracing: false
+    // On from load, as the WebKit adapter's, so the first trace_stop also
+    // returns the startup traffic.
+    property bool tracing: url !== ""
     property var events: []
     readonly property real started: Date.now()
 
@@ -58,9 +60,12 @@ QtObject {
     function answer(command) {
         switch (command.op) {
         case "ping":
-            return { ready: dock.startupSent, tiles: dock.displayTiles.length, dpr: content.dpr, inner: [panel.width, panel.height] };
+            return { ready: dock.startupDone, tiles: dock.displayTiles.length, dpr: content.dpr, inner: [panel.width, panel.height] };
         case "tiles":
             return { tiles: tiles() };
+        case "origin":
+            // Wall-clock ms of this adapter's t = 0.
+            return { ms: started };
         case "lastmove":
             return { move: lastMove };
         case "measure": {
@@ -103,12 +108,13 @@ QtObject {
     // Commands that answer after frames pass (the WebKit adapter's arm/seek).
     function answerLater(command, reply) {
         if (command.op === "arm") {
-            // Wait for the named animation to start, then hold it at t = 0.
+            // Hold the named animation at t = 0 from now (one that starts
+            // later is held from its first frame), and answer once it runs.
             const until = Date.now() + (command.timeout || 8000);
+            motion.hold = { name: command.name, t: 0 };
             const check = () => {
                 const found = motion.count(command.name);
                 if (found > 0) {
-                    motion.hold = { name: command.name, t: 0 };
                     motion.run();
                     const iterations = Keyframes.iterationsOf(command.name);
                     afterFrames(2, 0, () => reply({ found: found, duration: Keyframes.durationOf(command.name),
@@ -116,6 +122,7 @@ QtObject {
                 } else if (Date.now() < until) {
                     dock.setTimer(check, 16);
                 } else {
+                    if (motion.hold && motion.hold.name === command.name) motion.hold = null;
                     reply({ found: 0 });
                 }
             };

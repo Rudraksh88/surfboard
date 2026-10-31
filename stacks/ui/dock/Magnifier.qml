@@ -4,7 +4,6 @@
 // animation's (vsync-driven), so a ramp lands in the same wall time at 60 and
 // 120 Hz and every frame advances by the presentation interval.
 import QtQuick
-import Quickshell
 import "lib/zoom-envelope.mjs" as Envelope
 
 Item {
@@ -51,27 +50,9 @@ Item {
     property real stoppedAt: 0
     property bool dirty: false
 
-    // SURFBOARD_DOCK_FRAME_STATS=1: per hover, the frame clock's intervals
-    // ("[dock-frames]" in the journal), comparable with the page's rAF numbers
-    // in docs/high-refresh-rendering.md.
-    readonly property bool frameStats: Quickshell.env("SURFBOARD_DOCK_FRAME_STATS") === "1"
-    property var intervals: []
-    property real lastFrameAt: 0
-    function reportFrames() {
-        if (!frameStats || intervals.length < 10) {
-            intervals = [];
-            return;
-        }
-        const sorted = intervals.slice().sort((a, b) => a - b);
-        const at = q => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
-        const span = intervals.reduce((a, v) => a + v, 0);
-        const p50 = at(0.5);
-        const late = intervals.filter(v => v > 1.5 * p50).length;
-        console.log(`[dock-frames] frames=${intervals.length + 1} fps=${(1000 * intervals.length / span).toFixed(1)} `
-            + `p50=${p50.toFixed(2)}ms p95=${at(0.95).toFixed(2)}ms max=${sorted[sorted.length - 1].toFixed(2)}ms `
-            + `late(>1.5x p50)=${late} (${(100 * late / intervals.length).toFixed(1)}%)`);
-        intervals = [];
-    }
+    // SURFBOARD_DOCK_FRAME_STATS=1: per hover, the frame clock's intervals.
+    readonly property FrameStats stats: FrameStats {}
+    function reportFrames() { stats.report("hover"); }
 
     function zoomAmountAt(at) {
         if (zoomAmount === zoomTarget) return zoomTarget;
@@ -144,7 +125,10 @@ Item {
 
     // --- pointer (App.svelte magnify / resetZoom / host seed and leave) ------
     function magnify(x) {
-        if (!dock.startupSent) return;
+        if (!dock.startupDone) {
+            suppressStartupHover(x);
+            return;
+        }
         if (dock.zoomFrozen()) return;   // a drag or an external drop owns the row
         if (hostCrossingsSeen && !hostPointerInside) return;
         cursorX = x;
@@ -156,12 +140,42 @@ Item {
         setZoomTarget(1);
         schedule();
     }
+    // No hover before the startup reveal is done (parity 18b): the cursor is
+    // kept, the row stays at rest. A host seed is replayed after the dance.
+    property var pendingStartupPointer: null
+    function suppressStartupHover(x) {
+        if (x !== undefined) seedCursor(x);
+        hoverIntent.stop();
+        hoverInside = false;
+        hoverActive = false;
+        frames.stop();
+        dirty = false;
+        dock.setTooltip(-1, 0);
+        scales = [];
+        tx = [];
+        cancelZoomRamp();
+        dock.hoverLost();
+    }
+    function replayStartupPointer() {
+        const point = pendingStartupPointer;
+        pendingStartupPointer = null;
+        if (point === null || !hostPointerInside) return;
+        dock.frameQueue.after(1, () => {
+            if (dock.startupDone && hostPointerInside) magnify(point);
+        });
+    }
     function hostSeed(x, y) {
         hostPointerInside = true;
         hostCrossingsSeen = true;
+        if (!dock.startupDone) {
+            pendingStartupPointer = x;
+            suppressStartupHover(x);
+            return;
+        }
         magnify(x);
     }
     function hostLeft() {
+        pendingStartupPointer = null;
         hostPointerInside = false;
         hostCrossingsSeen = true;
         resetZoom();
@@ -197,7 +211,7 @@ Item {
         scales = [];
         tx = [];
         cancelZoomRamp();
-        dock.publish();
+        dock.publish(true);
     }
     // A drag or an external drop takes the row: rest pose in one frame (the
     // icons snap to rest size, their positions ease back), no tooltip. A drag
@@ -236,7 +250,7 @@ Item {
         id: hoverIntent
         interval: Math.max(0, mag.dock.behaviorSettings.hover_delay_ms || 0)
         onTriggered: {
-            if (!mag.dock.startupSent || !mag.hoverInside || mag.dock.zoomFrozen() || mag.dock.displayTiles.length === 0) return;
+            if (!mag.dock.startupDone || !mag.hoverInside || mag.dock.zoomFrozen() || mag.dock.displayTiles.length === 0) return;
             mag.hoverActive = true;
             mag.setZoomTarget(1);
             mag.schedule();
@@ -255,7 +269,7 @@ Item {
         settled = false;
         if (!frames.running) {
             clockBase = clock + (stoppedAt > 0 ? Math.max(0, Date.now() - stoppedAt) : 0);
-            lastFrameAt = 0;
+            stats.last = 0;
             frames.start();
         }
     }
@@ -266,15 +280,11 @@ Item {
     }
     function frame() {
         clock = clockBase + frames.elapsedTime * 1000;
-        if (frameStats) {
-            // Within one run of the clock only: a restart is not a late frame.
-            if (lastFrameAt > 0 && clock > lastFrameAt) intervals.push(clock - lastFrameAt);
-            if (lastFrameAt > 0 && clock - lastFrameAt > 50)
-                console.log(`[dock-frames] long ${(clock - lastFrameAt).toFixed(1)}ms at frame ${intervals.length} zoom=${zoomAmount.toFixed(3)} target=${zoomTarget} inside=${hoverInside} cursor=${cursorX.toFixed(0)}`);
-            lastFrameAt = clock;
-        }
+        const gap = stats.note(clock);
+        if (gap > 50)
+            console.log(`[dock-frames] long ${gap.toFixed(1)}ms at frame ${stats.count()} zoom=${zoomAmount.toFixed(3)} target=${zoomTarget} inside=${hoverInside} cursor=${cursorX.toFixed(0)}`);
         dirty = false;
-        if (!dock.startupSent) {
+        if (!dock.startupDone) {
             frames.stop();
             return;
         }

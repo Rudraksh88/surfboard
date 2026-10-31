@@ -93,7 +93,7 @@ QtObject {
 
     // `x` is surface-local; `separator` the clicked separator, if any.
     function openDockMenu(x, separator) {
-        if (!dock.startupSent) return;
+        if (!dock.startupDone) return;
         const sepId = separator ? separator.id : null;
         const token = nextToken();
         menu = { dock: true, at: dock.dropIndex(x), sepId: sepId, token: token };

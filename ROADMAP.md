@@ -49,7 +49,7 @@ commit when you do.
   at the true output scale.
 - **Plan and slices:** [docs/qml-dock-port.md](docs/qml-dock-port.md).
   **Checklist:** [docs/qml-dock-parity.md](docs/qml-dock-parity.md).
-- **Status.** All three slices so far are user-verified (2026-10-31):
+- **Status.** Slices 0–5 are user-verified (2026-10-31):
   - slice 0, the parity rig and WebKit reference captures;
   - slice 1, the host seam and static QML dock (releases 69–70);
   - slice 2, magnification at a solid 120 Hz with no late frames and no
@@ -62,8 +62,13 @@ commit when you do.
     Dolphin's Add to Dock).
   - Slice 4, drag (reorder with its springs, drag-out, external drops), is
     user-verified (releases 76–77; 77 fixed icons and a separator
-    overlapping while an external drag's slot opened or closed). Slice 5,
-    visibility (auto-hide slide, reveal gate, startup spring), is next.
+    overlapping while an external drag's slot opened or closed).
+  - Slice 5, visibility (the streamed hide/reveal slide and reveal gate,
+    the startup reveal springs, cold start hidden, the bounce's hidden
+    track), is user-verified at 120 Hz (release 78). In the rig, startup is
+    about 95 ms quicker than WebKit to `startuprevealdone` and the dance
+    starts about 265 ms sooner. Open nit: a bouncing or hovered icon during
+    hide/reveal spam.
   - QML stays opt-in (`SURFBOARD_DOCK_FRONTEND=qml`).
 - **Later.** Settings moves to QML progressively, after cutover.
 

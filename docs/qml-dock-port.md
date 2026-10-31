@@ -1,0 +1,332 @@
+# Dock surface port: WebKit → Quickshell QML — plan
+
+Recorded 2026-10-31. Nothing implemented yet; this is the scope the slices below
+work from.
+
+## Goal and acceptance bar
+
+The user's bar (2026-10-31): memory as low as it can go, animation at the
+display's native refresh (120 Hz), every behaviour intact and the visuals the
+same. It must not feel like anything was replaced: the only difference a user
+notices is memory use. One change is allowed because it fixes a known flaw:
+less shimmer while icons move (trilinear mipmaps, see Icons).
+
+A build, a headless capture or a passing test is not acceptance. Each slice
+ends with the user checking it on their real Wayland session.
+
+## Why: measured 2026-10-31
+
+The live dock had run for 6 h:
+
+| Process | PSS | VRAM |
+|---|---|---|
+| WebKitWebProcess | 840–1115 MiB, rises then reclaims near the 1024 MiB policy base | 670 MiB, flat |
+| WebKitNetworkProcess | 28 MiB | 0 |
+| surfboard (host, loads WebKit) | 129 MiB | 40 MiB |
+| quickshell (stacks, closed) | 118 MiB | 2 MiB |
+
+A disposable Quickshell probe ran in a headless KWin at 1.5 scale: 23 real app
+icons, mipmapped, magnifying every frame.
+
+| Variant | PSS | VRAM |
+|---|---|---|
+| Empty layer-shell window | 97 MiB | 21 MiB |
+| Dock, SVG icons drawn by QtSvg | 186 MiB | 65 MiB |
+| Dock, pre-rasterized PNG icons | 151 MiB | 59 MiB |
+
+Inside the existing stacks process, the dock should add about 55 MiB and 40 MiB
+of VRAM. The probe had no plate stream, drag or shadows, so treat these numbers
+as a floor.
+
+Icon bitmaps account for only about 70 MiB of the WebKit total. The 670 MiB of
+VRAM is most likely compositing layers: about 6–7 `will-change` layers per tile,
+plus two `drop-shadow` filters per icon. That attribution is inferred, not
+measured. Settings shares the dock's web process (`related_view`,
+`src/main.rs:2539`), so its memory stays after the window closes.
+
+## Architecture
+
+- **Host stays the brain.** Window tracking, pins, config, launching and the
+  helpers do not change. Only the WebKit dock view is replaced.
+- **One Quickshell process for dock and stacks.** This is the lowest-memory
+  option. The cost is that a crash takes down both. The host already launches
+  this process, so it also restarts it.
+- **Same message set, new transport.** The bridge keeps its messages: the
+  `bridge.rs` tagged enum (about 60 variants) and the about 35
+  `window.__dock.*` entry points. Instead of `postMessage` and
+  `evaluate_javascript`, they travel as newline-delimited JSON over the stacks
+  stdin/stdout channel (`stacks/native/hostchannel.cpp`).
+- **One host, either frontend, during the port.** A `DockView` seam in the
+  host (thin, per AGENTS.md) lets it drive the WebKit or the QML frontend.
+  `SURFBOARD_DOCK_FRONTEND=qml|web` selects one, which gives A/B comparison and
+  a fallback until cutover.
+- **Pure JS moves over verbatim.** `zoom-envelope.js`, `dock-geometry.js`,
+  `task-groups.js`, `counter-badge.js`, `color.js` and `tooltip-zones.js`, along
+  with the other pure modules, are imported into QML as stacks already does with
+  `FanLayout.js`. They keep their node tests.
+- **Helpers unchanged.** The plate, tooltip, menu, thumbnailer and dialog
+  helpers get the same streams. Plate lead, the streamed slide and the tooltip
+  arrow equations carry over untouched.
+- **One frame clock.** A `FrameAnimation` replaces rAF. It drives the envelope
+  and feeds the plate, tooltip and input streams from the same tick.
+
+## Visual parity
+
+- **Icons.** The host builds the 512 px master the way the frontend does today:
+  contain fit, with an area pre-shrink for sources over 1024 px. SVGs go through
+  resvg, which uses tiny-skia, the closest match to WebKit's Skia. The area
+  resampler in `icon-raster.js` is ported with identical math.
+  - Rest and stare states show the exact-size raster on the device grid, as
+    `snapRestPhase` does now.
+  - Moving states sample a mip chain with trilinear filtering, the "Fix C"
+    mechanism from the shimmer investigation. Two ways to fill the chain, to be
+    chosen by eye in slice 2: upload the host's area-average levels explicitly
+    through a native texture, or let Qt's `generateMips` box filter build them.
+- **Fractional scale.** On the 1.5 output, WebKit renders at device pixel ratio 2
+  and GTK scales the whole page by 0.75 every frame (`App.svelte:1111`). Qt
+  renders at 1.5 directly, so icons and edges come out slightly crisper.
+  **Decided by the user (2026-10-31):** render at the output's actual scale;
+  the WebKit resample is not emulated. Rest rasters target round(BASE × scale)
+  device px. Parity diffs at 1.5 therefore expect edge-sharpness differences
+  against the WebKit reference, but not geometry differences.
+- **Shadows.** The two drop-shadows (ambient and key, `App.svelte:1792`) are
+  baked into each raster. CSS blur maps to a Gaussian with σ = blur/2, and the
+  shadow scales with the icon as the current filter on the scaled `.ico` does.
+  This avoids a MultiEffect pass per tile per frame.
+  - The user ranks shadows secondary (2026-10-31): off by default for them, and
+    already not free in WebKit (they drop under 5% of frames).
+  - Parity open question 1 is still unmeasured: the rest shadow at
+    config × (1+BUMP) versus config × scale while magnifying. Settle it with
+    `web-shadow1` when shadows are implemented.
+- **Badge text.** Use `Text.NativeRendering` (FreeType, as WebKit uses) with the
+  same font, never distance-field text. This is the main risk to pixel
+  exactness, but the user ranks it secondary: the badge is simple and expected
+  to come out the same.
+- **Motion curves.** CSS `cubic-bezier` curves carry over exactly. Keyframe
+  animations (launch bounces a/c/m, enter/exit, pin flash) are ported as data
+  and run through a small evaluator that follows CSS's per-segment timing rules.
+  The JS spring and fall code moves over verbatim.
+- **How parity is judged.**
+  - Rest frames: diffed against WebKit reference captures of the same state.
+  - Motion: frame-matched films, judged by eye on physical-pixel captures,
+    never by proxy metrics.
+
+## Native refresh
+
+- **Render loop.** Qt Quick's threaded render loop paints on Wayland frame
+  callbacks, so the clock follows the output.
+- **Validate on the real display.** The headless virtual output runs at 60 Hz,
+  so it cannot show 120 Hz behaviour. Check `QSG_RENDER_TIMING` and
+  presentation intervals of about 8.3 ms during a sweep, a bounce and the slide.
+- **Traps to check:**
+  - Qt's animation driver stepping at a misreported refresh rate.
+  - Commits that change only the margin and attach no buffer. The GTK plate
+    once dropped to 60 Hz this way; the fix was to queue a canvas draw on each
+    margin step.
+  - Device pixel ratio coming from the window, not `Screen`, at 1.5.
+
+## Slices
+
+Each slice ends user-verified, with one package release per slice.
+
+0. **Parity rig and reference.**
+   - Run the WebKit dock in the headless KWin and capture fixed states: rest,
+     sweep frames, a badge, each bounce, reveal and drag.
+   - Write a parity table of every visual constant: CSS variables, keyframes,
+     easing curves, shadows and sizes.
+   - Record baseline memory and frame timings.
+   - No product change.
+1. **Seam and static dock.**
+   - `DockView` seam and the JSON dock channel.
+   - QML dock window in the Quickshell process, behind the environment flag.
+   - At rest: pins, tasks, separators, indicators and badges, plus the input
+     region.
+   - Rest-frame diff against the reference.
+2. **Magnification at native refresh.**
+   - Envelope and geometry JS, the frame clock, and the plate, tooltip and
+     input streams.
+   - Rest snap and the mip and trilinear choice.
+   - Hover keep-zone on raw motion.
+   - 120 Hz checked on the real display.
+3. **Interaction.**
+   - Click, middle-click, scroll and Escape.
+   - Menus and menu drop, thumbnails, the stack toggle and close-arrow
+     cross-fade.
+   - Launch bounces, press darkening, enter/exit and pin flash.
+4. **Drag.**
+   - Reorder: spring frames, fall and flip.
+   - External drop gap. Qt delivers every URI, so the
+     `src/drop_files.rs` workaround is not needed on this path.
+   - Drag-out.
+5. **Visibility.**
+   - Auto-hide slide stream, reveal gate, startup reveal spring, dodge and cold
+     start.
+   - Startup time compared with WebKit.
+6. **Cutover.**
+   - QML becomes the default.
+   - The Settings WebView moves to its own on-demand process that exits on
+     close, so no WebKit process runs while Settings is closed.
+   - The WebKit dock path stays one release as a fallback, then is deleted.
+7. **Settings to QML, progressively.**
+   - A QML Settings window is built behind a flag, section by section, and
+     switches over when complete.
+   - Then the WebKit dependency is dropped.
+8. **Optional, for more memory: fold helpers into the Quickshell process.**
+   - Tooltip, plate and menu.
+   - Only with evidence that the exact-size plate surface for the blur fork and
+     per-frame layer-surface resizing behave under Qt.
+
+## Slice 0 log — 2026-10-31
+
+**Parity checklist:** [qml-dock-parity.md](qml-dock-parity.md). It lists every
+visual constant, keyframe, transition, rAF loop and host message, with
+file:line sources, plus the web-only workarounds the port drops and 19 open
+questions.
+
+**Rig:** `~/dev/surfboard-grid-rig/parity/` (its README covers usage and the
+adapter contract).
+
+- **Setup.** The real debug dock runs in the headless KWin on a disposable
+  config, which is the user's live `config.json` and their pins.
+  - Every app pin is re-pointed at a fixture app that keeps the real name and
+    icon; clicks never launch a real app.
+  - Fixture GTK4 windows provide running, badge, minimized and active states.
+- **Input** is real pointer input through KWin fake input, so one script
+  drives either frontend.
+- **Adapter.** A small per-frontend adapter reports tile rects, freezes
+  keyframe animations at given local times, and records every message the
+  frontend sends the host.
+
+**Reference run:** `runs/web-fix1`.
+
+- It runs the final script on HEAD 4900e7e plus the startup height fix, with
+  the settled 240 px surface.
+- `runs/web-ref10` is the same script on the unfixed build (205 px).
+
+- 64 shots:
+  - rest (twice), and 13 stare positions;
+  - press and 16 bounce phases;
+  - 8 enter and 8 exit phases, each with a settled shot;
+  - drag hold and drop;
+  - stack open and closed;
+  - dodge hidden, revealed and rehidden;
+  - untouched launch landings.
+- Traces of the sweep, the drag and the dodge slide.
+- Bounce variants c and m and a shadows-on pass: `web-bounce-c`,
+  `web-bounce-m`, `web-shadow1`.
+
+**Determinism.** Repeat runs of one build from one config snapshot:
+
+- **Match to the pixel:** rest before any hover, and all 13 stare positions.
+  This holds for `web-ref10`/`web-ref11`, `web-fix1`/`web-fix2` and
+  `web-fix1`/`web-snap1`.
+- **States after a hover** (the press, bounce phases, landings): up to about
+  50 levels on icon edges, over about 2% of band pixels. Every icon except the
+  just-launched ones changes, which follows the timing of WebKit's rest-raster
+  refinement after magnification. That pipeline is retired by the port, so
+  this is the reference's noise floor, not a target.
+- **Live motion:** the drag hold and the mid-bounce shots. They are judged by
+  traces and by eye.
+
+**Inputs are frozen.** The rig reads `parity/snapshot/`, a copy of the user's
+config and pins taken 2026-10-31 07:00. The live pins gained an icon
+mid-session, which first showed up as a 17% "difference".
+
+Getting there also took three rig fixes:
+
+- **Fixture windows start one at a time.** Concurrent starts raced for focus,
+  so the active app changed between runs.
+- **Bounce runs last.** Freezing and seeking its animation can leave the
+  icon parked mid-air.
+- **Its launch is ended for good.** Killing the fixture process does not count
+  as an early exit; the icon lands at the 15 s launch timeout.
+
+Untouched launches land cleanly, both when killed and when timing out, so the
+parity table's "stops mid-air" question does not reproduce without the rig's
+seeking.
+
+**Startup height race in the current dock (found, then fixed).** The icon
+surface height is computed from settings the host pushes at startup
+(`App.svelte:3139-3169`).
+
+- **What the frontend sends.** At the user's settings, startup produces three
+  `layout` messages: 235, 205, then the settled 240 logical px, about 90 ms
+  after the second. Measured with the rig's startup trace.
+- **What the old host did.** It applied each with `set_size_request` alone,
+  and the window usually stayed at 205, ignoring the last request. The
+  surface ended at 205 in 17 of 21 runs and at the requested 240 in 4. The
+  two heights put the row about one device pixel apart.
+- **Fix.** `src/main.rs` (Layout) now also moves the default size, as the
+  edge strip already did. The fix is committed separately from this log and
+  ships with the next package release. 12 of 12 runs follow the last layout:
+  240, the frontend's computed height. Why the old window ignored the last
+  grow was not investigated (time-boxed).
+- **Effect.** The user's dock was mostly at 205, so it now sits that one
+  device pixel off its old usual position, every start alike. It also always
+  gets the headroom the frontend reserves for the bounce, the drag and hover.
+- **Parity.** References come from the fixed build (`web-fix1`), and diffs
+  check `ping.inner` first. The port sizes its surface from the same settled
+  value.
+
+**Memory in the rig** (whole dock tree, PSS, end of a full run): 874–1112 MiB.
+At rest, 13 s after start, it is already 696–703 MiB: WebKitWebProcess holds
+417 MiB plus 392 MiB of VRAM.
+
+**Frame timing.** The rig's virtual output is fixed at 60 Hz: the plate
+cadence is 16 ms during the sweep. The 120 Hz baseline is taken on the real
+display at the start of slice 2.
+
+**Carried into later slices:**
+
+- **Slice 1.** Write a QML adapter that answers the rig's command set (rig
+  README, "Frontend adapter contract"); then the same `drive.py` script runs
+  against `FRONTEND=qml`.
+  - Static-dock acceptance: `diff.py runs/web-fix1 <qml run>` on rest
+    shows no geometry difference. Sharper edges are expected (true scale).
+  - Compare protocol traces with `trace.py`.
+  - Size the surface from settled values (see the startup height race).
+- **Slice 2.**
+  - Take the 120 Hz baseline on the real display.
+  - Choose the mip chain (host area-average levels or Qt's `generateMips`) by
+    eye.
+  - Stare positions must match `web-fix1` geometry.
+- **Slice 3.**
+  - Bounce phases are compared at equal local animation times through the
+    adapter's `arm`/`seek`.
+  - Land the bounce on every end of a launch (Fix in the port).
+- **Shadows.** Settle parity open question 1 when implementing them.
+
+## Risks and open questions
+
+- **SVG rasterizer differences** (resvg vs WebKit's Skia). The 512 px → 100–180 px
+  area downscale should mask them. Slice 1 diffs this.
+- **Text rasterization** may not match pixel for pixel.
+- **Quickshell 0.3.0 and Qt 6.11.1 are pinned.** The stacks helper has a
+  history of teardown crashes, so the always-on dock needs supervision and a
+  clean restart.
+- **Input workarounds need a re-check under Qt.** The held-button rule (a
+  native menu gets no pointer input) is protocol and stays. The GDK- and
+  WebKit-specific hover workarounds need checking again. These are the host's
+  ZPR-29 silhouette test on raw motion, and the WebKit mouseleave delays it
+  covers.
+
+## Fix in the port (user, 2026-10-31)
+
+Behaviour of the current dock that the port changes on purpose. These are not
+fixed in the WebKit build.
+
+- **A launch keeps bouncing after its process ends.** The user confirmed this
+  live on 2026-10-31.
+  - Only a quick non-zero exit ends a launch early: the host's early-exit
+    notice (`src/launch_watch.rs`, [launch-early-exit.md](launch-early-exit.md)).
+  - Exit 0, a signal, or any exit after 10 s say nothing to the frontend, so
+    the icon bounces until the 15 s launch timeout (`App.svelte:2877`).
+  - In the parity rig, killing the launched process left the bounce running
+    to the timeout.
+  - Port: end the launch when the launched process or unit ends, whatever the
+    result. Notifications keep their current rules.
+- **The bounce does not land when a launch times out.** The timeout drops the
+  bounce class without the linger that the window-appeared path uses
+  (parity open question 17), so the icon can snap to rest. Port: every end of
+  a launch (window, process end, timeout) lands through the linger, finishing
+  the current arc.

@@ -38,6 +38,21 @@ commit when you do.
    Expose live app/window identity samples, rule validation, priority, match
    mode, and launch timeout; retain lightweight name/icon overrides in the dock.
 
+## Active — dock surface port to QML (2026-10-31)
+
+- **Goal.** Replace the WebKit dock surface with QML in the stacks Quickshell
+  process; the Rust host and the helpers stay.
+- **Why.** Measured: about 1.1 GB PSS plus 670 MiB VRAM for WebKit, against
+  about 150 MiB plus 60 MiB for a QML probe.
+- **User's bar.** Lowest memory, native refresh (120 Hz), behaviour and visuals
+  unchanged. The only perceptible difference should be memory, plus rendering
+  at the true output scale.
+- **Plan and slices:** [docs/qml-dock-port.md](docs/qml-dock-port.md).
+  **Checklist:** [docs/qml-dock-parity.md](docs/qml-dock-parity.md).
+- **Status.** Slice 0 is done (parity rig and WebKit reference captures,
+  2026-10-31); slice 1 (host seam and static QML dock) is next.
+- **Later.** Settings moves to QML progressively, after cutover.
+
 ## Active — bounded folder stacks (2026-09-21)
 
 - Fan and Grid folder pins: bounded recent-file stacks (Grid at most 50, Fan

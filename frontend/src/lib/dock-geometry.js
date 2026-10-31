@@ -111,7 +111,8 @@ export function fitIconSize(options = {}, fit = {}) {
 
   const budget = availableWidth - 2 * edgeMargin;
   const fits = (size) => {
-    const g = dockGeometry({ ...options, iconSize: size });
+    // Object.assign, not spread: the QML dock's JS engine (Qt 6.11) has no object spread.
+    const g = dockGeometry(Object.assign({}, options, { iconSize: size }));
     const rest =
       iconCount * g.base +
       separatorCount * g.separatorWidth +

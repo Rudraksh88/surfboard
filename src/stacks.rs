@@ -5,10 +5,9 @@ use std::process::{Child, Stdio};
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use gtk4::{gio, glib};
+use gtk4::glib;
 use serde_json::{json, Value};
-use webkit6::prelude::*;
-use webkit6::WebView;
+use crate::dock_view::DockView;
 
 #[derive(Default)]
 struct Requests {
@@ -143,7 +142,7 @@ struct Inner {
     requests: RefCell<Requests>,
     style: RefCell<crate::stack_style::SentStyle>,
     held: Rc<Cell<bool>>,
-    webview: WebView,
+    webview: DockView,
     /// Add to Dock on launchers in the stack, with their files' URIs. Not
     /// tied to an opening: the stack closes as the request arrives.
     pin: Box<dyn Fn(&[String])>,
@@ -167,7 +166,7 @@ fn reap(mut child: Child) {
 }
 
 impl Stacks {
-    pub fn new(webview: &WebView, held: Rc<Cell<bool>>, pin: impl Fn(&[String]) + 'static) -> Self {
+    pub fn new(webview: &DockView, held: Rc<Cell<bool>>, pin: impl Fn(&[String]) + 'static) -> Self {
         Self(Rc::new(Inner {
             child: RefCell::new(None),
             process_generation: Cell::new(0),
@@ -388,13 +387,7 @@ impl Stacks {
         self.0.held.set(state.held);
         let zone = state.zone.map(|(left, right)| [left, right]);
         let event = json!({"open":state.held, "pin":state.pin, "zone":zone});
-        self.0.webview.evaluate_javascript(
-            &format!("window.__dock?.stackState?.({event});"),
-            None,
-            None,
-            None::<&gio::Cancellable>,
-            |_| {},
-        );
+        self.0.webview.call("stackState", &event.to_string());
     }
 
     fn disconnected(&self) {

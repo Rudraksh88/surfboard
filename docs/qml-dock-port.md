@@ -296,6 +296,108 @@ display at the start of slice 2.
   - Land the bounce on every end of a launch (Fix in the port).
 - **Shadows.** Settle parity open question 1 when implementing them.
 
+## Slice 1 log — 2026-10-31 (in progress)
+
+**Host seam (`src/dock_view.rs`).**
+
+- Every host → dock call is `DockView::call(entry, args)`, with the page's
+  entry name and its JSON arguments joined by ", ".
+- The WebKit variant evaluates the same guarded script as before. A rig run
+  matches `web-fix1` within the noise floor in every state, and rest/stare are
+  identical.
+- `call_bool` carries the one call whose result the host reads
+  (`startVisibilityReveal`).
+- `call_icons` carries `setAppMeta` and `setPins`.
+- `web()` exposes the WebView for what only a WebView does: inspector,
+  reload, Settings' related view.
+- With `SURFBOARD_DOCK_FRONTEND=qml`:
+  - no dock WebView is created, so no web or network process runs for the
+    dock, and its GTK window never maps;
+  - Settings builds its own WebView on the shared context.
+
+**Surface process (`src/dock_qml.rs`).**
+
+- Quickshell on `stacks/ui/dock/shell.qml`, speaking JSON lines.
+  - Host → surface: `{call, args, reply?}`.
+  - Surface → host: `{msg}` (the page's message objects) or `{reply, value}`.
+- **Calls before `ready` are dropped**, as the page's guard drops them; the
+  host resends its state on `ready`.
+- **Restarts** come after any exit, with backoff from 250 ms to 5 s. Rig step
+  `restart` kills it and the dock comes back pixel-identical.
+- **One line can carry 4 MiB** (`SURFBOARD_HOST_MAX_LINE`). The HostChannel
+  default stays 64 KiB for stacks.
+- **Its own process for now.** It sits beside the stacks helper rather than
+  sharing it: the helper starts lazily, retires without folder pins and is
+  not supervised. Merging the two is a later, measured step, worth about
+  70–100 MiB.
+
+**Icons (`src/dock_icons.rs`).** Each `icon` data URL is decoded once into a
+square master PNG under `~/.cache/surfboard/dock-icons`.
+
+- Contain fit; vectors at 512 px, rasters at most 512 px and never upscaled.
+- Decoding goes through gdk-pixbuf, which uses glycin.
+- The surface gets `file://` URLs. A QML `Image` with
+  `sourceSize` = BASE logical loads at × devicePixelRatio: the exact device
+  raster, drawn 1:1 on the snapped face.
+
+**Shared logic.** `scripts/sync-dock-libs.sh` copies `dock-geometry`,
+`zoom-envelope`, `task-groups` and `counter-badge` from `frontend/src/lib` to
+`stacks/ui/dock/lib/*.mjs`, because QML loads modules only from `.mjs`.
+
+- `stacks/dock-libs.test.cjs` fails on drift. It runs in the PKGBUILD check
+  and in `release-check.sh`.
+- Qt 6.11's JS engine has no object spread. The two spreads in those libs are
+  now `Object.assign`, with the same behaviour; frontend tests pass.
+
+**Static QML dock** (`shell.qml`, `DockTile.qml`):
+
+- Pins, tasks, the current-desktop filter and auto-fit go through the same
+  libs.
+- Separators, the fallback letter, running and active dots with glow
+  (`RectangularShadow`), and the badge.
+- Rest snap on whole device px.
+- `layout`, `plate`, `input` and `mingeom` are deduped as the page does them.
+- Instant visibility handshakes (the slide is slice 5) and the startup
+  messages.
+- The window maps on `setIconsStacked`, so it lands above the plate.
+- The surface is sized from the unfitted icon size.
+
+**Measured** (rig, rest; the same config snapshot):
+
+| | Dock tree PSS | VRAM |
+|---|---|---|
+| WebKit (`web-fix1`) | about 700 MiB | about 440 MiB |
+| QML (`qml-s1a`) | 423 MiB | 87 MiB |
+
+- In the QML run, the dock's Quickshell is 159 MiB plus 67 MiB of VRAM (the
+  probe predicted 151 and 59). The prewarmed stacks helper is 73 MiB, the
+  host 118 MiB.
+- **Repeatability:** two QML runs are pixel-identical, rest and stare.
+- **Against WebKit at rest:**
+  - plate band difference 0.00;
+  - dots band 0.22;
+  - per-icon best shift 0 or +1 device px, which is the half-pixel rounding
+    between WebKit's 2×·0.75 grid and true 1.5;
+  - icon edges sharper, as decided.
+  - Overall: max 202, mean 0.9, 5.4% of band pixels over 2 levels, all on
+    edges.
+
+**Open for slice 1 acceptance and after:**
+
+- **Live check:** the user looks at the static QML dock on the real session
+  (no hover, clicks or menus yet in QML mode).
+- **Host diet:** the host is still 118 MiB. The icon resolver keeps every
+  icon as a base64 data URL, from 1024 px sources (`src/apps.rs`), which is
+  likely a large part. The QML path needs only paths.
+- **glycin loaders:** one loader process lingers after a cold-cache decode,
+  2–12 MiB. Check whether it exits on its own in live use.
+- **Missing in QML mode:** surface-relative monitor lookups (stack open
+  position, thumbnails, plate obstruction). They read the GTK dock window,
+  which does not map in QML mode. Slices 3 and 5 move them to the edge strip
+  or to the surface.
+- **Pointer and drag handling in QML mode** (the host's motion and drop
+  controllers have no WebView to attach to): slices 2 and 4.
+
 ## Risks and open questions
 
 - **SVG rasterizer differences** (resvg vs WebKit's Skia). The 512 px → 100–180 px
@@ -330,3 +432,26 @@ fixed in the WebKit build.
   (parity open question 17), so the icon can snap to rest. Port: every end of
   a launch (window, process end, timeout) lands through the linger, finishing
   the current arc.
+- **Auto-fit resizes stutter** (user, 2026-10-31). With Auto fit on and the
+  dock full, a newly launched app enters as a new tile and the icon size
+  drops to fit. The change is visibly stuttery. Likely contributors, from
+  reading the code and not measured:
+  - The fitted size is a derived integer (`App.svelte:838`, `fitIconSize`), so
+    the whole geometry jumps in one frame instead of easing.
+  - The size change starts a new raster ladder, and every rung is re-warmed
+    after `RASTER_SETTLE_MS` (`App.svelte:1500`).
+  - The window height depends on the icon size (the drag headroom term), so
+    each fit change also re-sends `layout` and resizes the surface.
+  - The counts include exiting tiles (parity 1c), so a closing app resizes
+    again when its exit ends.
+
+  Port requirement:
+  - A fit change eases icons, row and plate together at display rate, running
+    alongside the entering or exiting tile's own animation.
+  - No re-raster hitch: textures scale on the GPU while easing, and exact rest
+    rasters swap in after it settles.
+  - The surface is sized from the configured, unfitted icon size, so a fit
+    change never resizes it.
+  - Duration and curve start from the row slide (220 ms,
+    `cubic-bezier(0.22, 1, 0.36, 1)`); the user judges them live.
+  - Parity for this item is "smooth", not "same as WebKit".

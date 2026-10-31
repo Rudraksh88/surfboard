@@ -1,0 +1,269 @@
+//! The QML dock surface's process (docs/qml-dock-port.md, slice 1): Quickshell
+//! on `stacks/ui/dock/shell.qml`, selected by `SURFBOARD_DOCK_FRONTEND=qml`.
+//!
+//! JSON lines over stdio. Host → surface: `{"call": entry, "args": [..]}`,
+//! plus `"reply": n` for the one call whose result the host reads. Surface →
+//! host: `{"msg": {..}}`, the same object the WebKit page posts, or
+//! `{"reply": n, "value": bool}`. As the page's guard does before it loads,
+//! calls made before the surface says `ready` are dropped; the host resends
+//! its state on `ready`. A surface that exits is started again.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, Stdio};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gtk4::glib;
+use serde_json::Value;
+
+/// Longest line the surface reads (its HostChannel): setTasks carries every
+/// window's task data in one call.
+const MAX_LINE: usize = 4 << 20;
+/// Restart backoff after the surface exits: doubles per quick exit, capped.
+const RESTART_MIN: Duration = Duration::from_millis(250);
+const RESTART_MAX: Duration = Duration::from_secs(5);
+/// A surface that lived this long resets the backoff.
+const STABLE_RUN: Duration = Duration::from_secs(10);
+
+type Reply = Box<dyn FnOnce(bool)>;
+
+#[derive(Clone)]
+pub struct QmlDock(Rc<Inner>);
+
+struct Inner {
+    child: RefCell<Option<Child>>,
+    stdin: RefCell<Option<ChildStdin>>,
+    ready: Cell<bool>,
+    generation: Cell<u64>,
+    replies: RefCell<HashMap<u64, Reply>>,
+    next_reply: Cell<u64>,
+    backoff: Cell<Duration>,
+    on_message: RefCell<Option<Rc<dyn Fn(&str)>>>,
+    icons: crate::dock_icons::DockIcons,
+}
+
+impl QmlDock {
+    pub fn new() -> Self {
+        Self(Rc::new(Inner {
+            child: RefCell::new(None),
+            stdin: RefCell::new(None),
+            ready: Cell::new(false),
+            generation: Cell::new(0),
+            replies: RefCell::new(HashMap::new()),
+            next_reply: Cell::new(0),
+            backoff: Cell::new(RESTART_MIN),
+            on_message: RefCell::new(None),
+            icons: crate::dock_icons::DockIcons::new(),
+        }))
+    }
+
+    /// Start the surface; `on_message` gets each message it posts, as the
+    /// page's `dock` script-message handler does.
+    pub fn start(&self, on_message: Rc<dyn Fn(&str)>) {
+        *self.0.on_message.borrow_mut() = Some(on_message);
+        self.spawn();
+    }
+
+    pub fn call(&self, entry: &str, args: &str) {
+        self.send(entry, args, None);
+    }
+
+    pub fn call_icons(&self, entry: &str, json: &str) {
+        if self.0.ready.get() {
+            self.call(entry, &self.0.icons.localize(json));
+        }
+    }
+
+    pub fn call_bool(&self, entry: &str, args: &str, done: impl FnOnce(bool) + 'static) {
+        if !self.0.ready.get() {
+            done(false);
+            return;
+        }
+        let id = self.0.next_reply.get() + 1;
+        self.0.next_reply.set(id);
+        self.0.replies.borrow_mut().insert(id, Box::new(done));
+        self.send(entry, args, Some(id));
+    }
+
+    fn send(&self, entry: &str, args: &str, reply: Option<u64>) {
+        if !self.0.ready.get() {
+            return;
+        }
+        let line = call_line(entry, args, reply);
+        let mut stdin = self.0.stdin.borrow_mut();
+        let failed = match stdin.as_mut() {
+            Some(pipe) => pipe.write_all(line.as_bytes()).and_then(|()| pipe.flush()).is_err(),
+            None => false,
+        };
+        if failed {
+            // The reader sees the exit and restarts the surface.
+            *stdin = None;
+        }
+    }
+
+    fn spawn(&self) {
+        let generation = self.0.generation.get() + 1;
+        self.0.generation.set(generation);
+        self.0.ready.set(false);
+        self.fail_replies();
+        let child = match command().and_then(|mut command| {
+            command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(|e| e.to_string())
+        }) {
+            Ok(child) => child,
+            Err(error) => {
+                eprintln!("[dock-qml] could not start the surface: {error}");
+                self.restart_later(generation, std::time::Instant::now());
+                return;
+            }
+        };
+        let mut child = child;
+        let stdout = child.stdout.take();
+        *self.0.stdin.borrow_mut() = child.stdin.take();
+        *self.0.child.borrow_mut() = Some(child);
+        let Some(stdout) = stdout else {
+            return;
+        };
+        let started = std::time::Instant::now();
+        let (tx, rx) = async_channel::bounded::<String>(256);
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else {
+                    break;
+                };
+                if tx.send_blocking(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let weak = Rc::downgrade(&self.0);
+        glib::spawn_future_local(async move {
+            while let Ok(line) = rx.recv().await {
+                let Some(inner) = weak.upgrade() else {
+                    return;
+                };
+                if inner.generation.get() != generation {
+                    return;
+                }
+                QmlDock(inner).receive(&line);
+            }
+            if let Some(inner) = weak.upgrade() {
+                if inner.generation.get() == generation {
+                    eprintln!("[dock-qml] surface exited; restarting");
+                    QmlDock(inner).restart_later(generation, started);
+                }
+            }
+        });
+    }
+
+    fn receive(&self, line: &str) {
+        let Ok(message) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
+        if let Some(id) = message.get("reply").and_then(Value::as_u64) {
+            let value = message.get("value").and_then(Value::as_bool).unwrap_or(false);
+            if let Some(done) = self.0.replies.borrow_mut().remove(&id) {
+                done(value);
+            }
+            return;
+        }
+        let Some(msg) = message.get("msg") else {
+            return;
+        };
+        if msg.get("type").and_then(Value::as_str) == Some("ready") {
+            self.0.ready.set(true);
+        }
+        let handler = self.0.on_message.borrow().clone();
+        if let Some(handler) = handler {
+            handler(&msg.to_string());
+        }
+    }
+
+    fn restart_later(&self, generation: u64, started: std::time::Instant) {
+        self.0.ready.set(false);
+        self.fail_replies();
+        *self.0.stdin.borrow_mut() = None;
+        if let Some(mut child) = self.0.child.borrow_mut().take() {
+            // Reap off-thread: the surface may still be tearing down.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        let delay = if started.elapsed() >= STABLE_RUN { RESTART_MIN } else { self.0.backoff.get() };
+        self.0.backoff.set((delay * 2).min(RESTART_MAX));
+        let weak = Rc::downgrade(&self.0);
+        glib::timeout_add_local_once(delay, move || {
+            if let Some(inner) = weak.upgrade() {
+                if inner.generation.get() == generation {
+                    QmlDock(inner).spawn();
+                }
+            }
+        });
+    }
+
+    fn fail_replies(&self) {
+        let pending: Vec<Reply> = self.0.replies.borrow_mut().drain().map(|(_, done)| done).collect();
+        for done in pending {
+            done(false);
+        }
+    }
+}
+
+/// Quickshell on the dock surface's shell, with the stacks runtime's imports
+/// (HostChannel lives in the stacks native module).
+fn command() -> Result<std::process::Command, String> {
+    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+    let runtime = crate::stack_runtime::resolve(&executable, &|key| std::env::var_os(key))?;
+    let shell = runtime.ui.with_file_name("dock").join("shell.qml");
+    if !shell.is_file() {
+        return Err(format!("missing {}", shell.display()));
+    }
+    let mut command = std::process::Command::new(&runtime.quickshell);
+    command.arg("--path").arg(&shell);
+    let mut imports = runtime.imports.into_os_string();
+    if let Some(existing) = std::env::var_os("QML_IMPORT_PATH").filter(|p| !p.is_empty()) {
+        imports.push(":");
+        imports.push(existing);
+    }
+    command
+        .env("QML_IMPORT_PATH", imports)
+        .env("QS_APP_ID", "surfboard-dock")
+        // HostChannel reads stdin only in a hosted process.
+        .env("SURFBOARD_STACK_HOST", "1")
+        .env("SURFBOARD_HOST_MAX_LINE", MAX_LINE.to_string());
+    Ok(command)
+}
+
+/// One host → surface line. `args` is "" or JSON texts joined by ", ".
+fn call_line(entry: &str, args: &str, reply: Option<u64>) -> String {
+    let entry = Value::String(entry.to_string());
+    match reply {
+        Some(id) => format!("{{\"call\":{entry},\"args\":[{args}],\"reply\":{id}}}\n"),
+        None => format!("{{\"call\":{entry},\"args\":[{args}]}}\n"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::call_line;
+
+    #[test]
+    fn call_lines_are_json_with_the_page_call_arguments() {
+        for (line, entry, args) in [
+            (call_line("setTasks", "[{\"a\":1}]", None), "setTasks", serde_json::json!([[{"a": 1}]])),
+            (call_line("pointerLeft", "", None), "pointerLeft", serde_json::json!([])),
+            (call_line("menuResult", "\"\", \"t1\"", None), "menuResult", serde_json::json!(["", "t1"])),
+        ] {
+            assert!(line.ends_with('\n'));
+            let value: serde_json::Value = serde_json::from_str(line.trim_end()).unwrap();
+            assert_eq!(value["call"], entry);
+            assert_eq!(value["args"], args);
+            assert!(value.get("reply").is_none());
+        }
+        let value: serde_json::Value =
+            serde_json::from_str(call_line("startVisibilityReveal", "3, null, null", Some(7)).trim_end()).unwrap();
+        assert_eq!(value["args"], serde_json::json!([3, null, null]));
+        assert_eq!(value["reply"], 7);
+    }
+}

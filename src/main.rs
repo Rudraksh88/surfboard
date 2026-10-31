@@ -2,6 +2,9 @@ mod apps;
 mod bridge;
 mod config;
 mod control;
+mod dock_icons;
+mod dock_qml;
+mod dock_view;
 mod drop_files;
 mod folder_icon;
 mod launcher;
@@ -49,6 +52,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::Connection;
 use wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_window::OrgKdePlasmaWindow;
 use webkit6::prelude::*;
+use dock_view::DockView;
 use webkit6::{UserContentManager, WebView};
 
 use pins::{Pin, PinDto};
@@ -765,38 +769,52 @@ fn build_dock(app: &Application) {
     let ucm = UserContentManager::new();
     ucm.register_script_message_handler("dock", None);
 
-    let webview = WebView::builder()
-        .user_content_manager(&ucm)
-        .web_context(&webhost::web_context())
-        .build();
-    webview.set_background_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
-    // dev tools stay enabled, but the inspector is now reached via the dock menu's
-    // Dev section (ZPR-11), not WebKit's built-in context menu.
-    if let Some(settings) = webkit6::prelude::WebViewExt::settings(&webview) {
-        settings.set_enable_developer_extras(true);
-        unlock_high_refresh(&settings);
-        if hover_debug_enabled() || reveal_debug_enabled() {
-            // the frontend's [hover js] / [reveal] lines, into this process's stdout
-            settings.set_enable_write_console_messages_to_stdout(true);
-        }
-    }
-    // Suppress WebKit's own right-click menu (it renders GTK-styled and clips off the
-    // bottom-anchored surface). The frontend owns every right-click: icon menu, or the
-    // dock menu on empty area — both drawn by the native Qt helper.
-    webview.connect_context_menu(|_, _, _| true);
-    // WebKitGTK treats trackpad pinches as native page-zoom gestures. Consume just
-    // that GDK event before WebKit's bubble-phase GtkGestureZoom sees it; ordinary
-    // wheel/trackpad scrolling must still reach the dock's window-cycling handlers.
-    let pinch_guard = gtk4::EventControllerLegacy::new();
-    pinch_guard.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    pinch_guard.connect_event(|_, event| {
-        if event.event_type() == gdk::EventType::TouchpadPinch {
-            glib::Propagation::Stop
-        } else {
-            glib::Propagation::Proceed
-        }
+    // Everything that talks to the dock surface goes through DockView; the
+    // WebView itself is `dock_web` (page load, controllers, inspector). With
+    // SURFBOARD_DOCK_FRONTEND=qml the surface is a QML window in its own
+    // Quickshell process instead (docs/qml-dock-port.md): no WebView exists and
+    // this GTK window never maps.
+    let qml_surface = std::env::var("SURFBOARD_DOCK_FRONTEND").is_ok_and(|v| v == "qml");
+    let dock_web = (!qml_surface).then(|| {
+        WebView::builder()
+            .user_content_manager(&ucm)
+            .web_context(&webhost::web_context())
+            .build()
     });
-    webview.add_controller(pinch_guard);
+    let webview = match &dock_web {
+        Some(dock_web) => DockView::Web(dock_web.clone()),
+        None => DockView::Qml(dock_qml::QmlDock::new()),
+    };
+    if let Some(dock_web) = &dock_web {
+        dock_web.set_background_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
+        // dev tools stay enabled, but the inspector is now reached via the dock menu's
+        // Dev section (ZPR-11), not WebKit's built-in context menu.
+        if let Some(settings) = webkit6::prelude::WebViewExt::settings(dock_web) {
+            settings.set_enable_developer_extras(true);
+            unlock_high_refresh(&settings);
+            if hover_debug_enabled() || reveal_debug_enabled() {
+                // the frontend's [hover js] / [reveal] lines, into this process's stdout
+                settings.set_enable_write_console_messages_to_stdout(true);
+            }
+        }
+        // Suppress WebKit's own right-click menu (it renders GTK-styled and clips off the
+        // bottom-anchored surface). The frontend owns every right-click: icon menu, or the
+        // dock menu on empty area — both drawn by the native Qt helper.
+        dock_web.connect_context_menu(|_, _, _| true);
+        // WebKitGTK treats trackpad pinches as native page-zoom gestures. Consume just
+        // that GDK event before WebKit's bubble-phase GtkGestureZoom sees it; ordinary
+        // wheel/trackpad scrolling must still reach the dock's window-cycling handlers.
+        let pinch_guard = gtk4::EventControllerLegacy::new();
+        pinch_guard.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        pinch_guard.connect_event(|_, event| {
+            if event.event_type() == gdk::EventType::TouchpadPinch {
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        dock_web.add_controller(pinch_guard);
+    }
 
     // Repush the output's fractional scale whenever the compositor changes it
     // (display-settings scale change, or the dock migrating to another output).
@@ -1021,7 +1039,9 @@ fn build_dock(app: &Application) {
         motion.connect_leave(move |_| manager.pointer_leave());
         let manager = visibility_manager.clone();
         motion.connect_motion(move |_, x, y| manager.pointer_motion(x, y));
-        webview.add_controller(motion);
+        if let Some(dock_web) = &dock_web {
+            dock_web.add_controller(motion);
+        }
         // Tracing only: a pointer grab is what keeps motion coming here after the
         // pointer has left (see pointer_motion), and the button press that opens a
         // menu is the obvious candidate for holding one — so log the raw buttons and
@@ -1053,7 +1073,9 @@ fn build_dock(app: &Application) {
                 }
                 glib::Propagation::Proceed
             });
-            webview.add_controller(legacy);
+            if let Some(dock_web) = &dock_web {
+                dock_web.add_controller(legacy);
+            }
         }
     }
     {
@@ -1083,11 +1105,15 @@ fn build_dock(app: &Application) {
         drag.connect_enter(move |_, _, _| manager.drag_dock_enter());
         let manager = visibility_manager.clone();
         drag.connect_leave(move |_| manager.drag_dock_leave());
-        webview.add_controller(drag);
+        if let Some(dock_web) = &dock_web {
+            dock_web.add_controller(drag);
+        }
     }
     // WebKit shows the page only a drop's first file; the host reads the rest.
     let dropped_files = drop_files::DroppedFiles::default();
-    dropped_files.attach(&webview);
+    if let Some(dock_web) = &dock_web {
+        dropped_files.attach(dock_web);
+    }
     {
         let manager = visibility_manager.clone();
         edge_target.connect_resize(move |_, _, _| manager.sync_edge_input());
@@ -1194,8 +1220,9 @@ fn build_dock(app: &Application) {
         let visibility_manager = visibility_manager.clone();
         let icons_stacked = icons_stacked.clone();
         let dropped_files = dropped_files.clone();
-        ucm.connect_script_message_received(Some("dock"), move |_, value| {
-            let raw = value.to_str().to_string();
+        let dock_surface = webview.clone();
+        let on_dock_message: Rc<dyn Fn(&str)> = Rc::new(move |raw: &str| {
+            let raw = raw.to_string();
             let Some(cmd) = bridge::parse(&raw) else {
                 return;
             };
@@ -1264,25 +1291,16 @@ fn build_dock(app: &Application) {
                     }
                     visibility_manager.sync_frontend();
                     if hover_debug_enabled() {
-                        webview.evaluate_javascript(
-                            "window.__dock && window.__dock.setHoverDebug && window.__dock.setHoverDebug(true);",
-                            None, None, None::<&gio::Cancellable>, |_| {},
-                        );
+                        webview.call("setHoverDebug", "true");
                     }
                     if let Some(ms) = std::env::var("SURFBOARD_SLIDE_STALL_MS")
                         .ok()
                         .and_then(|v| v.parse::<u32>().ok())
                     {
-                        webview.evaluate_javascript(
-                            &format!("window.__dock && window.__dock.setSlideStall && window.__dock.setSlideStall({ms});"),
-                            None, None, None::<&gio::Cancellable>, |_| {},
-                        );
+                        webview.call("setSlideStall", &ms.to_string());
                     }
                     if reveal_debug_enabled() {
-                        webview.evaluate_javascript(
-                            "window.__dock && window.__dock.setRevealDebug && window.__dock.setRevealDebug(true);",
-                            None, None, None::<&gio::Cancellable>, |_| {},
-                        );
+                        webview.call("setRevealDebug", "true");
                     }
                     let desktops_json = last_desktops_json.borrow();
                     if !desktops_json.is_empty() {
@@ -1543,7 +1561,7 @@ fn build_dock(app: &Application) {
                     }
                 }
                 bridge::Command::Inspector => {
-                    if let Some(inspector) = webview.inspector() {
+                    if let Some(inspector) = webview.web().and_then(|web| web.inspector()) {
                         inspector.show();
                     }
                 }
@@ -1828,6 +1846,15 @@ fn build_dock(app: &Application) {
                 }
             }
         });
+        match &dock_surface {
+            DockView::Web(_) => {
+                let on_dock_message = on_dock_message.clone();
+                ucm.connect_script_message_received(Some("dock"), move |_, value| {
+                    on_dock_message(&value.to_str());
+                });
+            }
+            DockView::Qml(dock) => dock.start(on_dock_message.clone()),
+        }
     }
 
     // Places/Devices provider (slice 4): recompute + push on xbel/mount change
@@ -1974,9 +2001,11 @@ fn build_dock(app: &Application) {
         });
     }
 
-    webview.load_uri(&webhost::page_url("index.html"));
-    window.set_child(Some(&webview));
-    window.present();
+    if let Some(dock_web) = &dock_web {
+        dock_web.load_uri(&webhost::page_url("index.html"));
+        window.set_child(Some(dock_web));
+        window.present();
+    }
 
     // Development/profiling hook: exercise the lazy related-view lifecycle
     // without synthesizing a native context-menu click.
@@ -2026,8 +2055,10 @@ fn build_dock(app: &Application) {
         let icons_stacked = icons_stacked.clone();
         let webview = webview.clone();
         glib::spawn_future_local(async move {
-            if mrx.recv().await.is_err() {
-                // The plate exited without mapping: nothing to wait for.
+            if mrx.recv().await.is_err() || webview.web().is_none() {
+                // The plate exited without mapping: nothing to wait for. A QML
+                // surface maps its own window on setIconsStacked, which puts it
+                // above the plate by map order.
                 icons_stacked.set(true);
                 push_icons_stacked(&webview);
                 return;
@@ -2123,72 +2154,53 @@ fn apply_input_region(win: &ApplicationWindow, w: i32, h: i32, (win_w, win_h): (
 }
 
 /// Push a task-list JSON array into the frontend.
-fn push_tasks(webview: &WebView, json: &str) {
-    let script = format!("window.__dock && window.__dock.setTasks({json});");
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+fn push_tasks(webview: &DockView, json: &str) {
+    webview.call("setTasks", &json);
 }
 
 /// Push the virtual-desktop list used by the context menu's Move-to-Desktop section.
-fn push_desktops(webview: &WebView, json: &str) {
-    let script =
-        format!("window.__dock && window.__dock.setDesktops && window.__dock.setDesktops({json});");
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+fn push_desktops(webview: &DockView, json: &str) {
+    webview.call("setDesktops", &json);
 }
 
 /// Push the MPRIS player list used by the context menu's media section.
-fn push_players(webview: &WebView, json: &str) {
-    let script =
-        format!("window.__dock && window.__dock.setPlayers && window.__dock.setPlayers({json});");
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+fn push_players(webview: &DockView, json: &str) {
+    webview.call("setPlayers", &json);
 }
 
 /// Push the Places/Devices list used by file-manager menus (slice 4).
-fn push_places(webview: &WebView, json: &str) {
-    let script =
-        format!("window.__dock && window.__dock.setPlaces && window.__dock.setPlaces({json});");
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+fn push_places(webview: &DockView, json: &str) {
+    webview.call("setPlaces", &json);
 }
 
 /// Return one lazy Recent Files result. JSON encoding every argument keeps the
 /// callback safe for arbitrary app ids, session request ids, and file names.
-fn push_recent_files_result(webview: &WebView, response: &recents::Response) {
+fn push_recent_files_result(webview: &DockView, response: &recents::Response) {
     let request_id = serde_json::to_string(&response.request_id).unwrap_or_else(|_| "\"\"".into());
     let app_id = serde_json::to_string(&response.app_id).unwrap_or_else(|_| "\"\"".into());
     let items = serde_json::to_string(&response.items).unwrap_or_else(|_| "[]".into());
-    let script = format!(
-        "window.__dock && window.__dock.recentFilesResult && window.__dock.recentFilesResult({request_id}, {app_id}, {items});"
-    );
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call("recentFilesResult", &format!("{request_id}, {app_id}, {items}"));
 }
 
-fn push_recent_files_config(webview: &WebView, config: &config::RecentFilesConfig) {
+fn push_recent_files_config(webview: &DockView, config: &config::RecentFilesConfig) {
     let json = serde_json::to_string(config).unwrap_or_else(|_| "{}".into());
-    let script = format!(
-        "window.__dock && window.__dock.setRecentFilesConfig && window.__dock.setRecentFilesConfig({json});"
-    );
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call("setRecentFilesConfig", &json);
 }
 
-fn push_menu_settings(webview: &WebView, settings: &config::MenuSettings) {
+fn push_menu_settings(webview: &DockView, settings: &config::MenuSettings) {
     let json = serde_json::to_string(settings).unwrap_or_else(|_| "{}".into());
-    let script = format!(
-        "window.__dock && window.__dock.setMenuSettings && window.__dock.setMenuSettings({json});"
-    );
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call("setMenuSettings", &json);
 }
 
 /// Settings → Stacks → New folders: what a folder pin's "Default" item count
 /// means in its menu.
-fn push_stack_defaults(webview: &WebView, defaults: &config::stacks::PinDefaults) {
+fn push_stack_defaults(webview: &DockView, defaults: &config::stacks::PinDefaults) {
     let json =
         serde_json::json!({"fan_limit": defaults.fan_limit, "grid_limit": defaults.grid_limit});
-    let script = format!(
-        "window.__dock && window.__dock.setStackDefaults && window.__dock.setStackDefaults({json});"
-    );
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call("setStackDefaults", &json.to_string());
 }
 
-fn push_thumbs_config(webview: &WebView, config: &config::Config) {
+fn push_thumbs_config(webview: &DockView, config: &config::Config) {
     let payload = serde_json::json!({
         "single_window": config.thumb_single_window,
         "thumbnail_width": config.window_previews.thumbnail_width,
@@ -2197,44 +2209,29 @@ fn push_thumbs_config(webview: &WebView, config: &config::Config) {
         "panel_padding": config.window_previews.panel_padding,
     });
     let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
-    let script = format!(
-        "window.__dock && window.__dock.setThumbsConfig && window.__dock.setThumbsConfig({json});"
-    );
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call("setThumbsConfig", &json);
 }
 
-fn push_surface_settings(webview: &WebView, settings: &config::SurfaceSettings) {
+fn push_surface_settings(webview: &DockView, settings: &config::SurfaceSettings) {
     let json = serde_json::to_string(settings).unwrap_or_else(|_| "{}".into());
-    let script = format!(
-        "window.__dock && window.__dock.setSurfaceSettings && window.__dock.setSurfaceSettings({json});"
-    );
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call("setSurfaceSettings", &json);
 }
 
-fn push_layout_settings(webview: &WebView, settings: &config::LayoutSettings) {
+fn push_layout_settings(webview: &DockView, settings: &config::LayoutSettings) {
     let json = serde_json::to_string(settings).unwrap_or_else(|_| "{}".into());
-    let script = format!(
-        "window.__dock && window.__dock.setLayoutSettings && window.__dock.setLayoutSettings({json});"
-    );
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call("setLayoutSettings", &json);
 }
 
 /// The icon window is above the plate: the page may reveal its icons.
-fn push_icons_stacked(webview: &WebView) {
-    webview.evaluate_javascript(
-        "window.__dock && window.__dock.setIconsStacked && window.__dock.setIconsStacked();",
-        None,
-        None,
-        None::<&gio::Cancellable>,
-        |_| {},
-    );
+fn push_icons_stacked(webview: &DockView) {
+    webview.call("setIconsStacked", "");
 }
 
 /// Push the output's fractional scale (1.5 on a 150% display). The page cannot
 /// see it — WebKitGTK rasters at the integer ceiling (devicePixelRatio 2) and GTK
 /// composites the surplus away — but the frontend needs the real grid to
 /// band-limit icon rasters to it (see App.svelte's icon pipeline).
-fn push_output_scale(webview: &WebView, window: &ApplicationWindow) {
+fn push_output_scale(webview: &DockView, window: &ApplicationWindow) {
     let Some(surface) = window.surface() else {
         return;
     };
@@ -2242,18 +2239,12 @@ fn push_output_scale(webview: &WebView, window: &ApplicationWindow) {
     if !(scale.is_finite() && scale > 0.0) {
         return;
     }
-    let script = format!(
-        "window.__dock && window.__dock.setOutputScale && window.__dock.setOutputScale({scale});"
-    );
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call("setOutputScale", &scale.to_string());
 }
 
-fn push_behavior_settings(webview: &WebView, settings: &config::BehaviorSettings) {
+fn push_behavior_settings(webview: &DockView, settings: &config::BehaviorSettings) {
     let json = serde_json::to_string(settings).unwrap_or_else(|_| "{}".into());
-    let script = format!(
-        "window.__dock && window.__dock.setBehaviorSettings && window.__dock.setBehaviorSettings({json});"
-    );
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call("setBehaviorSettings", &json);
 }
 
 fn set_settings_application_id(window: &ApplicationWindow) -> Option<()> {
@@ -2517,7 +2508,7 @@ fn settings_drag_handle(x: f64, y: f64, width: i32) -> bool {
 
 fn open_settings(
     app: &Application,
-    dock_webview: &WebView,
+    dock_webview: &DockView,
     config: &Rc<RefCell<config::Config>>,
     revision: &Rc<Cell<u64>>,
     slot: &SettingsSlot,
@@ -2543,10 +2534,12 @@ fn open_settings(
 
     let content = UserContentManager::new();
     content.register_script_message_handler("settings", None);
-    let settings_webview = WebView::builder()
-        .related_view(dock_webview)
-        .user_content_manager(&content)
-        .build();
+    let builder = WebView::builder().user_content_manager(&content);
+    let settings_webview = match dock_webview.web() {
+        Some(dock_web) => builder.related_view(dock_web).build(),
+        // A QML dock surface has no page to share a web process with.
+        None => builder.web_context(&webhost::web_context()).build(),
+    };
     settings_webview.set_background_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
     settings_webview.connect_context_menu(|_, _, _| true);
     if let Some(settings) = webkit6::prelude::WebViewExt::settings(&settings_webview) {
@@ -2746,7 +2739,7 @@ fn open_settings(
                     // Match the dock context menu's developer action. Profiling
                     // helpers such as __magProfile() live in the dock page, not
                     // this related Settings page.
-                    if let Some(inspector) = dock_webview.inspector() {
+                    if let Some(inspector) = dock_webview.web().and_then(|web| web.inspector()) {
                         inspector.show();
                     }
                 }
@@ -3685,7 +3678,7 @@ fn apply_complete_dock_settings(
     mut settings: config::DockSettings,
     active_preset: Option<String>,
     config: &Rc<RefCell<config::Config>>,
-    dock_webview: &WebView,
+    dock_webview: &DockView,
     plate: &SurfaceChild,
     tooltip: &SurfaceChild,
     surface_preview_tx: &async_channel::Sender<config::SurfaceSettings>,
@@ -3724,7 +3717,7 @@ fn apply_complete_dock_settings(
 fn apply_surface_settings(
     mut next: config::SurfaceSettings,
     config: &Rc<RefCell<config::Config>>,
-    dock_webview: &WebView,
+    dock_webview: &DockView,
     plate: &SurfaceChild,
     tooltip: &SurfaceChild,
     surface_preview_tx: &async_channel::Sender<config::SurfaceSettings>,
@@ -3755,7 +3748,7 @@ fn persist_surface_settings(
 fn apply_layout_settings(
     mut next: config::LayoutSettings,
     config: &Rc<RefCell<config::Config>>,
-    dock_webview: &WebView,
+    dock_webview: &DockView,
     settings_slot: &SettingsSlot,
     revision: &Cell<u64>,
     visibility_manager: &DockVisibilityManager,
@@ -3777,7 +3770,7 @@ fn persist_layout_settings(config: &Rc<RefCell<config::Config>>) {
 fn apply_behavior_settings(
     mut next: config::BehaviorSettings,
     config: &Rc<RefCell<config::Config>>,
-    dock_webview: &WebView,
+    dock_webview: &DockView,
     settings_slot: &SettingsSlot,
     revision: &Cell<u64>,
     visibility_manager: &DockVisibilityManager,
@@ -3796,7 +3789,7 @@ fn persist_behavior_settings(config: &Rc<RefCell<config::Config>>) {
 fn apply_window_preview_settings(
     mut next: config::WindowPreviewSettings,
     config: &Rc<RefCell<config::Config>>,
-    dock_webview: &WebView,
+    dock_webview: &DockView,
     settings_slot: &SettingsSlot,
     revision: &Cell<u64>,
 ) -> config::WindowPreviewSettings {
@@ -3810,7 +3803,7 @@ fn apply_window_preview_settings(
 fn apply_stack_settings(
     patch: &config::stacks::StackSettingsPatch,
     config: &Rc<RefCell<config::Config>>,
-    dock_webview: &WebView,
+    dock_webview: &DockView,
     settings_slot: &SettingsSlot,
     revision: &Cell<u64>,
 ) {
@@ -3830,7 +3823,7 @@ fn persist_window_preview_settings(config: &Rc<RefCell<config::Config>>) {
 fn apply_files_menu_settings(
     patch: &config::FilesMenuSettingsPatch,
     config: &Rc<RefCell<config::Config>>,
-    dock_webview: &WebView,
+    dock_webview: &DockView,
     settings_slot: &SettingsSlot,
     revision: &Cell<u64>,
 ) {
@@ -3851,7 +3844,7 @@ fn normalized_override_app_id(app_id: &str) -> Option<String> {
 }
 
 fn push_matched_tasks(
-    webview: &WebView,
+    webview: &DockView,
     tasks: &[wl::Task],
     pins: &[Pin],
     last_json: &RefCell<String>,
@@ -3900,7 +3893,7 @@ fn apply_min_geoms(
 /// push the new pin list when it changed.
 #[allow(clippy::too_many_arguments)]
 fn pin_external(
-    webview: &WebView,
+    webview: &DockView,
     resolver: &RefCell<apps::Resolver>,
     pins: &RefCell<Vec<Pin>>,
     tasks: &[wl::Task],
@@ -3930,23 +3923,17 @@ fn pin_external(
 
 /// Tell the frontend how a drop resolved: stable ids of newly-created pins, and
 /// app ids that were already pinned (so it can flash them).
-fn send_drop_result(webview: &WebView, added_pin_ids: &[String], already: &[String]) {
+fn send_drop_result(webview: &DockView, added_pin_ids: &[String], already: &[String]) {
     let added_json = serde_json::to_string(added_pin_ids).unwrap_or_else(|_| "[]".into());
     let already_json = serde_json::to_string(already).unwrap_or_else(|_| "[]".into());
-    let script = format!(
-        "window.__dock && window.__dock.dropResult && window.__dock.dropResult({added_json}, {already_json});"
-    );
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call("dropResult", &format!("{added_json}, {already_json}"));
 }
 
 /// The same for a stack's Add to Dock, which holds no drop gap: the tiles to
 /// flash when the app was already pinned.
-fn send_pin_result(webview: &WebView, already: &[String]) {
+fn send_pin_result(webview: &DockView, already: &[String]) {
     let already_json = serde_json::to_string(already).unwrap_or_else(|_| "[]".into());
-    let script = format!(
-        "window.__dock && window.__dock.pinResult && window.__dock.pinResult({already_json});"
-    );
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call("pinResult", &already_json);
 }
 
 /// Ship presentation/action metadata for any app_id the frontend hasn't seen yet
@@ -3954,7 +3941,7 @@ fn send_pin_result(webview: &WebView, already: &[String]) {
 /// base64 icons OFF the per-window update path — they cross the bridge once per
 /// app_id, not on every window event during a launch burst.
 fn send_app_meta(
-    webview: &WebView,
+    webview: &DockView,
     resolver: &mut apps::Resolver,
     sent: &mut HashSet<String>,
     ids: &[String],
@@ -3989,8 +3976,7 @@ fn send_app_meta(
     }
     let json =
         serde_json::to_string(&serde_json::Value::Object(fresh)).unwrap_or_else(|_| "{}".into());
-    let script = format!("window.__dock && window.__dock.setAppMeta({json});");
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call_icons("setAppMeta", &json);
 }
 
 /// Push the (enriched) pin list into the frontend: stored pin fields joined with
@@ -4006,7 +3992,7 @@ fn derived_presentation(resolver: &mut apps::Resolver, pin: &Pin) -> (String, Op
     }
 }
 
-fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[Pin]) {
+fn send_pins(webview: &DockView, resolver: &mut apps::Resolver, pins: &[Pin]) {
     let list: Vec<PinDto> = pins
         .iter()
         .map(|p| {
@@ -4070,12 +4056,11 @@ fn send_pins(webview: &WebView, resolver: &mut apps::Resolver, pins: &[Pin]) {
         })
         .collect();
     let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
-    let script = format!("window.__dock && window.__dock.setPins({json});");
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call_icons("setPins", &json);
 }
 
 fn send_pin_state(
-    webview: &WebView,
+    webview: &DockView,
     resolver: &mut apps::Resolver,
     pins: &[Pin],
     tasks: &[wl::Task],
@@ -4092,7 +4077,7 @@ fn send_pin_state(
 /// The page's typed Ready handshake then rehydrates pins, tasks, settings, and
 /// provider snapshots while the native surface helpers remain resident.
 fn reload_dock_webview(
-    webview: &WebView,
+    webview: &DockView,
     tooltip: &SurfaceChild,
     pins: &Rc<RefCell<Vec<Pin>>>,
     resolver: &Rc<RefCell<apps::Resolver>>,
@@ -4115,7 +4100,9 @@ fn reload_dock_webview(
     // starts. Hide the active bubble explicitly; the resident helper itself is
     // deliberately retained.
     surface_send(tooltip, "tooltip 0 0 1 1 0 _");
-    webview.reload();
+    if let Some(web) = webview.web() {
+        web.reload();
+    }
 }
 
 fn restart_service_command() -> std::process::Command {
@@ -4212,12 +4199,10 @@ fn report_pin_change(summary: &str, error: Option<&str>) {
     }
 }
 
-fn send_match_result(webview: &WebView, id: &str, error: Option<&str>) {
+fn send_match_result(webview: &DockView, id: &str, error: Option<&str>) {
     let payload = serde_json::json!({ "id": id, "error": error });
     let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
-    let script =
-        format!("window.__dock && window.__dock.matchResult && window.__dock.matchResult({json});");
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call("matchResult", &json);
 }
 
 /// WebKitGTK clamps page rendering updates (rAF, CSS animations, compositing) to
@@ -4263,7 +4248,7 @@ fn unlock_high_refresh(settings: &webkit6::Settings) {
 /// tooltip band. A helper that exits with a menu open sends no result, so the
 /// reader reports that menu closed itself.
 fn ensure_menu_helper(
-    webview: &WebView,
+    webview: &DockView,
     menu_helper: &Rc<RefCell<Option<std::process::Child>>>,
     menu_open: &Rc<RefCell<Option<String>>>,
 ) -> bool {
@@ -4332,9 +4317,9 @@ fn ensure_menu_helper(
                     continue;
                 };
                 // Not a result: the menu is still open, covering these spans.
-                if let Some(js) = menu_zone_script(&report) {
+                if let Some(args) = menu_zone_args(&report) {
                     hover_debug(&format!("menu zone {line}"));
-                    webview.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+                    webview.call("menuZone", &args);
                     continue;
                 }
                 let id = report.get("id").and_then(|v| v.as_str()).unwrap_or_default();
@@ -4351,10 +4336,7 @@ fn ensure_menu_helper(
                 }
                 let id_json = serde_json::to_string(id).unwrap_or_else(|_| "\"\"".into());
                 let token_json = serde_json::to_string(token).unwrap_or_else(|_| "\"\"".into());
-                let js = format!(
-                    "window.__dock && window.__dock.menuResult && window.__dock.menuResult({id_json}, {token_json});"
-                );
-                webview.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+                webview.call("menuResult", &format!("{id_json}, {token_json}"));
             }
             // helper gone (EOF): whatever menu it showed died with it, and no
             // result line will come for it.
@@ -4376,7 +4358,7 @@ fn ensure_menu_helper(
 /// Show one right-click menu: a spec line to the resident helper (respawned on
 /// demand if it died). The helper supersedes any menu it already has open.
 fn show_native_menu(
-    webview: &WebView,
+    webview: &DockView,
     spec: &serde_json::Value,
     menu_helper: &Rc<RefCell<Option<std::process::Child>>>,
     menu_open: &Rc<RefCell<Option<String>>>,
@@ -4437,12 +4419,9 @@ fn menu_lost_with_helper(current: u64, exiting: u64, open: &mut Option<String>) 
 /// Close a menu in the dock that no helper will report on (it died, or never
 /// got the spec): the empty-id result a dismissal sends, so the frontend's
 /// token guard still applies.
-fn report_menu_lost(webview: &WebView, token: &str) {
+fn report_menu_lost(webview: &DockView, token: &str) {
     let token_json = serde_json::to_string(token).unwrap_or_else(|_| "\"\"".into());
-    let js = format!(
-        "window.__dock && window.__dock.menuResult && window.__dock.menuResult(\"\", {token_json});"
-    );
-    webview.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call("menuResult", &format!("\"\", {token_json}"));
 }
 
 /// Ask the resident helper to close the open menu, if any. The helper answers
@@ -4670,7 +4649,7 @@ struct DialogHostInner {
     /// Imports land here, and deletes are taken from here.
     presets: Rc<RefCell<presets::Store>>,
     /// The dock page: a committed pin edit pushes new pin state to it.
-    webview: WebView,
+    webview: DockView,
     pins: Rc<RefCell<Vec<Pin>>>,
     resolver: Rc<RefCell<apps::Resolver>>,
     last_tasks: Rc<RefCell<Vec<wl::Task>>>,
@@ -4685,7 +4664,7 @@ impl DialogHost {
     fn new(
         open: Rc<RefCell<Option<DialogFlow>>>,
         presets: Rc<RefCell<presets::Store>>,
-        webview: WebView,
+        webview: DockView,
         pins: Rc<RefCell<Vec<Pin>>>,
         resolver: Rc<RefCell<apps::Resolver>>,
         last_tasks: Rc<RefCell<Vec<wl::Task>>>,
@@ -5217,7 +5196,7 @@ type ThumbSession = Rc<RefCell<Option<ThumbChild>>>;
 /// validated and forwarded to window.__dock.thumbEvent while the session is
 /// still current (generation check — the same staleness scheme as the menu).
 fn show_thumbs(
-    webview: &WebView,
+    webview: &DockView,
     window: &ApplicationWindow,
     spec: &serde_json::Value,
     session: &ThumbSession,
@@ -5349,7 +5328,7 @@ fn show_thumbs(
     });
 }
 
-fn push_thumb_event(webview: &WebView, event: &serde_json::Value) {
+fn push_thumb_event(webview: &DockView, event: &serde_json::Value) {
     // The frontend turns window previews off for the session on this event.
     if event["event"] == "unavailable" {
         let reason = event["reason"]
@@ -5361,10 +5340,7 @@ fn push_thumb_event(webview: &WebView, event: &serde_json::Value) {
         );
     }
     let event_json = serde_json::to_string(event).unwrap_or_else(|_| "{}".into());
-    let js = format!(
-        "window.__dock && window.__dock.thumbEvent && window.__dock.thumbEvent({event_json});"
-    );
-    webview.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call("thumbEvent", &event_json);
 }
 
 fn tooltip_baseline_px(max_zoom: f64) -> i32 {
@@ -5512,7 +5488,7 @@ fn tooltip_band_top(frontend_bottom: f64, body_height: f64, config: &config::Con
 
 /// A helper line carrying the spans an open menu covers in the tooltip band,
 /// as the script handing them to the dock; `None` for result lines.
-fn menu_zone_script(report: &serde_json::Value) -> Option<String> {
+fn menu_zone_args(report: &serde_json::Value) -> Option<String> {
     let zone = report.get("zone")?;
     let token = report
         .get("token")
@@ -5520,8 +5496,14 @@ fn menu_zone_script(report: &serde_json::Value) -> Option<String> {
         .unwrap_or_default();
     let zone_json = serde_json::to_string(zone).ok()?;
     let token_json = serde_json::to_string(token).ok()?;
+    Some(format!("{zone_json}, {token_json}"))
+}
+
+#[cfg(test)]
+fn menu_zone_script(report: &serde_json::Value) -> Option<String> {
+    let args = menu_zone_args(report)?;
     Some(format!(
-        "window.__dock && window.__dock.menuZone && window.__dock.menuZone({zone_json}, {token_json});"
+        "window.__dock && window.__dock.menuZone && window.__dock.menuZone({args});"
     ))
 }
 
@@ -6143,7 +6125,7 @@ mod reveal_state_tests {
 struct DockVisibilityInner {
     config: Rc<RefCell<config::Config>>,
     window: ApplicationWindow,
-    webview: WebView,
+    webview: DockView,
     edge_window: ApplicationWindow,
     // The strip's child. GTK caches render nodes per widget, so invalidating
     // the window alone reuses the child's cached paint — every redraw that
@@ -6291,7 +6273,7 @@ impl DockVisibilityManager {
     fn new(
         config: Rc<RefCell<config::Config>>,
         window: ApplicationWindow,
-        webview: WebView,
+        webview: DockView,
         edge_window: ApplicationWindow,
         edge_target: gtk4::DrawingArea,
         plate: SurfaceChild,
@@ -6785,12 +6767,8 @@ impl DockVisibilityManager {
             RevealPhase::Preparing(generation) | RevealPhase::Retracting(generation) => generation,
             _ => 0,
         };
-        let script = format!(
-            "window.__dock && window.__dock.setVisibilityState && window.__dock.setVisibilityState({hidden}, {generation});"
-        );
         self.0
-            .webview
-            .evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+            .webview.call("setVisibilityState", &format!("{hidden}, {generation}"));
     }
 
     fn set_hidden(&self, hidden: bool) {
@@ -6884,15 +6862,13 @@ impl DockVisibilityManager {
             generation,
             finished: false,
         });
-        let script = format!("Boolean({})", self.frontend_reveal_start_call(generation));
+        let args = self.frontend_reveal_start_args(generation);
         let manager = self.clone();
-        self.0.webview.evaluate_javascript(
-            &script,
-            None,
-            None,
-            None::<&gio::Cancellable>,
-            move |result| {
-                if result.is_ok_and(|value| value.to_boolean()) {
+        self.0.webview.call_bool(
+            "startVisibilityReveal",
+            &args,
+            move |started| {
+                if started {
                     manager.start_plate_reveal(generation, true);
                 } else if matches!(
                     manager.0.reveal_phase.get(),
@@ -6919,14 +6895,12 @@ impl DockVisibilityManager {
         if self.hidden() || !phase_matches {
             return;
         }
-        let script = format!("{};", self.frontend_reveal_start_call(generation));
-        self.0
-            .webview
-            .evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+        let args = self.frontend_reveal_start_args(generation);
+        self.0.webview.call("startVisibilityReveal", &args);
         self.start_plate_reveal(generation, false);
     }
 
-    fn frontend_reveal_start_call(&self, generation: u64) -> String {
+    fn frontend_reveal_start_args(&self, generation: u64) -> String {
         // Only an actual pointer-driven edge reveal carries hover intent. A
         // reveal caused by the last obstructing window disappearing must stay
         // at rest until the pointer genuinely reaches the dock.
@@ -6938,9 +6912,7 @@ impl DockVisibilityManager {
         };
         let pointer_args =
             pointer.map_or_else(|| "null, null".to_string(), |(x, y)| format!("{x}, {y}"));
-        format!(
-            "window.__dock && window.__dock.startVisibilityReveal && window.__dock.startVisibilityReveal({generation}, {pointer_args})"
-        )
+        format!("{generation}, {pointer_args}")
     }
 
     fn start_plate_reveal(&self, generation: u64, streamed: bool) {
@@ -7383,24 +7355,14 @@ impl DockVisibilityManager {
         Self::cancel_timer(&self.0.pointer_gone_timer);
         self.0.last_pointer_seed.set(Some(std::time::Instant::now()));
         self.0.hover_outside.set(false);
-        let script = format!(
-            "window.__dock && window.__dock.seedPointer && window.__dock.seedPointer({x}, {y});"
-        );
         self.0
-            .webview
-            .evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+            .webview.call("seedPointer", &format!("{x}, {y}"));
     }
 
     fn send_pointer_left(&self) {
         self.0.last_icon_pointer.set(None);
         self.0.hover_outside.set(true);
-        self.0.webview.evaluate_javascript(
-            "window.__dock && window.__dock.pointerLeft && window.__dock.pointerLeft();",
-            None,
-            None,
-            None::<&gio::Cancellable>,
-            |_| {},
-        );
+        self.0.webview.call("pointerLeft", "");
         Self::cancel_timer(&self.0.pointer_gone_timer);
         if self.0.pointer_inside.get() {
             let manager = self.clone();
@@ -8405,8 +8367,7 @@ surfboard-thumbnailer\t10\t\t\t\tpointed";
 }
 
 /// Restore the persisted dock float mode in the frontend (ZPR-9).
-fn send_dock_mode(webview: &WebView, mode: config::DockMode) {
+fn send_dock_mode(webview: &DockView, mode: config::DockMode) {
     let key = mode.as_str();
-    let script = format!("window.__dock && window.__dock.setMode({key:?});");
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call("setMode", &format!("{key:?}"));
 }

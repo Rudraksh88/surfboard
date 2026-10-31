@@ -104,6 +104,7 @@ export function buildTaskGroups(tasks, pins, appMeta) {
     launch_timeout_ms: pin.launch_timeout_ms,
     launch_exec: pin.launch_exec,
   }));
-  for (const group of unmatched.values()) groups.push({ ...group, pinned: false });
+  // Object.assign, not spread: the QML dock's JS engine (Qt 6.11) has no object spread.
+  for (const group of unmatched.values()) groups.push(Object.assign({}, group, { pinned: false }));
   return groups;
 }

@@ -326,6 +326,8 @@ export function dockMenuItems({
   thumbSingleWindow = false,
   removableSeparator = false,
   appIcon = '',
+  // The inspector and the layout overlay exist only on the WebKit dock page.
+  webTools = true,
 }) {
   return [
     // App-identity header (icon + name), macOS style: items follow directly,
@@ -347,8 +349,12 @@ export function dockMenuItems({
     { id: 'dev:bounce:m', label: 'macOS', radio: 'bounce', checked: bounceVariant === 'm' },
     { type: 'sep' },
     { type: 'section', label: 'Dev Tools' },
-    { id: 'dev:inspector', label: 'Open Web Inspector' },
-    { id: 'dev:debug', label: 'Show Layout Bounds Overlay', checkable: true, checked: debug },
+    ...(webTools
+      ? [
+          { id: 'dev:inspector', label: 'Open Web Inspector' },
+          { id: 'dev:debug', label: 'Show Layout Bounds Overlay', checkable: true, checked: debug },
+        ]
+      : []),
     { id: 'dev:reload', label: 'Reload Dock UI' },
     { id: 'dev:restart', label: 'Restart Surfboard' },
     { type: 'sep' },

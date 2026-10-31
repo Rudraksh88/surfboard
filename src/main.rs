@@ -28,6 +28,8 @@ mod process;
 mod recents;
 mod paths;
 mod settings_surface;
+mod settings_view;
+mod settings_window;
 mod webhost;
 mod visibility;
 mod wl;
@@ -45,7 +47,6 @@ use std::rc::Rc;
 
 use base64::prelude::*;
 use gdk::prelude::SurfaceExt;
-use glib::translate::ToGlibPtr;
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib, Application, ApplicationWindow};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
@@ -54,6 +55,7 @@ use wayland_client::Connection;
 use wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_window::OrgKdePlasmaWindow;
 use webkit6::prelude::*;
 use dock_view::DockView;
+use settings_view::SettingsView;
 use webkit6::{UserContentManager, WebView};
 
 use pins::{Pin, PinDto};
@@ -67,9 +69,8 @@ const SLIDE_SILENCE_MS: u64 = 250;
 type ProxyMap = Rc<RefCell<HashMap<String, OrgKdePlasmaWindow>>>;
 
 struct SettingsSession {
-    window: ApplicationWindow,
-    webview: WebView,
-    _surface_mask: Option<Rc<SettingsSurfaceMask>>,
+    /// The Settings process (src/settings_view.rs).
+    webview: SettingsView,
     runtime: Rc<RefCell<AdvancedRuntimeStatus>>,
     /// The part of the snapshot that comes from the preset store, cached.
     /// `settings_changed` runs on every preview tick — a slider drag would
@@ -151,44 +152,6 @@ impl PresetView {
 
 type SettingsSlot = Rc<RefCell<Option<SettingsSession>>>;
 
-struct SettingsSurfaceMask {
-    surface: gdk::Surface,
-    last_size: Cell<(i32, i32)>,
-}
-
-impl SettingsSurfaceMask {
-    fn apply_current_geometry(&self) {
-        self.apply_geometry(self.surface.width(), self.surface.height());
-    }
-
-    fn apply_geometry(&self, width: i32, height: i32) {
-        if width <= 0 || height <= 0 {
-            return;
-        }
-        if self.last_size.replace((width, height)) == (width, height) {
-            return;
-        }
-        let shape = settings_shape::Shape {
-            radius: settings_surface::RADIUS,
-            k: settings_surface::CIRCLE_K,
-            flat_bottom: false,
-        }
-        .normalized();
-        let spans = settings_shape::region_spans(width, height, &shape);
-        let input = gtk4::cairo::Region::create();
-        for span in &spans {
-            let _ = input.union_rectangle(&gtk4::cairo::RectangleInt::new(
-                span.x,
-                span.y,
-                span.width,
-                span.height,
-            ));
-        }
-        self.surface.set_input_region(&input);
-        self.surface.queue_render();
-    }
-}
-
 #[derive(Clone, serde::Serialize)]
 struct RuntimeChannelStatus {
     state: String,
@@ -226,6 +189,8 @@ struct AdvancedRuntimeStatus {
     durable_sync: RuntimeChannelStatus,
     settings_surface_mask: bool,
     thumbnail_renderer: bool,
+    /// The dock is the WebKit page, so the Web Inspector has a page to open.
+    web_inspector: bool,
 }
 
 impl AdvancedRuntimeStatus {
@@ -239,6 +204,7 @@ impl AdvancedRuntimeStatus {
             ),
             settings_surface_mask: false,
             thumbnail_renderer: sibling_binary_available("surfboard-thumbnailer"),
+            web_inspector: false,
         }
     }
 
@@ -295,13 +261,6 @@ fn sibling_binary_available(name: &str) -> bool {
     paths::helper(name).is_some()
 }
 
-unsafe extern "C" {
-    fn gdk_wayland_toplevel_set_application_id(
-        toplevel: *mut gdk::ffi::GdkToplevel,
-        application_id: *const std::ffi::c_char,
-    );
-}
-
 /// Which build this actually is. Cheap to print and it settles an expensive class of
 /// confusion: a `cargo build` leaves target/release untouched, so a release run can be
 /// hours behind the source while the frontend (served from frontend/dist, or vite in a
@@ -331,6 +290,11 @@ fn main() -> glib::ExitCode {
     // Before the UTF-8 argument list: stack folders may have any name.
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "--stacks") {
         return glib::ExitCode::from(stack_runtime::cli(std::env::args_os().skip(2)));
+    }
+    // The Settings window's own process, started by the dock (src/settings_view.rs).
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--settings-surface") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        return settings_window::run(&args);
     }
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--build") {
@@ -655,9 +619,9 @@ fn main() -> glib::ExitCode {
     app.run()
 }
 
-fn build_dock(app: &Application) {
-    eprintln!("[dock] {}", build_marker());
-
+/// What every GTK window of this executable needs, the dock's and the Settings
+/// process's alike.
+fn prepare_display() {
     // Report true EDID physical size to WebKit's DRM vblank monitor (see monitor_shim)
     // so it binds a real CRTC and renders at the display refresh rate instead of 60fps.
     monitor_shim::init();
@@ -682,6 +646,12 @@ fn build_dock(app: &Application) {
             gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
     }
+}
+
+fn build_dock(app: &Application) {
+    eprintln!("[dock] {}", build_marker());
+
+    prepare_display();
 
     // The frosted plate is a SEPARATE process so it has its own executable name
     // (KWin class "surfboard-plate") that better-blur-dx force-blurs, while
@@ -781,18 +751,21 @@ fn build_dock(app: &Application) {
     window.set_namespace(Some("dock"));
 
     // --- webview + bridge plumbing ---
-    let ucm = UserContentManager::new();
-    ucm.register_script_message_handler("dock", None);
-
-    // Everything that talks to the dock surface goes through DockView; the
-    // WebView itself is `dock_web` (page load, controllers, inspector). With
-    // SURFBOARD_DOCK_FRONTEND=qml the surface is a QML window in its own
-    // Quickshell process instead (docs/qml-dock-port.md): no WebView exists and
-    // this GTK window never maps.
-    let qml_surface = std::env::var("SURFBOARD_DOCK_FRONTEND").is_ok_and(|v| v == "qml");
-    let dock_web = (!qml_surface).then(|| {
+    // Everything that talks to the dock surface goes through DockView. The
+    // surface is a QML window in its own Quickshell process
+    // (docs/qml-dock-port.md): no WebKit object exists in this process and this
+    // GTK window never maps. SURFBOARD_DOCK_FRONTEND=web selects the WebKit
+    // page instead, kept as the fallback for one release: the WebView is then
+    // `dock_web` (page load, controllers, inspector).
+    let web_surface = std::env::var("SURFBOARD_DOCK_FRONTEND").is_ok_and(|v| v == "web");
+    let ucm = web_surface.then(|| {
+        let ucm = UserContentManager::new();
+        ucm.register_script_message_handler("dock", None);
+        ucm
+    });
+    let dock_web = ucm.as_ref().map(|ucm| {
         WebView::builder()
-            .user_content_manager(&ucm)
+            .user_content_manager(ucm)
             .web_context(&webhost::web_context())
             .build()
     });
@@ -852,6 +825,7 @@ fn build_dock(app: &Application) {
     // (activate/close) sent from this thread. None if not on Wayland.
     let conn = Connection::connect_to_env().ok();
     let advanced_status = Rc::new(RefCell::new(AdvancedRuntimeStatus::new()));
+    advanced_status.borrow_mut().web_inspector = dock_web.is_some();
     let proxies: ProxyMap = Rc::new(RefCell::new(HashMap::new()));
     let last_json: Rc<RefCell<String>> = Rc::new(RefCell::new("[]".into()));
     let last_desktops_json: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
@@ -1205,7 +1179,6 @@ fn build_dock(app: &Application) {
     // Svelte -> Rust
     {
         let proxies = proxies.clone();
-        let app = app.clone();
         let last_json = last_json.clone();
         let last_desktops_json = last_desktops_json.clone();
         let last_tasks = last_tasks.clone();
@@ -1601,7 +1574,6 @@ fn build_dock(app: &Application) {
                 }
                 bridge::Command::OpenSettings => {
                     open_settings(
-                        &app,
                         &webview,
                         &config,
                         &settings_revision,
@@ -1877,9 +1849,11 @@ fn build_dock(app: &Application) {
         match &dock_surface {
             DockView::Web(_) => {
                 let on_dock_message = on_dock_message.clone();
-                ucm.connect_script_message_received(Some("dock"), move |_, value| {
-                    on_dock_message(&value.to_str());
-                });
+                if let Some(ucm) = &ucm {
+                    ucm.connect_script_message_received(Some("dock"), move |_, value| {
+                        on_dock_message(&value.to_str());
+                    });
+                }
             }
             DockView::Qml(dock) => dock.start(on_dock_message.clone()),
         }
@@ -2048,7 +2022,6 @@ fn build_dock(app: &Application) {
     // without synthesizing a native context-menu click.
     if std::env::var_os("SURFBOARD_OPEN_SETTINGS").is_some() {
         open_settings(
-            app,
             &webview,
             &config,
             &settings_revision,
@@ -2293,267 +2266,7 @@ fn push_behavior_settings(webview: &DockView, settings: &config::BehaviorSetting
     webview.call("setBehaviorSettings", &json);
 }
 
-fn set_settings_application_id(window: &ApplicationWindow) -> Option<()> {
-    let surface = window.surface()?;
-    let toplevel = surface.clone().dynamic_cast::<gdk::Toplevel>().ok()?;
-    unsafe {
-        gdk_wayland_toplevel_set_application_id(
-            toplevel.to_glib_none().0,
-            b"surfboard-settings-surface\0".as_ptr().cast(),
-        );
-    }
-    Some(())
-}
-
-fn attach_settings_surface(window: &ApplicationWindow) -> Option<Rc<SettingsSurfaceMask>> {
-    let surface = window.surface()?;
-    // The dedicated app id lets Better Blur force this ordinary toplevel while
-    // the dock's giant transparent window remains excluded by process name.
-    set_settings_application_id(window)?;
-
-    // Better Blur owns this app-id's blur region and tracks it from KWin's live
-    // contentsRect. The client only maintains the rounded click-through input
-    // corners required by our undecorated custom frame.
-    let state = Rc::new(SettingsSurfaceMask {
-        surface: surface.clone(),
-        last_size: Cell::new((0, 0)),
-    });
-    state.apply_current_geometry();
-    surface.queue_render();
-
-    // Only the rounded input mask is size-specific. Blur deliberately is not:
-    // tying it to these notifications races KWin's surface commit and produces
-    // a one-frame old-size blur during discrete geometry changes.
-    {
-        let state = Rc::downgrade(&state);
-        surface.connect_width_notify(move |_| {
-            if let Some(state) = state.upgrade() {
-                state.apply_current_geometry();
-            }
-        });
-    }
-    {
-        let state = Rc::downgrade(&state);
-        surface.connect_height_notify(move |_| {
-            if let Some(state) = state.upgrade() {
-                state.apply_current_geometry();
-            }
-        });
-    }
-    Some(state)
-}
-
-fn settings_initial_size(
-    window: &ApplicationWindow,
-    requested: &config::SettingsWindowSettings,
-) -> config::SettingsWindowSettings {
-    let mut size = requested.clone();
-    size.normalize();
-    let Some(surface) = window.surface() else {
-        return size;
-    };
-    let display = surface.display();
-    let monitor = display.monitor_at_surface(&surface).or_else(|| {
-        display
-            .monitors()
-            .item(0)
-            .and_then(|item| item.downcast::<gdk::Monitor>().ok())
-    });
-    if let Some(monitor) = monitor {
-        let geometry = monitor.geometry();
-        // GDK does not expose KWin's reserved work area on Wayland. Leave a
-        // conservative placement margin; KWin performs the final constraint.
-        let max_width = (geometry.width() - 48).max(settings_surface::MIN_WIDTH);
-        let max_height = (geometry.height() - 80).max(settings_surface::MIN_HEIGHT);
-        size.width = size.width.min(max_width);
-        size.height = size.height.min(max_height);
-    }
-    size
-}
-
-/// macOS-style zoom for the Settings toplevel: ask KWin to toggle vertical
-/// maximize while retaining the normal geometry it already owns. Wayland
-/// clients cannot move themselves, so the compositor is the only reliable
-/// place to implement this operation.
-const SETTINGS_ZOOM_SCRIPT: &str = r#"
-const targetPid = __PID__;
-for (const w of workspace.windowList()) {
-    if (w.pid !== targetPid) continue;
-    if (w.resourceClass !== "surfboard-settings-surface" &&
-        w.caption !== "Surfboard Settings") continue;
-    const verticallyMaximized = (w.maximizeMode & 1) !== 0;
-    const horizontallyMaximized = (w.maximizeMode & 2) !== 0;
-    w.setMaximize(!verticallyMaximized, horizontallyMaximized);
-    break;
-}
-"#;
-
-static SETTINGS_ZOOM_WORKER: std::sync::OnceLock<std::sync::mpsc::Sender<()>> =
-    std::sync::OnceLock::new();
-
-fn zoom_settings_window() {
-    let worker = SETTINGS_ZOOM_WORKER.get_or_init(|| {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            // KWin script names are process-global. One FIFO worker preserves
-            // every rapid zoom/restore press without concurrent unload/load
-            // races or an unbounded number of short-lived threads.
-            while receiver.recv().is_ok() {
-                if let Err(error) = run_settings_zoom_script() {
-                    eprintln!("[settings] zoom failed: {error}");
-                }
-            }
-        });
-        sender
-    });
-    if worker.send(()).is_err() {
-        eprintln!("[settings] zoom worker stopped");
-    }
-}
-
-fn run_settings_zoom_script() -> Result<(), String> {
-    use zbus::blocking::{Connection, Proxy};
-
-    let pid = std::process::id();
-    let script_name = format!("surfboard-settings-zoom-{pid}");
-    let path = std::env::temp_dir().join(format!("{script_name}.js"));
-    let source = SETTINGS_ZOOM_SCRIPT.replace("__PID__", &pid.to_string());
-    std::fs::write(&path, source).map_err(|error| format!("write {}: {error}", path.display()))?;
-    let connection = Connection::session().map_err(|error| format!("session bus: {error}"))?;
-    let scripting = Proxy::new(
-        &connection,
-        "org.kde.KWin",
-        "/Scripting",
-        "org.kde.kwin.Scripting",
-    )
-    .map_err(|error| format!("scripting proxy: {error}"))?;
-    // A stale registration from an interrupted run would fail loadScript.
-    let _: Result<bool, _> = scripting.call("unloadScript", &(&script_name,));
-    let id: i32 = scripting
-        .call(
-            "loadScript",
-            &(path.to_string_lossy().as_ref(), script_name.as_str()),
-        )
-        .map_err(|error| format!("loadScript: {error}"))?;
-    let script = Proxy::new(
-        &connection,
-        "org.kde.KWin",
-        format!("/Scripting/Script{id}"),
-        "org.kde.kwin.Script",
-    )
-    .map_err(|error| format!("script proxy: {error}"))?;
-    script
-        .call::<_, _, ()>("run", &())
-        .map_err(|error| format!("run: {error}"))?;
-    script
-        .call::<_, _, ()>("stop", &())
-        .map_err(|error| format!("stop: {error}"))?;
-    Ok(())
-}
-
-fn capture_settings_window_size(
-    surface: &gdk::Surface,
-    config: &Rc<RefCell<config::Config>>,
-) -> bool {
-    if let Ok(toplevel) = surface.clone().dynamic_cast::<gdk::Toplevel>() {
-        let state = toplevel.state();
-        if state.intersects(gdk::ToplevelState::MAXIMIZED | gdk::ToplevelState::FULLSCREEN) {
-            return false;
-        }
-    }
-    let width = surface.width();
-    let height = surface.height();
-    if width < settings_surface::MIN_WIDTH || height < settings_surface::MIN_HEIGHT {
-        return false;
-    }
-    let mut config = config.borrow_mut();
-    let previous = config.settings_window.clone();
-    config.settings_window.set(width, height);
-    config.settings_window != previous
-}
-
-fn queue_settings_window_save(
-    surface: &gdk::Surface,
-    config: &Rc<RefCell<config::Config>>,
-    pending: &Rc<RefCell<Option<glib::SourceId>>>,
-    user_resize: &Rc<Cell<bool>>,
-) {
-    // Configure events also include maximize, tiling and programmatic zoom.
-    // Only an explicit resize begun from our custom frame is normal geometry.
-    if !user_resize.get() {
-        return;
-    }
-    if !capture_settings_window_size(surface, config) {
-        return;
-    }
-    if let Some(source) = pending.borrow_mut().take() {
-        source.remove();
-    }
-    let config = config.clone();
-    let pending_for_timeout = pending.clone();
-    let user_resize = user_resize.clone();
-    let source = glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
-        pending_for_timeout.borrow_mut().take();
-        user_resize.set(false);
-        config::save(&config.borrow());
-    });
-    *pending.borrow_mut() = Some(source);
-}
-
-fn settings_resize_edge(x: f64, y: f64, width: i32, height: i32) -> Option<gdk::SurfaceEdge> {
-    const EDGE: f64 = 7.0;
-    const CORNER: f64 = 13.0;
-    let corner_west = x >= 0.0 && x < CORNER;
-    let corner_east = x <= width as f64 && x > width as f64 - CORNER;
-    let corner_north = y >= 0.0 && y < CORNER;
-    let corner_south = y <= height as f64 && y > height as f64 - CORNER;
-    match (corner_north, corner_south, corner_west, corner_east) {
-        (true, _, true, _) => return Some(gdk::SurfaceEdge::NorthWest),
-        (true, _, _, true) => return Some(gdk::SurfaceEdge::NorthEast),
-        (_, true, true, _) => return Some(gdk::SurfaceEdge::SouthWest),
-        (_, true, _, true) => return Some(gdk::SurfaceEdge::SouthEast),
-        _ => {}
-    }
-    let west = x >= 0.0 && x < EDGE;
-    let east = x <= width as f64 && x > width as f64 - EDGE;
-    let north = y >= 0.0 && y < EDGE;
-    let south = y <= height as f64 && y > height as f64 - EDGE;
-    match (north, south, west, east) {
-        (true, _, _, _) => Some(gdk::SurfaceEdge::North),
-        (_, true, _, _) => Some(gdk::SurfaceEdge::South),
-        (_, _, true, _) => Some(gdk::SurfaceEdge::West),
-        (_, _, _, true) => Some(gdk::SurfaceEdge::East),
-        _ => None,
-    }
-}
-
-fn settings_drag_handle(x: f64, y: f64, width: i32) -> bool {
-    // The whole top strip (sidebar brand row + content topbar) is chrome you
-    // can grab to move the window — except the traffic-light cluster, which
-    // must never begin a move, and the overlay-scrollbar lane on the far right.
-    //
-    // Cluster geometry (CSS): sidebar left-pad 14 + .window-chrome margin-left
-    // 10 puts the first 15px dot at x≈24; three dots + two 9px gaps end at
-    // x≈87, vertical band y≈23–38. Pad to a 96×52 keep-out so the right edge
-    // of the green (zoom) dot no longer falls inside the drag region.
-    // Must match .topbar height exactly: the section scroller starts at 76px
-    // and its first group header carries a reset button — a padded band
-    // (formerly 94) sat over it and claimed its clicks for begin_move.
-    const HEADER_BOTTOM: f64 = 76.0;
-    const LIGHTS_RIGHT: f64 = 96.0;
-    const LIGHTS_BOTTOM: f64 = 52.0;
-    const SCROLLBAR_LANE: f64 = 20.0;
-    if y < 0.0 || y >= HEADER_BOTTOM {
-        return false;
-    }
-    if x < 0.0 || x >= width as f64 - SCROLLBAR_LANE {
-        return false;
-    }
-    !(x < LIGHTS_RIGHT && y < LIGHTS_BOTTOM)
-}
-
 fn open_settings(
-    app: &Application,
     dock_webview: &DockView,
     config: &Rc<RefCell<config::Config>>,
     revision: &Rc<Cell<u64>>,
@@ -2571,151 +2284,14 @@ fn open_settings(
     preset_store: &Rc<RefCell<presets::Store>>,
 ) {
     if let Some(session) = slot.borrow().as_ref() {
-        session.window.present();
+        session.webview.present();
         return;
     }
     // Fresh listing for a fresh window: the folder is the list, and anything
     // may have happened to it since the last time this window was up.
     preset_store.borrow_mut().rescan();
 
-    let content = UserContentManager::new();
-    content.register_script_message_handler("settings", None);
-    let builder = WebView::builder().user_content_manager(&content);
-    let settings_webview = match dock_webview.web() {
-        Some(dock_web) => builder.related_view(dock_web).build(),
-        // A QML dock surface has no page to share a web process with.
-        None => builder.web_context(&webhost::web_context()).build(),
-    };
-    settings_webview.set_background_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
-    settings_webview.connect_context_menu(|_, _, _| true);
-    if let Some(settings) = webkit6::prelude::WebViewExt::settings(&settings_webview) {
-        settings.set_enable_developer_extras(true);
-        unlock_high_refresh(&settings);
-    }
-
     let requested_size = config.borrow().settings_window.clone();
-    let settings_window = ApplicationWindow::builder()
-        .application(app)
-        .title("Surfboard Settings")
-        .default_width(requested_size.width)
-        .default_height(requested_size.height)
-        .decorated(false)
-        .resizable(true)
-        .build();
-    settings_webview.set_size_request(settings_surface::MIN_WIDTH, settings_surface::MIN_HEIGHT);
-    settings_window.set_child(Some(&settings_webview));
-
-    // Settings must be a real xdg-toplevel: unlike a layer-shell Overlay it can
-    // move, minimize, participate in normal stacking, and get out of the user's
-    // way. Its dedicated app id selects the compositor-owned Settings blur rule;
-    // the client surface only supplies click-through rounded input corners.
-    gtk4::prelude::WidgetExt::realize(&settings_window);
-    let initial_size = settings_initial_size(&settings_window, &requested_size);
-    settings_window.set_default_size(initial_size.width, initial_size.height);
-    config.borrow_mut().settings_window = initial_size;
-    let settings_mask = attach_settings_surface(&settings_window);
-    advanced_status.borrow_mut().settings_surface_mask = settings_mask.is_some();
-
-    // Keep only the last user-resized normal allocation. Configure events also
-    // cover KWin zoom/tile operations, whose geometry must never replace the
-    // restore size. The timer below only coalesces disk writes; it is not part
-    // of rendering or compositor synchronization.
-    let size_save_source: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
-    let user_resize = Rc::new(Cell::new(false));
-    if let Some(surface) = settings_window.surface() {
-        {
-            let config = config.clone();
-            let size_save_source = size_save_source.clone();
-            let user_resize = user_resize.clone();
-            surface.connect_width_notify(move |surface| {
-                queue_settings_window_save(surface, &config, &size_save_source, &user_resize);
-            });
-        }
-        {
-            let config = config.clone();
-            let size_save_source = size_save_source.clone();
-            let user_resize = user_resize.clone();
-            surface.connect_height_notify(move |surface| {
-                queue_settings_window_save(surface, &config, &size_save_source, &user_resize);
-            });
-        }
-    }
-
-    // WebKit owns the visible titlebar, so a capture-phase gesture hands only
-    // its non-interactive header areas to the compositor's native move loop.
-    // A custom WebView overlay temporarily blocks this gesture so its first
-    // outside press can reach the DOM and dismiss it instead of moving the
-    // window. The overlay sends its state through the existing settings bridge.
-    let settings_overlay_open = Rc::new(Cell::new(false));
-    let drag = gtk4::GestureClick::new();
-    drag.set_button(1);
-    drag.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    // Last header press time (ms) for our own double-click detection — see below.
-    let last_header_press = Rc::new(Cell::new(0u32));
-    {
-        let window = settings_window.clone();
-        let user_resize = user_resize.clone();
-        let last_header_press = last_header_press.clone();
-        let settings_overlay_open = settings_overlay_open.clone();
-        drag.connect_pressed(move |gesture, _, x, y| {
-            if settings_overlay_open.get() {
-                return;
-            }
-            let Some(device) = gesture.current_event_device() else {
-                return;
-            };
-            let Some(surface) = window.surface() else {
-                return;
-            };
-            let width = surface.width();
-            let height = surface.height();
-            let Ok(toplevel) = surface.dynamic_cast::<gdk::Toplevel>() else {
-                return;
-            };
-            if let Some(edge) = settings_resize_edge(x, y, width, height) {
-                user_resize.set(true);
-                toplevel.begin_resize(
-                    edge,
-                    Some(&device),
-                    gesture.current_button() as i32,
-                    x,
-                    y,
-                    gesture.current_event_time(),
-                );
-                gesture.set_state(gtk4::EventSequenceState::Claimed);
-                return;
-            }
-            if !settings_drag_handle(x, y, width) {
-                return;
-            }
-            // Double-click the header to toggle zoom (vertical maximize), like a
-            // macOS titlebar. begin_move grabs the pointer compositor-side and
-            // resets GtkGestureClick's own press counter, so n_press never sees
-            // the second click — time it ourselves instead.
-            let now = gesture.current_event_time();
-            let prev = last_header_press.replace(now);
-            if now.wrapping_sub(prev) < 400 {
-                last_header_press.set(0);
-                user_resize.set(false);
-                zoom_settings_window();
-                gesture.set_state(gtk4::EventSequenceState::Claimed);
-                return;
-            }
-            toplevel.begin_move(
-                &device,
-                gesture.current_button() as i32,
-                x,
-                y,
-                gesture.current_event_time(),
-            );
-            gesture.set_state(gtk4::EventSequenceState::Claimed);
-        });
-    }
-    {
-        let user_resize = user_resize.clone();
-        drag.connect_released(move |_, _, _, _| user_resize.set(false));
-    }
-    settings_webview.add_controller(drag);
 
     let surface_preview_dirty = Rc::new(Cell::new(false));
     let layout_preview_dirty = Rc::new(Cell::new(false));
@@ -2730,12 +2306,11 @@ fn open_settings(
         &config.borrow().recent_files,
     );
 
-    {
+    // Page messages; the Settings process acts on its window commands itself.
+    let on_message = {
         let config = config.clone();
         let revision = revision.clone();
-        let webview = settings_webview.clone();
         let dock_webview = dock_webview.clone();
-        let window = settings_window.clone();
         let plate = plate.clone();
         let tooltip = tooltip.clone();
         let slot = slot.clone();
@@ -2749,38 +2324,28 @@ fn open_settings(
         let stacks_dirty = stacks_dirty.clone();
         let settings_applications = settings_applications.clone();
         let advanced_status = advanced_status.clone();
-        let user_resize = user_resize.clone();
-        let settings_overlay_open = settings_overlay_open.clone();
         let visibility_manager = visibility_manager.clone();
         let dialog_host = dialog_host.clone();
         let preset_store = preset_store.clone();
         let pins = pins.clone();
         let resolver = resolver.clone();
-        content.connect_script_message_received(Some("settings"), move |_, value| {
-            let raw = value.to_str().to_string();
+        move |webview: &SettingsView, raw: String| {
             let Some(command) = bridge::parse_settings(&raw) else {
                 return;
             };
             match command {
                 bridge::SettingsCommand::Ready => {
-                    settings_overlay_open.set(false);
                     // Rebuild the cache from the scan this window did on open,
                     // then push — one snapshot, carrying the current folder.
                     preset_state_changed(&slot, &revision, &config.borrow(), &preset_store);
                     push_settings_catalog(&webview, &settings_applications);
                     spawn_updates_probe(&webview);
                 }
-                bridge::SettingsCommand::Close => window.close(),
-                bridge::SettingsCommand::Minimize => window.minimize(),
-                bridge::SettingsCommand::Zoom => {
-                    // KWin owns maximize state and the corresponding restore
-                    // geometry; requests are serialized by the host worker.
-                    user_resize.set(false);
-                    zoom_settings_window();
-                }
-                bridge::SettingsCommand::OverlayState { open } => {
-                    settings_overlay_open.set(open);
-                }
+                // src/settings_window.rs: never sent here.
+                bridge::SettingsCommand::Close
+                | bridge::SettingsCommand::Minimize
+                | bridge::SettingsCommand::Zoom
+                | bridge::SettingsCommand::OverlayState { .. } => {}
                 bridge::SettingsCommand::Inspector => {
                     // Match the dock context menu's developer action. Profiling
                     // helpers such as __magProfile() live in the dock page, not
@@ -3282,25 +2847,17 @@ fn open_settings(
                     }
                 }
             }
-        });
-    }
+        }
+    };
 
-    {
+    // The window closed (or its process ended): keep what it changed.
+    let on_closed = {
         let slot = slot.clone();
         let config = config.clone();
         let surface_sync_tx = surface_sync_tx.clone();
-        let surface_preview_dirty = surface_preview_dirty.clone();
-        let layout_preview_dirty = layout_preview_dirty.clone();
-        let behavior_preview_dirty = behavior_preview_dirty.clone();
-        let window_preview_dirty = window_preview_dirty.clone();
-        let files_menu_dirty = files_menu_dirty.clone();
-        let stacks_dirty = stacks_dirty.clone();
         let advanced_status = advanced_status.clone();
-        let window = settings_window.clone();
-        let size_save_source = size_save_source.clone();
-        let user_resize = user_resize.clone();
         let visibility_manager = visibility_manager.clone();
-        settings_window.connect_close_request(move |_| {
+        move || {
             visibility_manager.clear_edge_hint();
             // A pointer can leave the window before its final pointer-up. The
             // in-memory canonical preview is still authoritative; flush it so
@@ -3324,33 +2881,53 @@ fn open_settings(
             if stacks_dirty.replace(false) {
                 config::save(&config.borrow());
             }
-            if let Some(source) = size_save_source.borrow_mut().take() {
-                source.remove();
-            }
-            if user_resize.replace(false) {
-                if let Some(surface) = window.surface() {
-                    capture_settings_window_size(&surface, &config);
-                }
-            }
             config::save(&config.borrow());
             advanced_status.borrow_mut().settings_surface_mask = false;
-            // Let GTK finish dispatching close on the current window before
-            // dropping the last host references to its view and page.
-            let slot = slot.clone();
-            glib::idle_add_local_once(move || {
-                if slot.borrow_mut().take().is_some() {
-                    eprintln!("[settings] destroyed related WebView");
-                }
-            });
-            glib::Propagation::Proceed
-        });
-    }
+            if slot.borrow_mut().take().is_some() {
+                eprintln!("[settings] Settings closed; its process exits");
+            }
+            // Serving Settings (snapshots, the catalog, preset scans) leaves
+            // freed heap that glibc keeps: the host stayed 9 MiB up after a
+            // Settings session until it is handed back (docs/qml-dock-port.md,
+            // slice 6 log).
+            unsafe extern "C" {
+                fn malloc_trim(pad: usize) -> i32;
+            }
+            unsafe { malloc_trim(0) };
+        }
+    };
 
-    settings_webview.load_uri(&webhost::page_url("settings.html"));
+    let view = {
+        let config = config.clone();
+        let advanced_status = advanced_status.clone();
+        SettingsView::open(requested_size.width, requested_size.height, move |view, event| {
+            match event {
+                settings_view::Event::Message(raw) => on_message(view, raw),
+                settings_view::Event::Opened { width, height, mask } => {
+                    // The size it opened at, fitted to the monitor.
+                    config.borrow_mut().settings_window.set(width, height);
+                    advanced_status.borrow_mut().settings_surface_mask = mask;
+                }
+                settings_view::Event::Resized { width, height } => {
+                    let changed = {
+                        let mut config = config.borrow_mut();
+                        let previous = config.settings_window.clone();
+                        config.settings_window.set(width, height);
+                        config.settings_window != previous
+                    };
+                    if changed {
+                        config::save(&config.borrow());
+                    }
+                }
+                settings_view::Event::Closed => on_closed(),
+            }
+        })
+    };
+    let Some(view) = view else {
+        return;
+    };
     *slot.borrow_mut() = Some(SettingsSession {
-        window: settings_window.clone(),
-        webview: settings_webview,
-        _surface_mask: settings_mask,
+        webview: view,
         runtime: advanced_status.clone(),
         presets: RefCell::new(PresetView::build(
             &config.borrow(),
@@ -3358,36 +2935,17 @@ fn open_settings(
         )),
         preset_store: preset_store.clone(),
     });
-    settings_window.present();
-    // GtkWindow's first `present()` reapplies the GtkApplication id while it
-    // maps the toplevel. Restore the intentional per-window id after that map;
-    // KWin then emits the matching app-id change to task management and Better
-    // Blur without affecting the dock's layer-shell surface.
-    let _ = set_settings_application_id(&settings_window);
-    eprintln!("[settings] opened related WebView as a movable xdg-toplevel");
-    if let Some(delay) = std::env::var("SURFBOARD_SETTINGS_AUTOCLOSE_MS")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-    {
-        let window = settings_window;
-        glib::timeout_add_local_once(std::time::Duration::from_millis(delay), move || {
-            window.close();
-        });
-    }
 }
 
 fn push_settings_snapshot(
-    webview: &WebView,
+    webview: &SettingsView,
     revision: u64,
     config: &config::Config,
     runtime: &AdvancedRuntimeStatus,
     presets: &PresetView,
 ) {
     let json = settings_snapshot_json(revision, config, runtime, presets);
-    let script = format!(
-        "window.__settings && window.__settings.applySnapshot && window.__settings.applySnapshot({json});"
-    );
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call("applySnapshot", &json);
 }
 
 /// The full settings-page snapshot payload. Factored out of the push so
@@ -3552,17 +3110,14 @@ fn probe_source_status(built_ms: Option<u64>) -> Option<SourceStatus> {
     })
 }
 
-fn push_updates_status(webview: &WebView, status: &UpdatesStatus) {
+fn push_updates_status(webview: &SettingsView, status: &UpdatesStatus) {
     let json = serde_json::to_string(status).unwrap_or_else(|_| "null".into());
-    let script = format!(
-        "window.__settings && window.__settings.applyUpdatesStatus && window.__settings.applyUpdatesStatus({json});"
-    );
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call("applyUpdatesStatus", &json);
 }
 
 /// Probe on a plain thread (git + stat must not stall GTK), push the result
 /// back on the main context. Fired on settings Ready and Check for Updates.
-fn spawn_updates_probe(webview: &WebView) {
+fn spawn_updates_probe(webview: &SettingsView) {
     let webview = webview.clone();
     glib::spawn_future_local(async move {
         let (tx, rx) = async_channel::bounded::<UpdatesStatus>(1);
@@ -3575,12 +3130,9 @@ fn spawn_updates_probe(webview: &WebView) {
     });
 }
 
-fn push_advanced_status(webview: &WebView, runtime: &AdvancedRuntimeStatus) {
+fn push_advanced_status(webview: &SettingsView, runtime: &AdvancedRuntimeStatus) {
     let json = serde_json::to_string(runtime).unwrap_or_else(|_| "{}".into());
-    let script = format!(
-        "window.__settings && window.__settings.applyRuntimeStatus && window.__settings.applyRuntimeStatus({json});"
-    );
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call("applyRuntimeStatus", &json);
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -3617,12 +3169,9 @@ fn settings_application_catalog(
         .collect()
 }
 
-fn push_settings_catalog(webview: &WebView, applications: &[SettingsApplication]) {
+fn push_settings_catalog(webview: &SettingsView, applications: &[SettingsApplication]) {
     let json = serde_json::to_string(applications).unwrap_or_else(|_| "[]".into());
-    let script = format!(
-        "window.__settings && window.__settings.applyCatalog && window.__settings.applyCatalog({json});"
-    );
-    webview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    webview.call("applyCatalog", &json);
 }
 
 /// Ceiling on a file the import flow will read into memory. Real presets are
@@ -3637,10 +3186,7 @@ fn push_preset_notice(slot: &SettingsSlot, tone: &str, text: &str) {
         return;
     };
     let payload = serde_json::json!({ "tone": tone, "text": text });
-    let script = format!(
-        "window.__settings && window.__settings.applyPresetNotice && window.__settings.applyPresetNotice({payload});"
-    );
-    session.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+    session.call("applyPresetNotice", &payload.to_string());
 }
 
 /// Shorten a path for a notice line the way a shell prompt would.
@@ -8360,8 +7906,7 @@ fn run_checked(program: &str, args: &[&str]) -> Result<(), String> {
 
 #[cfg(test)]
 mod surface_settings_tests {
-    use super::{settings_drag_handle, settings_resize_edge, update_dock_blur_overrides};
-    use gtk4::gdk;
+    use super::update_dock_blur_overrides;
 
     #[test]
     fn plate_override_update_preserves_every_unrelated_field_and_rule() {
@@ -8403,41 +7948,6 @@ surfboard-thumbnailer\t10\t\t\t\tpointed";
         let floating = update_dock_blur_overrides(&docked, 32.0, false);
         assert!(floating.contains("surfboard-plate\t32\t\t\t\tsquircle\n"));
         assert!(!floating.contains("squircle-flat"));
-    }
-
-    #[test]
-    fn settings_drag_regions_exclude_controls_and_scrollbar() {
-        // draggable: content topbar, sidebar brand row, far-right empty topbar
-        assert!(settings_drag_handle(300.0, 40.0, 900));
-        assert!(settings_drag_handle(120.0, 30.0, 900));
-        assert!(settings_drag_handle(850.0, 40.0, 900));
-        assert!(settings_drag_handle(250.0, 40.0, 720));
-        // not draggable: traffic-light cluster (incl. the green dot's x≈87 right
-        // edge), the overlay-scrollbar lane, and anything below the header
-        assert!(!settings_drag_handle(40.0, 30.0, 900));
-        assert!(!settings_drag_handle(86.0, 30.0, 900));
-        assert!(!settings_drag_handle(890.0, 40.0, 900));
-        assert!(!settings_drag_handle(300.0, 120.0, 900));
-        // the first group header (scroller starts at 76) holds a reset button;
-        // its clicks must reach the page, not begin_move
-        assert!(!settings_drag_handle(300.0, 80.0, 900));
-    }
-
-    #[test]
-    fn settings_resize_edges_cover_corners_and_sides() {
-        assert_eq!(
-            settings_resize_edge(2.0, 2.0, 900, 650),
-            Some(gdk::SurfaceEdge::NorthWest)
-        );
-        assert_eq!(
-            settings_resize_edge(898.0, 648.0, 900, 650),
-            Some(gdk::SurfaceEdge::SouthEast)
-        );
-        assert_eq!(
-            settings_resize_edge(450.0, 649.0, 900, 650),
-            Some(gdk::SurfaceEdge::South)
-        );
-        assert_eq!(settings_resize_edge(450.0, 320.0, 900, 650), None);
     }
 }
 

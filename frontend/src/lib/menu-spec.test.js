@@ -597,6 +597,23 @@ test('dock menu keeps its user controls, settings, and developer tools in distin
   );
 });
 
+test('a dock without the WebKit page leaves out its web-only developer tools', () => {
+  const items = dockMenuItems({
+    dockMode: 'floating',
+    debug: false,
+    bounceVariant: 'a',
+    webTools: false,
+  });
+  const ids = items.map((item) => item.id).filter(Boolean);
+  assert.ok(!ids.includes('dev:inspector'));
+  assert.ok(!ids.includes('dev:debug'));
+  const section = items.findIndex((item) => item.label === 'Dev Tools');
+  assert.deepEqual(
+    items.slice(section + 1, section + 3).map((item) => item.id),
+    ['dev:reload', 'dev:restart'],
+  );
+});
+
 test('dock menu exposes the macOS launch bounce as its own choice', () => {
   const items = dockMenuItems({
     dockMode: 'floating',

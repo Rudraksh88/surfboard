@@ -109,6 +109,7 @@ QtObject {
             items: MenuSpec.dockMenuItems({
                 dockMode: dock.mode,
                 debug: false,
+                webTools: false,
                 bounceVariant: dock.behaviorSettings.launch_animation,
                 recentFilesEnabled: recentFilesConfig.enabled,
                 thumbSingleWindow: popups.singleWindow,

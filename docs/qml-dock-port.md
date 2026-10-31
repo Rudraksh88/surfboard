@@ -992,6 +992,127 @@ causes, user-verified ("Now it feels correct").
 - `shell.qml` is at 729 lines, past the ~500-line review mark. Candidates to
   split out: the host streams (`publish`) and the tile delegate.
 
+## Slice 6 log — 2026-11-01 (package release 82, user-verified)
+
+**Decisions (user, 2026-11-01):**
+
+- Settings gets its own process; the host keeps every setting's logic.
+- The parked Settings-opening work (`src/settings_open.rs`,
+  `src/surface_alpha.rs`, `docs/settings-opening.md`, `stash@{0}`) stays
+  parked. WebKit Settings retires in slice 7: Settings moves to
+  Quickshell/QML, so the WebKit window is not optimized further.
+- Icon shadows: the QML dock leaves the setting unimplemented.
+- The QML dock menu leaves out Open Web Inspector and Show Layout Bounds
+  Overlay. Settings' Advanced section hides its Open Web Inspector button the
+  same way (it opened the dock page's inspector).
+- Escape stays unreachable, as in both frontends before.
+
+**QML is the default.** `SURFBOARD_DOCK_FRONTEND=web` selects the WebKit page
+for this release; the WebKit dock path is deleted after it. In QML mode the
+host now creates no WebKit object at all: the dock's `UserContentManager` is
+made only for the page. That alone took the host from 94–95 to 82–85 MiB PSS
+at rest in the rig.
+
+**Settings measured first** (rig `settings` step, QML dock, release host;
+opened from the dock menu, scrolled, closed through KWin, twice; the dock's
+process tree):
+
+| Point | Release 81 code | Own process (release 82) |
+|---|---|---|
+| Before Settings | 433 MiB, no WebKit | 433 (checkout) / 403 (package) |
+| Open | 722: web 223 + network 24, host 126 | 757: Settings process 74 + web 225 + network 24 |
+| 10 s after close 1 | 712, web + network still running | 422, no WebKit |
+| Open again | 827: two web processes (166 + 178) | 713 |
+| 10 s after close 2 | 821, three WebKit processes | 415 (checkout) / 400 (package), no WebKit |
+| Host after the closes | 120–126 MiB | 76–77 MiB |
+
+The in-host Settings built a fresh WebKit context on every open in QML mode
+(there is no dock page to relate to), and its web and network processes
+never exited after the window and view were destroyed: about 200 MiB per
+open, cumulative.
+
+**Settings in its own process.**
+
+- `surfboard --settings-surface <width> <height>` (`src/settings_window.rs`)
+  owns the window, its WebView and the window chrome (moved unchanged from
+  `src/main.rs`: input mask, app id, header drag, edge resize, double-click
+  zoom, size tracking). It acts on the page's window commands (close,
+  minimize, zoom, overlay state) itself and exits when the window closes; its
+  WebKit processes go with it.
+- The host side is `src/settings_view.rs`, a seam like `DockView`:
+  `call(entry, json)` is `window.__settings.<entry>(json)` in the page's
+  terms, so the QML Settings in slice 7 can take the same calls. JSON lines
+  over stdio: host → window `{"call", "args"}`, `{"present"}`; window → host
+  `{"msg"}` (page messages), `{"opened"}` (size and input mask), `{"size"}`
+  (a user resize, coalesced 300 ms as before), `{"closing"}`.
+- Same binary, so KWin sees the same executable (grant, window class) and the
+  Better Blur rules match as before; the window keeps the dock's application
+  id at its first map, then takes `surfboard-settings-surface`. It is started
+  from `/proc/self/exe`, so an upgrade or rebuild that replaces the binary
+  cannot stop Settings from opening (the first build used the executable's
+  path, and a rebuild during a rig run made Settings fail with "No such file
+  or directory"); it renames itself from `exe` to `surfboard`.
+- Shared start-up (`prepare_display`): the transparent-window CSS and the
+  EDID shim for WebKit's 120 Hz vblank. The first build without them painted
+  an opaque window (caught in the rig shots).
+- The host hands freed heap back (`malloc_trim`) when Settings closes.
+  Serving Settings (snapshots, the catalog, preset scans) left 9 MiB of free
+  heap in the host; with the trim it ends below where it started.
+- Settings shots (open, scrolled) are pixel-identical to the in-host window.
+
+**Settings lifecycle in its own process** (rig `settingslife`, checkout and
+the release 82 package, QML; and the checkout with `web`):
+
+- header drag 511,106 → 571,131; right-edge resize 898 → 946;
+  double-click zoom to 1200 high (vertical maximize; the zoom's KWin script
+  matches the window by pid, now the Settings process's) and back;
+- minimized through KWin, then Settings… again: restored and active;
+- the red close light: no window, no Settings process, no WebKit process;
+  `config.json` keeps 946 × 988 and the reopen uses it;
+- the host SIGKILLed with Settings open: all eight processes of the
+  Settings tree are gone 3 s later (it closes on stdin EOF);
+- with `web`, the Settings tree's WebKit processes exit on close and only
+  the dock page's remain (tree 697 → 682 MiB over two cycles).
+
+**Open latency** (Enter in the dock menu to KWin's `windowAdded`, wall clock,
+60 Hz headless rig, one sample each):
+
+| | First open | Reopen |
+|---|---|---|
+| Release 81 (in host) | 434 ms | 22 ms |
+| Release 82 (own process) | 135–179 ms | 143–152 ms |
+
+A reopen now pays the process start before the window maps. The page's
+content loads after the map in both (release 81 in QML mode also started a
+fresh web process per open), so the visible difference is smaller; that was
+not measured. The blur-before-content opening issue is unchanged (parked).
+
+**Asterisk badge.** `DockTile.qml` draws the page's SVG (a 24-unit box,
+three 14-unit strokes of width 3 with round caps) as three rotated
+round-capped rectangles, sized by `asterisk_size`, in a circular badge. They
+stay sharp under the zoom's scale. Rest shots against WebKit (`web-s6ast1`,
+`qml-s6ast1`): same glyph, size and weight, within the half device px the
+count badge already sits at.
+
+**Release 82, installed layout** (`qml-pkg82` against `qml-pkg81`): stare,
+startup, dodge, bounce-while-hidden and cold-hidden shots equal release 81
+(max 2 levels). `bouncehide-rest` differs only in the fixture windows'
+stacking and two running dots, because this run's `input` step had clicked a
+group tile first. The dock menu's Dev Tools section lists Reload Dock UI and
+Restart Surfboard only.
+
+**Live, release 82 (user, 2026-11-01):** everything listed checks out.
+"Asterisk Badge actually looks better than it was in webkit." "Settings
+feels just like before."
+
+**Not covered:**
+
+- Deleting the WebKit dock path (App.svelte's dock half, `DockView::web()`,
+  the WebKit-only host code) is the release after the user is satisfied.
+- Later, not slice 6: the host diet (a `malloc_trim` after startup would
+  take the host about 7 MiB lower, from the trim experiment) and folding the
+  dock into the stacks process.
+
 ## Risks and open questions
 
 - **SVG rasterizer differences** (resvg vs WebKit's Skia). The 512 px → 100–180 px

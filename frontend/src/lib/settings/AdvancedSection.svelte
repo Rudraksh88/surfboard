@@ -80,7 +80,9 @@
       <div class="action-row">
         <button class="push-button" onclick={onreload}>Reload Dock UI</button>
         <button class="push-button" onclick={onrestart}>Restart Surfboard</button>
-        <button class="push-button" onclick={oninspector}>Open Web Inspector</button>
+        {#if runtimeStatus?.web_inspector}
+          <button class="push-button" onclick={oninspector}>Open Web Inspector</button>
+        {/if}
         <button class="push-button" onclick={onresync}>Re-synchronize</button>
         <button class="push-button" onclick={copyDiagnostics}>
           {copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy Failed' : 'Copy Diagnostics'}

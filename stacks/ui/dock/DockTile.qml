@@ -317,8 +317,10 @@ Item {
                                     visible: tile.windows.length > 1 && tile.badgeLabel !== "\u0000"
                                     readonly property real size: tile.badgeSettings.size || 22
                                     readonly property real fontSize: tile.badgeSettings.font_size || 12
+                                    readonly property bool asterisk: tile.badgeLabel === "*"
                                     height: size
-                                    width: Math.max(size, label.implicitWidth + 2 * fontSize * 0.34)
+                                    // Symbols stay in a circle; only count text widens the pill.
+                                    width: asterisk ? size : Math.max(size, label.implicitWidth + 2 * fontSize * 0.34)
                                     anchors.top: parent.top
                                     anchors.right: parent.right
                                     anchors.topMargin: -3
@@ -347,6 +349,7 @@ Item {
                                     }
                                     Text {
                                         id: label
+                                        visible: !badge.asterisk
                                         anchors.centerIn: parent
                                         anchors.verticalCenterOffset: -0.5
                                         text: tile.badgeLabel === "\u0000" ? "" : tile.badgeLabel
@@ -356,6 +359,32 @@ Item {
                                         font.weight: Font.DemiBold
                                         font.features: { "tnum": 1 }
                                         renderType: Text.NativeRendering
+                                    }
+                                    // The page's asterisk SVG: a 24-unit box with three
+                                    // 14-unit strokes, width 3, round caps, through its
+                                    // centre. As rotated capsules it stays sharp under
+                                    // the zoom's scale.
+                                    Item {
+                                        id: asteriskGlyph
+                                        visible: badge.asterisk
+                                        readonly property real unit: (tile.badgeSettings.asterisk_size || 12) / 24
+                                        width: 24 * unit
+                                        height: width
+                                        x: (badge.width - width) / 2
+                                        y: (badge.height - height) / 2
+                                        Repeater {
+                                            model: [0, 60, -60]
+                                            Rectangle {
+                                                required property real modelData
+                                                width: 3 * asteriskGlyph.unit
+                                                height: 17 * asteriskGlyph.unit
+                                                radius: width / 2
+                                                x: (asteriskGlyph.width - width) / 2
+                                                y: (asteriskGlyph.height - height) / 2
+                                                rotation: modelData
+                                                color: label.color
+                                            }
+                                        }
                                     }
                                 }
                             }

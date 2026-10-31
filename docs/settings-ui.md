@@ -191,6 +191,17 @@ fidelity, and bounded resource cost while Settings is open.
 
 ## Architectural decision
 
+**Superseded 2026-11-01 (QML dock port, slice 6):** Settings now runs in its own
+process, `surfboard --settings-surface`, started when Settings opens and gone
+when it closes (`src/settings_window.rs`). That process owns the window, its
+WebView and the window chrome; the dock host keeps every setting's logic and
+talks to it over JSON lines (`src/settings_view.rs`), with the same
+`window.__settings.<entry>` calls and page messages as before. The related view
+below no longer exists: the QML dock has no page to relate to, and an in-host
+Settings view left its WebKit web and network processes running after close
+(measured in [qml-dock-port.md](qml-dock-port.md), slice 6 log). Settings moves
+to QML in slice 7; the text below is the original design.
+
 Settings will be a separate frameless window with a Svelte UI inside WebKitGTK,
 but it will be owned by the existing `surfboard` Rust process. It will not be
 a second always-running helper with an independent WebKit process stack, and it

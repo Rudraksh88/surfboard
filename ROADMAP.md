@@ -72,8 +72,18 @@ commit when you do.
     reads the bounce's hidden clearance and the window's bounce headroom from
     the launch keyframes, so adding or tuning a launch animation needs no
     other change (user-verified).
-  - QML stays opt-in (`SURFBOARD_DOCK_FRONTEND=qml`).
-- **Later.** Settings moves to QML progressively, after cutover.
+  - Slice 6, the cutover (release 82, user-verified). QML is
+    the default; `SURFBOARD_DOCK_FRONTEND=web` selects the WebKit page for
+    one release, then the WebKit dock path is deleted. Settings runs in its
+    own process (`surfboard --settings-surface`) that exits on close: the
+    in-host Settings left its WebKit web and network processes running after
+    every close (about 200 MiB per open, measured), now none remain. The
+    asterisk badge draws the page's glyph; the QML dock menu and Settings
+    leave out the web-only developer tools; icon shadows stay unimplemented
+    in QML (user decision).
+- **Next.** Slice 7 moves Settings to Quickshell/QML (the direction for
+  Settings; the parked WebKit Settings-opening work is not resumed). Later,
+  measured: the host diet and folding the dock into the stacks process.
 
 ## Active — bounded folder stacks (2026-09-21)
 

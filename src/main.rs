@@ -1403,7 +1403,14 @@ fn build_dock(app: &Application) {
                 bridge::Command::Layout { w, h, zone, margin } => {
                     // fixed icon window (max zoom); the plate reserves the space
                     let (iw, ih) = ((*w as i32).max(1), (*h as i32).max(1));
+                    // Startup sends several layouts as settings land (235, 205,
+                    // then the settled 240 at defaults). With size_request alone
+                    // the window usually stayed at 205, so the surface height and
+                    // the row's device-pixel position varied between starts. Move
+                    // the default size with it (as the edge strip does) so the
+                    // surface always follows the last layout.
                     win.set_size_request(iw, ih);
+                    win.set_default_size(iw, ih);
                     icon_size.set((iw, ih));
                     surface_send(&plate, &format!("margin {}", margin.round() as i32));
                     let zone = *zone as i32;

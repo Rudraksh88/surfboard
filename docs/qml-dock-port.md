@@ -257,8 +257,8 @@ surface height is computed from settings the host pushes at startup
   surface ended at 205 in 17 of 21 runs and at the requested 240 in 4. The
   two heights put the row about one device pixel apart.
 - **Fix.** `src/main.rs` (Layout) now also moves the default size, as the
-  edge strip already did. The fix is committed separately from this log and
-  ships with the next package release. 12 of 12 runs follow the last layout:
+  edge strip already did. It shipped in package release 68, committed
+  separately from this log. 12 of 12 runs follow the last layout:
   240, the frontend's computed height. Why the old window ignored the last
   grow was not investigated (time-boxed).
 - **Effect.** The user's dock was mostly at 205, so it now sits that one

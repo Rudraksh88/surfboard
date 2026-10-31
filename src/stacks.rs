@@ -182,13 +182,13 @@ impl Stacks {
     pub fn toggle_at(
         &self,
         pin: &crate::pins::Pin,
-        window: &gtk4::ApplicationWindow,
+        surface: Option<gtk4::gdk::Surface>,
         offset_x: f64,
         bottom: f64,
         config: &crate::config::Config,
         file_manager: Option<&str>,
     ) {
-        let Some(surface) = window.surface() else {
+        let Some(surface) = surface else {
             return;
         };
         let Some(monitor) = surface.display().monitor_at_surface(&surface) else {

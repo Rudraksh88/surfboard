@@ -173,6 +173,7 @@ Item {
         hoverIntent.stop();
         hoverInside = false;
         dock.setTooltip(-1, 0);
+        dock.hoverLost();
         if (!hoverActive || zoomAmount === 0 || zoomOutMs <= 0) {
             resetZoomState();
             return;
@@ -186,6 +187,7 @@ Item {
         frames.stop();
         dirty = false;
         dock.setTooltip(-1, 0);
+        dock.hoverLost();
     }
     function resetZoomState() {
         reportFrames();
@@ -201,7 +203,7 @@ Item {
         id: hoverIntent
         interval: Math.max(0, mag.dock.behaviorSettings.hover_delay_ms || 0)
         onTriggered: {
-            if (!mag.dock.startupSent || !mag.hoverInside || mag.dock.tiles.length === 0) return;
+            if (!mag.dock.startupSent || !mag.hoverInside || mag.dock.displayTiles.length === 0) return;
             mag.hoverActive = true;
             mag.setZoomTarget(1);
             mag.schedule();
@@ -254,13 +256,14 @@ Item {
     }
 
     function applyHover() {
-        const g = dock.geometry;
-        const tiles = dock.tiles;
+        const g = dock.layoutGeometry;
+        const tiles = dock.displayTiles;
         const n = tiles.length;
         const centre = dock.panelWidth / 2;
         if (n === 0) {
             scales = [];
             tx = [];
+            dock.hoverFrame({}, -1);
             dock.setTooltip(-1, 0);
             dock.sendPlate(2 * g.padX, magnifying);
             dock.sendInput(2 * g.padX, dock.inputHeight);
@@ -290,9 +293,11 @@ Item {
         let nearestDistance = Infinity;
         let nearestX = 0;
         const shifts = [];
+        const offsets = {};
         x = -total / 2;
         for (let i = 0; i < n; i++) {
             const visualCentre = centre + x + widths[i] / 2;
+            offsets[dock.keyOf(tiles[i])] = visualCentre - centre;
             shifts.push(x + widths[i] / 2 - restCentres[i]);
             if (tiles[i].kind !== "separator") {
                 const distance = Math.abs(cursorX - visualCentre);
@@ -306,6 +311,7 @@ Item {
         }
         scales = s;
         tx = shifts;
+        dock.hoverFrame(offsets, nearest);
         dock.setTooltip(hoverInside ? nearest : -1, nearestX);
         dock.sendPlate(plateEnvelope, true);
         dock.sendInput(envelope, dock.inputHoverHeight);

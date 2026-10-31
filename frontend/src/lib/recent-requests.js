@@ -6,7 +6,12 @@
 const fallbackSessionId = () =>
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
-export function createRecentRequestGate(send, { timeoutMs = 120, sessionId } = {}) {
+// `setTimer`/`clearTimer` default to the browser's; the QML dock, which has
+// none, passes its own.
+export function createRecentRequestGate(
+  send,
+  { timeoutMs = 120, sessionId, setTimer = setTimeout, clearTimer = clearTimeout } = {},
+) {
   const session =
     sessionId || globalThis.crypto?.randomUUID?.() || fallbackSessionId();
   const pending = new Map();
@@ -16,7 +21,7 @@ export function createRecentRequestGate(send, { timeoutMs = 120, sessionId } = {
     const entry = pending.get(requestId);
     if (!entry) return false;
     pending.delete(requestId);
-    clearTimeout(entry.timer);
+    clearTimer(entry.timer);
     entry.resolve(Array.isArray(items) ? items : []);
     return true;
   }
@@ -24,7 +29,7 @@ export function createRecentRequestGate(send, { timeoutMs = 120, sessionId } = {
   function request(appId) {
     const requestId = `${session}:${++sequence}`;
     return new Promise((resolve) => {
-      const timer = setTimeout(() => finish(requestId, []), timeoutMs);
+      const timer = setTimer(() => finish(requestId, []), timeoutMs);
       pending.set(requestId, { appId, resolve, timer });
       send({ type: 'recentfiles', request_id: requestId, app_id: appId });
     });

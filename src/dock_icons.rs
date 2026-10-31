@@ -63,6 +63,23 @@ impl DockIcons {
         }
     }
 
+    /// The surface's own art, as master file URLs: the dock menu's header icon
+    /// (the app icon) and a folder pin's stack close arrow.
+    pub fn assets(&self) -> Value {
+        let app_icon = format!(
+            "data:image/png;base64,{}",
+            BASE64_STANDARD.encode(include_bytes!("../frontend/src/assets/app-icon.png"))
+        );
+        let stack_arrow = format!(
+            "data:image/svg+xml;base64,{}",
+            BASE64_STANDARD.encode(include_bytes!("../frontend/src/assets/stack-close.svg"))
+        );
+        serde_json::json!({
+            "app_icon": self.master_url(&app_icon),
+            "stack_arrow": self.master_url(&stack_arrow),
+        })
+    }
+
     fn master_url(&self, data_url: &str) -> Option<String> {
         let mut hasher = DefaultHasher::new();
         data_url.hash(&mut hasher);

@@ -57,6 +57,15 @@ impl DockView {
         }
     }
 
+    /// Load the dock surface afresh (the dock menu's Reload Dock UI). It says
+    /// `ready` again and the host resends its state.
+    pub fn reload(&self) {
+        match self {
+            Self::Web(webview) => webview.reload(),
+            Self::Qml(dock) => dock.reload(),
+        }
+    }
+
     /// The page itself, for what only a WebView does (inspector, reload, the
     /// Settings view's related_view).
     pub fn web(&self) -> Option<&WebView> {

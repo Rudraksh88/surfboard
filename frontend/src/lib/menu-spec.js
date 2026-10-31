@@ -146,11 +146,11 @@ function launchSection(g) {
     items.push({ id: 'newwindow', label: g.single_main_window ? 'Open' : 'New Window' });
   }
   for (const action of desktopActions) {
-    items.push({
+    // Object.assign, not spread: the QML dock loads this file too (Qt 6.11).
+    items.push(Object.assign({
       id: `desktopaction:${action.id}`,
       label: action.label,
-      ...(action.icon ? { icon: action.icon } : {}),
-    });
+    }, action.icon ? { icon: action.icon } : {}));
   }
   return items;
 }
@@ -191,12 +191,11 @@ function recentsSection(g, ctx) {
     {
       label: 'Recents',
       icon: 'document-open-recent',
-      items: items.map((item) => ({
+      items: items.map((item) => Object.assign({
         id: `recent:${item.uri}`,
         label: item.label,
         icon: item.icon || undefined,
-        ...(item.detail ? { detail: item.detail } : {}),
-      })),
+      }, item.detail ? { detail: item.detail } : {})),
     },
   ];
 }

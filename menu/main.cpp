@@ -27,6 +27,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPixmap>
+#include <QUrl>
 #include <QScreen>
 #include <QWidget>
 #include <QWidgetAction>
@@ -309,8 +310,12 @@ private:
     QHash<const QAction *, QImage> m_glyphCache;
 };
 
+// A header or item image: a data: URI (the WebKit dock's icons) or a local
+// file:// URL (the QML dock's cached icon masters).
 static QPixmap pixmapFromDataUri(const QString &uri)
 {
+    if (uri.startsWith(QStringLiteral("file://")))
+        return QPixmap(QUrl(uri).toLocalFile());
     if (!uri.startsWith(QStringLiteral("data:")))
         return {};
 
@@ -334,7 +339,7 @@ static QIcon iconFromSpec(const QString &spec)
         return {};
     if (spec.startsWith(QLatin1Char('/')))
         return QIcon(spec);
-    if (spec.startsWith(QStringLiteral("data:"))) {
+    if (spec.startsWith(QStringLiteral("data:")) || spec.startsWith(QStringLiteral("file://"))) {
         const QPixmap pixmap = pixmapFromDataUri(spec);
         return pixmap.isNull() ? QIcon() : QIcon(pixmap);
     }

@@ -1,8 +1,9 @@
-// The QML dock surface (docs/qml-dock-port.md, slice 1): the WebKit page's rest
-// state, driven by the host over the JSON channel (src/dock_qml.rs). The host
-// calls the page's window.__dock entries by name; this answers the ones the
-// rest dock needs and posts the page's messages back (`layout`, `plate`,
-// `input`, `mingeom`, the startup and visibility handshakes).
+// The QML dock surface (docs/qml-dock-port.md): the WebKit page's dock, driven
+// by the host over the JSON channel (src/dock_qml.rs). The host calls the
+// page's window.__dock entries by name; this answers them and posts the page's
+// messages back. Tiles and their animations live in TileSet and Motion, input
+// in Interaction, menus in Menus, the popup and stacks in Popups, the zoom in
+// Magnifier.
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
@@ -25,6 +26,8 @@ Scope {
     // CSS system-ui as the GTK side resolves it: the family Pango loads for the
     // fontconfig alias, which the host sends (not GTK's font name).
     property string systemFont: ""
+    // The surface's own art (the host's icon masters): app_icon, stack_arrow.
+    property var assets: ({})
     property bool iconsStacked: false
     property bool layoutReceived: false
     property bool hidden: false
@@ -51,11 +54,16 @@ Scope {
     readonly property var visibleTasks: behaviorSettings.current_desktop_only
         ? Groups.tasksOnCurrentDesktop(tasks, currentDesktopId) : tasks
     readonly property var tiles: Groups.buildTaskGroups(visibleTasks, pins, appMeta)
-    readonly property int separatorCount: tiles.filter(t => t.kind === "separator").length
+    onTilesChanged: Qt.callLater(dock.applyTiles)
+    function applyTiles() { tileSet.apply(tiles); }
+
+    // The row as drawn: the canonical tiles plus those still animating out.
+    readonly property var displayTiles: tileSet.displayTiles
+    readonly property int separatorCount: displayTiles.filter(t => t.kind === "separator").length
     readonly property real fitSize: layoutSettings.auto_fit_icons === false
         ? layoutSettings.icon_size
         : Geometry.fitIconSize(options, {
-            iconCount: tiles.length - separatorCount,
+            iconCount: displayTiles.length - separatorCount,
             separatorCount: separatorCount,
             availableWidth: panel.width
         })
@@ -65,17 +73,60 @@ Scope {
     readonly property var configured: Geometry.dockGeometry(options)
     readonly property real bottomFill: mode === "docked" ? 0 : geometry.marginBottom
 
+    // Auto-fit eases (port fix): the drawn icon size follows the fitted one on
+    // the row slide's curve, with the row, the plate and the input region; the
+    // rasters stay at the fitted size and scale on the GPU meanwhile.
+    property real shownBase: geometry.base
+    Behavior on shownBase {
+        enabled: dock.slideReady
+        NumberAnimation { duration: 220; easing.type: Easing.Bezier; easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1] }
+    }
+    readonly property bool fitEasing: Math.abs(shownBase - geometry.base) > 1e-6
+    // `geometry` at the drawn size: what layout and the zoom read.
+    readonly property var layoutGeometry: fitEasing
+        ? Object.assign({}, geometry, { base: shownBase, plateHeight: shownBase + geometry.padTop + geometry.padBottom })
+        : geometry
+    onShownBaseChanged: Qt.callLater(publish)
+    // The plate across that ease: from the width shown before the change to
+    // the fitted one, on the same progress. The row's edges move linearly in
+    // it too (a new slot's jump is taken back by the row slide), so the two
+    // stay together; streaming the eased row alone would pulse the plate by
+    // the new slot's width.
+    property real fitFromBase: NaN
+    property real fitFromPlate: 0
+    property real restPlateShown: 0
+    property real lastFitBase: NaN
+    readonly property real targetPlateWidth: displayTiles.reduce((sum, t) => sum + (t.kind === "separator" ? geometry.separatorWidth : geometry.base), 0)
+        + Math.max(0, displayTiles.length - 1) * geometry.tileGap + 2 * geometry.padX
+    readonly property real drawnPlateWidth: {
+        if (!fitEasing || isNaN(fitFromBase) || geometry.base === fitFromBase) return plateWidth;
+        const progress = Math.min(1, Math.max(0, (shownBase - fitFromBase) / (geometry.base - fitFromBase)));
+        return fitFromPlate + (targetPlateWidth - fitFromPlate) * progress;
+    }
+    onGeometryChanged: {
+        Qt.callLater(structureChanged);
+        if (geometry.base === lastFitBase) return;
+        if (slideReady && !isNaN(lastFitBase)) {
+            fitFromBase = shownBase;
+            fitFromPlate = restPlateShown;
+        }
+        lastFitBase = geometry.base;
+    }
+
     // Rest row (App.svelte restRow): base widths, gaps, centred on the screen.
-    readonly property var widths: tiles.map(t => t.kind === "separator" ? geometry.separatorWidth : geometry.base)
-    readonly property real rowTotal: widths.reduce((sum, w) => sum + w, 0) + Math.max(0, tiles.length - 1) * geometry.tileGap
+    readonly property var widths: displayTiles.map(t => t.kind === "separator" ? geometry.separatorWidth : layoutGeometry.base)
+    readonly property real rowTotal: widths.reduce((sum, w) => sum + w, 0) + Math.max(0, displayTiles.length - 1) * geometry.tileGap
     readonly property real plateWidth: rowTotal + 2 * geometry.padX
     readonly property real rowCx: Math.round((panel.width - plateWidth) / 2)
-    readonly property real plateHeight: geometry.plateHeight
+    readonly property real plateHeight: layoutGeometry.plateHeight
     readonly property real inputHeight: plateHeight + bottomFill
     // The hover keep-zone height (App.svelte INPUT_HOVER_H).
     readonly property real inputHoverHeight: Math.max(inputHeight,
-        bottomFill + geometry.padBottom + Math.ceil(geometry.base * (1 + geometry.zoomBump)) + 3)
+        bottomFill + geometry.padBottom + Math.ceil(layoutGeometry.base * (1 + geometry.zoomBump)) + 3)
+    readonly property real envelopeHeight: geometry.plateHeight + Math.ceil(geometry.zoomBump * geometry.base)
+    readonly property real tooltipAnchorBottom: Math.round(geometry.padBottom + geometry.base * (1 + geometry.zoomBump) + geometry.tooltipGap + bottomFill)
     readonly property real panelWidth: panel.width
+    readonly property real panelHeight: panel.height
     // The input region last sent, which is also this surface's mask.
     property real inputW: 0
     property real inputH: 0
@@ -89,10 +140,63 @@ Scope {
         return Math.ceil(Math.max(hover, drag, bounce)) + fill;
     }
 
-    function tileLeft(index) {
-        let x = rowCx + geometry.padX;
+    // A slot's left edge in the row (the row's left padding edge is 0).
+    function slotLeft(index) {
+        let x = geometry.padX;
         for (let i = 0; i < index; i++) x += widths[i] + geometry.tileGap;
         return x;
+    }
+    function tileLeft(index) { return rowCx + slotLeft(index); }
+    // A tile's resting centre, from the screen centre (menus, popup, stack).
+    function restCentre(index) {
+        if (index < 0 || index >= widths.length) return 0;
+        return slotLeft(index) - geometry.padX + widths[index] / 2 - rowTotal / 2;
+    }
+    // Insertion index among the pinned tiles for a surface x (App.svelte dropIndex).
+    function dropIndex(x) {
+        const pinned = displayTiles.reduce((a, g) => a + (g.pinned ? 1 : 0), 0);
+        let index = 0;
+        for (let i = 0; i < pinned && i < displayTiles.length; i++) {
+            if (panel.width / 2 + restCentre(i) < x) index = i + 1;
+            else break;
+        }
+        return Math.max(0, Math.min(pinned, index));
+    }
+
+    // Row slide (parity 15f): the row eases to a new centre once rowCx has held
+    // steady after startup; startup itself snaps. A step of an auto-fit ease
+    // is already a frame of motion and passes straight through.
+    property bool slideReady: false
+    property real rowShift: 0
+    readonly property real rowX: rowCx + rowShift
+    property real lastRowCx: NaN
+    property var lastRowTiles: null
+    property real lastRowBase: NaN
+    NumberAnimation {
+        id: rowSlide
+        target: dock
+        property: "rowShift"
+        to: 0
+        duration: 220
+        easing.type: Easing.Bezier
+        easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
+    }
+    onRowCxChanged: {
+        const structural = lastRowTiles !== displayTiles || shownBase === lastRowBase;
+        if (slideReady && structural && !isNaN(lastRowCx)) {
+            rowSlide.stop();
+            rowShift += lastRowCx - rowCx;
+            rowSlide.start();
+        }
+        lastRowCx = rowCx;
+        lastRowTiles = displayTiles;
+        lastRowBase = shownBase;
+        if (!slideReady && startupSent) slideArm.restart();
+    }
+    Timer {
+        id: slideArm
+        interval: 300
+        onTriggered: dock.slideReady = true
     }
 
     // --- host channel -----------------------------------------------------
@@ -101,19 +205,57 @@ Scope {
         rig.traceOut(message);
     }
 
+    Component {
+        id: timerComponent
+        Timer {}
+    }
+    // setTimeout for the shared libs and the session timers.
+    function setTimer(fn, ms) {
+        const timer = timerComponent.createObject(dock, { interval: Math.max(0, ms || 0) });
+        timer.triggered.connect(() => {
+            timer.destroy();
+            fn();
+        });
+        timer.start();
+        return timer;
+    }
+    function clearTimer(timer) {
+        if (!timer) return;
+        try {
+            timer.stop();
+            timer.destroy();
+        } catch (e) {}
+    }
+
     readonly property var entries: ({
-        setPins: list => { dock.pins = list || []; },
+        setPins: list => { dock.pins = list || []; popups.syncHelper(); },
         setTasks: list => { dock.tasks = list || []; },
         setAppMeta: meta => { dock.appMeta = Object.assign({}, dock.appMeta, meta || {}); },
-        setDesktops: list => { dock.desktops = list || []; },
+        setDesktops: list => { dock.desktops = Array.isArray(list) ? list : []; },
+        setPlayers: list => { menus.players = Array.isArray(list) ? list : []; },
+        setPlaces: list => { menus.places = Array.isArray(list) ? list : []; },
         setLayoutSettings: settings => { dock.layoutSettings = settings || {}; dock.layoutReceived = true; },
         setSurfaceSettings: settings => { dock.surfaceSettings = settings || {}; },
         setBehaviorSettings: settings => { dock.behaviorSettings = settings || {}; },
-        setMode: mode => { dock.mode = mode === "docked" ? "docked" : "floating"; },
+        setRecentFilesConfig: config => menus.setRecentFilesConfig(config),
+        setMenuSettings: settings => menus.setMenuSettings(settings),
+        setStackDefaults: defaults => menus.setStackDefaults(defaults),
+        recentFilesResult: (requestId, appId, items) => { menus.recentRequests.resolve(requestId, appId, items); },
+        menuResult: (id, token) => menus.run(id, token),
+        menuZone: (zone, token) => menus.onZone(zone, token),
+        thumbEvent: e => popups.onEvent(e),
+        setThumbsConfig: c => popups.setConfig(c),
+        stackState: state => popups.stackState(state || {}),
+        // Drop landing is slice 4; the already-pinned flash is here.
+        dropResult: (added, already) => { if (Array.isArray(already)) already.forEach(id => tileSet.flashPinned(id)); },
+        pinResult: already => { if (Array.isArray(already)) already.forEach(id => tileSet.flashPinned(id)); },
+        launchEnded: appId => tileSet.launchEnded(appId),
+        setMode: mode => dock.applyDockMode(mode),
         setIconsStacked: () => { dock.iconsStacked = true; },
         setVisibilityState: (hidden, generation) => dock.visibilityState(hidden, generation),
         startVisibilityReveal: (generation, x, y) => dock.startReveal(generation, x, y),
         setSystemFont: font => { dock.systemFont = (font && font.family) || ""; },
+        setDockAssets: assets => { dock.assets = assets || {}; },
         seedPointer: (x, y) => magnifier.hostSeed(x, y),
         pointerLeft: () => magnifier.hostLeft()
     })
@@ -133,10 +275,26 @@ Scope {
         dock.send({ type: "ready" });
     }
 
+    // ZPR-9: the float mode. The menu's switch tells the host, which persists
+    // it and moves the plate; the host's restore is geometry only.
+    function setDockMode(m) {
+        if ((m !== "floating" && m !== "docked") || m === mode) return;
+        mode = m;
+        lastInput = "";
+        send({ type: "dockmode", mode: m });
+    }
+    function applyDockMode(m) {
+        if ((m !== "floating" && m !== "docked") || m === mode) return;
+        mode = m;
+        lastInput = "";
+    }
+    function primary(g) { interaction.primary(g); }
+
     // --- visibility (slice 5 animates it; here it is instant) ---------------
     function visibilityState(hidden, generation) {
         if (hidden) {
             dock.hidden = true;
+            popups.dismiss();
             dock.send({ type: "hidefinished", generation: generation });
         } else {
             revealReady.generation = generation;
@@ -178,25 +336,30 @@ Scope {
         const layout = { type: "layout", w: Math.round(panel.width), h: windowHeight, zone: zone, margin: g.marginBottom };
         const layoutKey = `${layout.w}:${layout.h}:${zone}:${layout.margin}`;
         if (layoutKey !== lastLayout) { lastLayout = layoutKey; lastInput = ""; send(layout); }
-        // While hovering the frame loop owns the plate and input streams.
+        // While hovering the frame loop owns the plate and input streams. A
+        // frame of an auto-fit ease goes out as-is (snap), like a zoom frame.
         if (magnifier.hoverActive || magnifier.magnifying) {
             magnifier.schedule();
         } else {
-            sendPlate(plateWidth, false);
-            sendInput(plateWidth, inputHeight);
+            sendPlate(drawnPlateWidth, fitEasing);
+            sendInput(drawnPlateWidth, inputHeight);
+            restPlateShown = drawnPlateWidth;
         }
+        if (fitEasing) return;
         const rects = [];
-        let centre = -rowTotal / 2;
-        tiles.forEach((tile, i) => {
-            const mid = centre + widths[i] / 2;
-            centre += widths[i] + g.tileGap;
+        displayTiles.forEach((tile, i) => {
             for (const w of tile.windows || []) {
-                rects.push({ uuid: w.uuid, x: Math.round(panel.width / 2 + mid - g.base / 2),
+                rects.push({ uuid: w.uuid, x: Math.round(panel.width / 2 + restCentre(i) - g.base / 2),
                              y: 256 - bottomFill - g.padBottom - g.base, w: g.base, h: g.base });
             }
         });
         const minGeom = JSON.stringify(rects);
         if (minGeom !== lastMinGeom) { lastMinGeom = minGeom; send({ type: "mingeom", rects: rects }); }
+    }
+    // The popup's spec follows the row's structure, not the zoom.
+    function structureChanged() {
+        publish();
+        popups.refresh();
     }
     // `snap`: the width is already a frame of the ramp, so the plate takes it
     // as-is; step changes at rest go out with false and the plate eases.
@@ -218,67 +381,69 @@ Scope {
         send(input);
     }
 
-    // --- tooltip (parity 5c): the native helper draws it; this measures ------
-    property string lastTooltip: ""
-    // The page measures in weight 660, in system-ui (Adwaita Sans on the user's
-    // system, rig and live). Plain `font.weight` matches the page's widths within
-    // 0.1 px for it; for a variable font whose named instances Qt does not match
-    // (GitLab Sans live: 600/660/700 all measured Regular) only the wght axis
-    // reaches 660, which in turn is 0.3 px narrow for Adwaita Sans. The wider of
-    // the two holds in every case measured. No opsz: the CSS 'opsz' 19 changed
-    // no page width.
-    TextMetrics {
-        id: tooltipMetrics
-        font.family: dock.systemFont || Qt.application.font.family
-        font.pixelSize: 14
-        font.weight: 660
-        font.letterSpacing: -0.2
+    // --- tooltip (parity 5c): the native helper draws it; Tooltip measures -
+    function setTooltip(index, x) { tooltip.set(index, x); }
+    // Also on any change of what may cover the band: the popup, a stack, a menu.
+    function refreshTooltip() { tooltip.refresh(); }
+
+    // Live icon centres from the screen centre, per tile key, set every hover
+    // frame: the arrows of the popup, the menu and a stack follow them.
+    property var visualOffsets: ({})
+    function hoverFrame(offsets, nearest) {
+        visualOffsets = offsets;
+        popups.syncArrow();
+        menus.syncArrow();
+        popups.syncStackAnchor();
+        popups.noteHover(nearest >= 0 ? displayTiles[nearest] : null);
     }
-    TextMetrics {
-        id: tooltipAxisMetrics
-        font.family: tooltipMetrics.font.family
-        font.pixelSize: 14
-        font.weight: 660
-        font.letterSpacing: -0.2
-        font.variableAxes: ({ "wght": 660 })
-    }
-    function setTooltip(index, x) {
-        const tile = index >= 0 ? tiles[index] : null;
-        const name = tile && tile.kind !== "separator" ? (tile.name || "") : "";
-        if (!startupSent || !magnifier.hoverInside || !name) {
-            if (lastTooltip !== "0") {
-                lastTooltip = "0";
-                send({ type: "tooltip", visible: false, cx: 0, w: 1, h: 1, bottom: 0, name: "" });
-            }
-            return;
-        }
-        const pad = surfaceSettings.tooltip || {};
-        const padX = pad.padding_x === undefined ? 15 : pad.padding_x;
-        const padY = pad.padding_y === undefined ? 6 : pad.padding_y;
-        tooltipMetrics.text = name;
-        tooltipAxisMetrics.text = name;
-        const textWidth = Math.max(tooltipMetrics.advanceWidth, tooltipAxisMetrics.advanceWidth);
-        const offsetWidth = Math.round(textWidth + 2 * padX);
-        const w = Math.min(340, Math.max(1, Math.ceil(offsetWidth + 4)));
-        const h = Math.max(1, Math.ceil(18 + 2 * padY));
-        const cx = Math.round(x - plateWidth / 2);
-        const g = geometry;
-        const bottom = Math.round(g.padBottom + g.base * (1 + g.zoomBump) + g.tooltipGap + bottomFill);
-        const key = `1:${cx}:${w}:${h}:${bottom}:${name}`;
-        if (key === lastTooltip) return;
-        lastTooltip = key;
-        send({ type: "tooltip", visible: true, cx: cx, w: w, h: h, bottom: bottom, name: name });
-    }
+
+    function hoverLost() { popups.noteHover(null); }
+    function keyOf(g) { return tileSet.keyOf(g); }
 
     Magnifier {
         id: magnifier
         dock: dock
     }
+    Tooltip {
+        id: tooltip
+        dock: dock
+        magnifier: magnifier
+        popups: popups
+        menus: menus
+    }
+    Motion {
+        id: motion
+    }
+    TileSet {
+        id: tileSet
+        dock: dock
+        motion: motion
+    }
+    Menus {
+        id: menus
+        dock: dock
+        tileSet: tileSet
+        popups: popups
+    }
+    Popups {
+        id: popups
+        dock: dock
+        tileSet: tileSet
+        menus: menus
+    }
+    Interaction {
+        id: interaction
+        dock: dock
+        tileSet: tileSet
+        menus: menus
+        popups: popups
+        magnifier: magnifier
+        tiles: content
+    }
 
-    onGeometryChanged: Qt.callLater(publish)
-    onTilesChanged: Qt.callLater(publish)
+    onDisplayTilesChanged: Qt.callLater(structureChanged)
     onWindowHeightChanged: Qt.callLater(publish)
-    onBottomFillChanged: Qt.callLater(publish)
+    onBottomFillChanged: Qt.callLater(structureChanged)
     onLayoutReceivedChanged: Qt.callLater(publish)
 
     PanelWindow {
@@ -312,24 +477,74 @@ Scope {
             anchors.fill: parent
             opacity: dock.hidden ? 0 : 1
             readonly property real dpr: Window.window ? Window.window.devicePixelRatio : 1
+            focus: true
+            Keys.onEscapePressed: event => { event.accepted = interaction.escapePressed(); }
+
+            // The tile index under a surface point (later tiles paint on top).
+            function hitAt(x, y) {
+                for (let i = tileRepeater.count - 1; i >= 0; i--) {
+                    const item = tileRepeater.itemAt(i);
+                    if (item && item.slot >= 0 && item.hit(x, y)) return item.slot;
+                }
+                return -1;
+            }
 
             Repeater {
-                model: dock.tiles
+                id: tileRepeater
+                model: tileSet.model
                 delegate: DockTile {
-                    required property var modelData
-                    required property int index
-                    group: modelData
+                    id: tileItem
+                    required property string tileKey
+                    readonly property int slot: tileSet.slots[tileKey] === undefined ? -1 : tileSet.slots[tileKey]
+                    readonly property real restLeft: dock.slotLeft(Math.max(0, slot))
+                    // Flip (parity 15f): a kept tile whose slot moved eases from
+                    // where it was, 180 ms cubicOut.
+                    property real flip: 0
+                    property real lastRestLeft: NaN
+                    NumberAnimation {
+                        id: flipAnimation
+                        target: tileItem
+                        property: "flip"
+                        to: 0
+                        duration: 180
+                        easing.type: Easing.OutCubic
+                    }
+                    property int lastSlot: -1
+                    onRestLeftChanged: {
+                        if (!isNaN(lastRestLeft) && dock.slideReady && slot !== lastSlot && lastSlot >= 0 && slot >= 0) {
+                            flipAnimation.stop();
+                            flip = flip + lastRestLeft - restLeft;
+                            flipAnimation.start();
+                        }
+                        lastRestLeft = restLeft;
+                        lastSlot = slot;
+                    }
+                    Component.onCompleted: {
+                        lastRestLeft = restLeft;
+                        lastSlot = slot;
+                    }
+                    group: tileSet.displayTiles[slot] || ({ kind: "app", windows: [] })
                     geometry: dock.geometry
+                    fit: dock.layoutGeometry.base / dock.geometry.base
                     badgeSettings: dock.surfaceSettings.counter_badge || {}
                     fontFamily: dock.systemFont || Qt.application.font.family
                     dpr: content.dpr
-                    boxWidth: dock.widths[index] || dock.geometry.base
-                    zoom: magnifier.scales[index] || 1
+                    boxWidth: dock.widths[slot] || dock.geometry.base
+                    zoom: magnifier.scales[slot] || 1
                     settled: magnifier.settled
+                    pressed: tileSet.pressedKey !== "" && tileSet.pressedKey === tileKey
+                    stackClose: group.kind === "folder" && popups.stackPin === group.id
+                    arrowSource: dock.assets.stack_arrow || ""
+                    pose: motion.active(tileKey)
+                        ? (motion.tick, motion.pose(tileKey, { rise: Geometry.launchBounceRise(zoom), size: dock.geometry.base * zoom }))
+                        : null
                     // Rest snap: the BASE box on whole device px, carried through
-                    // the zoom unchanged (parity 14); the spread adds to it.
-                    x: Math.round(dock.tileLeft(index) * content.dpr) / content.dpr + (magnifier.tx[index] || 0)
+                    // the zoom, the row slide and a flip unchanged (parity 14);
+                    // the spread adds to it.
+                    readonly property real restX: dock.rowCx + restLeft
+                    x: dock.rowX + restLeft + (Math.round(restX * content.dpr) / content.dpr - restX) + flip + (magnifier.tx[slot] || 0)
                     y: Math.round((content.height - dock.geometry.padBottom - dock.bottomFill - dock.geometry.base) * content.dpr) / content.dpr
+                        + dock.geometry.base - dock.layoutGeometry.base
                 }
             }
 
@@ -347,18 +562,47 @@ Scope {
                     lastY = NaN;
                     dock.send({ type: "surfacepointer", inside: false });
                     magnifier.surfaceLeft();
+                    interaction.left();
                 }
-                onPointChanged: {
-                    if (!hovered) return;
-                    if (point.position.x === lastX && point.position.y === lastY) return;
-                    lastX = point.position.x;
-                    lastY = point.position.y;
-                    dock.send({ type: "surfacepointer", inside: true, x: point.position.x, y: point.position.y });
-                    magnifier.magnify(point.position.x);
-                    rig.pointerMoved(point.position.x, point.position.y);
+                onPointChanged: if (hovered) dock.pointerAt(point.position.x, point.position.y)
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+                // Moves while a button is held (hover is the handler's).
+                onPositionChanged: mouse => dock.pointerAt(mouse.x, mouse.y)
+                onPressed: mouse => {
+                    rig.pointerEvent("pointerdown", mouse.x, mouse.y);
+                    interaction.pressed(mouse.x, mouse.y, mouse.button);
+                }
+                onReleased: mouse => {
+                    rig.pointerEvent("pointerup", mouse.x, mouse.y);
+                    interaction.released();
+                }
+                onClicked: mouse => interaction.clicked(mouse.x, mouse.y, mouse.button)
+                onCanceled: interaction.left()
+                // In the page's deltaY units, with Qt's sign reversed. A wheel
+                // notch is 120 in Qt and 40 in WebKitGTK (one line step); a
+                // continuous axis (touchpad) value v is 12·v in Qt and 2.5·v
+                // in WebKitGTK (measured with the rig's fake axis input).
+                onWheel: wheel => {
+                    rig.wheelEvent(wheel.x, wheel.y, wheel.angleDelta.y, wheel.pixelDelta.y);
+                    const continuous = wheel.pixelDelta.y !== 0 || wheel.phase !== Qt.NoScrollPhase;
+                    interaction.wheel(wheel.x, wheel.y, -wheel.angleDelta.y / (continuous ? 4.8 : 3));
+                    wheel.accepted = true;
                 }
             }
         }
+    }
+
+    function pointerAt(x, y) {
+        if (x === hover.lastX && y === hover.lastY) return;
+        hover.lastX = x;
+        hover.lastY = y;
+        send({ type: "surfacepointer", inside: true, x: x, y: y });
+        magnifier.magnify(x);
+        rig.pointerMoved(x, y);
     }
 
     // The page's startup messages, once the icons are on screen above the plate.
@@ -371,7 +615,8 @@ Scope {
             dock.send({ type: "startupdone" });
             dock.send({ type: "startuprevealstarted" });
             dock.send({ type: "startuprevealdone" });
-            dock.send({ type: "stackhelper", warm: dock.pins.some(p => p.kind === "folder") });
+            popups.syncHelper();
+            slideArm.restart();
         }
     }
 
@@ -380,5 +625,7 @@ Scope {
         dock: dock
         panel: panel
         content: content
+        motion: motion
+        tileSet: tileSet
     }
 }

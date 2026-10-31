@@ -6,6 +6,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p stacks/ui/dock/lib
-for name in dock-geometry zoom-envelope task-groups counter-badge; do
+for name in dock-geometry zoom-envelope task-groups counter-badge tooltip-zones menu-session recent-requests folder-menu menu-spec thumbnail-session stack-control; do
     sed "s#from '\./\([a-z-]*\)\.js'#from './\1.mjs'#" "frontend/src/lib/$name.js" > "stacks/ui/dock/lib/$name.mjs"
 done

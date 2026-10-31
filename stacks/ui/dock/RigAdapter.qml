@@ -3,12 +3,15 @@
 // commands and answer them as the WebKit adapter does. Inert otherwise.
 import QtQuick
 import Quickshell
+import "lib/keyframes.mjs" as Keyframes
 
 QtObject {
     id: rig
     required property var dock
     required property var panel
     required property Item content
+    required property var motion
+    required property var tileSet
     readonly property string url: Quickshell.env("SURFBOARD_DOCK_RIG") || ""
     property var lastMove: null
     property bool tracing: false
@@ -21,14 +24,20 @@ QtObject {
         lastMove = { x: x, y: y, t: now() };
         if (tracing) events.push({ t: lastMove.t, in: "move", x: x, y: y });
     }
+    function pointerEvent(type, x, y) {
+        if (tracing) events.push({ t: now(), in: type, x: x, y: y });
+    }
+    function wheelEvent(x, y, angle, pixel) {
+        if (tracing) events.push({ t: now(), in: "wheel", x: x, y: y, angle: angle, pixel: pixel });
+    }
     function traceOut(message) {
         if (tracing) events.push({ t: now(), out: message });
     }
 
     function tiles() {
         const out = [];
-        for (let i = 0; i < dock.tiles.length; i++) {
-            const tile = dock.tiles[i];
+        for (let i = 0; i < dock.displayTiles.length; i++) {
+            const tile = dock.displayTiles[i];
             const windows = tile.windows || [];
             const words = ["icon"];
             if (tile.kind === "separator") words.push("sep");
@@ -48,7 +57,7 @@ QtObject {
     function answer(command) {
         switch (command.op) {
         case "ping":
-            return { ready: dock.startupSent, tiles: dock.tiles.length, dpr: content.dpr, inner: [panel.width, panel.height] };
+            return { ready: dock.startupSent, tiles: dock.displayTiles.length, dpr: content.dpr, inner: [panel.width, panel.height] };
         case "tiles":
             return { tiles: tiles() };
         case "lastmove":
@@ -82,10 +91,52 @@ QtObject {
             events = [];
             return { events: list };
         }
+        case "release":
+            motion.release(command.name);
+            return { released: true };
         default:
-            // arm / seek / release: keyframe animations arrive in slice 3.
-            return { found: 0 };
+            return { error: "unknown op " + command.op };
         }
+    }
+
+    // Commands that answer after frames pass (the WebKit adapter's arm/seek).
+    function answerLater(command, reply) {
+        if (command.op === "arm") {
+            // Wait for the named animation to start, then hold it at t = 0.
+            const until = Date.now() + (command.timeout || 8000);
+            const check = () => {
+                const found = motion.count(command.name);
+                if (found > 0) {
+                    motion.hold = { name: command.name, t: 0 };
+                    motion.run();
+                    const iterations = Keyframes.iterationsOf(command.name);
+                    afterFrames(2, 0, () => reply({ found: found, duration: Keyframes.durationOf(command.name),
+                                                      iterations: isFinite(iterations) ? iterations : null }));
+                } else if (Date.now() < until) {
+                    dock.setTimer(check, 16);
+                } else {
+                    reply({ found: 0 });
+                }
+            };
+            check();
+            return true;
+        }
+        if (command.op === "seek") {
+            if (motion.hold && motion.hold.name === command.name) motion.hold = { name: command.name, t: command.t };
+            afterFrames(2, 30, () => reply({ seeked: motion.count(command.name), t: command.t }));
+            return true;
+        }
+        return false;
+    }
+    // Two frames of the motion clock, then `delay` ms.
+    function afterFrames(count, delay, done) {
+        const target = motion.tick + count;
+        const wait = () => {
+            if (motion.tick >= target) dock.setTimer(done, delay);
+            else dock.setTimer(wait, 8);
+        };
+        motion.run();
+        wait();
     }
 
     function poll() {
@@ -95,9 +146,12 @@ QtObject {
             let command = null;
             try { command = JSON.parse(request.responseText); } catch (e) {}
             if (command && command.op) {
-                const reply = new XMLHttpRequest();
-                reply.open("POST", url + "/result");
-                reply.send(JSON.stringify(Object.assign({ id: command.id }, answer(command))));
+                const post = result => {
+                    const reply = new XMLHttpRequest();
+                    reply.open("POST", url + "/result");
+                    reply.send(JSON.stringify(Object.assign({ id: command.id }, result)));
+                };
+                if (!answerLater(command, post)) post(answer(command));
             }
             // Back off while the driver is not answering.
             retry.interval = request.status === 200 ? 10 : 250;

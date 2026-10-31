@@ -1,0 +1,18 @@
+#version 440
+
+// The dock's press darkening (docs/qml-dock-parity.md section 13): CSS
+// brightness(0.72), a per-channel multiply that leaves alpha alone. On
+// premultiplied colour the same factor applies.
+layout(location = 0) in vec2 qt_TexCoord0;
+layout(location = 0) out vec4 fragColor;
+layout(std140, binding = 0) uniform buf {
+    mat4 qt_Matrix;
+    float qt_Opacity;
+    float brightness;
+};
+layout(binding = 1) uniform sampler2D source;
+
+void main() {
+    vec4 color = texture(source, qt_TexCoord0);
+    fragColor = vec4(color.rgb * brightness, color.a) * qt_Opacity;
+}

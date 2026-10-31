@@ -14,11 +14,18 @@
 //! user, the session or the OOM killer stopped it) and a core dump (DrKonqi
 //! reports crashes) stay quiet.
 //!
+//! The same watch ends the dock's launch bounce: a dock launch (the
+//! companion's report names its desktop id) ends when its unit ends, however
+//! it ended, and the dock hears `launchEnded` with that id
+//! (docs/qml-dock-port.md, "Fix in the port"). Notification rules do not
+//! change.
+//!
 //! Not covered: files a stack opens with their default app (KIO's
 //! `OpenUrlJob` keeps its process to itself), D-Bus-activated apps and
 //! anything else outside an `app-…@….service` (KIO's fallback runners), and
 //! `Terminal=true` apps, whose terminal outlives the program.
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -32,6 +39,9 @@ const WINDOW: Duration = Duration::from_secs(10);
 /// The watch outlasts the window a little: it starts once the launcher has
 /// reported, a moment after the process did.
 const WATCH: Duration = Duration::from_secs(11);
+/// How long a dock launch is followed for its end: the longest launch
+/// timeout a pin may set (src/pins.rs), and a little more.
+const LAUNCH: Duration = Duration::from_secs(125);
 /// The journal may not have taken the app's last line yet when the unit fails.
 const JOURNAL_RETRY: Duration = Duration::from_millis(300);
 
@@ -41,17 +51,37 @@ const MANAGER: &str = "org.freedesktop.systemd1.Manager";
 const UNIT: &str = "org.freedesktop.systemd1.Unit";
 const SERVICE: &str = "org.freedesktop.systemd1.Service";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+const NO_UNIT_FOR_PID: &str = "org.freedesktop.systemd1.NoUnitForPID";
 /// `ExecMainCode` for a normal exit (`si_code` `CLD_EXITED`), as opposed to
 /// killed (2) or dumped (3).
 const CLD_EXITED: i32 = 1;
 
 type Post = Rc<dyn Fn(&str, &str)>;
+type Ended = Rc<dyn Fn(&str)>;
 
-/// A launch the launcher reports as started: the app's name and its PIDs.
+thread_local! {
+    static ENDED: RefCell<Option<Ended>> = const { RefCell::new(None) };
+}
+
+/// Who hears that a dock launch ended, by the desktop id it was launched as.
+pub fn on_launch_end(ended: impl Fn(&str) + 'static) {
+    ENDED.with(|slot| *slot.borrow_mut() = Some(Rc::new(ended)));
+}
+
+/// A dock launch ended without a process to watch (the launcher refused it).
+pub fn launch_ended(id: &str) {
+    if let Some(ended) = ENDED.with(|slot| slot.borrow().clone()) {
+        ended(id);
+    }
+}
+
+/// A launch the launcher reports as started: the app's name and its PIDs,
+/// and the desktop id the dock launched it as.
 #[derive(Debug, PartialEq)]
 pub struct Launched {
     name: String,
     pids: Vec<u32>,
+    id: Option<String>,
 }
 
 /// `{"event":"launched","name":…,"pids":[…]}` from either launcher, bounded.
@@ -68,7 +98,11 @@ pub fn launched(message: &Value) -> Option<Launched> {
         .filter_map(|pid| u32::try_from(pid).ok())
         .take(16)
         .collect();
-    (!name.trim().is_empty() && !pids.is_empty()).then_some(Launched { name, pids })
+    let id = message["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map(|id| id.chars().take(256).collect());
+    (!name.trim().is_empty() && !pids.is_empty()).then_some(Launched { name, pids, id })
 }
 
 /// Watch each process of a launch; main thread only.
@@ -81,21 +115,46 @@ pub fn watch(launch: Launched) {
         }
     };
     let post: Post = Rc::new(crate::notify::action_error);
+    // A dock launch ends once every process it started has ended.
+    let end = launch.id.map(|id| Rc::new(LaunchEnd { id, left: Cell::new(launch.pids.len()) }));
     for pid in launch.pids {
         glib::spawn_future_local(watch_pid(
             bus.clone(),
             launch.name.clone(),
             pid,
             post.clone(),
+            end.clone(),
         ));
     }
 }
 
-async fn watch_pid(bus: gio::DBusConnection, name: String, pid: u32, post: Post) {
+struct LaunchEnd {
+    id: String,
+    left: Cell<usize>,
+}
+
+impl LaunchEnd {
+    fn process_ended(&self) {
+        self.left.set(self.left.get().saturating_sub(1));
+        if self.left.get() == 0 {
+            launch_ended(&self.id);
+        }
+    }
+}
+
+async fn watch_pid(bus: gio::DBusConnection, name: String, pid: u32, post: Post, end: Option<Rc<LaunchEnd>>) {
     // systemd sends unit signals only once some client has subscribed.
     let _ = call(&bus, MANAGER_PATH, MANAGER, "Subscribe", None, None).await;
-    let Some(unit) = unit_of(&bus, pid).await else {
-        return;
+    let unit = match unit_of(&bus, pid).await {
+        Lookup::Found(unit) => unit,
+        Lookup::Gone => {
+            // Ended before it could be looked up (an exit 0 unloads its unit).
+            if let Some(end) = &end {
+                end.process_ended();
+            }
+            return;
+        }
+        Lookup::Foreign => return,
     };
     let (wake, woken) = async_channel::unbounded::<()>();
     let subscription = bus.signal_subscribe(
@@ -110,11 +169,22 @@ async fn watch_pid(bus: gio::DBusConnection, name: String, pid: u32, post: Post)
         },
     );
     // Subscribed before the first read, so no change falls in between.
-    let deadline = Instant::now() + WATCH;
+    let deadline = Instant::now() + if end.is_some() { LAUNCH } else { WATCH };
     let exit = loop {
         match active_state(&bus, &unit.path).await.as_deref() {
-            None => break None,
-            Some(state) if settled(state) => break exit_of(&bus, &unit.path).await,
+            // Unloaded: it stopped and nothing kept the unit.
+            None => {
+                if let Some(end) = &end {
+                    end.process_ended();
+                }
+                break None;
+            }
+            Some(state) if settled(state) => {
+                if let Some(end) = &end {
+                    end.process_ended();
+                }
+                break exit_of(&bus, &unit.path).await;
+            }
             Some(_) => {}
         }
         let left = deadline.saturating_duration_since(Instant::now());
@@ -159,11 +229,19 @@ struct Unit {
     path: String,
 }
 
+enum Lookup {
+    Found(Unit),
+    /// The process has ended and its unit with it.
+    Gone,
+    /// Not a KIO launch unit: nothing to watch.
+    Foreign,
+}
+
 /// The launch's unit, by its main PID. A process that is already gone has
 /// no unit to look up; a failed unit stays loaded, so it is found among
 /// those (an exit 0 unit may be gone, and is quiet anyway).
-async fn unit_of(bus: &gio::DBusConnection, pid: u32) -> Option<Unit> {
-    let path = call(
+async fn unit_of(bus: &gio::DBusConnection, pid: u32) -> Lookup {
+    let reply = call(
         bus,
         MANAGER_PATH,
         MANAGER,
@@ -171,14 +249,23 @@ async fn unit_of(bus: &gio::DBusConnection, pid: u32) -> Option<Unit> {
         Some((pid,).to_variant()),
         Some("(o)"),
     )
-    .await
-    .ok()
-    .and_then(|reply| reply.child_value(0).str().map(str::to_owned));
-    let Some(path) = path else {
-        return exited_unit(bus, pid).await;
+    .await;
+    let path = match reply {
+        Ok(reply) => reply.child_value(0).str().map(str::to_owned),
+        // Only systemd saying so means the process is gone; no systemd on
+        // the bus (or any other failure) leaves the launch unknown.
+        Err(error) if gio::DBusError::remote_error(&error).as_deref() == Some(NO_UNIT_FOR_PID) => {
+            return exited_unit(bus, pid).await.map_or(Lookup::Gone, Lookup::Found);
+        }
+        Err(_) => None,
     };
-    let name = property(bus, &path, UNIT, "Id").await?.get::<String>()?;
-    launch_unit(&name).then_some(Unit { name, path })
+    let Some(path) = path else {
+        return Lookup::Foreign;
+    };
+    let Some(name) = property(bus, &path, UNIT, "Id").await.and_then(|id| id.get::<String>()) else {
+        return Lookup::Foreign;
+    };
+    if launch_unit(&name) { Lookup::Found(Unit { name, path }) } else { Lookup::Foreign }
 }
 
 async fn exited_unit(bus: &gio::DBusConnection, pid: u32) -> Option<Unit> {
@@ -546,9 +633,12 @@ mod tests {
             ),
             Some(Launched {
                 name: "KeePassXC".into(),
-                pids: vec![526669]
+                pids: vec![526669],
+                id: Some("org.keepassxc.KeePassXC".into()),
             })
         );
+        // Stack launches carry no id: nothing in the dock to end.
+        assert_eq!(launched(&json!({"event":"launched", "name":"App", "pids":[42]})).unwrap().id, None);
         let many: Vec<u64> = (2..100).collect();
         let bounded =
             launched(&json!({"event":"launched", "name":"n".repeat(500), "pids":many})).unwrap();
@@ -610,7 +700,8 @@ mod tests {
     }
 
     /// On the real user manager: `cargo test -- --ignored real_launch_units`.
-    /// Leaves nothing behind (its units are stopped and reset).
+    /// Leaves nothing behind (its units are stopped and reset). Takes about
+    /// 30 s: every launch must also report its end, the longest included.
     #[test]
     #[ignore = "starts transient units on the real user manager"]
     fn real_launch_units() {
@@ -622,7 +713,9 @@ mod tests {
                 true,
             ),
             ("surfboardprobe-silent", "exit 1", true),
-            ("surfboardprobe-clean", "exit 0", false),
+            // Alive long enough for its PID to be read (the launcher reports
+            // real PIDs; an instant clean end leaves the probe PID 0).
+            ("surfboardprobe-clean", "sleep 0.5; exit 0", false),
             (
                 "surfboardprobe-handoff",
                 "echo 'another instance is running' >&2; exit 2",
@@ -633,10 +726,15 @@ mod tests {
                 "sleep 10.5; echo late >&2; exit 1",
                 false,
             ),
-            ("surfboardprobe-stopped", "kill -TERM $$", false),
+            ("surfboardprobe-stopped", "sleep 0.5; kill -TERM $$", false),
             ("surfboardprobe-running", "sleep 30", false),
         ];
         let (sibling, _) = start("surfboardprobe-handoff", "sleep 30");
+        let ended = Rc::new(RefCell::new(Vec::<String>::new()));
+        {
+            let ended = ended.clone();
+            on_launch_end(move |id| ended.borrow_mut().push(id.to_owned()));
+        }
         let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
         let context = glib::MainContext::new();
         let posted = context
@@ -651,11 +749,13 @@ mod tests {
                                 .push((summary.to_owned(), body.to_owned()));
                         });
                         let (unit, pid) = start(app, script);
+                        let end = Rc::new(LaunchEnd { id: app.to_owned(), left: Cell::new(1) });
                         let watch = glib::spawn_future_local(watch_pid(
                             bus.clone(),
                             app.to_owned(),
                             pid,
                             post,
+                            Some(end),
                         ));
                         watches.push((app, unit, watch, posts));
                     }
@@ -691,5 +791,11 @@ mod tests {
             )
         );
         assert_eq!(posted[1].2[0].1, "It exited with status 1.");
+        // Every launch ended, however it ended, and each once.
+        let mut ended = ended.take();
+        ended.sort();
+        let mut apps: Vec<String> = cases.iter().map(|(app, _, _)| (*app).to_owned()).collect();
+        apps.sort();
+        assert_eq!(ended, apps);
     }
 }

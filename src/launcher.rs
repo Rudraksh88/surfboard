@@ -174,6 +174,8 @@ fn watch_reports(child: &mut Child) {
     glib::spawn_future_local(async move {
         while let Ok(line) = rx.recv().await {
             if let Some(failure) = parse_failure(&line) {
+                // No process: the dock's launch has ended already.
+                crate::launch_watch::launch_ended(&failure.id);
                 let name = failure.name.unwrap_or_else(|| app_name(&failure.id));
                 crate::notify::action_error(
                     &format!("Couldn't open {name}"),

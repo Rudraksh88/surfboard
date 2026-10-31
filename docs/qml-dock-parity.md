@@ -1224,7 +1224,8 @@ code: `togglePin` (`frontend/src/App.svelte:3271`), `setTooltip`
 3. Tooltip width match: WebKit's `offsetWidth` rounding and its trailing
    letter-spacing versus Qt font metrics (`w` is quantized by `ceil(+4)`).
 4. WebKitGTK wheel `deltaY` per notch and per touchpad event; `WHEEL_STEP` 40
-   was tuned against it.
+   was tuned against it. Slice 3: a continuous axis value v is 2.5·v (rig,
+   fake axis input); a notch is taken as 40 (one line step). Qt: 12·v and 120.
 5. `naturalWidth` of a viewBox-only SVG in WebKit (0 → 512 square fallback, or
    300 × 150): sets the aspect of the contain fit.
 6. The upscale filter WebKit's `drawImage` (quality `high`) applies to
@@ -1234,7 +1235,8 @@ code: `togglePin` (`frontend/src/App.svelte:3271`), `setTooltip`
 8. Crisper icons at true 1.5 versus emulating the × 0.75 composite (plan's
    open decision).
 9. `animationiteration` replacement: bounce linger must end exactly at a cycle
-   boundary in the QML evaluator.
+   boundary in the QML evaluator. Slice 3: `nextBoundary` in
+   `stacks/ui/dock/lib/keyframes.mjs`, tested.
 10. CSS `brightness(0.72)` colour space in WebKit (sRGB per channel assumed).
 11. Rest raster rounding for icon sizes where `BASE × 1.5` is fractional.
 12. Whether the port keeps the per-icon resting / magnify hysteresis at all

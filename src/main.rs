@@ -1529,7 +1529,7 @@ fn build_dock(app: &Application) {
                     // a request that still finds one showing is stale.
                     if stacks.showing() { return; }
                     let spec = thumbs_spec_with_tooltip_geometry(spec, &config.borrow());
-                    show_thumbs(&webview, &win, &spec, &thumb_session, &thumb_gen)
+                    show_thumbs(&webview, visibility_manager.dock_surface(), &spec, &thumb_session, &thumb_gen)
                 }
                 bridge::Command::UpdateThumbs { spec } => {
                     let spec = thumbs_spec_with_tooltip_geometry(spec, &config.borrow());
@@ -1551,7 +1551,7 @@ fn build_dock(app: &Application) {
                             .filter(|name| !name.is_empty());
                         stacks.toggle_at(
                             pin,
-                            &win,
+                            visibility_manager.dock_surface(),
                             *offset_x,
                             *bottom,
                             &config.borrow(),
@@ -1874,6 +1874,15 @@ fn build_dock(app: &Application) {
             }
             DockView::Qml(dock) => dock.start(on_dock_message.clone()),
         }
+    }
+
+    // A dock launch's process ended, however it ended: its bounce lands
+    // (QML dock; the WebKit page has no such entry and keeps its timeout).
+    {
+        let webview = webview.clone();
+        launch_watch::on_launch_end(move |id| {
+            webview.call("launchEnded", &serde_json::Value::String(id.to_string()).to_string());
+        });
     }
 
     // Places/Devices provider (slice 4): recompute + push on xbel/mount change
@@ -4128,9 +4137,7 @@ fn reload_dock_webview(
     // starts. Hide the active bubble explicitly; the resident helper itself is
     // deliberately retained.
     surface_send(tooltip, "tooltip 0 0 1 1 0 _");
-    if let Some(web) = webview.web() {
-        web.reload();
-    }
+    webview.reload();
 }
 
 fn restart_service_command() -> std::process::Command {
@@ -5225,7 +5232,7 @@ type ThumbSession = Rc<RefCell<Option<ThumbChild>>>;
 /// still current (generation check — the same staleness scheme as the menu).
 fn show_thumbs(
     webview: &DockView,
-    window: &ApplicationWindow,
+    surface: Option<gdk::Surface>,
     spec: &serde_json::Value,
     session: &ThumbSession,
     thumb_gen: &Rc<Cell<u64>>,
@@ -5262,7 +5269,7 @@ fn show_thumbs(
         return;
     }
     let mut helper_spec = spec.clone();
-    if let (Some(surface), Some(object)) = (window.surface(), helper_spec.as_object_mut()) {
+    if let (Some(surface), Some(object)) = (surface, helper_spec.as_object_mut()) {
         if let Some(monitor) = surface.display().monitor_at_surface(&surface) {
             if let Some(connector) = monitor.connector() {
                 object.insert(
@@ -6728,7 +6735,7 @@ impl DockVisibilityManager {
 
         // A QML dock surface leaves this window unrealized: the strip's frame
         // clock (a host surface on the same output) paces the handoff instead.
-        if let Some(surface) = self.0.window.surface().or_else(|| self.0.edge_window.surface()) {
+        if let Some(surface) = self.dock_surface() {
             let clock = surface.frame_clock();
             let handler = Rc::new(RefCell::new(None));
             let handler_for_signal = handler.clone();
@@ -7839,11 +7846,15 @@ impl DockVisibilityManager {
         }
     }
 
+    /// A host surface on the dock's output: the GTK dock window, or, when a
+    /// QML dock surface leaves it unmapped, the edge strip beside it.
+    fn dock_surface(&self) -> Option<gdk::Surface> {
+        self.0.window.surface().or_else(|| self.0.edge_window.surface())
+    }
+
     fn refresh_obstruction(&self) {
         let obstructed = (|| {
-            // A QML dock surface leaves this window unmapped; the edge strip
-            // is a host surface on the same output.
-            let surface = self.0.window.surface().or_else(|| self.0.edge_window.surface())?;
+            let surface = self.dock_surface()?;
             let monitor = surface.display().monitor_at_surface(&surface)?;
             let geometry = monitor.geometry();
             let config = self.0.config.borrow();

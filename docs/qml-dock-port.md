@@ -541,6 +541,153 @@ Frame statistics from 10 hover sessions (3,429 frames) on the 120 Hz panel:
 - **Carried to slice 3:** the thumbnail, menu and stack anchors stream with
   their surfaces.
 
+## Slice 3 log — 2026-10-31 (package release 74, user-verified)
+
+**Modules** (`stacks/ui/dock/`), each App.svelte's code ported as written:
+
+- `TileSet.qml`: the page's `displayTiles` (enter and exit), launch state
+  (`markLaunching`/`clearLaunching`), the pin flash. Delegates are keyed by
+  tile key through a `ListModel` synced with moves, inserts and removals, so a
+  task update re-reads data without recreating a tile and its animations. The
+  row and its key → slot map change in one assignment, so no binding sees one
+  without the other.
+- `Motion.qml` and `lib/keyframes.mjs`: the CSS keyframe animations as data on
+  one frame clock (bounces a/c/m, enter, exit, pin flash). The evaluator
+  follows CSS: per-interval timing, a keyframe's own function for the interval
+  it starts, sparse properties, `both` fills, infinite iterations, WebKit's
+  `UnitBezier` solver; `stacks/dock-keyframes.test.cjs` checks each rule. An
+  animation starts on the next frame, which shows its first keyframe. A
+  lingering bounce ends at its next cycle boundary (the page's
+  `animationiteration`, parity open question 9).
+- `Interaction.qml`: press, click, middle click, right click (menus open on the
+  press, as on Linux), the wheel, press darkening, the edge strip routing
+  (ZPR-10), leave and cancel. A click acts only on what the press landed on,
+  as a DOM click does.
+- `Menus.qml`: icon and dock menus, the Recent Files gate, token checks, the
+  full result dispatch, the menu's tooltip spans and the arrow anchor.
+- `Popups.qml`: the thumbnail popup (dwell, corridor grace, click grace,
+  picks, spec refresh) and the folder stack (open, close, close-arrow
+  capture, anchor, helper warmth).
+- Shared libs now also synced: `tooltip-zones`, `menu-session`,
+  `recent-requests`, `folder-menu`, `menu-spec`, `thumbnail-session`,
+  `stack-control`. Qt 6.11's engine has optional chaining, array spread and
+  Promise, but no object spread, no `async` functions and no `setTimeout`
+  (probed): `menu-spec.js` uses `Object.assign`, and `recent-requests.js` takes
+  its timer functions as options.
+
+**Tile layers** (`DockTile.qml`), as the page nests them: the face box at the
+magnified size → enter/exit (transform about the face centre, group opacity,
+`blur()` before the transform) → bounce or flash (bottom or centre origin,
+press darkening) → the art scaled by the zoom.
+
+- Blur: a two-pass Gaussian with σ in logical px (`dockblur.frag`, CSS
+  semantics), padded 3σ. Darkening: `dockdim.frag`, an exact per-channel
+  multiply by 0.72. Both layers exist only while needed.
+- **Trap:** `layer.sourceRect` larger than its item squeezes the texture into
+  the item's bounds (the exiting icon drew at half size). The padded items are
+  now the layers themselves.
+- **Trap:** `anchors.horizontalCenter` rounds to whole px
+  (`alignWhenCentered`). The art centred in the magnified face snapped up to
+  half a px (seen on the badge at stare positions); it is positioned
+  explicitly now.
+- The folder's close arrow is the host's master of `stack-close.svg`
+  (`setDockAssets`, with the dock menu's header icon), cross-faded 180 ms
+  ease-out against the folder icon.
+- Row slide (220 ms, `cubic-bezier(0.22, 1, 0.36, 1)`) and slot flip (180 ms
+  cubicOut, exact rather than Svelte's 11 sampled steps) once startup has
+  settled. Separators get no enter or exit, as in the page.
+
+**Host.**
+
+- Stacks and the thumbnailer take their output from `dock_surface()`: the GTK
+  dock window, else the edge strip (QML mode leaves the dock window unmapped).
+- `surfboard-menu` loads `file://` icons as well as `data:` URIs (the QML
+  dock's specs carry master file URLs).
+- Reload Dock UI restarts the QML surface (`DockView::reload`).
+
+**Port fixes.**
+
+- **A launch ends when its process ends.** `launch_watch` already finds each
+  dock launch's `app-…@….service`; it now follows it for up to 125 s (the
+  longest pin launch timeout plus margin) and calls the dock's `launchEnded`
+  with the desktop id once every reported process's unit has ended, however
+  it ended. A launch the launcher refuses ends at once. Only systemd's
+  `NoUnitForPID` counts as a process gone (a bus without systemd, as in the
+  rig, ends nothing). Notification rules are unchanged. The WebKit page has no
+  `launchEnded` entry, so it keeps its behaviour.
+- **Every end lands through the linger:** a window, the process ending, the
+  timeout and a running sibling all finish the current hop.
+- **Auto-fit eases.** The drawn icon size follows the fitted one over the row
+  slide's curve, with the row, the input region and the plate. Rasters stay at
+  the fitted size and scale on the GPU (`retainWhileLoading` keeps the old
+  raster up while the new size decodes); exact rasters are back when the ease
+  ends. A new slot's width at the old size would pulse the plate by that
+  width, so across the ease the plate interpolates from the width shown
+  before the change to the fitted one, on the same progress: the row's edges
+  move linearly in it too (the row slide takes back the slot's jump), and the
+  two stay together. The surface size never changes (configured size).
+
+**Measured in the rig.**
+
+- **Static and magnify parity unchanged:** rest and all 13 stare positions
+  equal release 73 (`qml-pkg73` vs `qml-s3stare2`, max difference 1 level);
+  the zoom ramp ends 1658/1657 px; all 22 tooltips unchanged.
+- **Launch bounce a:** rise per phase, 16 phases, against WebKit (same tile):
+  equal at every phase within the 1 device px measuring step (peak 27.3 vs
+  26.7 logical px). Like-for-like bounce shots differ by the rest baseline
+  only (mean 0.77, which is the true-scale edge difference).
+- **Enter:** the 8 frozen phases against WebKit, mean 0.30–0.33, at the
+  baseline. **Exit:** only `exit-00` compares (0.30): WebKit's 300 ms removal
+  timer drops the tile while the rig holds the animation, so its later
+  reference frames show the row without it. The QML exit ends on the
+  animation's own end, so a held exit stays (correct frames, not comparable).
+- **Input, traced (`input` step, new):** every message equals WebKit's except
+  the wheel. Popup open, click toggle (closes after the click grace), press →
+  `activate`, middle click → `launch` with no bounce, the icon menu (14 items)
+  and the dock menu (23 items) are equal item for item, with equal anchors,
+  arrow offset, bottom and tooltip band. Shots of each state: mean 0.9–1.2,
+  the baseline.
+- **Wheel:** the rig's fake axis events reach WebKit at (0, 0) on the document
+  root, so its icon handler never runs (a rig artifact). They did measure the
+  units: a continuous axis value v is `deltaY` 2.5·v in WebKitGTK and
+  `angleDelta` 12·v in Qt. A wheel notch is 40 in the page (one line step,
+  what `WHEEL_STEP` was tuned to) and 120 in Qt. The surface divides by 4.8
+  for continuous input (pixel deltas or a scroll phase) and by 3 for notches.
+  Live check needed for both a mouse and the touchpad.
+- **Auto-fit (`VARIANT` icon size 96, auto-fit on):** the Loose app's enter
+  and exit change the fitted size; the plate goes 1712 → 1717 and 1715 → 1710
+  smoothly over the ease, height 95 → 93 and back, no pulse.
+- **Stack:** the folder shows the close arrow while open, as in WebKit.
+- **Memory**, same steps with a stack opened: WebKit 825 MiB PSS and 667 MiB
+  VRAM, QML 567 and 265. The dock's own Quickshell is 172–182 MiB plus
+  65–75 MiB of VRAM, about 9 MiB more than release 73.
+- **Real systemd** (`cargo test -- --ignored real_launch_units`): every probe
+  launch reports its end (exit 0, exit 1, 127, a signal, a 10.5 s and a 30 s
+  run); the last three runs pass that check. The test's instant exits got a
+  0.5 s sleep: the harness read their PID after the unit was gone. Its
+  journal-text check failed in 2 of 7 runs (the journal had not taken the
+  line yet), a flake in code this slice does not touch.
+
+**Live, release 74 (user, 2026-10-31):** "Verified all and all flawless",
+including the wheel on a mouse and the touchpad, bounce landing on process
+end, menus with header icons, the popup and stacks. Two nits, open:
+
+- **Auto-fit flashes the fallback letter for a frame** on every fitted-size
+  change (and when the icon size setting changes); the scale itself is
+  smooth.
+- **No pin flash from Dolphin's Add to Dock** on an app already pinned; the
+  stacks menu's Add to Dock does flash. (A drop on the dock also flashes in
+  the page; drag is slice 4.)
+
+**Not covered yet:**
+
+- Escape: the dock window takes no keyboard focus in either frontend, so the
+  page's handler never runs; the QML one is ported as written and equally
+  unreachable.
+- The pin flash is not exercised by the rig.
+- A hidden dock's bounce clearance track belongs to the visibility slide
+  (slice 5); the QML hidden dock is still opacity 0.
+
 ## Risks and open questions
 
 - **SVG rasterizer differences** (resvg vs WebKit's Skia). The 512 px → 100–180 px
@@ -558,7 +705,7 @@ Frame statistics from 10 hover sessions (3,429 frames) on the 120 Hz panel:
 ## Fix in the port (user, 2026-10-31)
 
 Behaviour of the current dock that the port changes on purpose. These are not
-fixed in the WebKit build.
+fixed in the WebKit build. All three are implemented in slice 3 (see its log).
 
 - **A launch keeps bouncing after its process ends.** The user confirmed this
   live on 2026-10-31.

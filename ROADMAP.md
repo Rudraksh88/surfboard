@@ -54,8 +54,13 @@ commit when you do.
   - slice 1, the host seam and static QML dock (releases 69–70);
   - slice 2, magnification at a solid 120 Hz with no late frames and no
     shimmer (release 71).
-  - QML stays opt-in (`SURFBOARD_DOCK_FRONTEND=qml`). Slice 3, interaction,
-    is next.
+  - Slice 3, interaction (clicks, wheel, menus, the thumbnail popup, stacks,
+    launch bounces, enter/exit, pin flash, press darkening) and the port
+    fixes (a launch ends with its process, every end lands, auto-fit eases)
+    are user-verified on release 74; two nits open (auto-fit flashes the
+    fallback letter for a frame; Dolphin's Add to Dock does not flash an
+    already pinned app).
+  - QML stays opt-in (`SURFBOARD_DOCK_FRONTEND=qml`).
 - **Later.** Settings moves to QML progressively, after cutover.
 
 ## Active — bounded folder stacks (2026-09-21)

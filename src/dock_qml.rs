@@ -87,6 +87,13 @@ impl QmlDock {
         self.send(entry, args, Some(id));
     }
 
+    /// End the surface; it is started again as after any exit.
+    pub fn reload(&self) {
+        if let Some(child) = self.0.child.borrow_mut().as_mut() {
+            let _ = child.kill();
+        }
+    }
+
     fn send(&self, entry: &str, args: &str, reply: Option<u64>) {
         if !self.0.ready.get() {
             return;
@@ -173,6 +180,7 @@ impl QmlDock {
         };
         if msg.get("type").and_then(Value::as_str) == Some("ready") {
             self.0.ready.set(true);
+            self.call("setDockAssets", &self.0.icons.assets().to_string());
         }
         let handler = self.0.on_message.borrow().clone();
         if let Some(handler) = handler {

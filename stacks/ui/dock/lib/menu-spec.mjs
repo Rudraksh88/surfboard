@@ -1,0 +1,357 @@
+import { folderMenuItems } from './folder-menu.mjs';
+// Pure composition of the native context-menu specs (docs/context-menu.md).
+//
+// The menu is a union of contributors: each section function takes the tile
+// group (and, later, provider-fed data such as window state, MPRIS players,
+// Places, Recent Files) and returns a flat item list — empty when it doesn't
+// apply. `appMenuItems` stitches the non-empty sections together with
+// separators. Keeping this out of App.svelte keeps composition testable and
+// stops the menu code densifying as contributors grow; dispatching the picked
+// id stays in App.svelte (`runMenuAction`), where the component state lives.
+//
+// Item shape (consumed by menu/main.cpp): { id, label } plus optional
+// `disabled`, `checkable`/`checked`, `radio: '<group>'`, `dot`, and nested
+// `items: [...]` for a submenu. `{ type: 'sep' }`,
+// `{ type: 'header', label, icon }` (app-identity header) and
+// `{ type: 'section', label }` (small subdued group subtitle) are structural.
+
+const normalizedMenuLabel = (label) => (label || '').trim().toLowerCase();
+const NON_LAUNCHING_ACTION_WORDS = new Set(['quit', 'exit', 'stop', 'terminate', 'kill']);
+const SETTINGS_APP_ID = 'surfboard-settings-surface';
+// QMenu's private arrow scroller is not reliable when the root QMenu is
+// repurposed as a layer-shell toplevel. Keep every native submenu short enough
+// to fit even on a modest display instead. Small groups stay flat; large ones
+// are split into numbered pages, and the page list itself is recursively
+// grouped if it ever grows beyond this bound.
+const WINDOW_PAGE_SIZE = 12;
+
+// Desktop actions are arbitrary commands, not necessarily alternate launch
+// modes. Entries such as `quit`, `Quit Telegram`, or `app-exit` should still be
+// dispatched when selected, but must not put a stopped tile into the optimistic
+// launch state. Check both the stable action id and its human label: ids survive
+// localization, while labels cover entries whose ids are opaque.
+export function desktopActionUsesLaunchFeedback(action) {
+  if (!action) return false;
+  const words = `${action.id ?? ''} ${action.label ?? ''}`
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  return !words.some((word) => NON_LAUNCHING_ACTION_WORDS.has(word));
+}
+
+const windowRangeLabel = (start, end) =>
+  start === end ? `Window ${start}` : `Windows ${start}–${end}`;
+
+function pagedWindowActions(actions) {
+  let nodes = [];
+  for (let start = 0; start < actions.length; start += WINDOW_PAGE_SIZE) {
+    const end = Math.min(actions.length, start + WINDOW_PAGE_SIZE);
+    nodes.push({
+      start: start + 1,
+      end,
+      item: {
+        label: windowRangeLabel(start + 1, end),
+        items: actions.slice(start, end),
+      },
+    });
+  }
+
+  while (nodes.length > WINDOW_PAGE_SIZE) {
+    const grouped = [];
+    for (let start = 0; start < nodes.length; start += WINDOW_PAGE_SIZE) {
+      const group = nodes.slice(start, start + WINDOW_PAGE_SIZE);
+      if (group.length === 1) {
+        grouped.push(group[0]);
+        continue;
+      }
+      const first = group[0];
+      const last = group.at(-1);
+      grouped.push({
+        start: first.start,
+        end: last.end,
+        item: {
+          label: windowRangeLabel(first.start, last.end),
+          items: group.map((node) => node.item),
+        },
+      });
+    }
+    nodes = grouped;
+  }
+
+  return nodes.map((node) => node.item);
+}
+
+// Multi-window groups: one activate entry per window, active one dotted.
+function windowsSection(g) {
+  if (g.windows.length <= 1) return [];
+  const actions = g.windows.map((w) => ({
+    id: `activate:${w.uuid}`,
+    label: w.title || g.name,
+    dot: Boolean(w.active),
+  }));
+  return actions.length <= WINDOW_PAGE_SIZE ? actions : pagedWindowActions(actions);
+}
+
+// MPRIS media controls (context-menu slice 3). The host streams the live
+// player list (setPlayers); matching mirrors the plasmoid's
+// playerForLauncherUrl: DesktopEntry == app_id by case-insensitive stem,
+// else player PID == any of the tile's window PIDs. One player per tile.
+const mprisStem = (s) => {
+  const base = (s || '').toLowerCase().split('/').pop();
+  return base.endsWith('.desktop') ? base.slice(0, -'.desktop'.length) : base;
+};
+
+export function playerForTile(g, players) {
+  const list = Array.isArray(players) ? players : [];
+  const appStem = mprisStem(g.app_id);
+  if (appStem) {
+    const byEntry = list.find((p) => mprisStem(p.desktop_entry) === appStem);
+    if (byEntry) return byEntry;
+  }
+  const pids = new Set(g.windows.map((w) => w.pid).filter(Boolean));
+  return list.find((p) => p.pid && pids.has(p.pid)) ?? null;
+}
+
+// Previous / Play-Pause / Next (+ Stop only if CanStop), each gated on its
+// Can* bit; Play vs Pause reflects PlaybackStatus at menu-open time. A player
+// with CanControl=false declares all verbs meaningless -> no section.
+function mediaSection(g, ctx) {
+  if (g.window_scoped || ctx?.menuSettings?.media_controls === false) return [];
+  const p = playerForTile(g, ctx?.players);
+  if (!p || p.can_control === false) return [];
+  const playing = p.status === 'Playing';
+  const items = [
+    { id: `mpris:previous:${p.bus_name}`, label: 'Previous Track', disabled: !p.can_go_previous },
+    playing
+      ? { id: `mpris:playpause:${p.bus_name}`, label: 'Pause', disabled: !p.can_pause }
+      : { id: `mpris:playpause:${p.bus_name}`, label: 'Play', disabled: !p.can_play },
+    { id: `mpris:next:${p.bus_name}`, label: 'Next Track', disabled: !p.can_go_next },
+  ];
+  if (p.can_stop) items.push({ id: `mpris:stop:${p.bus_name}`, label: 'Stop' });
+  return items;
+}
+
+// Launch verbs: New Window + .desktop Actions. An action whose label IS
+// "New Window" replaces the built-in (launches what the app declares).
+function launchSection(g) {
+  if (!g.app_id || g.app_id === SETTINGS_APP_ID || g.window_scoped) return [];
+  const items = [];
+  const desktopActions = g.desktop_actions ?? [];
+  const hasDesktopNewWindow = desktopActions.some(
+    (action) => normalizedMenuLabel(action.label) === 'new window',
+  );
+  if (!hasDesktopNewWindow) {
+    // SingleMainWindow=true entries have one main window and won't open
+    // another; launching again focuses/raises it, so the verb is "Open".
+    items.push({ id: 'newwindow', label: g.single_main_window ? 'Open' : 'New Window' });
+  }
+  for (const action of desktopActions) {
+    // Object.assign, not spread: the QML dock loads this file too (Qt 6.11).
+    items.push(Object.assign({
+      id: `desktopaction:${action.id}`,
+      label: action.label,
+    }, action.icon ? { icon: action.icon } : {}));
+  }
+  return items;
+}
+
+// Places / Devices for file managers (context-menu slice 4). Gate: the tile's
+// desktop entry declares FileManager in Categories (plasmoid rule; travels as
+// g.is_file_manager with app meta). ctx.places is the host-pushed global list
+// [{ group, label, icon, uri }] — xbel file order kept within each group.
+const PLACE_GROUPS = [
+  ['places', 'Places'],
+  ['remote', 'Remote'],
+  ['devices', 'Devices'],
+];
+
+function placesSection(g, ctx) {
+  if (ctx?.menuSettings?.places_and_devices === false) return [];
+  const list = Array.isArray(ctx?.places) ? ctx.places : [];
+  if (!g.is_file_manager || !g.app_id || list.length === 0) return [];
+  const sub = [];
+  for (const [group, label] of PLACE_GROUPS) {
+    const entries = list.filter((p) => p.group === group);
+    if (!entries.length) continue;
+    if (sub.length) sub.push({ type: 'sep' });
+    sub.push({ type: 'section', label });
+    for (const p of entries) {
+      sub.push({ id: `place:${p.uri}`, label: p.label, icon: p.icon || undefined });
+    }
+  }
+  return sub.length ? [{ label: 'Places', icon: 'folder', items: sub }] : [];
+}
+
+// Recent Files (context-menu slice 5). The neutral "Recents" heading remains
+// correct for documents, directories, remote locations, and browser URLs.
+function recentsSection(g, ctx) {
+  const items = Array.isArray(ctx?.recents) ? ctx.recents : [];
+  if (!g.app_id || g.window_scoped || items.length === 0) return [];
+  return [
+    {
+      label: 'Recents',
+      icon: 'document-open-recent',
+      items: items.map((item) => Object.assign({
+        id: `recent:${item.uri}`,
+        label: item.label,
+        icon: item.icon || undefined,
+      }, item.detail ? { detail: item.detail } : {})),
+    },
+  ];
+}
+
+// A pinned tile's own name and icon (app and folder pins alike).
+// Presentation overrides belong to a stable pin, not to transient running apps.
+function presentationItems(g) {
+  if (!g.pinned || !g.id) return [];
+  const items = [
+    { id: 'pin:rename', label: 'Rename…' },
+    { id: 'pin:icon', label: 'Change Icon…' },
+  ];
+  if (g.name_override != null) items.push({ id: 'pin:reset-name', label: 'Reset Name' });
+  if (g.icon_override != null) {
+    if (g.icon_override.src !== 'dataurl') {
+      items.push({ id: 'pin:reload-icon', label: 'Reload Icon' });
+    }
+    items.push({ id: 'pin:reset-icon', label: 'Reset Icon' });
+  }
+  return items;
+}
+
+// Dock-side pin management.
+function pinSection(g) {
+  const items = [];
+  if (g.app_id && g.app_id !== SETTINGS_APP_ID && !g.window_scoped) {
+    items.push({ id: 'togglepin', label: g.pinned ? 'Unpin from Dock' : 'Pin to Dock' });
+  }
+  return [...items, ...presentationItems(g)];
+}
+
+// Window controls + Move to Desktop (context-menu slice 2). Per-window
+// sections, so single-window tiles only — multi-window groups keep bulk
+// actions until the task-thumbnail popup gives per-window control
+// (docs/context-menu.md, group-ambiguity decision).
+function windowSection(g, ctx) {
+  if (g.windows.length !== 1) return [];
+  const w = g.windows[0];
+  const items = [];
+
+  const desktops = ctx?.desktops ?? [];
+  if (w.vd_changeable && desktops.length > 0) {
+    const sub = [
+      { id: 'vd:all', label: 'All Desktops', checkable: true, checked: Boolean(w.on_all_desktops) },
+      { type: 'sep' },
+    ];
+    for (let i = 0; i < desktops.length; i++) {
+      const d = desktops[i];
+      sub.push({
+        id: `vd:${d.id}`,
+        label: d.name || `Desktop ${i + 1}`,
+        radio: 'vd',
+        checked: !w.on_all_desktops && (w.desktops ?? []).includes(d.id),
+      });
+    }
+    sub.push({ type: 'sep' });
+    sub.push({ id: 'vd:new', label: 'New Desktop' });
+    items.push({ label: 'Move to Desktop', items: sub });
+  }
+
+  // capability-gated like the plasmoid (IsMovable/IsResizable/...); states the
+  // protocol always allows toggling (keep above/below) are never disabled
+  items.push({
+    label: 'More',
+    items: [
+      { id: 'win:move', label: 'Move', disabled: !w.movable },
+      { id: 'win:resize', label: 'Resize', disabled: !w.resizable },
+      { type: 'sep' },
+      { id: 'win:maximize', label: 'Maximize', checkable: true, checked: Boolean(w.maximized), disabled: !w.maximizable },
+      { id: 'win:minimize', label: 'Minimize', checkable: true, checked: Boolean(w.minimized), disabled: !w.minimizable },
+      { id: 'win:fullscreen', label: 'Fullscreen', checkable: true, checked: Boolean(w.fullscreen), disabled: !w.fullscreenable },
+      { type: 'sep' },
+      { id: 'win:above', label: 'Keep Above Others', checkable: true, checked: Boolean(w.keep_above) },
+      { id: 'win:below', label: 'Keep Below Others', checkable: true, checked: Boolean(w.keep_below) },
+    ],
+  });
+  return items;
+}
+
+// Bulk window actions on the whole group.
+function bulkSection(g) {
+  if (!g.windows.length) return [];
+  const hasMinimizableWindow = g.windows.some((w) => w.minimizable !== false);
+  const hasClosableWindow = g.windows.some((w) => w.closeable !== false);
+  return [
+    {
+      id: 'minimize',
+      label: g.windows.length > 1 ? 'Minimize All' : 'Minimize',
+      disabled: !hasMinimizableWindow,
+    },
+    { id: 'close', label: g.windows.length > 1 ? 'Close All' : 'Close', disabled: !hasClosableWindow },
+  ];
+}
+
+// The per-tile (app icon) menu. Order matters and mirrors the KDE taskmanager
+// where sections overlap: windows, media, launch, places, recents,
+// pin management, window controls, bulk actions.
+// `ctx` carries provider-fed data from App.svelte:
+// { desktops, players, places, recents, menuSettings, stackDefaults }.
+export function appMenuItems(g, ctx = {}) {
+  if (g.kind === 'folder') return folderMenuItems(g, ctx.stackDefaults, presentationItems(g));
+  const sections = [
+    windowsSection(g),
+    mediaSection(g, ctx),
+    launchSection(g),
+    placesSection(g, ctx),
+    recentsSection(g, ctx),
+    pinSection(g),
+    windowSection(g, ctx),
+    bulkSection(g),
+  ].filter((s) => s.length > 0);
+  const items = [{ type: 'header', label: g.name, icon: g.icon }];
+  sections.forEach((section, i) => {
+    if (i > 0) items.push({ type: 'sep' });
+    items.push(...section);
+  });
+  return items;
+}
+
+// ZPR-11 / ZPR-26: global dock actions. Right-clicking a separator opens this
+// same menu with removal enabled; elsewhere the flat separator section stays
+// visible but safely disables that context-only action.
+export function dockMenuItems({
+  dockMode,
+  debug,
+  bounceVariant,
+  recentFilesEnabled = true,
+  thumbSingleWindow = false,
+  removableSeparator = false,
+  appIcon = '',
+}) {
+  return [
+    // App-identity header (icon + name), macOS style: items follow directly,
+    // no separator in between.
+    { type: 'header', label: 'Surfboard', icon: appIcon },
+    { id: 'dock:addseparator', label: 'Add Separator' },
+    { id: 'sep:remove', label: 'Remove Separator', disabled: !removableSeparator },
+    { type: 'sep' },
+    { id: 'dock:recents', label: 'Show Recent Files', checkable: true, checked: recentFilesEnabled },
+    { id: 'dock:thumbsingle', label: 'Show Previews for Single Windows', checkable: true, checked: thumbSingleWindow },
+    { type: 'sep' },
+    { type: 'section', label: 'Dock Style' },
+    { id: 'dock:mode:floating', label: 'Floating', radio: 'dockstyle', checked: dockMode === 'floating' },
+    { id: 'dock:mode:docked', label: 'Docked', radio: 'dockstyle', checked: dockMode === 'docked' },
+    { type: 'sep' },
+    { type: 'section', label: 'Launch Animation' },
+    { id: 'dev:bounce:a', label: 'Bounce', radio: 'bounce', checked: bounceVariant === 'a' },
+    { id: 'dev:bounce:c', label: 'Elastic', radio: 'bounce', checked: bounceVariant === 'c' },
+    { id: 'dev:bounce:m', label: 'macOS', radio: 'bounce', checked: bounceVariant === 'm' },
+    { type: 'sep' },
+    { type: 'section', label: 'Dev Tools' },
+    { id: 'dev:inspector', label: 'Open Web Inspector' },
+    { id: 'dev:debug', label: 'Show Layout Bounds Overlay', checkable: true, checked: debug },
+    { id: 'dev:reload', label: 'Reload Dock UI' },
+    { id: 'dev:restart', label: 'Restart Surfboard' },
+    { type: 'sep' },
+    { id: 'dock:settings', label: 'Settings…' },
+  ];
+}

@@ -49,3 +49,22 @@ test('the offset is the remaining travel, two decimals, none when shown', async 
   assert.strictEqual(slideOffset(0.333333, 86), 57.33);
   assert.strictEqual(slideOffset(1.2, 86), 0);
 });
+
+test('the bounce track is linear in the ramp and continuous across retargets', async () => {
+  const { trackOffset } = await load();
+  // A full reveal from a 30 px track: 30 · (1 − p).
+  assert.strictEqual(trackOffset(0, 0, 1, 30, 0), 30);
+  assert.strictEqual(trackOffset(0.5, 0, 1, 30, 0), 15);
+  assert.strictEqual(trackOffset(1, 0, 1, 30, 0), 0);
+  // A full hide toward a 107 px clearance: 107 · (1 − p).
+  assert.strictEqual(trackOffset(1, 1, 0, 0, 107), 0);
+  assert.strictEqual(trackOffset(0.25, 1, 0, 0, 107), 80.25);
+  assert.strictEqual(trackOffset(0, 1, 0, 0, 107), 107);
+  // A hide reversed at p = 0.7: the reveal starts where the hide left it.
+  const at = trackOffset(0.7, 1, 0, 0, 107);
+  assert.strictEqual(trackOffset(0.7, 0.7, 1, at, 0), at);
+  assert.strictEqual(trackOffset(0.85, 0.7, 1, at, 0), Number((at / 2).toFixed(2)));
+  // Landed: no ramp span.
+  assert.strictEqual(trackOffset(1, 1, 1, 0, 0), 0);
+  assert.strictEqual(trackOffset(0.001, 0, 1, 0.004, 0), 0);
+});

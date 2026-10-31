@@ -610,7 +610,9 @@ Scope {
                         dpr: content.dpr
                         boxWidth: dock.widths[slot] || dock.geometry.base
                         zoom: magnifier.scales[slot] || 1
-                        settled: magnifier.settled
+                        // Exact stare rasters wait for a slide to end, as
+                        // the page's refine does (parity 14).
+                        settled: magnifier.settled && !visibility.sliding && !visibility.hidden
                         pressed: tileSet.pressedKey !== "" && tileSet.pressedKey === tileKey
                         held: !startup.done && !startup.reveal
                         startupDone: startup.done

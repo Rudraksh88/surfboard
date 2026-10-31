@@ -917,8 +917,36 @@ spam session (90 lines):
 - the hovers between them at 119.6–120.1 fps; one late frame in all of them
   (15.44 ms).
 
-One nit, open: during hide/reveal spam a bouncing icon can look sped up,
-and an icon under the cursor can snap (or snap at peak zoom).
+One nit: during hide/reveal spam a bouncing icon can look sped up, and an
+icon under the cursor can snap (or snap at peak zoom). Release 79 fixes two
+causes, user-verified ("Now it feels correct").
+
+- **Peak-zoom snap.** When the zoom parks, the exact device raster (stare)
+  swapped in even while the row was still sliding. The page defers that
+  refine while a slide is in flight (parity 14). The stare rasters now wait
+  for the slide to end.
+- **The bounce's hidden track** (a deliberate departure from the page,
+  whose formula has the same flaw). The page scales a clearance at the live
+  zoom by `(1 − p)`. At the user's max zoom of 2 that clearance goes from
+  30 px at rest to 107 px at full zoom. On a reveal under the pointer the
+  zoom arms with the slide, so the clearance triples mid-reveal: computed
+  for the user's geometry, the bouncing icon drops 18 px over the first
+  50 ms while the row rises, then rushes up 138 px in 150 ms against the
+  row's 82. Every spam retarget repeats it.
+  - Now the track is linear in the ramp's progress, from where it was at
+    the ramp's start to where it must end: 0 shown; hidden, the clearance
+    for the zoom at the ramp's end. A hide at least as long as the 200 ms
+    zoom-out ends at rest, so that is the 30 px rest clearance.
+  - The track is continuous across retargets and moves at a constant 1.33×
+    the row's speed. Parked hidden it is still the worst case, and the
+    switch to the needed clearance at a reveal's start happens off screen,
+    as in the page (`lib/slide.mjs` `trackOffset`, tested).
+- **Rig:**
+  - the bounce held at its apex is still invisible while hidden;
+  - the held and revealed shots equal release 78's and sit at the WebKit
+    baseline;
+  - stare, dodge and cold-hidden shots are unchanged, in both the checkout
+    run and the installed release 79.
 
 **Not covered yet:**
 

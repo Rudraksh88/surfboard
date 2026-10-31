@@ -67,8 +67,8 @@ commit when you do.
     the startup reveal springs, cold start hidden, the bounce's hidden
     track), is user-verified at 120 Hz (release 78). In the rig, startup is
     about 95 ms quicker than WebKit to `startuprevealdone` and the dance
-    starts about 265 ms sooner. Open nit: a bouncing or hovered icon during
-    hide/reveal spam.
+    starts about 265 ms sooner. The nit about a bouncing or hovered icon
+    during hide/reveal spam is fixed in release 79 (user-verified).
   - QML stays opt-in (`SURFBOARD_DOCK_FRONTEND=qml`).
 - **Later.** Settings moves to QML progressively, after cutover.
 

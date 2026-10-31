@@ -58,3 +58,18 @@ export function slideOffset(progress, travel) {
   if (progress >= 1) return 0;
   return Number(((1 - progress) * travel).toFixed(2));
 }
+
+// A bouncing tile's extra track below the edge during a ramp (parity 10a,
+// reworked): linear in the slide's progress, from `trackFrom` where the ramp
+// started (progress `from`) to `trackEnd` at its target. The page scaled a
+// clearance at the live zoom by (1 − p): with the zoom arming under the
+// pointer the clearance tripled mid-reveal, and the icon dropped while the
+// row rose, then rushed up. Mapped this way the track is continuous across
+// retargets and moves at a constant ratio of the row's speed. Two decimals,
+// none under 0.005.
+export function trackOffset(progress, from, target, trackFrom, trackEnd) {
+  const span = from - target;
+  const share = Math.abs(span) < 1e-9 ? 0 : Math.min(1, Math.max(0, (progress - target) / span));
+  const value = trackEnd + (trackFrom - trackEnd) * share;
+  return value > 0.005 ? Number(value.toFixed(2)) : 0;
+}

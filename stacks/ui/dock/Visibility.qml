@@ -41,13 +41,16 @@ Item {
     // translate. No opacity is involved, as in the page.
     readonly property real offset: hidden ? liveTravel : Slide.slideOffset(progress, travel)
     // A bouncing tile's extra track below the edge (parity 10a): the worst case
-    // while parked hidden, else clearance · (1 − p) at the live zoom.
-    readonly property real bounceOffset: {
+    // while parked hidden; during a ramp, linear in its progress from where
+    // the track was to where it must end (lib/slide.mjs trackOffset).
+    property real trackFrom: 0
+    property real trackEnd: 0
+    readonly property real bounceOffset: hidden && progress === 0
+        ? clearanceAt(1)
+        : Slide.trackOffset(progress, from, target, trackFrom, trackEnd)
+    function clearanceAt(zoom) {
         const base = dock.layoutGeometry.base;
-        const bump = dock.geometry.zoomBump;
-        if (hidden && progress === 0) return Geometry.hiddenLaunchBounceClearance(base, base * (1 + bump));
-        const value = Geometry.hiddenLaunchBounceOffset(progress, Geometry.hiddenLaunchBounceClearance(base, base * (1 + bump * magnifier.zoomAmount)));
-        return value > 0.005 ? Number(value.toFixed(2)) : 0;
+        return Geometry.hiddenLaunchBounceClearance(base, base * (1 + dock.geometry.zoomBump * zoom));
     }
 
     // SURFBOARD_REVEAL_DEBUG=1 ([slide] lines) and the SURFBOARD_SLIDE_STALL_MS
@@ -121,9 +124,14 @@ Item {
         if (!gen || revealGeneration !== gen) return false;
         if (hidden) {
             // The hidden pose becomes the identical inline start pose in the
-            // same frame.
+            // same frame. A bouncing tile's track drops from the parked worst
+            // case to what the zoom needs now, still off screen.
             progress = 0;
             travel = liveTravel;
+            from = 0;
+            target = 0;
+            trackFrom = clearanceAt(magnifier.zoomAmount);
+            trackEnd = trackFrom;
             hidden = false;
         }
         startRamp(1, gen);
@@ -142,7 +150,10 @@ Item {
     function landSlide(shown) {
         cancelRamp();
         progress = shown ? 1 : 0;
+        from = progress;
         target = progress;
+        trackFrom = shown ? 0 : clearanceAt(1);
+        trackEnd = trackFrom;
     }
     function cancelRamp() {
         finishing = 0;
@@ -152,6 +163,7 @@ Item {
     function startRamp(to, gen) {
         if (stats.count() > 0) stats.report(target === 1 ? "slide-in-cut" : "slide-out-cut", 4);
         generation = gen;
+        trackFrom = bounceOffset;
         from = progress;
         target = to;
         // t0 belongs to the first frame, not to this call: a stall in between
@@ -161,6 +173,10 @@ Item {
         firstGap = -1;
         frameCount = 0;
         duration = Slide.rampDurationMs(animationMs(), from, target);
+        // Hidden at its end, the track must clear a bounce at the zoom then.
+        // A hide eases the zoom out, so one at least as long as that ease
+        // ends at rest.
+        trackEnd = to === 1 ? 0 : clearanceAt(duration >= magnifier.zoomOutMs ? 0 : magnifier.zoomAmount);
         travel = liveTravel;
         lastStreamed = -1;
         // Always a fresh schedule: a pending finish belongs to the old ramp.

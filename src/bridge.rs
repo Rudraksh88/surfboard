@@ -81,6 +81,9 @@ pub enum Command {
         #[serde(default)]
         y: f64,
     },
+    /// The QML dock surface: a drag-and-drop session is over it (`inside`) or
+    /// has left or dropped, as the DropControllerMotion on the WebView reports.
+    SurfaceDrag { inside: bool },
     /// Add a separator pin (ZPR-26) at `at` (among the pinned entries; None = end).
     AddSeparator {
         #[serde(default)]

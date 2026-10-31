@@ -1,8 +1,9 @@
-// The row the surface draws (App.svelte displayTiles, docs/qml-dock-parity.md
-// sections 10, 11 and 12): the canonical tiles plus the ones still animating
-// out at their old slot, each marked entering or exiting; the launch bounces
-// and the pin flash. Delegates are keyed by tile key through `model`, so a
-// task update re-reads data without recreating them (and their animations).
+// The row the surface draws (App.svelte displayTiles and renderTiles,
+// docs/qml-dock-parity.md sections 10–12, 15 and 16): the canonical tiles plus
+// the ones still animating out at their old slot, each marked entering or
+// exiting, and an external drop's placeholder slot; the launch bounces and the
+// pin flash. Delegates are keyed by tile key through `model`, so a task update
+// re-reads data without recreating them (and their animations).
 import QtQuick
 import "lib/task-groups.mjs" as Groups
 
@@ -11,12 +12,23 @@ QtObject {
     required property var dock
     required property var motion
 
-    // The row and each key's index in it, swapped together so no binding sees
-    // one without the other.
+    // The page's displayTiles: the row without a drop placeholder.
+    property var display: []
+    // Where an external drop's placeholder sits in it (-1: none).
+    property int gapIndex: -1
+    // The row as drawn (the page's renderTiles) and each key's index in it,
+    // swapped together so no binding sees one without the other.
     property var row: ({ tiles: [], slots: {} })
     readonly property var displayTiles: row.tiles
     readonly property var slots: row.slots
     property bool ready: false
+    readonly property string gapKey: "__dropgap__"
+
+    // A drop holds its gap until the pins it created arrive (beginDropSettle).
+    property bool dropSettling: false
+    property var pendingDropPinIds: []
+    property var dropSettleTimer: null
+    property var pendingDropHoverX: null
     // key → true while launching (App.svelte launchingKeys).
     property var launching: ({})
     property var launchTimers: ({})
@@ -34,6 +46,8 @@ QtObject {
     }
     function isRunning(g) { return Boolean(g && (g.windows || []).length > 0); }
     function isSeparator(g) { return Boolean(g && g.kind === "separator"); }
+    function isPlaceholder(g) { return Boolean(g && g.placeholder); }
+    function pinnedCount() { return display.reduce((a, g) => a + (g.pinned ? 1 : 0), 0); }
     function slotOf(key) { const i = slots[key]; return i === undefined ? -1 : i; }
     function tileFor(key) { const i = slotOf(key); return i < 0 ? null : displayTiles[i]; }
     function bounceName() {
@@ -93,7 +107,7 @@ QtObject {
         }
     }
 
-    // --- the row (App.svelte's displayTiles effect, without drag and drop) --
+    // --- the row (App.svelte's displayTiles effect) --------------------------
     function apply(tiles) {
         const animateNew = ready && dock.startupSent;
         const incoming = new Map();
@@ -101,7 +115,15 @@ QtObject {
             const key = keyOf(g);
             if (key) incoming.set(key, g);
         }
-        const previous = displayTiles;
+        // Mid-drag: hold the arrangement being dragged, refresh only the data.
+        if (dock.dragHeld()) {
+            setDisplay(display.map(old => {
+                const fresh = incoming.get(keyOf(old));
+                return fresh ? Object.assign({}, fresh, { entering: Boolean(old.entering), exiting: Boolean(old.exiting) }) : old;
+            }));
+            return;
+        }
+        const previous = display;
         const prev = new Map(previous.map(g => [keyOf(g), g]));
         const next = [];
         for (const fresh of tiles) {
@@ -140,16 +162,98 @@ QtObject {
             const launched = tiles.find(g => keyOf(g) === key);
             if (Groups.launchSatisfiedByRunningSibling(launched, tiles) || !incoming.has(key)) clearLaunching(key);
         }
-        setDisplay(next);
+        // A drop is settling and the exact pins it created just arrived: drop
+        // the placeholder in this same update, so the row does not close and
+        // reopen.
+        if (dropSettling && droppedPinsPresent(next)) {
+            display = next;
+            finishDropLanding();
+        } else {
+            setDisplay(next);
+        }
         ready = true;
     }
 
     function setDisplay(next) {
-        if (JSON.stringify(next) === JSON.stringify(row.tiles)) return;
+        display = next;
+        render();
+    }
+
+    // The drawn row: the display with the drop placeholder spliced in.
+    function render() {
+        const tiles = display.slice();
+        if (gapIndex >= 0)
+            tiles.splice(Math.max(0, Math.min(tiles.length, gapIndex)), 0,
+                         { placeholder: true, kind: "placeholder", render_key: gapKey, windows: [] });
+        if (JSON.stringify(tiles) === JSON.stringify(row.tiles)) return;
         const map = {};
-        next.forEach((g, i) => { map[keyOf(g)] = i; });
-        row = { tiles: next, slots: map };
-        sync(next.map(keyOf));
+        tiles.forEach((g, i) => { map[keyOf(g)] = i; });
+        row = { tiles: tiles, slots: map };
+        sync(tiles.map(keyOf));
+    }
+
+    // Drag release: move the dragged tile to `target`, clamped to the pinned
+    // tiles (App.svelte reorderDisplayTile). The landed index, or -1.
+    function reorder(key, target) {
+        const from = display.findIndex(g => keyOf(g) === key);
+        if (from < 0) return -1;
+        const to = Math.max(0, Math.min(pinnedCount() - 1, target));
+        if (to === from) return to;
+        const next = display.slice();
+        const moved = next.splice(from, 1)[0];
+        next.splice(Math.min(to, next.length), 0, moved);
+        setDisplay(next);
+        return to;
+    }
+
+    // --- external drop gap (App.svelte openDropGap / closeDropGap / settle) --
+    function openGap(index) {
+        if (gapIndex === index) return;
+        gapIndex = index;
+        render();
+    }
+    function closeGap() {
+        dock.clearTimer(dropSettleTimer);
+        dropSettleTimer = null;
+        dropSettling = false;
+        pendingDropPinIds = [];
+        pendingDropHoverX = null;
+        gapIndex = -1;
+        render();
+    }
+    // Hold the gap after a drop until its pins arrive; 400 ms closes it if
+    // nothing pins.
+    function beginDropSettle(hoverX) {
+        dropSettling = true;
+        pendingDropPinIds = [];
+        pendingDropHoverX = hoverX;
+        dock.clearTimer(dropSettleTimer);
+        dropSettleTimer = dock.setTimer(() => {
+            dropSettleTimer = null;
+            dropSettling = false;
+            closeGap();
+        }, 400);
+    }
+    function droppedPinsPresent(list) {
+        return pendingDropPinIds.length > 0 && pendingDropPinIds.every(id => list.some(g => g.id === id));
+    }
+    // dropResult: flash what was already pinned; nothing new closes the gap now.
+    function dropResult(added, already) {
+        if (Array.isArray(already)) already.forEach(id => flashPinned(id));
+        pendingDropPinIds = Array.isArray(added) ? added : [];
+        if (pendingDropPinIds.length === 0) closeGap();
+        else if (droppedPinsPresent(display)) finishDropLanding();
+    }
+    function finishDropLanding() {
+        const hoverX = pendingDropHoverX;
+        dropSettling = false;
+        dock.clearTimer(dropSettleTimer);
+        dropSettleTimer = null;
+        pendingDropPinIds = [];
+        pendingDropHoverX = null;
+        gapIndex = -1;
+        render();
+        if (hoverX !== null) dock.dropLanded(hoverX);
     }
 
     // Bring the keyed model to `keys` with moves, inserts and removals, so
@@ -170,15 +274,15 @@ QtObject {
 
     function onFinished(key, slot) {
         if (slot === "enter") {
-            const i = slotOf(key);
-            if (i >= 0 && displayTiles[i].entering) {
-                const next = displayTiles.slice();
+            const i = display.findIndex(g => keyOf(g) === key);
+            if (i >= 0 && display[i].entering) {
+                const next = display.slice();
                 next[i] = Object.assign({}, next[i], { entering: false });
                 setDisplay(next);
             }
         } else if (slot === "exit") {
             clearLaunching(key);
-            setDisplay(displayTiles.filter(g => keyOf(g) !== key));
+            setDisplay(display.filter(g => keyOf(g) !== key));
         }
     }
 

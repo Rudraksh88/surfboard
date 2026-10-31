@@ -145,6 +145,7 @@ Item {
     // --- pointer (App.svelte magnify / resetZoom / host seed and leave) ------
     function magnify(x) {
         if (!dock.startupSent) return;
+        if (dock.zoomFrozen()) return;   // a drag or an external drop owns the row
         if (hostCrossingsSeen && !hostPointerInside) return;
         cursorX = x;
         hoverInside = true;
@@ -198,12 +199,44 @@ Item {
         cancelZoomRamp();
         dock.publish();
     }
+    // A drag or an external drop takes the row: rest pose in one frame (the
+    // icons snap to rest size, their positions ease back), no tooltip. A drag
+    // also drops the hover; an external drag keeps it for after.
+    function freeze(keepHover) {
+        if (!keepHover) {
+            hoverIntent.stop();
+            hoverInside = false;
+            hoverActive = false;
+        }
+        frames.stop();
+        dirty = false;
+        settled = false;
+        dock.setTooltip(-1, 0);
+        scales = [];
+        tx = [];
+        cancelZoomRamp();
+    }
+    // After a release or a drop: the cursor is known, but the zoom waits for
+    // the next real move (App.svelte onWinPointerUp / onExtDrop).
+    function seedAfterDrag(x) {
+        freeze(false);
+        seedCursor(x);
+        hoverInside = true;
+    }
+    // A drop's pins landed: ease the zoom back in under the cursor.
+    function dropLanded(x) {
+        seedCursor(x);
+        hoverInside = true;
+        hoverActive = true;
+        setZoomTarget(1);
+        schedule();
+    }
 
     Timer {
         id: hoverIntent
         interval: Math.max(0, mag.dock.behaviorSettings.hover_delay_ms || 0)
         onTriggered: {
-            if (!mag.dock.startupSent || !mag.hoverInside || mag.dock.displayTiles.length === 0) return;
+            if (!mag.dock.startupSent || !mag.hoverInside || mag.dock.zoomFrozen() || mag.dock.displayTiles.length === 0) return;
             mag.hoverActive = true;
             mag.setZoomTarget(1);
             mag.schedule();
@@ -243,6 +276,10 @@ Item {
         dirty = false;
         if (!dock.startupSent) {
             frames.stop();
+            return;
+        }
+        if (dock.zoomFrozen()) {
+            freeze(true);
             return;
         }
         advanceZoom();

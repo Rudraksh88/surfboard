@@ -57,13 +57,15 @@ Scope {
     onTilesChanged: Qt.callLater(dock.applyTiles)
     function applyTiles() { tileSet.apply(tiles); }
 
-    // The row as drawn: the canonical tiles plus those still animating out.
+    // The row as drawn: the canonical tiles plus those still animating out,
+    // and an external drop's slot.
     readonly property var displayTiles: tileSet.displayTiles
-    readonly property int separatorCount: displayTiles.filter(t => t.kind === "separator").length
+    // Counted without the drop slot: a drag over the dock must not refit it.
+    readonly property int separatorCount: tileSet.display.filter(t => t.kind === "separator").length
     readonly property real fitSize: layoutSettings.auto_fit_icons === false
         ? layoutSettings.icon_size
         : Geometry.fitIconSize(options, {
-            iconCount: displayTiles.length - separatorCount,
+            iconCount: tileSet.display.length - separatorCount,
             separatorCount: separatorCount,
             availableWidth: panel.width
         })
@@ -153,12 +155,19 @@ Scope {
         return slotLeft(index) - geometry.padX + widths[index] / 2 - rowTotal / 2;
     }
     // Insertion index among the pinned tiles for a surface x (App.svelte dropIndex).
+    // Over the row without a drop slot, as the page measures it.
     function dropIndex(x) {
-        const pinned = displayTiles.reduce((a, g) => a + (g.pinned ? 1 : 0), 0);
+        const list = tileSet.display;
+        const g = layoutGeometry;
+        const bw = list.map(t => t.kind === "separator" ? g.separatorWidth : g.base);
+        const total = bw.reduce((a, v) => a + v, 0) + Math.max(0, list.length - 1) * g.tileGap;
+        const pinned = tileSet.pinnedCount();
         let index = 0;
-        for (let i = 0; i < pinned && i < displayTiles.length; i++) {
-            if (panel.width / 2 + restCentre(i) < x) index = i + 1;
+        let left = -total / 2;
+        for (let i = 0; i < pinned && i < list.length; i++) {
+            if (panel.width / 2 + left + bw[i] / 2 < x) index = i + 1;
             else break;
+            left += bw[i] + g.tileGap;
         }
         return Math.max(0, Math.min(pinned, index));
     }
@@ -247,7 +256,7 @@ Scope {
         setThumbsConfig: c => popups.setConfig(c),
         stackState: state => popups.stackState(state || {}),
         // Drop landing is slice 4; the already-pinned flash is here.
-        dropResult: (added, already) => { if (Array.isArray(already)) already.forEach(id => tileSet.flashPinned(id)); },
+        dropResult: (added, already) => tileSet.dropResult(added, already),
         pinResult: already => { if (Array.isArray(already)) already.forEach(id => tileSet.flashPinned(id)); },
         launchEnded: appId => tileSet.launchEnded(appId),
         setMode: mode => dock.applyDockMode(mode),
@@ -338,14 +347,18 @@ Scope {
         if (layoutKey !== lastLayout) { lastLayout = layoutKey; lastInput = ""; send(layout); }
         // While hovering the frame loop owns the plate and input streams. A
         // frame of an auto-fit ease goes out as-is (snap), like a zoom frame.
-        if (magnifier.hoverActive || magnifier.magnifying) {
+        // A drag holds the whole window as input from the lift until the
+        // follower has landed (leaving the pill mid-landing must not read as
+        // a leave).
+        if (!zoomFrozen() && (magnifier.hoverActive || magnifier.magnifying)) {
             magnifier.schedule();
         } else {
             sendPlate(drawnPlateWidth, fitEasing);
-            sendInput(drawnPlateWidth, inputHeight);
+            if (drag.active) sendInput(panel.width, panel.height);
+            else sendInput(drawnPlateWidth, inputHeight);
             restPlateShown = drawnPlateWidth;
         }
-        if (fitEasing) return;
+        if (fitEasing || drag.active) return;
         const rects = [];
         displayTiles.forEach((tile, i) => {
             for (const w of tile.windows || []) {
@@ -398,6 +411,10 @@ Scope {
     }
 
     function hoverLost() { popups.noteHover(null); }
+    // A drag holds the row's arrangement; drags and drops freeze the zoom.
+    function dragHeld() { return drag.active; }
+    function zoomFrozen() { return drag.active || externalDrop.active || tileSet.dropSettling; }
+    function dropLanded(x) { magnifier.dropLanded(x); }
     function keyOf(g) { return tileSet.keyOf(g); }
 
     Magnifier {
@@ -431,6 +448,14 @@ Scope {
         tileSet: tileSet
         menus: menus
     }
+    Reorder {
+        id: drag
+        dock: dock
+        tileSet: tileSet
+        magnifier: magnifier
+        popups: popups
+        motion: motion
+    }
     Interaction {
         id: interaction
         dock: dock
@@ -438,6 +463,7 @@ Scope {
         menus: menus
         popups: popups
         magnifier: magnifier
+        drag: drag
         tiles: content
     }
 
@@ -511,7 +537,8 @@ Scope {
                     }
                     property int lastSlot: -1
                     onRestLeftChanged: {
-                        if (!isNaN(lastRestLeft) && dock.slideReady && slot !== lastSlot && lastSlot >= 0 && slot >= 0) {
+                        // Not mid-drag: the dragged row hands over without one.
+                        if (!isNaN(lastRestLeft) && dock.slideReady && !drag.active && slot !== lastSlot && lastSlot >= 0 && slot >= 0) {
                             flipAnimation.stop();
                             flip = flip + lastRestLeft - restLeft;
                             flipAnimation.start();
@@ -533,6 +560,8 @@ Scope {
                     zoom: magnifier.scales[slot] || 1
                     settled: magnifier.settled
                     pressed: tileSet.pressedKey !== "" && tileSet.pressedKey === tileKey
+                    dragging: drag.dragKey === tileKey
+                    dropMark: externalDrop.active
                     stackClose: group.kind === "folder" && popups.stackPin === group.id
                     arrowSource: dock.assets.stack_arrow || ""
                     pose: motion.active(tileKey)
@@ -542,7 +571,17 @@ Scope {
                     // the zoom, the row slide and a flip unchanged (parity 14);
                     // the spread adds to it.
                     readonly property real restX: dock.rowCx + restLeft
-                    x: dock.rowX + restLeft + (Math.round(restX * content.dpr) / content.dpr - restX) + flip + (magnifier.tx[slot] || 0)
+                    // The spread and a drag's neighbour shift, eased 110 ms
+                    // ease-out except while the zoom drives the spread per frame
+                    // or a release hands the shifted row over (the page's .icon
+                    // transition): a drag's abrupt rest snaps the icons' size
+                    // and eases their positions.
+                    property real shift: (magnifier.tx[slot] || 0) + drag.shiftFor(slot, tileKey)
+                    Behavior on shift {
+                        enabled: !magnifier.magnifying && !drag.handoff
+                        NumberAnimation { duration: 110; easing.type: Easing.Bezier; easing.bezierCurve: [0, 0, 0.58, 1, 1, 1] }
+                    }
+                    x: dock.rowX + restLeft + (Math.round(restX * content.dpr) / content.dpr - restX) + flip + shift
                     y: Math.round((content.height - dock.geometry.padBottom - dock.bottomFill - dock.geometry.base) * content.dpr) / content.dpr
                         + dock.geometry.base - dock.layoutGeometry.base
                 }
@@ -567,18 +606,36 @@ Scope {
                 onPointChanged: if (hovered) dock.pointerAt(point.position.x, point.position.y)
             }
 
+            ExternalDrop {
+                id: externalDrop
+                anchors.fill: parent
+                dock: dock
+                tileSet: tileSet
+                magnifier: magnifier
+                popups: popups
+            }
+
+            DragFollower {
+                drag: drag
+                dock: dock
+                dpr: content.dpr
+            }
+
             MouseArea {
                 anchors.fill: parent
                 acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
-                // Moves while a button is held (hover is the handler's).
-                onPositionChanged: mouse => dock.pointerAt(mouse.x, mouse.y)
+                // Moves while a button is held (hover is the handler's): a drag's.
+                onPositionChanged: mouse => {
+                    drag.move(mouse.x, mouse.y);
+                    dock.pointerAt(mouse.x, mouse.y);
+                }
                 onPressed: mouse => {
                     rig.pointerEvent("pointerdown", mouse.x, mouse.y);
                     interaction.pressed(mouse.x, mouse.y, mouse.button);
                 }
                 onReleased: mouse => {
                     rig.pointerEvent("pointerup", mouse.x, mouse.y);
-                    interaction.released();
+                    interaction.released(mouse.x, mouse.y);
                 }
                 onClicked: mouse => interaction.clicked(mouse.x, mouse.y, mouse.button)
                 onCanceled: interaction.left()

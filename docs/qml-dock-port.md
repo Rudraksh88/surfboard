@@ -699,6 +699,75 @@ release 75 (user-verified):
 - A hidden dock's bounce clearance track belongs to the visibility slide
   (slice 5); the QML hidden dock is still opacity 0.
 
+## Slice 4 log — 2026-10-31 (package release 76, user-verified)
+
+App.svelte's drag code, ported as written (parity section 15 and 16):
+
+- **`Reorder.qml`** (not `Drag`: that name is QtQuick's attached type). A
+  left press on a pinned tile, separators included, becomes a drag after 6 px.
+  The row freezes: no zoom or tooltip, the plate at rest, and the whole window
+  as the input region from the lift until the follower has handed back, with
+  `reorderdrag` around it. The target slot is the nearest resting centre
+  among the pinned tiles, switching only when 6 px closer; neighbours shift by
+  the dragged tile's own footprint, eased 110 ms ease-out. Leaving the zone
+  (above the lifted footprint, or 120 px past either end of the pill),
+  Escape or a cancel abandons it. A release reorders locally, adopts the new
+  pin order before the host echoes it, sends `reorder`, and lands with the
+  commit spring; the zoom resumes on the next real move and the trailing click
+  is swallowed. Task updates mid-drag refresh tile data but hold the
+  arrangement; the row reconciles once the follower hands back. A bouncing
+  tile stops while dragged and resumes if still launching.
+- **Springs:** `dampedSpring` and the commit and fall parameters verbatim
+  (680/540 ms, 82/66 steps, ζ 0.38/0.46, ω 18.5/19, stretch and skew; the fall
+  650 ms, 60 steps, ζ 0.45, ω 20). The page samples the response at those
+  steps and WAAPI plays linearly between them; the follower does the same, on
+  the frame clock.
+- **Handoff:** for two frames after a release the shift does not ease and no
+  slot flips, so the shifted neighbours take their new slots without moving.
+- **`DragFollower.qml`:** the icon (or letter, or line) at 1.25, with
+  translate, scale, stretch and skew about its centre in one matrix, from a
+  raster sharp at the lifted size. While icon shadows are off it carries the
+  page's lift shadow, `drop-shadow(0 10px 18px rgba(0,0,0,0.5))`, which fades
+  over 340 ms ease-in as it lands: the blur shader gained a drop-shadow mode
+  (black at the blurred alpha).
+- **Abrupt rest:** a drag or a drop takes the row back to rest in one frame,
+  as the page does: icon sizes snap, positions ease 110 ms (the page's `.icon`
+  transition, which also carries the drag shifts).
+- **`ExternalDrop.qml`:** a `DropArea`. The row opens a slot where the drop
+  would land (the placeholder is part of the drawn row, so the plate, the row
+  slide and the flips follow), with its mark while the drag is over; a drop
+  holds the slot until the created pins arrive in the same update, or 400 ms;
+  `dropResult` flashes what was already pinned and closes the slot. Qt hands
+  over the drag's whole URI list, so the host's GDK file-list workaround
+  passes it through untouched.
+- **Host:** DnD makes no pointer crossings, so the surface reports a drag's
+  presence (`surfacedrag`), which holds an auto-hidden dock up as the
+  WebView's drop controller did.
+
+**Measured in the rig** (new steps: `dragout`, `drop`, with a layer-shell
+drag source, `drag-source.py`):
+
+- **Messages:** the drag sends `reorderdrag on`, the full-window input,
+  `reorder` with the same 23 pin ids in the same order as WebKit, then the
+  rest input and `reorderdrag off`, in the page's order. Both drops send
+  `pindrop` at index 7, as WebKit does.
+- **Shots against WebKit** (`web-s4a`, `web-s4out`): drag hold, drag landed,
+  both drops over, settling and landed are at or under the rest baseline
+  (mean 0.29–0.79 against 0.77). The follower, its lift shadow, the shifted
+  neighbours, the slot's mark and the landed pin with its tooltip all show
+  as in WebKit.
+- After a drag out the QML row is pixel-identical to its own rest (WebKit's
+  differs by its post-hover raster refinement, its known noise).
+- Rest, stare, restart and dodge equal release 73; the zoom ramp and all 22
+  tooltips are unchanged.
+- The springs' motion between frames is not captured by the rig's shots;
+  judged live.
+
+**Live, release 76 (user, 2026-10-31):** "all behavior identical to WebKit
+and as expected". One nit, open: when an external drag opens or closes the
+slot, the separator and the icons around it run into each other while the
+row moves.
+
 ## Risks and open questions
 
 - **SVG rasterizer differences** (resvg vs WebKit's Skia). The 512 px → 100–180 px

@@ -13,6 +13,7 @@ QtObject {
     required property var menus
     required property var popups
     required property var magnifier
+    required property var drag
     // Item hitAt(x, y) → the tile index under a surface point, or -1.
     required property var tiles
 
@@ -135,6 +136,8 @@ QtObject {
         const left = button === Qt.LeftButton;
         // A press on a showing close arrow is captured: its release closes.
         const capture = popups.stackControl.press(left && g && g.kind === "folder" ? g.id : null);
+        // A press on an icon may become a drag (pinned tiles, left button).
+        if (g && !target.strip && !capture) drag.press(left ? g : null, x, y);
         pressTarget = g ? { key: tileSet.keyOf(g), strip: target.strip } : null;
         popups.lastPressAt = Date.now();
         menus.dismissNative();
@@ -152,13 +155,19 @@ QtObject {
         if (button === Qt.RightButton) contextMenu(x, target);
     }
 
-    function released() {
+    function released(x, y) {
         tileSet.pressedKey = "";
+        drag.release(x, y);
     }
 
     function clicked(x, y, button) {
         const press = pressTarget;
         pressTarget = null;
+        // The click that trails a drag is not one.
+        if (button === Qt.LeftButton && drag.justDragged) {
+            drag.justDragged = false;
+            return;
+        }
         if (!press) return;
         const target = targetAt(x, y);
         const g = target ? target.g : null;
@@ -194,6 +203,7 @@ QtObject {
         tileSet.pressedKey = "";
         pressTarget = null;
         if (menus.menu && menus.menu.pending) menus.dismissNative();
+        if (drag.active && !drag.committing) drag.abandon();
     }
 
     function escapePressed() {
@@ -203,6 +213,10 @@ QtObject {
         }
         if (menus.menu && menus.menu.pending) {
             menus.dismissNative();
+            return true;
+        }
+        if (drag.active && !drag.committing) {
+            drag.abandon();
             return true;
         }
         return false;

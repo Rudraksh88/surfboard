@@ -38,6 +38,7 @@ QtObject {
         const out = [];
         for (let i = 0; i < dock.displayTiles.length; i++) {
             const tile = dock.displayTiles[i];
+            if (tile.placeholder) continue;
             const windows = tile.windows || [];
             const words = ["icon"];
             if (tile.kind === "separator") words.push("sep");

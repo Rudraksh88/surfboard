@@ -44,6 +44,11 @@ Item {
         restingRaster = growth <= (restingRaster ? 1 : 0.5);
     }
     readonly property bool separator: group.kind === "separator"
+    // An external drop's slot (no art; its mark while the drag is over).
+    readonly property bool placeholder: Boolean(group.placeholder)
+    property bool dropMark: false
+    // Being dragged: the follower stands in for the face, line and dot.
+    property bool dragging: false
     readonly property bool folder: group.kind === "folder"
     readonly property var windows: group.windows || []
     readonly property bool running: windows.length > 0
@@ -69,6 +74,7 @@ Item {
     // A surface point (the parent's coordinates) on this tile: its BASE box or
     // its magnified face (the page's .icon box with its overflowing face).
     function hit(px, py) {
+        if (placeholder || dragging || group.exiting) return false;
         const inBox = px >= x && px < x + width && py >= y && py < y + height;
         if (inBox || separator) return inBox;
         const fx = x + faceFrame.x, fy = y + faceFrame.y;
@@ -77,7 +83,7 @@ Item {
 
     // Separator: a 2 px line, 0.8 of BASE, centred in the box.
     Rectangle {
-        visible: tile.separator
+        visible: tile.separator && !tile.dragging
         anchors.centerIn: parent
         width: 2
         height: tile.geometry.base * tile.fit * 0.8
@@ -85,10 +91,21 @@ Item {
         color: Qt.rgba(1, 1, 1, 0.22)
     }
 
+    // The slot a drop opens: a faint rounded box while the drag is over it.
+    Rectangle {
+        visible: tile.placeholder && tile.dropMark
+        anchors.fill: parent
+        radius: 12
+        color: Qt.rgba(1, 1, 1, 0.06)
+        border.width: 2
+        border.color: Qt.rgba(1, 1, 1, 0.1)
+    }
+
     // The .icon-face box: the magnified size, on the box's bottom centre.
     Item {
         id: faceFrame
-        visible: !tile.separator
+        visible: !tile.separator && !tile.placeholder
+        opacity: tile.dragging ? 0 : 1
         width: tile.face * tile.zoom * tile.fit
         height: width
         x: (tile.width - width) / 2
@@ -334,9 +351,11 @@ Item {
     // An exiting tile's dot leaves on its own, quicker curves.
     Rectangle {
         id: dot
-        visible: !tile.separator
+        visible: !tile.separator && !tile.placeholder
         readonly property real size: tile.geometry.indicatorSize
-        readonly property bool on: tile.running && !tile.exiting
+        readonly property bool on: tile.running && !tile.exiting && !tile.dragging
+        // Exiting and dragged tiles' dots leave on quicker curves.
+        readonly property bool leaving: tile.exiting || tile.dragging
         width: size
         height: size
         radius: size / 2
@@ -347,16 +366,16 @@ Item {
         scale: on ? 1 : 0.35
         Behavior on opacity {
             NumberAnimation {
-                duration: tile.exiting ? 160 : 180
+                duration: dot.leaving ? 160 : 180
                 easing.type: Easing.Bezier
-                easing.bezierCurve: tile.exiting ? [0, 0, 0.58, 1, 1, 1] : [0.25, 0.1, 0.25, 1, 1, 1]
+                easing.bezierCurve: dot.leaving ? [0, 0, 0.58, 1, 1, 1] : [0.25, 0.1, 0.25, 1, 1, 1]
             }
         }
         Behavior on scale {
             NumberAnimation {
-                duration: tile.exiting ? 180 : 220
+                duration: dot.leaving ? 180 : 220
                 easing.type: Easing.Bezier
-                easing.bezierCurve: tile.exiting ? [0, 0, 0.58, 1, 1, 1] : [0.2, 0.9, 0.25, 1.35, 1, 1]
+                easing.bezierCurve: dot.leaving ? [0, 0, 0.58, 1, 1, 1] : [0.2, 0.9, 0.25, 1.35, 1, 1]
             }
         }
         Behavior on color { ColorAnimation { duration: 220; easing.type: Easing.Bezier; easing.bezierCurve: [0.25, 0.1, 0.25, 1, 1, 1] } }

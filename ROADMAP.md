@@ -59,7 +59,10 @@ commit when you do.
     fixes (a launch ends with its process, every end lands, auto-fit eases)
     are user-verified (releases 74–75: release 75 fixed a one-frame
     fallback-letter flash on auto-fit and the missing pin flash from
-    Dolphin's Add to Dock). Slice 4, drag, is next.
+    Dolphin's Add to Dock).
+  - Slice 4, drag (reorder with its springs, drag-out, external drops), is
+    user-verified on release 76; one nit open (icons and a separator overlap
+    while an external drag's slot opens or closes).
   - QML stays opt-in (`SURFBOARD_DOCK_FRONTEND=qml`).
 - **Later.** Settings moves to QML progressively, after cutover.
 

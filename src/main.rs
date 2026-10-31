@@ -1474,6 +1474,9 @@ fn build_dock(app: &Application) {
                 bridge::Command::SurfacePointer { inside, x, y } => {
                     visibility_manager.surface_pointer(*inside, *x, *y);
                 }
+                bridge::Command::SurfaceDrag { inside } => {
+                    visibility_manager.surface_drag(*inside);
+                }
                 bridge::Command::Tooltip {
                     visible,
                     cx,
@@ -7618,6 +7621,15 @@ impl DockVisibilityManager {
     /// The drag moved onto the icon window itself (revealed by the strip
     /// dwell, or the dock was already up). Hold the reveal; WebKit's own
     /// HTML5 drop path handles the actual drop from here.
+    /// The QML surface's drag presence, onto the WebView controller's calls.
+    fn surface_drag(&self, inside: bool) {
+        if inside {
+            self.drag_dock_enter();
+        } else {
+            self.drag_dock_leave();
+        }
+    }
+
     fn drag_dock_enter(&self) {
         self.0.drag_in_dock.set(true);
         Self::cancel_timer(&self.0.hide_timer);

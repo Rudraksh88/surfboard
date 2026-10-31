@@ -699,7 +699,7 @@ release 75 (user-verified):
 - A hidden dock's bounce clearance track belongs to the visibility slide
   (slice 5); the QML hidden dock is still opacity 0.
 
-## Slice 4 log — 2026-10-31 (package release 76, user-verified)
+## Slice 4 log — 2026-10-31 (package releases 76–77, user-verified)
 
 App.svelte's drag code, ported as written (parity section 15 and 16):
 
@@ -764,9 +764,22 @@ drag source, `drag-source.py`):
   judged live.
 
 **Live, release 76 (user, 2026-10-31):** "all behavior identical to WebKit
-and as expected". One nit, open: when an external drag opens or closes the
-slot, the separator and the icons around it run into each other while the
-row moves.
+and as expected". One nit, fixed in release 77: when an external drag opened
+or closed its slot, the separator and the icons around it ran into each
+other while the row moved.
+
+- **Cause:** each tile flipped from its slot and the row's widths, two
+  bindings updated by separate notifications. Mid-update a tile saw its new
+  slot with the old widths, flipped from there and jumped the rest unflipped.
+  A rig probe of the drop step: every shifted tile flipped by one slot
+  (66 px) except the one after the separator, which flipped 22 px and jumped
+  44 px (the separator's width difference). The same path served a tile
+  entering or leaving and an auto-fit change.
+- **Fix:** each tile's resting left edge and slot come from one snapshot of
+  the row and its geometry (`restLayout`), keyed by tile; a tile flips only
+  when that snapshot moves it to another slot. Probe after the fix: all 83
+  flips exactly one slot, no unflipped jump. Drop and drag shots are
+  unchanged. User-verified live; auto-fit "feels smoother too".
 
 ## Risks and open questions
 

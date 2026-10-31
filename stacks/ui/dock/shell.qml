@@ -142,6 +142,22 @@ Scope {
         return Math.ceil(Math.max(hover, drag, bounce)) + fill;
     }
 
+    // Each tile's resting left edge in the row and its slot, by key, from one
+    // snapshot of the row and its geometry. A delegate reading its slot and
+    // the widths as two bindings could see the new slot with the old widths
+    // mid-update and flip from the wrong place (an external drop's slot made
+    // the icon after a separator run into it).
+    readonly property var restLayout: {
+        const g = layoutGeometry;
+        const out = {};
+        let left = g.padX;
+        tileSet.row.tiles.forEach((tile, i) => {
+            out[tileSet.keyOf(tile)] = { left: left, slot: i };
+            left += (tile.kind === "separator" ? g.separatorWidth : g.base) + g.tileGap;
+        });
+        return out;
+    }
+
     // A slot's left edge in the row (the row's left padding edge is 0).
     function slotLeft(index) {
         let x = geometry.padX;
@@ -522,7 +538,8 @@ Scope {
                     id: tileItem
                     required property string tileKey
                     readonly property int slot: tileSet.slots[tileKey] === undefined ? -1 : tileSet.slots[tileKey]
-                    readonly property real restLeft: dock.slotLeft(Math.max(0, slot))
+                    readonly property var rest: dock.restLayout[tileKey] || null
+                    readonly property real restLeft: rest ? rest.left : 0
                     // Flip (parity 15f): a kept tile whose slot moved eases from
                     // where it was, 180 ms cubicOut.
                     property real flip: 0
@@ -536,19 +553,23 @@ Scope {
                         easing.type: Easing.OutCubic
                     }
                     property int lastSlot: -1
-                    onRestLeftChanged: {
-                        // Not mid-drag: the dragged row hands over without one.
-                        if (!isNaN(lastRestLeft) && dock.slideReady && !drag.active && slot !== lastSlot && lastSlot >= 0 && slot >= 0) {
+                    onRestChanged: {
+                        if (!rest) return;
+                        // Only a move to another slot flips (not a geometry
+                        // change), and not mid-drag: the dragged row hands over
+                        // without one.
+                        if (!isNaN(lastRestLeft) && dock.slideReady && !drag.active && rest.slot !== lastSlot && lastSlot >= 0) {
                             flipAnimation.stop();
-                            flip = flip + lastRestLeft - restLeft;
+                            flip = flip + lastRestLeft - rest.left;
                             flipAnimation.start();
                         }
-                        lastRestLeft = restLeft;
-                        lastSlot = slot;
+                        lastRestLeft = rest.left;
+                        lastSlot = rest.slot;
                     }
                     Component.onCompleted: {
-                        lastRestLeft = restLeft;
-                        lastSlot = slot;
+                        if (!rest) return;
+                        lastRestLeft = rest.left;
+                        lastSlot = rest.slot;
                     }
                     group: tileSet.displayTiles[slot] || ({ kind: "app", windows: [] })
                     geometry: dock.geometry

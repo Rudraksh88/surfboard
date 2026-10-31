@@ -61,8 +61,9 @@ commit when you do.
     fallback-letter flash on auto-fit and the missing pin flash from
     Dolphin's Add to Dock).
   - Slice 4, drag (reorder with its springs, drag-out, external drops), is
-    user-verified on release 76; one nit open (icons and a separator overlap
-    while an external drag's slot opens or closes).
+    user-verified (releases 76–77; 77 fixed icons and a separator
+    overlapping while an external drag's slot opened or closed). Slice 5,
+    visibility (auto-hide slide, reveal gate, startup spring), is next.
   - QML stays opt-in (`SURFBOARD_DOCK_FRONTEND=qml`).
 - **Later.** Settings moves to QML progressively, after cutover.
 

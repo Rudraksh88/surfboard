@@ -22,7 +22,8 @@ Scope {
     property var surfaceSettings: ({})
     property var behaviorSettings: ({})
     property string mode: "floating"
-    // CSS system-ui as WebKitGTK resolves it (the host sends GTK's font family).
+    // CSS system-ui as the GTK side resolves it: the family Pango loads for the
+    // fontconfig alias, which the host sends (not GTK's font name).
     property string systemFont: ""
     property bool iconsStacked: false
     property bool layoutReceived: false
@@ -219,16 +220,27 @@ Scope {
 
     // --- tooltip (parity 5c): the native helper draws it; this measures ------
     property string lastTooltip: ""
+    // The page measures in weight 660, in system-ui (Adwaita Sans on the user's
+    // system, rig and live). Plain `font.weight` matches the page's widths within
+    // 0.1 px for it; for a variable font whose named instances Qt does not match
+    // (GitLab Sans live: 600/660/700 all measured Regular) only the wght axis
+    // reaches 660, which in turn is 0.3 px narrow for Adwaita Sans. The wider of
+    // the two holds in every case measured. No opsz: the CSS 'opsz' 19 changed
+    // no page width.
     TextMetrics {
         id: tooltipMetrics
         font.family: dock.systemFont || Qt.application.font.family
         font.pixelSize: 14
         font.weight: 660
         font.letterSpacing: -0.2
-        // No variable axes: measured against the page (rig `measure`), weight
-        // 660 alone matches its widths within 0.1 px for Adwaita Sans and
-        // GitLab Sans; the CSS 'opsz' 19 does not reach either font in WebKit.
-
+    }
+    TextMetrics {
+        id: tooltipAxisMetrics
+        font.family: tooltipMetrics.font.family
+        font.pixelSize: 14
+        font.weight: 660
+        font.letterSpacing: -0.2
+        font.variableAxes: ({ "wght": 660 })
     }
     function setTooltip(index, x) {
         const tile = index >= 0 ? tiles[index] : null;
@@ -244,7 +256,9 @@ Scope {
         const padX = pad.padding_x === undefined ? 15 : pad.padding_x;
         const padY = pad.padding_y === undefined ? 6 : pad.padding_y;
         tooltipMetrics.text = name;
-        const offsetWidth = Math.round(tooltipMetrics.advanceWidth + 2 * padX);
+        tooltipAxisMetrics.text = name;
+        const textWidth = Math.max(tooltipMetrics.advanceWidth, tooltipAxisMetrics.advanceWidth);
+        const offsetWidth = Math.round(textWidth + 2 * padX);
         const w = Math.min(340, Math.max(1, Math.ceil(offsetWidth + 4)));
         const h = Math.max(1, Math.ceil(18 + 2 * padY));
         const cx = Math.round(x - plateWidth / 2);
@@ -311,6 +325,7 @@ Scope {
                     dpr: content.dpr
                     boxWidth: dock.widths[index] || dock.geometry.base
                     zoom: magnifier.scales[index] || 1
+                    settled: magnifier.settled
                     // Rest snap: the BASE box on whole device px, carried through
                     // the zoom unchanged (parity 14); the spread adds to it.
                     x: Math.round(dock.tileLeft(index) * content.dpr) / content.dpr + (magnifier.tx[index] || 0)
@@ -322,12 +337,22 @@ Scope {
             // zone) reads the pointer as the WebView's motion controller gave it.
             HoverHandler {
                 id: hover
+                // Qt re-delivers hover every frame while items move under a
+                // still pointer; only a real move counts, or the frame loop
+                // never stops and the pose never settles.
+                property real lastX: NaN
+                property real lastY: NaN
                 onHoveredChanged: if (!hovered) {
+                    lastX = NaN;
+                    lastY = NaN;
                     dock.send({ type: "surfacepointer", inside: false });
                     magnifier.surfaceLeft();
                 }
                 onPointChanged: {
                     if (!hovered) return;
+                    if (point.position.x === lastX && point.position.y === lastY) return;
+                    lastX = point.position.x;
+                    lastY = point.position.y;
                     dock.send({ type: "surfacepointer", inside: true, x: point.position.x, y: point.position.y });
                     magnifier.magnify(point.position.x);
                     rig.pointerMoved(point.position.x, point.position.y);

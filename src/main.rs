@@ -17,6 +17,7 @@ mod stacks;
 mod stack_runtime;
 mod stack_settings;
 mod stack_style;
+mod tooltip_measure;
 mod pins;
 mod places;
 mod plate_blur;
@@ -400,6 +401,20 @@ fn main() -> glib::ExitCode {
     }
 
     // Headless permission probe: no GTK window, just try to bind the manager.
+    // Diagnostics: the system-ui family and tooltip text widths as Pango sets
+    // them (src/tooltip_measure.rs), one JSON object per call.
+    if let Some(pos) = args.iter().position(|a| a == "--measure-tooltip") {
+        if gtk4::init().is_err() {
+            eprintln!("--measure-tooltip needs a display");
+            std::process::exit(1);
+        }
+        let widths: serde_json::Map<String, serde_json::Value> = args[pos + 1..]
+            .iter()
+            .map(|name| (name.clone(), serde_json::json!(tooltip_measure::text_width(name))))
+            .collect();
+        println!("{}", serde_json::json!({ "family": tooltip_measure::system_family(), "widths": widths }));
+        return glib::ExitCode::SUCCESS;
+    }
     if args.iter().any(|a| a == "--check-wm") {
         match wl::check() {
             Ok((ver, tasks, desktops)) => {
@@ -2226,17 +2241,13 @@ fn push_layout_settings(webview: &DockView, settings: &config::LayoutSettings) {
     webview.call("setLayoutSettings", &json);
 }
 
-/// The family CSS `system-ui` resolves to in WebKitGTK: GTK's font name. The
-/// QML surface measures and draws its text (tooltip widths, the badge) in it;
-/// the page ignores the call.
+/// The family CSS `system-ui` resolves to on the GTK side (the font Pango loads
+/// for the fontconfig alias, src/tooltip_measure.rs). The QML surface measures
+/// and draws its text (tooltip widths, the badge) in it; the page ignores the
+/// call.
 fn push_system_font(webview: &DockView) {
-    let Some(name) = gtk4::Settings::default().and_then(|settings| settings.gtk_font_name()) else {
-        return;
-    };
-    let family = gtk4::pango::FontDescription::from_string(&name).family().map(|f| f.to_string());
-    if let Some(family) = family.filter(|f| !f.is_empty()) {
-        webview.call("setSystemFont", &serde_json::json!({ "family": family }).to_string());
-    }
+    let family = tooltip_measure::system_family();
+    webview.call("setSystemFont", &serde_json::json!({ "family": family }).to_string());
 }
 
 /// The icon window is above the plate: the page may reveal its icons.

@@ -39,6 +39,9 @@ Item {
     property var scales: []
     property var tx: []
     readonly property bool magnifying: scales.length > 0
+    // The pose is held (cursor parked, envelope and shapes at rest): tiles swap
+    // in exact device rasters on the device grid until the next move.
+    property bool settled: false
 
     // Frame clock in ms. Across a stop it advances by the wall time that passed,
     // so the first frame after a parked cursor smooths over the same capped gap
@@ -186,6 +189,7 @@ Item {
     }
     function resetZoomState() {
         reportFrames();
+        settled = false;
         stopZoomActivity();
         scales = [];
         tx = [];
@@ -213,6 +217,7 @@ Item {
     // --- frame loop (App.svelte recompute) ----------------------------------
     function schedule() {
         dirty = true;
+        settled = false;
         if (!frames.running) {
             clockBase = clock + (stoppedAt > 0 ? Math.max(0, Date.now() - stoppedAt) : 0);
             lastFrameAt = 0;
@@ -244,6 +249,7 @@ Item {
             resetZoomState();
         } else if (!(zoomAmount !== zoomTarget || shapesSettling || dirty)) {
             frames.stop();   // settled: the next move schedules again
+            settled = zoomTarget === 1 && magnifying;
         }
     }
 

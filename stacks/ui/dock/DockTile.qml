@@ -19,6 +19,11 @@ Item {
     // The exact rest raster holds while the icon has grown at most half a
     // device px (1 px to leave it), as the page's resting-raster hysteresis.
     property bool restingRaster: true
+    // Magnifier parked: draw this zoom's exact device raster on the device grid
+    // (the page refined held poses the same way), not the mipmapped one.
+    property bool settled: false
+    readonly property bool stareWanted: settled && !restingRaster
+    readonly property int stareDevice: Math.round(geometry.base * zoom * dpr)
     onZoomChanged: {
         const growth = geometry.base * (zoom - 1) * dpr;
         restingRaster = growth <= (restingRaster ? 1 : 0.5);
@@ -45,6 +50,24 @@ Item {
         height: tile.geometry.base * 0.8
         radius: 2
         color: Qt.rgba(1, 1, 1, 0.22)
+    }
+
+    // Below the face (whose badge must stay on top), outside its scale so it
+    // maps 1:1: left edge on the device grid
+    // (in tile coordinates; the tile itself moves with the spread), bottom on
+    // the face's bottom, which the rest snap already put on a device row.
+    Image {
+        id: stare
+        visible: tile.stareWanted && status === Image.Ready
+        source: tile.stareWanted ? (tile.group.icon || "") : ""
+        sourceSize: Qt.size(tile.stareDevice, tile.stareDevice)
+        width: tile.stareDevice / tile.dpr
+        height: width
+        x: Math.round((tile.x + tile.width / 2) * tile.dpr - tile.stareDevice / 2) / tile.dpr - tile.x
+        y: tile.height - height
+        fillMode: Image.PreserveAspectFit
+        smooth: true
+        asynchronous: true
     }
 
     Item {
@@ -77,7 +100,7 @@ Item {
         Image {
             id: zoomed
             anchors.fill: parent
-            visible: status === Image.Ready && !tile.restingRaster
+            visible: status === Image.Ready && !tile.restingRaster && !(tile.stareWanted && stare.status === Image.Ready)
             source: tile.group.icon || ""
             sourceSize: Qt.size(Math.round(tile.geometry.base * (1 + tile.geometry.zoomBump) * tile.dpr),
                                 Math.round(tile.geometry.base * (1 + tile.geometry.zoomBump) * tile.dpr))

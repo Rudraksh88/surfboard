@@ -446,9 +446,11 @@ square master PNG under `~/.cache/surfboard/dock-icons`.
 
 **Tooltip text measurement.**
 
-- The host sends GTK's font family (`setSystemFont`), which is what WebKitGTK
-  resolves CSS `system-ui` to. The live font is GitLab Sans; the rig uses
-  Adwaita Sans.
+- The host sends the family CSS `system-ui` resolves to (`setSystemFont`).
+  - That is the font Pango loads for the fontconfig alias: Adwaita Sans, live
+    and in the rig. It is not GTK's font name, which is GitLab Sans live.
+  - Release 71/72 sent the GTK font name, and live tooltips truncated (see
+    the follow-ups below).
 - Measured with the rig's `measure` command, plain weight 660 matches the
   page's text widths within 0.1 px for both fonts.
 - The CSS `'opsz' 19` does not reach either font in WebKit; setting the Qt
@@ -499,6 +501,43 @@ Frame statistics from 10 hover sessions (3,429 frames) on the 120 Hz panel:
 
 - **Mips:** Qt's GPU-generated box mips sampled trilinearly are enough. The
   host-built area-average alternative is not needed.
+
+**Follow-ups after release 71 (user nits, 2026-10-31):**
+
+- **Peak zoom about 1% softer than rest.** A held pose drew the mipmapped
+  raster at a sub-pixel position and a non-integer scale. The page refined
+  held poses with exact rasters; that step was wrongly retired here with the
+  rest of its raster pipeline.
+  - Now, when the magnifier settles (cursor parked, envelope and shapes at
+    rest), each zoomed tile draws its exact device raster on the device grid,
+    outside the scaled face and under the badge, until the next move.
+  - Rig, hovered-icon gradient at three stare positions: 15.36 / 14.34 / 6.22,
+    against 15.32 / 13.58 / 5.82 before and WebKit's 15.13 / 13.82 / 6.14.
+- **The pose never settled:** Qt re-delivers hover events every frame while
+  items move under a still pointer, and each one re-ran `magnify`. The frame
+  loop therefore ran at display rate the whole time the pointer rested on the
+  dock. Only a real pointer move counts now: the loop stops when parked, and
+  the duplicate `surfacepointer` lines are gone.
+- **Truncated tooltips live** ("Zen Brow…", "Visual Studio Co…", …).
+  - **Cause:** the QML surface measured in GTK's font name (GitLab Sans) while
+    the page and the tooltip helper use CSS `system-ui`.
+    - On the GTK side `system-ui` is a fontconfig alias, and Pango loads
+      Adwaita Sans for it, live and in the rig. The helper's label resolves to
+      `system-ui,sans-serif weight=550 14px @opsz=19`.
+    - GitLab Sans is narrower, so the widths sent fell 1–5 px short of what
+      the helper draws, and Pango ellipsized.
+    - The rig hid this because GTK's font name there is Adwaita Sans too.
+  - **Release 72's first fix was wrong.** It took the wider of plain weight and
+    the wght axis, still in GitLab Sans. It came from a real Qt quirk (under
+    the user's fontconfig, Qt ignores `font.weight` for GitLab Sans), but it
+    measured in the wrong font.
+  - **Fix:** the host resolves `system-ui` through Pango
+    (`src/tooltip_measure.rs`) and sends that family. The wider-of-two rule
+    stays as a guard for variable fonts.
+  - **Live check** with the helper's own label widths: all six names the user
+    listed now get a width about 4.5 px wider than the helper needs, the same
+    margin as WebKit's. `surfboard --measure-tooltip NAME…` prints the
+    resolved family and Pango's widths.
 - **Carried to slice 3:** the thumbnail, menu and stack anchors stream with
   their surfaces.
 

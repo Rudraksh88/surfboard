@@ -218,29 +218,11 @@ impl QmlDock {
     }
 }
 
-/// Quickshell on the dock surface's shell, with the stacks runtime's imports
-/// (HostChannel lives in the stacks native module).
+/// Quickshell on the dock surface's shell, with the stacks runtime's imports.
 fn command() -> Result<std::process::Command, String> {
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let runtime = crate::stack_runtime::resolve(&executable, &|key| std::env::var_os(key))?;
-    let shell = runtime.ui.with_file_name("dock").join("shell.qml");
-    if !shell.is_file() {
-        return Err(format!("missing {}", shell.display()));
-    }
-    let mut command = std::process::Command::new(&runtime.quickshell);
-    command.arg("--path").arg(&shell);
-    let mut imports = runtime.imports.into_os_string();
-    if let Some(existing) = std::env::var_os("QML_IMPORT_PATH").filter(|p| !p.is_empty()) {
-        imports.push(":");
-        imports.push(existing);
-    }
-    command
-        .env("QML_IMPORT_PATH", imports)
-        .env("QS_APP_ID", "surfboard-dock")
-        // HostChannel reads stdin only in a hosted process.
-        .env("SURFBOARD_STACK_HOST", "1")
-        .env("SURFBOARD_HOST_MAX_LINE", MAX_LINE.to_string());
-    Ok(command)
+    crate::stack_runtime::hosted_shell(&runtime, "dock", "surfboard-dock", MAX_LINE)
 }
 
 /// One host → surface line. `args` is "" or JSON texts joined by ", ".

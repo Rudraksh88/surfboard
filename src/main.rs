@@ -29,6 +29,7 @@ mod paths;
 mod settings_surface;
 mod settings_view;
 mod settings_window;
+mod settings_zoom;
 mod webhost;
 mod visibility;
 mod wl;

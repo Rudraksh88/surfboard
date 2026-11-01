@@ -1185,6 +1185,180 @@ The user saw the count off centre and pixellated (the asterisk was crisp).
   take the host about 7 MiB lower, from the trim experiment) and folding the
   dock into the stacks process.
 
+## Slice 7 log — 2026-11-01 (Settings to QML; stage 1 = releases 86–87)
+
+**Decisions (user, 2026-11-01), from the measurements below:**
+
+- Settings runs in its own Quickshell process on open (app id
+  `surfboard-settings-surface` through `QS_APP_ID`) and exits on close.
+- The window chrome is Quickshell's FloatingWindow, with no native helper:
+  a frameless flag, a Region input mask (two rects and four ellipses for the
+  radius-20 corners), `startSystemMove`/`startSystemResize`, and zoom run by
+  the host on the Settings process's pid.
+- Parity follows the dock's rule: true 1.5 scale with identical geometry,
+  rig A/B shots of WebKit and QML per state, and the user's eye.
+- Progressive switch-over behind `SURFBOARD_SETTINGS_FRONTEND=qml` (WebKit
+  stays the default). Stages: (1) window, chrome, sidebar, scroll pane and
+  Appearance; (2) Layout, Behavior, Window previews; (3) Files and menus,
+  Stacks; (4) Presets, Advanced, Updates; (5) QML default. Deletions,
+  including the parked Settings-opening files, are asked about at the switch.
+
+**Which process (probe, headless KWin at 1.5, a Settings-like page of 42
+rows):**
+
+| | Own Quickshell process | Inside the dock's process |
+|---|---|---|
+| Open | 117 MiB PSS, 98 VRAM, 30 GTT | +45 PSS, +79 VRAM, +22 GTT |
+| After close | nothing | +25–28 PSS, +55 VRAM, +22 GTT stay (LazyLoader off + `gc()`, two cycles) |
+| Start → first frame | 200–430 ms | 70–190 ms |
+
+Importing the native module (HostChannel) costs about 1 MiB.
+
+**Structure** (`stacks/ui/settings/`):
+
+- `shell.qml` is thin: Host, the window, `ready`.
+- `Host.qml` holds the JSON-lines protocol: the `window.__settings` entries,
+  `{"msg"}` out, the window's own lines, and the six patch channels on a
+  FrameAnimation clock in place of requestAnimationFrame.
+- `SettingsWindow.qml`: the window, mask, opening size, the kept user
+  resize, close, minimize, zoom and present.
+- `WindowFrame.qml`: the drag band and the resize edges.
+- `Sidebar.qml`, `TrafficLights.qml` and `SectionPane.qml` (title, scroller,
+  fades, lerped wheel, overlay scrollbar, a Loader for the section).
+- `Style.qml` (tokens) and `Overlays.qml` (the overlay layer: one menu or
+  picker at a time, and the tooltip) are singletons.
+- `controls/`, one file each: FormRow (the shared row: label, changed dot,
+  hint, hairline, and the source/base/key/channel binding), SliderRow,
+  RangeSlider, StepperField, ToggleRow, Switch, PopupRow, PopupButton,
+  PopupMenu, ColorRow, ColorWell, ColorPicker, HueStrip, HexField, Swatch,
+  OutlineStyleRow, GroupBlock, GhostButton, ChangedDot, Tip, TooltipLayer,
+  OverlayScrollbar, Icon, UiText, Box, BoxShadow.
+- `sections/`: AppearanceSection, PlateRows.
+- `lib/*.mjs`, with node tests in `stacks/settings-*.test.mjs` (20 tests):
+  `settings-channel` (no object spread, with a timer injected),
+  `settings-baseline` and `color` (ported with their tests), plus
+  `slider-value`, `overlay-place`, `scroll-fx` and `window-frame` (the Rust
+  drag/resize tests, ported).
+- `assets/`:
+  - the Lucide icons, white (opacity tints them);
+  - the control glyphs;
+  - the wordmark and the photographed outline pills;
+  - the two drawn dock-plate thumbnails, pre-rendered from the page's SVG
+    (it used `feGaussianBlur`) with rsvg-convert at 3×.
+
+  The CMake install now copies `*.svg` and `*.webp` too.
+- Two shaders in the native module:
+  - `boxshadow.frag`: CSS box-shadow for a rounded box, Gaussian σ = blur/2,
+    outer shadows clipped outside the box and inset ones inside, as CSS paints
+    them;
+  - `clipfade.frag`: a rounded clip plus the scroller's edge-fade mask.
+
+**Host:**
+
+- `settings_view.rs` starts the QML shell when the flag is set, through
+  `stack_runtime::hosted_shell` (the dock uses it too now).
+- It passes the size as `SURFBOARD_SETTINGS_WIDTH`/`_HEIGHT` and sets
+  `QSG_DISTANCEFIELD_ANTIALIASING=gray`.
+- It runs a `{"zoom"}` line through the new `settings_zoom.rs` on the child's
+  pid; the WebKit process calls the same module with its own pid.
+- The line limit is 64 MiB: the `applyCatalog` line carries every app icon
+  as a data URI, and at 4 MiB HostChannel disconnected and the window closed
+  at once.
+- `main.rs` is unchanged.
+
+**Parity (rig `settingsshots`, WebKit `web-s7a9` against QML `qml-s7a10`):**
+
+- **Geometry:**
+  - Sidebar, title, group cards, row hairlines, knobs (centres within
+    0.24 logical px), fills and the picker match.
+  - Hairlines straddle device rows where a row's top falls on half a
+    logical px; WebKit snaps them.
+- **Text weight:** same face as WebKit (CSS 510 is Medium in WebKit's
+  fontconfig buckets; advances match), but the renderer decides the weight:
+
+  | Qt renderer | Ink against WebKit | Settings process |
+  |---|---|---|
+  | FreeType (`NativeRendering`) | +16–35 % | baseline |
+  | Curves (`CurveRendering`) | +5–10 % | about +70 MiB PSS, +43 VRAM (≈0.4 MiB per text item) |
+  | Distance fields (`QtRendering`) | within 1 % | as FreeType |
+
+  Distance fields came out with LCD colour fringes until the host set
+  grayscale.
+- **Line boxes** (`UiText`): WebKit rounds ascent and descent to whole px,
+  floors the half-leading, and truncates a computed `line-height` to whole
+  px. With all three:
+  - labels, hints, the title, the nav and the footnotes land on WebKit's
+    device rows;
+  - the 12 px captions' `normal` box is 14 (Qt's 14.3 made the outline row
+    1 px taller);
+  - the footnote's 11 × 1.45 lays out as 15 px lines.
+- **Backgrounds under borders:** a Rectangle leaves its fill out from under a
+  translucent border, where CSS paints the background under it. `Box` puts a
+  border Rectangle over a fill Rectangle.
+- **Backdrop panels:** WebKit composites `backdrop-filter` over black on
+  the translucent window. Measured stand-ins:
+  - the menu: opaque (37, 38, 41);
+  - the tooltip: rgba(27, 27, 27, 0.88), from rgba(30, 30, 30, 0.72);
+  - the picker (96 %) stays as is, within 2 levels.
+- **Light glyphs:** the page's flexed SVGs shrank to their dot's content box
+  (close 11, minimize 15, zoom 13), not their stated 16 px.
+- **Disabled reset button:** a disabled Qt item still gets hover. The page's
+  `pointer-events: none` meant no hover frame and no tooltip, so the button
+  checks `enabled` itself.
+
+**Memory** (rig `settings`, QML, release host; the dock's tree):
+
+| Point | WebKit Settings (slice 6) | QML Settings |
+|---|---|---|
+| Before | 433 | 425 |
+| Open | 757 (Settings 74 + web 225 + network 24) | 634–666 (Settings 206–225) |
+| 10 s after close | 422 | 415–427 |
+
+Standalone (no catalog), the window is 181–193 MiB PSS / 135–143 VRAM. Of
+that, the bare window and sidebar are 131–134 / 106–110. With one group of
+Appearance it is 164, with all four 181–185: most of the cost is per page
+(shaders, glyph atlases, the fade layer), and rows add about 0.5 MiB each.
+Stubbing the stepper, slider, changed dot or tooltip hook saved 2–8 MiB
+each. The changed dot is now made only while its row differs.
+
+**Lifecycle (rig `settingslife`, QML):** header drag 511,106 → 571,131;
+right-edge resize 898 → 946; zoom to 1200 high (maximize 1) and back;
+minimize, then Settings… restores it active; the close light leaves no
+process; `config.json` keeps 946 × 988 and the reopen uses it; the host
+SIGKILLed: the Settings process is gone 3 s later. Open → mapped 271–373 ms
+(WebKit maps sooner, 135–182 ms, and fills in later; QML's first frame has
+the content).
+
+**Fixed on the way:** a slider press that never moved left WebKit's row
+marked as editing (no `change` event), so a later reset did not show. The
+QML row ends the edit on release.
+
+**Live, release 86 (user, 2026-11-01):** "Startup is perfectly fine.
+Appearance is right on point. Looks exactly the same." Two nits:
+
+- The wordmark looked a little soft. Measured: edge contrast equal to WebKit's
+  (within 1.3 %), same ink extent. Both draw it 28.5 device px tall half a px
+  off the grid, so both resample its gradient letters. Snapping it to whole
+  device px gained only 3–6 % contrast at a 2–3 % size change, so it keeps
+  the page's geometry (release 87).
+- The light glyphs sat off centre: as rastered SVGs, +0.6 to +0.85 device px
+  right and low (coverage-weighted centre against the dot's). Release 87
+  draws them as vector paths (QtQuick.Shapes, curve renderer) on the dot's
+  exact centre: within 0.3 device px, closer than WebKit's (−0.2 to −0.4).
+  Their half-black is the dot's colour at half value, opaque, so the close
+  glyph's crossing strokes do not double up.
+
+**Not covered yet:**
+
+- keyboard focus rings and Tab order, and keyboard scrolling of the column;
+- the tooltip and menu colours are measured over the sidebar and content
+  backgrounds, not derived;
+- under valgrind (offscreen, software) Quickshell crashed once in
+  `QQuickItem::geometryChange` during completion; eight native loads did not
+  reproduce it;
+- the catalog's data-URI icons cost the window about 25 MiB; Files and
+  menus (stage 3) is where they get used and slimmed.
+
 ## Risks and open questions
 
 - **SVG rasterizer differences** (resvg vs WebKit's Skia). The 512 px → 100–180 px

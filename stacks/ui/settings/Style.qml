@@ -1,0 +1,64 @@
+pragma Singleton
+import QtQuick
+
+// Settings' tokens (frontend settings.css, calibrated against the macOS 27
+// kit: docs/settings-ui-redesign.md "v2 design system"). Every control reads
+// these; nothing hard-codes a colour of its own.
+QtObject {
+    id: style
+
+    readonly property string fontUi: "SF Pro Text"
+    readonly property string fontDisplay: "SF Pro Display"
+    readonly property string fontMono: "JetBrains Mono"
+
+    // labels/primary..tertiary as white over the dark glass
+    readonly property color inkHi: Qt.rgba(1, 1, 1, 0.85)
+    readonly property color ink: Qt.rgba(1, 1, 1, 0.55)
+    readonly property color inkLo: Qt.rgba(1, 1, 1, 0.28)
+    readonly property color hairline: Qt.rgba(1, 1, 1, 0.065)
+    readonly property color accent: "#0b6bdc"
+    readonly property color accentSoft: Qt.rgba(11 / 255, 107 / 255, 220 / 255, 0.22)
+    readonly property color accentLine: Qt.rgba(11 / 255, 107 / 255, 220 / 255, 0.45)
+    readonly property color controlBg: Qt.rgba(1, 1, 1, 0.09)
+    readonly property color fieldBg: Qt.rgba(0, 0, 0, 0.22)
+    readonly property real controlRadius: 6
+    // the "changed from baseline" dot
+    readonly property color changed: "#5ac8fa"
+
+    // Window
+    readonly property real windowRadius: 20
+    readonly property color shellFill: Qt.rgba(9 / 255, 10 / 255, 13 / 255, 0.46)
+    readonly property real sidebarWidth: 250
+    readonly property real topbarHeight: 76
+    readonly property real columnMax: 580
+
+    // Form rows (kit: 42 px rows, 16 px gaps, SF Pro Medium 13/16 + 11/14)
+    readonly property real rowMinHeight: 42
+    readonly property real rowPadX: 16
+    readonly property real rowPadY: 10
+    readonly property real rowGap: 16
+    readonly property int labelSize: 13
+    readonly property real labelLine: 16
+    readonly property int hintSize: 11
+    readonly property real hintLine: 14
+    // CSS 510: WebKit asks fontconfig for Medium (its weight buckets)
+    readonly property int labelWeight: Font.Medium
+
+    // CSS timing curves, as Easing.BezierSpline control points
+    readonly property var easeOut: [0, 0, 0.2, 1, 1, 1]          // tailwind ease-out
+    readonly property var ease: [0.25, 0.1, 0.25, 1, 1, 1]        // CSS `ease`
+    readonly property var cssEaseOut: [0, 0, 0.58, 1, 1, 1]       // CSS `ease-out`
+    readonly property var toggleKnob: [0.25, 0.8, 0.3, 1, 1, 1]
+
+    // Shared metrics (a component's own FontMetrics would measure in the
+    // default font before its bindings settle: qml-fontmetrics-binding-order).
+    readonly property FontMetrics labelMetrics: FontMetrics {
+        font.family: style.fontUi
+        font.pixelSize: style.labelSize
+        font.weight: style.labelWeight
+    }
+    readonly property FontMetrics hintMetrics: FontMetrics {
+        font.family: style.fontUi
+        font.pixelSize: style.hintSize
+    }
+}

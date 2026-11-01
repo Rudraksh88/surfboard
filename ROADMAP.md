@@ -82,9 +82,17 @@ commit when you do.
     leave out the web-only developer tools; icon shadows stay unimplemented
     in QML (user decision). Release 84 draws the badge count sharp and
     centred (user-verified).
-- **Next.** Slice 7 moves Settings to Quickshell/QML (the direction for
-  Settings; the parked WebKit Settings-opening work is not resumed). Later,
-  measured: the host diet and folding the dock into the stacks process.
+- **In progress.** Slice 7 moves Settings to Quickshell/QML, in its own
+  process, section by section behind `SURFBOARD_SETTINGS_FRONTEND=qml`
+  (the parked WebKit Settings-opening work is not resumed). Stage 1
+  (release 86 user-verified, "looks exactly the same"; release 87 centres
+  the window-light glyphs): the window, its chrome, the sidebar, the scroll
+  pane and Appearance; in the rig, Settings open is
+  634–666 MiB for the tree against WebKit's 757, and nothing stays after
+  close. Next stages: Layout/Behavior/Window previews, then Files and
+  menus/Stacks, then Presets/Advanced/Updates, then QML by default.
+  Later, measured: the host diet and folding the dock into the stacks
+  process.
 
 ## Active — bounded folder stacks (2026-09-21)
 

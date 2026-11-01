@@ -472,83 +472,8 @@ fn initial_size(window: &ApplicationWindow, requested: &SettingsWindowSettings) 
     size
 }
 
-/// macOS-style zoom for the Settings toplevel: ask KWin to toggle vertical
-/// maximize while retaining the normal geometry it already owns. Wayland
-/// clients cannot move themselves, so the compositor is the only reliable
-/// place to implement this operation.
-const ZOOM_SCRIPT: &str = r#"
-const targetPid = __PID__;
-for (const w of workspace.windowList()) {
-    if (w.pid !== targetPid) continue;
-    if (w.resourceClass !== "surfboard-settings-surface" &&
-        w.caption !== "Surfboard Settings") continue;
-    const verticallyMaximized = (w.maximizeMode & 1) !== 0;
-    const horizontallyMaximized = (w.maximizeMode & 2) !== 0;
-    w.setMaximize(!verticallyMaximized, horizontallyMaximized);
-    break;
-}
-"#;
-
-static ZOOM_WORKER: std::sync::OnceLock<std::sync::mpsc::Sender<()>> = std::sync::OnceLock::new();
-
 fn zoom() {
-    let worker = ZOOM_WORKER.get_or_init(|| {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            // KWin script names are process-global. One FIFO worker preserves
-            // every rapid zoom/restore press without concurrent unload/load
-            // races or an unbounded number of short-lived threads.
-            while receiver.recv().is_ok() {
-                if let Err(error) = run_zoom_script() {
-                    eprintln!("[settings] zoom failed: {error}");
-                }
-            }
-        });
-        sender
-    });
-    if worker.send(()).is_err() {
-        eprintln!("[settings] zoom worker stopped");
-    }
-}
-
-fn run_zoom_script() -> Result<(), String> {
-    use zbus::blocking::{Connection, Proxy};
-
-    let pid = std::process::id();
-    let script_name = format!("surfboard-settings-zoom-{pid}");
-    let path = std::env::temp_dir().join(format!("{script_name}.js"));
-    let source = ZOOM_SCRIPT.replace("__PID__", &pid.to_string());
-    std::fs::write(&path, source).map_err(|error| format!("write {}: {error}", path.display()))?;
-    let connection = Connection::session().map_err(|error| format!("session bus: {error}"))?;
-    let scripting = Proxy::new(
-        &connection,
-        "org.kde.KWin",
-        "/Scripting",
-        "org.kde.kwin.Scripting",
-    )
-    .map_err(|error| format!("scripting proxy: {error}"))?;
-    // A stale registration from an interrupted run would fail loadScript.
-    let _: Result<bool, _> = scripting.call("unloadScript", &(&script_name,));
-    let id: i32 = scripting
-        .call(
-            "loadScript",
-            &(path.to_string_lossy().as_ref(), script_name.as_str()),
-        )
-        .map_err(|error| format!("loadScript: {error}"))?;
-    let script = Proxy::new(
-        &connection,
-        "org.kde.KWin",
-        format!("/Scripting/Script{id}"),
-        "org.kde.kwin.Script",
-    )
-    .map_err(|error| format!("script proxy: {error}"))?;
-    script
-        .call::<_, _, ()>("run", &())
-        .map_err(|error| format!("run: {error}"))?;
-    script
-        .call::<_, _, ()>("stop", &())
-        .map_err(|error| format!("stop: {error}"))?;
-    Ok(())
+    crate::settings_zoom::toggle(std::process::id());
 }
 
 /// Keep the surface's size if it is a normal allocation the user could restore

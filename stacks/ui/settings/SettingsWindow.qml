@@ -1,0 +1,239 @@
+import QtQuick
+import Quickshell
+import "controls"
+import "sections"
+import "lib/settings-baseline.mjs" as Baseline
+import "lib/window-frame.mjs" as Frame
+
+// The Settings window (docs/qml-dock-port.md, slice 7): an undecorated
+// xdg-toplevel with the app id surfboard-settings-surface (the shell's
+// QS_APP_ID; Better Blur blurs it), rounded click-through corners, our own
+// frame, and the page's layout. Size: the host's remembered one fitted to the
+// screen; only resizes begun from our frame are kept (zoom and maximize never
+// replace the restore size).
+FloatingWindow {
+    id: window
+
+    property Host host
+    property string section: "appearance"
+    property bool closing: false
+
+    readonly property var config: host.snapshot ? host.snapshot.config : null
+    readonly property var baseline: host.snapshot ? host.snapshot.baseline : null
+    readonly property bool connected: config !== null && baseline !== null
+    readonly property var changes: Baseline.changedSections(config, baseline)
+    readonly property var titles: ({
+        appearance: "Appearance", layout: "Layout", behavior: "Behavior",
+        previews: "Window previews", files: "Files and menus", stacks: "Stacks",
+        advanced: "Advanced", presets: "Presets", updates: "Updates",
+    })
+
+    // settings_surface.rs
+    readonly property int minWidth: 720
+    readonly property int minHeight: 520
+    readonly property size opening: {
+        const number = (name, fallback) => {
+            const parsed = parseInt(Quickshell.env(name));
+            return Number.isFinite(parsed) ? parsed : fallback;
+        };
+        let w = Math.max(minWidth, Math.min(2400, number("SURFBOARD_SETTINGS_WIDTH", 900)));
+        let h = Math.max(minHeight, Math.min(1600, number("SURFBOARD_SETTINGS_HEIGHT", 650)));
+        // GDK never saw KWin's work area either: leave a placement margin and
+        // let KWin constrain the rest
+        const screen = Quickshell.screens.length > 0 ? Quickshell.screens[0] : null;
+        if (screen) {
+            w = Math.min(w, Math.max(minWidth, screen.width - 48));
+            h = Math.min(h, Math.max(minHeight, screen.height - 80));
+        }
+        return Qt.size(w, h);
+    }
+
+    title: "Surfboard Settings"
+    color: "transparent"
+    surfaceFormat.opaque: false
+    implicitWidth: opening.width
+    implicitHeight: opening.height
+    minimumSize: Qt.size(minWidth, minHeight)
+
+    // the rounded input mask (radius 20): corners click through
+    mask: Region {
+        Region { x: Style.windowRadius; width: window.width - 2 * Style.windowRadius; height: window.height }
+        Region { y: Style.windowRadius; width: window.width; height: window.height - 2 * Style.windowRadius }
+        Region { shape: RegionShape.Ellipse; width: 2 * Style.windowRadius; height: 2 * Style.windowRadius }
+        Region { shape: RegionShape.Ellipse; x: window.width - 2 * Style.windowRadius
+            width: 2 * Style.windowRadius; height: 2 * Style.windowRadius }
+        Region { shape: RegionShape.Ellipse; y: window.height - 2 * Style.windowRadius
+            width: 2 * Style.windowRadius; height: 2 * Style.windowRadius }
+        Region { shape: RegionShape.Ellipse; x: window.width - 2 * Style.windowRadius
+            y: window.height - 2 * Style.windowRadius; width: 2 * Style.windowRadius; height: 2 * Style.windowRadius }
+    }
+
+    // user resizes: kept, and sent 300 ms after the last change
+    property bool userResize: false
+    property size kept: opening
+    function capture() {
+        if (maximized || fullscreen || width < minWidth || height < minHeight) return false;
+        const changed = kept.width !== width || kept.height !== height;
+        kept = Qt.size(width, height);
+        return changed;
+    }
+    function sizeChanged() {
+        Overlays.dismiss();
+        shell.lights.unhover();
+        if (userResize && capture()) saveSize.restart();
+    }
+    onWidthChanged: sizeChanged()
+    onHeightChanged: sizeChanged()
+    Timer {
+        id: saveSize
+        interval: 300
+        onTriggered: {
+            window.userResize = false;
+            window.host.window({ size: [window.kept.width, window.kept.height] });
+        }
+    }
+
+    function zoom() {
+        // KWin owns the vertical maximize and its restore geometry; the host
+        // runs the script on this process
+        userResize = false;
+        host.window({ zoom: true });
+    }
+    function closeWindow() {
+        if (closing) return;
+        closing = true;
+        saveSize.stop();
+        if (userResize) capture();
+        // the last kept size goes with the close, so a resize still inside
+        // the coalescing window is not lost
+        host.window({ size: [kept.width, kept.height] });
+        host.window({ closing: true });
+        Qt.quit();
+    }
+    function presentWindow() {
+        minimized = false;
+        if (shell.Window.window) shell.Window.window.requestActivate();
+    }
+    onClosed: closeWindow()
+    Component.onCompleted: host.window({ opened: { width: opening.width, height: opening.height, mask: true } })
+
+    Item {
+        id: shell
+        anchors.fill: parent
+        focus: true
+
+        readonly property alias lights: sidebar.lights
+        // undecorated: set before the first map, once Quickshell attaches its
+        // window (it is null at completion)
+        readonly property var backing: shell.Window.window
+        onBackingChanged: if (backing) backing.flags = backing.flags | Qt.FramelessWindowHint
+
+        Keys.onEscapePressed: Overlays.open ? Overlays.current.cancel() : window.closeWindow()
+
+        // a press on nothing in particular takes focus from a typed field
+        TapHandler {
+            onPressedChanged: if (pressed) shell.forceActiveFocus()
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            radius: Style.windowRadius
+            color: Style.shellFill
+        }
+
+        Sidebar {
+            id: sidebar
+            width: Style.sidebarWidth
+            height: parent.height
+            selected: window.section
+            changes: window.changes
+            connected: window.host.snapshot !== null
+            onSelect: section => window.section = section
+            onCloseRequested: window.closeWindow()
+            onMinimizeRequested: window.minimized = true
+            onZoomRequested: window.zoom()
+        }
+
+        SectionPane {
+            id: pane
+            x: Style.sidebarWidth
+            width: parent.width - x
+            height: parent.height
+            title: window.titles[window.section] || "Settings"
+            connected: window.connected
+            section: window.section === "appearance" ? appearance : notYet
+        }
+
+        // the double outline: a dark outer ring over a light inner hairline
+        Rectangle {
+            anchors.fill: parent
+            radius: Style.windowRadius
+            color: "transparent"
+            border.width: 2
+            border.color: Qt.rgba(1, 1, 1, 0.14)
+        }
+        Rectangle {
+            anchors.fill: parent
+            radius: Style.windowRadius
+            color: "transparent"
+            border.width: 1
+            border.color: Qt.rgba(0, 0, 0, 0.55)
+        }
+
+        WindowFrame {
+            anchors.fill: parent
+            window: window
+            titleX: pane.x + pane.columnX
+            titleWidth: pane.columnWidth
+            onResizeStarted: window.userResize = true
+            onZoom: window.zoom()
+        }
+
+        // menus and the picker open here; a press outside closes them and,
+        // unless it would move or resize the window, still reaches what it hit
+        Item {
+            id: overlays
+            anchors.fill: parent
+            Component.onCompleted: Overlays.layer = overlays
+
+            MouseArea {
+                anchors.fill: parent
+                enabled: Overlays.open
+                acceptedButtons: Qt.AllButtons
+                onPressed: mouse => {
+                    Overlays.dismiss();
+                    const frameHit = Frame.dragHandle(mouse.x, mouse.y, width)
+                        || Frame.resizeEdges(mouse.x, mouse.y, width, height) !== 0;
+                    mouse.accepted = frameHit;
+                }
+            }
+        }
+        TooltipLayer {
+            id: tips
+            Component.onCompleted: Overlays.tips = tips
+        }
+    }
+
+    Component {
+        id: appearance
+        AppearanceSection {
+            surface: window.config.surfaces
+            base: window.baseline.surfaces
+            channel: window.host.surface
+            behavior: window.config.behavior
+            behaviorBaseline: window.baseline.behavior
+            behaviorChannel: window.host.behavior
+        }
+    }
+    Component {
+        id: notYet
+        Item {
+            height: 120
+            UiText {
+                anchors.centerIn: parent
+                text: "Not in the QML Settings yet"
+                color: Style.inkLo
+            }
+        }
+    }
+}

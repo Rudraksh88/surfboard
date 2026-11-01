@@ -238,6 +238,30 @@ pub fn command(runtime: &Runtime, launch: &Launch) -> Command {
     command
 }
 
+/// Quickshell on another hosted shell of this runtime (`ui/<name>/shell.qml`:
+/// the dock surface, Settings), speaking the host's JSON lines on stdio
+/// (HostChannel lives in the native module) with lines up to `max_line`.
+pub fn hosted_shell(runtime: &Runtime, name: &str, app_id: &str, max_line: usize) -> Result<Command, String> {
+    let shell = runtime.ui.with_file_name(name).join("shell.qml");
+    if !shell.is_file() {
+        return Err(format!("missing {}", shell.display()));
+    }
+    let mut command = Command::new(&runtime.quickshell);
+    command.arg("--path").arg(&shell);
+    let mut imports = runtime.imports.clone().into_os_string();
+    if let Some(existing) = std::env::var_os("QML_IMPORT_PATH").filter(|p| !p.is_empty()) {
+        imports.push(":");
+        imports.push(existing);
+    }
+    command
+        .env("QML_IMPORT_PATH", imports)
+        .env("QS_APP_ID", app_id)
+        // HostChannel reads stdin only in a hosted process.
+        .env("SURFBOARD_STACK_HOST", "1")
+        .env("SURFBOARD_HOST_MAX_LINE", max_line.to_string());
+    Ok(command)
+}
+
 fn format_float(value: f64) -> String {
     if value.fract() == 0.0 { format!("{value:.1}") } else { format!("{value}") }
 }

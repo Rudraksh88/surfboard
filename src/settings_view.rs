@@ -14,7 +14,12 @@
 //! - `{"opened": {"width", "height", "mask"}}`: the size it opened at and
 //!   whether its input mask is attached;
 //! - `{"size": [w, h]}`: a size the user resized it to, to keep;
+//! - `{"zoom": true}`: zoom the window (the QML window asks; the WebKit
+//!   process zooms its own);
 //! - `{"closing": true}`: the window is closing.
+//!
+//! `SURFBOARD_SETTINGS_FRONTEND=qml` opens the QML Settings (slice 7,
+//! `stacks/ui/settings/`) in its own Quickshell process instead.
 
 use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader, Write};
@@ -44,7 +49,12 @@ struct Inner {
     stdin: RefCell<Option<ChildStdin>>,
     closed: Cell<bool>,
     handler: Handler,
+    pid: u32,
 }
+
+/// Longest line the QML window reads: the application catalog carries every
+/// app's icon as a data URI (several MiB with real icons).
+const MAX_LINE: usize = 64 << 20;
 
 impl SettingsView {
     /// Start the Settings process at the remembered size. `handler` gets every
@@ -54,15 +64,29 @@ impl SettingsView {
         height: i32,
         handler: impl Fn(&SettingsView, Event) + 'static,
     ) -> Option<Self> {
-        // This very binary, even once an upgrade or a rebuild has replaced
-        // the file it started from (its path then no longer opens), so the
-        // window always speaks this host's protocol. The process renames
-        // itself from "exe" (settings_window::run).
-        let spawned = std::process::Command::new("/proc/self/exe")
-            .arg0("surfboard")
-            .arg("--settings-surface")
-            .arg(width.to_string())
-            .arg(height.to_string())
+        let qml = std::env::var("SURFBOARD_SETTINGS_FRONTEND").is_ok_and(|value| value == "qml");
+        let mut command = if qml {
+            match qml_command(width, height) {
+                Ok(command) => command,
+                Err(error) => {
+                    eprintln!("[settings] could not start the QML Settings window: {error}");
+                    return None;
+                }
+            }
+        } else {
+            // This very binary, even once an upgrade or a rebuild has replaced
+            // the file it started from (its path then no longer opens), so the
+            // window always speaks this host's protocol. The process renames
+            // itself from "exe" (settings_window::run).
+            let mut command = std::process::Command::new("/proc/self/exe");
+            command
+                .arg0("surfboard")
+                .arg("--settings-surface")
+                .arg(width.to_string())
+                .arg(height.to_string());
+            command
+        };
+        let spawned = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -79,6 +103,7 @@ impl SettingsView {
             stdin: RefCell::new(child.stdin.take()),
             closed: Cell::new(false),
             handler: Rc::new(handler),
+            pid: child.id(),
         }));
         let (tx, rx) = async_channel::unbounded::<String>();
         std::thread::spawn(move || {
@@ -131,7 +156,9 @@ impl SettingsView {
     }
 
     fn receive(&self, line: &str) {
-        if let Some(event) = parse_event(line) {
+        if is_zoom(line) {
+            crate::settings_zoom::toggle(self.0.pid);
+        } else if let Some(event) = parse_event(line) {
             self.emit(event);
         }
     }
@@ -148,6 +175,26 @@ impl SettingsView {
         let handler = self.0.handler.clone();
         handler(self, event);
     }
+}
+
+/// Quickshell on the QML Settings shell, opening at `width` x `height`.
+fn qml_command(width: i32, height: i32) -> Result<std::process::Command, String> {
+    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+    let runtime = crate::stack_runtime::resolve(&executable, &|key| std::env::var_os(key))?;
+    let mut command =
+        crate::stack_runtime::hosted_shell(&runtime, "settings", "surfboard-settings-surface", MAX_LINE)?;
+    command
+        .env("SURFBOARD_SETTINGS_WIDTH", width.to_string())
+        .env("SURFBOARD_SETTINGS_HEIGHT", height.to_string())
+        // Settings' text is distance-field (stacks/ui/settings/controls/UiText.qml);
+        // grayscale like WebKit's on the translucent window, not LCD fringes
+        .env("QSG_DISTANCEFIELD_ANTIALIASING", "gray");
+    Ok(command)
+}
+
+/// The window asking the host to zoom it.
+fn is_zoom(line: &str) -> bool {
+    serde_json::from_str::<Value>(line).is_ok_and(|message| message.get("zoom").is_some())
 }
 
 /// One window → host line as an event; anything else is ignored.
@@ -198,6 +245,9 @@ mod tests {
         );
         assert_eq!(parse_event(r#"{"closing":true}"#), Some(Event::Closed));
         assert_eq!(parse_event("not json"), None);
+        assert_eq!(parse_event(r#"{"zoom":true}"#), None);
+        assert!(super::is_zoom(r#"{"zoom":true}"#));
+        assert!(!super::is_zoom(r#"{"msg":{"type":"zoom"}}"#));
         assert_eq!(parse_event(r#"{"other":1}"#), None);
     }
 }

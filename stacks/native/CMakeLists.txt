@@ -25,7 +25,8 @@ qt_add_qml_module(stacks-native
         mimeicons.h mimeicons.cpp appicons.h appicons.cpp hostchannel.h hostchannel.cpp blurshape.h blurshape.cpp)
 qt_add_shaders(stacks-native thumbnail-shaders
     PREFIX "/surfboard/stacks"
-    FILES thumbnail.frag vibrant.frag glassblob.frag edgeblur.frag backdropblur.frag dockdim.frag dockblur.frag)
+    FILES thumbnail.frag vibrant.frag glassblob.frag edgeblur.frag backdropblur.frag dockdim.frag dockblur.frag
+        boxshadow.frag clipfade.frag)
 qt6_generate_wayland_protocol_client_sources(stacks-native FILES
     "${WaylandProtocols}/staging/alpha-modifier/alpha-modifier-v1.xml")
 target_link_libraries(stacks-native PUBLIC Qt6::Quick)
@@ -46,6 +47,7 @@ install(FILES
     DESTINATION "${stack_module_dir}")
 install(DIRECTORY ../ui/ DESTINATION "${STACKS_INSTALL_DIR}/ui"
     FILES_MATCHING PATTERN "*.qml" PATTERN "*.js" PATTERN "*.mjs" PATTERN "qmldir"
+    PATTERN "*.svg" PATTERN "*.webp"
     PATTERN "*Test.qml" EXCLUDE PATTERN "tests" EXCLUDE)
 
 include(CTest)

@@ -1,0 +1,8 @@
+singleton Style 1.0 Style.qml
+singleton Overlays 1.0 Overlays.qml
+Host 1.0 Host.qml
+SettingsWindow 1.0 SettingsWindow.qml
+Sidebar 1.0 Sidebar.qml
+SectionPane 1.0 SectionPane.qml
+TrafficLights 1.0 TrafficLights.qml
+WindowFrame 1.0 WindowFrame.qml

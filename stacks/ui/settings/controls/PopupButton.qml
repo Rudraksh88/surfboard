@@ -20,7 +20,9 @@ Item {
         return -1;
     }
 
-    implicitWidth: Math.max(compact ? 76 : 110, 12 + Math.ceil(label.implicitWidth) + 8 + 20 + 2)
+    // WebKit sizes the button from the label's advance in its 1/64 px layout
+    // units (a whole px made "Dodge windows" 0.9 px wider than the page's)
+    implicitWidth: Math.max(compact ? 76 : 110, 12 + Math.ceil(label.implicitWidth * 64) / 64 + 8 + 20 + 2)
     implicitHeight: compact ? 22 : 24
 
     function toggle() {

@@ -1185,7 +1185,7 @@ The user saw the count off centre and pixellated (the asterisk was crisp).
   take the host about 7 MiB lower, from the trim experiment) and folding the
   dock into the stacks process.
 
-## Slice 7 log — 2026-11-01 (Settings to QML; stage 1 = releases 86–88)
+## Slice 7 log — 2026-11-01 (Settings to QML; stages 1–2 = releases 86–89)
 
 **Decisions (user, 2026-11-01), from the measurements below:**
 
@@ -1388,9 +1388,81 @@ Appearance is right on point. Looks exactly the same." Two nits:
   a drag paused for over 300 ms; opening-size fitting uses the first screen.
   These and the deferred work below are outside this patch.
 
+**Stage 2 — 2026-11-02 (package release 89): Layout, Behavior, Window
+previews.**
+
+- Code: `sections/LayoutSection.qml`, `BehaviorSection.qml` and
+  `PreviewsSection.qml`, and a new `controls/LinkRow.qml` (with
+  `assets/glyphs/link-chevron.svg`). `SettingsWindow.qml` maps section ids to
+  their components and sends `dockmode` and `setpreviewsingle`, skipping an
+  unchanged value as the page did.
+- Messages, as the page sent them:
+  - the Layout, Timing, Windows and Popup size resets commit their fields'
+    baseline values as one patch;
+  - the visibility rows preview and commit the whole `visibility` object with
+    their field replaced (an adapter channel in the section), merged into
+    the host's object rather than the row's draft;
+  - the Dock reset commits `launch_animation` only when it differs, and sends
+    `dockmode` only when the mode differs;
+  - Dock style and Single-window previews are rows without a channel: their
+    commit, the changed dot's restore included, goes out as the page's
+    message.
+- Tests: `tests/tst_SettingsSections.qml`, 13 cases in the same
+  `settings-controls-test` (24 in all), on a recording channel. They cover
+  whole-object visibility commits, which visibility rows each mode shows,
+  each group reset's patch, Dock style as a message, Layout's coupled
+  indicator ranges collapsing, the single-window toggle and reset, and the
+  link's navigation. A JS object passed to `createObject` reads back from
+  its `var` property as a copy, so the tests keep their own reference to
+  the log.
+- Parity (rig `settingspages`; WebKit `web-s7p2`/`web-s7p3`, QML
+  `qml-s7p2`/`qml-s7p3`):
+  - Eleven states: Layout top, ghost tooltip and bottom; Behavior top,
+    pop-up hover, menu and bottom; Window previews top, link hover and after
+    the link; Appearance at its end. 1.5–2.8 % of the pane's pixels differ by
+    more than 8 levels, the stage-1 level (Appearance top: 2.7 %): knob
+    edges, text antialiasing, the card edge's half-pixel snap.
+  - Fixed: a pop-up button wider than its 110 px minimum ("Dodge windows")
+    came out 0.9 px wider than WebKit's. QML rounded the label up to a whole
+    px; WebKit sizes it in its 1/64 px layout units. The edge pixel now
+    reads 57 levels against WebKit's 55 (it was 38).
+  - The link row's hover tint matches (median (38, 38, 39) in both). Its
+    chevron lands on the CSS box's centre (841.5 device px); WebKit's sits
+    0.7 device px lower. A vector path measured the same as the raster, so
+    the raster stays.
+  - Scroll end: WebKit keeps `scrollTop` in whole CSS px (10.7 reads back as
+    10 in a WebKitGTK 2.52 probe of the built page). The page's 16 % wheel
+    lerp then truncates to nothing once about 6 px remain: it stalls at 166
+    of 172 on Behavior and keeps spinning no-op frames. QML reaches the true
+    end, so its bottom shots sit 6 px (9 device px) higher on Behavior and
+    Appearance. User decision: keep the true end.
+- End to end (rig `settingsedits`: WebKit `web-s7e1`, QML `qml-s7e1`, package
+  `qml-pkg89`). Twelve actions give the same saved-config sequence in all
+  three runs: the Behavior mode menu and the visibility reset, the Dock
+  style menu and its reset, Current desktop only and its reset,
+  Single-window previews and its reset, a stepper step and the Popup size
+  reset, and the Icons reset.
+- Memory (memprobe, standalone, opening on each section, two runs each):
+
+  | Opening section | PSS (MiB) | VRAM (MiB) |
+  |---|---|---|
+  | Appearance | 138–169 | 133–137 |
+  | Layout | 120–121 | 116–118 |
+  | Behavior | 120–121 | 129–131 |
+  | Window previews | 118–119 | 116–118 |
+
+- Installed layout (`qml-pkg89`, the extracted package): pages, edits and
+  lifecycle pass, the Settings logs have no QML warnings, and the shots
+  equal the checkout run's within one level.
+- User decision: keyboard focus rings, Tab order and keyboard scrolling land
+  in one pass for every section, after stage 4 and before QML becomes the
+  default.
+- Live, release 89 (user, 2026-11-02): verified, no nits.
+
 **Not covered yet:**
 
-- keyboard focus rings and Tab order, and keyboard scrolling of the column;
+- keyboard focus rings and Tab order, and keyboard scrolling of the column
+  (one pass before stage 5, user decision);
 - the tooltip and menu colours are measured over the sidebar and content
   backgrounds, not derived;
 - under valgrind (offscreen, software) Quickshell crashed once in

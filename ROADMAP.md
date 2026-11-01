@@ -91,9 +91,11 @@ commit when you do.
   634–666 MiB for the tree against WebKit's 757, and nothing stays after
   close. Release 88 fixes stale slider commits, picker cancellation during
   a drag and colour-well toggling, with QML interaction tests in the native
-  checks (user-verified 2026-11-02). Next stages: Layout/Behavior/Window
-  previews, then Files and menus/Stacks, then Presets/Advanced/Updates, then
-  QML by default.
+  checks (user-verified 2026-11-02). Stage 2 (release 89, user-verified
+  2026-11-02): Layout, Behavior and Window previews, matched against WebKit
+  in the rig, with their messages checked end to end. Next stages: Files and
+  menus/Stacks, then Presets/Advanced/Updates, then keyboard focus and Tab
+  order for every section, then QML by default.
   Later, measured: the host diet and folding the dock into the stacks
   process.
 

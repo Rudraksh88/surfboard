@@ -21,6 +21,7 @@ FloatingWindow {
     readonly property var baseline: host.snapshot ? host.snapshot.baseline : null
     readonly property bool connected: config !== null && baseline !== null
     readonly property var changes: Baseline.changedSections(config, baseline)
+    readonly property string dockMode: config && config.dock_mode ? config.dock_mode : "floating"
     readonly property var titles: ({
         appearance: "Appearance", layout: "Layout", behavior: "Behavior",
         previews: "Window previews", files: "Files and menus", stacks: "Stacks",
@@ -92,6 +93,15 @@ FloatingWindow {
         }
     }
 
+    // the page's own messages for the two settings outside the channels
+    function setDockMode(mode) {
+        if (mode !== dockMode) host.send({ type: "dockmode", mode: mode });
+    }
+    function setPreviewSingle(enabled) {
+        if (enabled !== (config && config.thumb_single_window === true))
+            host.send({ type: "setpreviewsingle", enabled: enabled });
+    }
+
     function zoom() {
         // KWin owns the vertical maximize and its restore geometry; the host
         // runs the script on this process
@@ -160,7 +170,8 @@ FloatingWindow {
             height: parent.height
             title: window.titles[window.section] || "Settings"
             connected: window.connected
-            section: window.section === "appearance" ? appearance : notYet
+            section: ({ appearance: appearance, layout: layoutPage, behavior: behaviorPage,
+                        previews: previewsPage })[window.section] || notYet
         }
 
         // the double outline: a dark outer ring over a light inner hairline
@@ -206,6 +217,37 @@ FloatingWindow {
             behavior: window.config.behavior
             behaviorBaseline: window.baseline.behavior
             behaviorChannel: window.host.behavior
+        }
+    }
+    Component {
+        id: layoutPage
+        LayoutSection {
+            layout: window.config.layout
+            base: window.baseline.layout
+            channel: window.host.layout
+        }
+    }
+    Component {
+        id: behaviorPage
+        BehaviorSection {
+            behavior: window.config.behavior
+            base: window.baseline.behavior
+            channel: window.host.behavior
+            dockMode: window.dockMode
+            baselineDockMode: window.baseline.dock_mode
+            onDockModeChosen: mode => window.setDockMode(mode)
+        }
+    }
+    Component {
+        id: previewsPage
+        PreviewsSection {
+            previews: window.config.window_previews
+            base: window.baseline.window_previews
+            channel: window.host.windowPreview
+            single: window.config.thumb_single_window === true
+            baselineSingle: window.baseline.thumb_single_window === true
+            onSingleChosen: enabled => window.setPreviewSingle(enabled)
+            onNavigate: target => window.section = target
         }
     }
     Component {

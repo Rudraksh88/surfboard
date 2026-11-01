@@ -3,7 +3,6 @@ import Quickshell
 import "controls"
 import "sections"
 import "lib/settings-baseline.mjs" as Baseline
-import "lib/window-frame.mjs" as Frame
 
 // The Settings window (docs/qml-dock-port.md, slice 7): an undecorated
 // xdg-toplevel with the app id surfboard-settings-surface (the shell's
@@ -189,24 +188,8 @@ FloatingWindow {
             onZoom: window.zoom()
         }
 
-        // menus and the picker open here; a press outside closes them and,
-        // unless it would move or resize the window, still reaches what it hit
-        Item {
-            id: overlays
+        OverlayLayer {
             anchors.fill: parent
-            Component.onCompleted: Overlays.layer = overlays
-
-            MouseArea {
-                anchors.fill: parent
-                enabled: Overlays.open
-                acceptedButtons: Qt.AllButtons
-                onPressed: mouse => {
-                    Overlays.dismiss();
-                    const frameHit = Frame.dragHandle(mouse.x, mouse.y, width)
-                        || Frame.resizeEdges(mouse.x, mouse.y, width, height) !== 0;
-                    mouse.accepted = frameHit;
-                }
-            }
         }
         TooltipLayer {
             id: tips

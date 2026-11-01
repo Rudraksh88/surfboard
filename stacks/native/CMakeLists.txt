@@ -52,7 +52,7 @@ install(DIRECTORY ../ui/ DESTINATION "${STACKS_INSTALL_DIR}/ui"
 
 include(CTest)
 if(BUILD_TESTING)
-    find_package(Qt6 REQUIRED COMPONENTS Test)
+    find_package(Qt6 REQUIRED COMPONENTS Test QuickTest)
     qt_add_executable(framecompletion-test framecompletion_test.cpp)
     target_link_libraries(framecompletion-test PRIVATE stacks-native Qt6::Test Qt6::Quick)
     add_test(NAME framecompletion COMMAND framecompletion-test)
@@ -93,5 +93,14 @@ if(BUILD_TESTING)
     add_dependencies(gridscroll-test stacks-nativeplugin)
     add_test(NAME gridscroll COMMAND gridscroll-test)
     set_tests_properties(gridscroll PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 30)
+    qt_add_executable(settings-controls-test settings_controls_test.cpp)
+    target_link_libraries(settings-controls-test PRIVATE Qt6::QuickTest Qt6::Quick)
+    target_compile_definitions(settings-controls-test PRIVATE
+        QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../ui/settings/tests"
+        STACKS_IMPORTS="${CMAKE_BINARY_DIR}")
+    add_dependencies(settings-controls-test stacks-nativeplugin)
+    add_test(NAME settingscontrols COMMAND settings-controls-test)
+    set_tests_properties(settingscontrols PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 30)
 endif()

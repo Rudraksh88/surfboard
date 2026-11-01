@@ -46,8 +46,12 @@ FormRow {
     function commitSlider() {
         idle.stop();
         if (!editing) return;
+        // Clearing editing synchronously syncs the last host echo. Keep the
+        // final input for both the commit and the display until its echo lands.
+        const next = draft;
         editing = false;
-        sendCommit(draft);
+        draft = next;
+        sendCommit(next);
     }
     function typedInput(raw) {
         editing = true;

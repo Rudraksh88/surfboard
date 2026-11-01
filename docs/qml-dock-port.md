@@ -1185,7 +1185,7 @@ The user saw the count off centre and pixellated (the asterisk was crisp).
   take the host about 7 MiB lower, from the trim experiment) and folding the
   dock into the stacks process.
 
-## Slice 7 log — 2026-11-01 (Settings to QML; stage 1 = releases 86–87)
+## Slice 7 log — 2026-11-01 (Settings to QML; stage 1 = releases 86–88)
 
 **Decisions (user, 2026-11-01), from the measurements below:**
 
@@ -1347,6 +1347,46 @@ Appearance is right on point. Looks exactly the same." Two nits:
   exact centre: within 0.3 device px, closer than WebKit's (−0.2 to −0.4).
   Their half-black is the dot's colour at half value, opaque, so the close
   glyph's crossing strokes do not double up.
+
+**Stage 1 review fixes — 2026-11-02 (package release 88):**
+
+- Slider release and the idle commit keep the final draft before clearing
+  `editing`: QML synchronously resynced the previous host echo there and
+  committed it instead. The final draft stays displayed until the next echo;
+  canonical updates still take over after release.
+- A closing colour picker ends its drag and disables input before its
+  130 ms exit animation. Escape's restore therefore survives a mouse release
+  during that animation; ordinary drag releases still commit once.
+- `OverlayLayer.qml` owns the window's dismissal catcher. A press on the
+  active overlay's anchor dismisses and consumes the click, preventing the
+  colour well from immediately reopening its picker. Other content clicks
+  still pass through; header and resize presses remain consumed.
+- `settings-controls-test` runs the actual QML controls and overlay layer
+  through Qt Quick Test, included in CTest and the package checks. Nine
+  interaction cases cover release and idle commits before a host echo, a
+  later canonical clamp, well toggling and switching, outside dismissal in
+  content/header/edge regions, Escape during a held colour drag, and normal
+  drag commits. Before the fixes, four cases failed (the two slider paths,
+  well toggling and Escape during drag); all pass afterward.
+- Release build, Rust/frontend/Node tests, all eight native CTest suites,
+  `scripts/stacks-run.sh --check`, and `makepkg -f -c --nodeps` pass. The
+  package contains the extracted overlay component and excludes the tests.
+- Installed-layout Wayland rig `qml-pkg88-fixes` (the extracted package,
+  1.5 scale): picker/menu open and Escape, drag, edge resize, zoom/restore,
+  minimize/activate and close/reopen pass; 946 × 988 is saved and restored.
+  No Settings process remains after close or 3 s after killing the host.
+  The three Settings instance logs have no QML binding/type errors (the
+  rig's theme and portal warnings remain). Against `qml-pkg87`, the window's
+  top/picker/menu crops differ at 27/25/31 physical pixels respectively,
+  by at most one channel level.
+- Live, release 88 (user, 2026-11-02): fixes verified ("Rest is perfect").
+  A rapid double-click on a well opens then dismisses the picker before it
+  necessarily paints a frame. Keep each click as an immediate toggle;
+  animation-time input locking would delay ordinary interaction for this
+  remote edge case.
+- Remaining review flags: the inherited resize-idle timer can stop tracking
+  a drag paused for over 300 ms; opening-size fitting uses the first screen.
+  These and the deferred work below are outside this patch.
 
 **Not covered yet:**
 

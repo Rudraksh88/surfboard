@@ -89,8 +89,11 @@ commit when you do.
   the window-light glyphs): the window, its chrome, the sidebar, the scroll
   pane and Appearance; in the rig, Settings open is
   634–666 MiB for the tree against WebKit's 757, and nothing stays after
-  close. Next stages: Layout/Behavior/Window previews, then Files and
-  menus/Stacks, then Presets/Advanced/Updates, then QML by default.
+  close. Release 88 fixes stale slider commits, picker cancellation during
+  a drag and colour-well toggling, with QML interaction tests in the native
+  checks (user-verified 2026-11-02). Next stages: Layout/Behavior/Window
+  previews, then Files and menus/Stacks, then Presets/Advanced/Updates, then
+  QML by default.
   Later, measured: the host diet and folding the dock into the stacks
   process.
 

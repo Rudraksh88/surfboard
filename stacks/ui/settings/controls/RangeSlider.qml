@@ -7,6 +7,7 @@ import ".."
 // the knob's centre under the pointer and snaps to the step, as WebKit does.
 Item {
     id: slider
+    objectName: "valueSlider"
 
     property real value: 0
     property real min: 0

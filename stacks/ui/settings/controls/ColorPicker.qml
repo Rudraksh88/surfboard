@@ -10,6 +10,7 @@ Item {
     id: picker
 
     property ColorWell well
+    readonly property Item anchor: well
     property bool above: false
     property real shown: 0
     readonly property var presets: ["#FFFFFF", "#D1D1D6", "#8E8E93", "#3A3A3C", "#000000", "#FF453A",
@@ -20,6 +21,11 @@ Item {
     function close() { well.hide(true); }
     function cancel() { well.hide(false); }
     function leave() {
+        // End the gesture before disabling input: cancellation of its grab
+        // must not commit, and a later release must not undo Escape's restore.
+        field.dragging = false;
+        enabled = false;
+        entering.stop();
         leaving.start();
     }
 
@@ -95,6 +101,7 @@ Item {
         // saturation (x) and brightness (y) over the hue
         Item {
             id: field
+            objectName: "saturationField"
             width: picker.inner
             height: 142
             property bool dragging: false

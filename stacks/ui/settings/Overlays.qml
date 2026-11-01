@@ -8,7 +8,7 @@ import QtQuick
 QtObject {
     property Item layer: null
     property Item tips: null
-    // the open menu or picker: an item with close()
+    // the open menu or picker: an item with close(), cancel() and an anchor
     property var current: null
     readonly property bool open: current !== null
 

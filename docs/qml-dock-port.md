@@ -1635,6 +1635,15 @@ previews.**
   decoder thread is intentionally shared across window opens; cancellation
   of a blocked decode is checked by the coordinated Rust tests, not the rig.
 
+**Decoder panic guard — 2026-11-03 (package release 93):** the shared decoder
+lives as long as the host, so a panic while decoding one catalogue would have
+ended its thread and left every later catalogue waiting (Files without app
+rows until the host restarted). The worker now catches a panic in
+`process`, logs it and drops that catalogue, whose window keeps the one it
+had; the next request decodes normally. A worker test covers it. Installed
+layout `qml-pkg93`: the eleven saved-config states equal WebKit's and the
+shots equal release 91's. User-verified.
+
 **Not covered yet:**
 
 - keyboard focus rings and Tab order, and keyboard scrolling of the column

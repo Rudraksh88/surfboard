@@ -1,7 +1,9 @@
 //! One decoder for all Settings windows: one active catalogue and at most
 //! one queued replacement. Request guards cancel work on supersession, close
 //! or drop. Finished icons stay cached even when their catalogue is cancelled.
+//! A catalogue whose decoding panics is dropped; the decoder carries on.
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
 
@@ -62,10 +64,17 @@ impl Worker {
                 };
                 // Never hold the queue lock while decoding. Cancelling or
                 // replacing a request on the GTK thread must stay immediate.
+                // This is the host's only decoder: a panic in one catalogue
+                // drops that catalogue (its window keeps the one it had) and
+                // the worker serves the next request.
                 if !job.cancelled.load(Ordering::Relaxed) {
-                    if let Some(output) = process(&job.json, &job.cancelled) {
-                        if !job.cancelled.load(Ordering::Relaxed) {
+                    match catch_unwind(AssertUnwindSafe(|| process(&job.json, &job.cancelled))) {
+                        Ok(Some(output)) if !job.cancelled.load(Ordering::Relaxed) => {
                             let _ = job.result.try_send(output);
+                        }
+                        Ok(_) => {}
+                        Err(_) => {
+                            eprintln!("[settings-icons] a catalogue's icons panicked; it was dropped")
                         }
                     }
                 }
@@ -179,6 +188,20 @@ mod tests {
         drop(guard);
         release.send(()).unwrap();
         assert!(result.recv_blocking().is_err());
+    }
+
+    #[test]
+    fn a_panicking_catalogue_is_dropped_and_the_worker_keeps_serving() {
+        let worker = Worker::new(|json, _| {
+            if json == "bad" {
+                panic!("decoder failure");
+            }
+            Some(json.to_string())
+        });
+        let (_bad_guard, bad) = worker.request("bad".into());
+        assert!(bad.recv_blocking().is_err(), "the panicking catalogue sends no result");
+        let (_guard, good) = worker.request("good".into());
+        assert_eq!(good.recv_blocking().unwrap(), "good");
     }
 
     #[test]

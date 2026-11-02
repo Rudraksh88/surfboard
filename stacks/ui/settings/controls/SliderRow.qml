@@ -28,11 +28,21 @@ FormRow {
         const next = Slider.shown(value, min, max);
         if (next !== null) draft = next;
     }
+    // A normalized echo can keep the same number (e.g. 60.4 rounds to 60).
+    // Its new source object must still replace an already-finished draft.
+    onSourceChanged: sync()
     onValueChanged: sync()
     onMinChanged: sync()
     onMaxChanged: sync()
     onEditingChanged: sync()
     Component.onCompleted: sync()
+    onCancelEdit: {
+        idle.stop();
+        typed = null;
+        editing = false;
+        sync();
+        field.refresh();
+    }
 
     // the slider and stepper path: live preview plus the idle commit
     function schedule(raw) {
@@ -46,10 +56,11 @@ FormRow {
     function commitSlider() {
         idle.stop();
         if (!editing) return;
-        // Clearing editing synchronously syncs the last host echo. Keep the
-        // final input for both the commit and the display until its echo lands.
-        const next = draft;
+        // Bounds can shrink during an edit (the indicator's coupled range).
+        // Keep the bounded input before clearing editing resyncs the host echo.
+        const next = Slider.shown(draft, min, max);
         editing = false;
+        if (next === null) return;
         draft = next;
         sendCommit(next);
     }

@@ -93,9 +93,11 @@ commit when you do.
   a drag and colour-well toggling, with QML interaction tests in the native
   checks (user-verified 2026-11-02). Stage 2 (release 89, user-verified
   2026-11-02): Layout, Behavior and Window previews, matched against WebKit
-  in the rig, with their messages checked end to end. Next stages: Files and
-  menus/Stacks, then Presets/Advanced/Updates, then keyboard focus and Tab
-  order for every section, then QML by default.
+  in the rig, with their messages checked end to end. Release 90 hardens
+  group/per-row restores, coupled slider clamps and sparse visibility edits,
+  with canonical-echo interaction tests (user-verified 2026-11-02). Next
+  stages: Files and menus/Stacks, then Presets/Advanced/Updates, then keyboard
+  focus and Tab order for every section, then QML by default.
   Later, measured: the host diet and folding the dock into the stacks
   process.
 

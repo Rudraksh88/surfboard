@@ -1185,7 +1185,7 @@ The user saw the count off centre and pixellated (the asterisk was crisp).
   take the host about 7 MiB lower, from the trim experiment) and folding the
   dock into the stacks process.
 
-## Slice 7 log — 2026-11-01 (Settings to QML; stages 1–2 = releases 86–89)
+## Slice 7 log — 2026-11-01 (Settings to QML; stages 1–2 = releases 86–90)
 
 **Decisions (user, 2026-11-01), from the measurements below:**
 
@@ -1458,6 +1458,47 @@ previews.**
   in one pass for every section, after stage 4 and before QML becomes the
   default.
 - Live, release 89 (user, 2026-11-02): verified, no nits.
+
+**Stage 2 review fixes — 2026-11-02 (package release 90):**
+
+- A group reset cancels its rows' unfinished edits, including rows inside a
+  nested column such as `PlateRows`. `FormRow.cancelEdit` is the shared
+  notification; `SliderRow` stops its idle timer, drops typed text and
+  resyncs. Changed-dot restores cancel their own row too. The channel's
+  queued-preview cancellation alone did not stop a row committing its old
+  draft 220 ms after a reset. Other groups' unfinished edits stay active.
+- Slider release and idle commits bound the final draft against the current
+  range. Indicator size can shrink the offset's maximum while its edit is
+  pending, including collapsing it to zero. Rows also resync on a new source
+  object after editing, so an echo that normalizes to the same canonical
+  number (60.4 → 60 when the previous value was 60) replaces the draft.
+- Visibility rows use the standard `path: ["visibility"]` and send sparse
+  nested patches. Rust already accepts these. This supersedes the stage 2
+  whole-object adapter, which copied unrelated fields from a stale snapshot
+  and could undo an independent edit before its echo arrived. The group's
+  reset still restores its complete baseline object.
+- `tests/tst_SettingsEdits.qml` exercises the real sections and patch channel
+  with a controllable frame clock and canonical echoes. Eleven cases cover
+  group resets by click and by signal, per-row restores, keeping another
+  group's edit, smaller/collapsed indicator bounds, an unchanged numeric
+  echo, and independent visibility commits/coalesced previews before their
+  echoes. Ten failed before the fixes; all pass afterward. The Settings
+  suite now has 31 interaction cases (37 reported passes including each
+  test case's setup and teardown).
+- Release build, Rust/frontend/Node tests, all eight native CTest suites,
+  `scripts/stacks-run.sh --check`, and `makepkg -f -c --nodeps` pass. The
+  extracted package's controls and Behavior section match the working tree;
+  the QML test fixtures are excluded from the package.
+- Installed-layout Wayland rig `qml-pkg90-fixes`, at 1.5 scale: Appearance
+  picker/menu, stage 2 pages, saved edits and lifecycle pass. All 12 recorded
+  config states equal `qml-pkg89`. Drag, edge resize, zoom/restore,
+  minimize/activate, close/reopen at 946 × 988 and host-kill teardown pass;
+  no Settings process survives close or 3 s after killing the host. All five
+  Settings instance logs have no QML binding/type errors (the rig's theme
+  and portal warnings remain). Six Layout/Behavior/Previews window crops
+  differ from release 89 at 15–52 physical pixels each, by at most one
+  channel level.
+- Live, release 90 (user, 2026-11-02): verified ("perfect").
 
 **Not covered yet:**
 

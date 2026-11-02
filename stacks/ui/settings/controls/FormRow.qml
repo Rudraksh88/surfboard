@@ -30,6 +30,9 @@ Item {
     default property alias control: trailing.data
     signal preview(var value)
     signal commit(var value)
+    // A restore replaces an unfinished edit; controls drop their local timers
+    // and text before the new canonical value arrives.
+    signal cancelEdit()
 
     function sendPreview(value) {
         preview(value);
@@ -88,7 +91,10 @@ Item {
                 from: row.baseValue
                 to: row.current
                 format: row.format
-                onRestore: value => row.sendCommit(value)
+                onRestore: value => {
+                    row.cancelEdit();
+                    row.sendCommit(value);
+                }
             }
         }
         Timer {

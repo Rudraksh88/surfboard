@@ -26,18 +26,6 @@ Column {
     readonly property var timingFields: ["hover_delay_ms", "thumbnail_dwell_ms", "thumbnail_grace_ms"]
     readonly property bool timingChanged: timingFields.some(f => behavior[f] !== base[f])
 
-    // The visibility rows preview and commit the whole object with their
-    // field replaced, as the page did ({...visibility, [field]: value}).
-    function withVisibility(field, value) {
-        const next = Object.assign({}, visibility);
-        next[field] = value;
-        return next;
-    }
-    readonly property var visibilityChannel: ({
-        preview: (field, value) => section.channel.preview("visibility", section.withVisibility(field, value)),
-        commit: (field, value) => section.channel.commit("visibility", section.withVisibility(field, value)),
-    })
-
     spacing: 22
 
     GroupBlock {
@@ -47,7 +35,7 @@ Column {
         resetTip: resettable ? "Restore visibility baseline" : "Visibility matches the preset baseline"
         onReset: section.channel.commitPatch({ visibility: Object.assign({}, section.baseVisibility) })
         footnote: "Always visible reserves workspace. The other modes let windows use the full screen."
-        PopupRow { source: section.visibility; base: section.baseVisibility; channel: section.visibilityChannel
+        PopupRow { source: section.visibility; base: section.baseVisibility; channel: section.channel; path: ["visibility"]
             key: "mode"; label: "Behavior mode"; hint: "How the dock shares the screen with windows"
             options: [
                 { value: "always_visible", label: "Always visible" },
@@ -56,34 +44,34 @@ Column {
                 { value: "auto_hide", label: "Auto hide" },
             ] }
         ToggleRow { visible: section.hides
-            source: section.visibility; base: section.baseVisibility; channel: section.visibilityChannel
+            source: section.visibility; base: section.baseVisibility; channel: section.channel; path: ["visibility"]
             key: "edge_span_dynamic"; label: "Match dock width"; hint: "Reveal target follows the dock's current width" }
         SliderRow { visible: section.hides && !section.visibility.edge_span_dynamic
-            source: section.visibility; base: section.baseVisibility; channel: section.visibilityChannel
+            source: section.visibility; base: section.baseVisibility; channel: section.channel; path: ["visibility"]
             key: "edge_span_px"; label: "Edge span"; hint: "Width of the centered reveal target"
             min: 64; max: 3840; step: 16; unit: "px" }
         SliderRow { visible: section.hides
-            source: section.visibility; base: section.baseVisibility; channel: section.visibilityChannel
+            source: section.visibility; base: section.baseVisibility; channel: section.channel; path: ["visibility"]
             key: "edge_sensitivity_px"; label: "Edge sensitivity"; hint: "Reveal target depth above the screen edge"
             min: 1; max: 64; unit: "px" }
         SliderRow { visible: section.hides
-            source: section.visibility; base: section.baseVisibility; channel: section.visibilityChannel
+            source: section.visibility; base: section.baseVisibility; channel: section.channel; path: ["visibility"]
             key: "reveal_delay_ms"; label: "Reveal delay"; hint: "Time held at the edge before showing"
             min: 0; max: 2000; step: 25; unit: "ms" }
         SliderRow { visible: section.hides
-            source: section.visibility; base: section.baseVisibility; channel: section.visibilityChannel
+            source: section.visibility; base: section.baseVisibility; channel: section.channel; path: ["visibility"]
             key: "hide_delay_ms"; label: "Hide delay"; hint: "Grace period after leaving the dock"
             min: 0; max: 5000; step: 25; unit: "ms" }
         SliderRow { visible: section.hides && section.visibility.mode === "dodge_windows"
-            source: section.visibility; base: section.baseVisibility; channel: section.visibilityChannel
+            source: section.visibility; base: section.baseVisibility; channel: section.channel; path: ["visibility"]
             key: "dodge_gap_px"; label: "Dodge clearance"; hint: "Extra gap kept clear around the dock"
             min: 0; max: 64; unit: "px" }
         SliderRow { visible: section.hides
-            source: section.visibility; base: section.baseVisibility; channel: section.visibilityChannel
+            source: section.visibility; base: section.baseVisibility; channel: section.channel; path: ["visibility"]
             key: "animation_ms"; label: "Slide duration"; hint: "Time taken to reveal or hide"
             min: 0; max: 1000; step: 10; unit: "ms" }
         ToggleRow { visible: section.hides
-            source: section.visibility; base: section.baseVisibility; channel: section.visibilityChannel
+            source: section.visibility; base: section.baseVisibility; channel: section.channel; path: ["visibility"]
             key: "settings_reveal"; label: "Show while tuning"; hint: "Keep the dock revealed while this window is open" }
     }
 

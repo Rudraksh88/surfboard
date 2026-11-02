@@ -111,24 +111,16 @@ Item {
             return [section, channel.log];
         }
 
-        function test_visibilityRowsSendTheWholeObject() {
+        function test_visibilityRowsSendSparseFieldPatches() {
             const [section, log] = behaviorSection();
             const slide = row(section, "Slide duration");
             verify(slide.changed);
             slide.schedule(500);
             tryCompare(log, "length", 2);
-            compare(log[0][0], "preview");
-            compare(log[0][1], "visibility");
-            compare(log[1][0], "commit");
-            compare(log[1][1], "visibility");
-            const sent = log[1][2];
-            compare(Object.keys(sent).length, Object.keys(canvas.visibility).length);
-            compare(sent.animation_ms, 500);
-            compare(sent.mode, "dodge_windows");
-            compare(sent.edge_span_px, 1360);
+            compare(JSON.stringify(log[0]), JSON.stringify(["preview", "visibility", "animation_ms", 500]));
+            compare(JSON.stringify(log[1]), JSON.stringify(["commit", "visibility", "animation_ms", 500]));
             row(section, "Behavior mode").sendCommit("auto_hide");
-            compare(log[2][2].mode, "auto_hide");
-            compare(log[2][2].animation_ms, 280, "the row merges into the host's object, not its draft");
+            compare(JSON.stringify(log[2]), JSON.stringify(["commit", "visibility", "mode", "auto_hide"]));
         }
 
         function test_visibilityRowsFollowTheMode_data() {

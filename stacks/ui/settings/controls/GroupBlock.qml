@@ -13,6 +13,17 @@ Column {
     default property alias rows: card.data
     signal reset()
 
+    // Cancel only this group's rows, including rows nested in PlateRows.
+    // A channel reset clears queued previews but cannot stop a row's timer.
+    function cancelEdits(item) {
+        if (typeof item.cancelEdit === "function") {
+            item.cancelEdit();
+            return;
+        }
+        for (const child of item.children || []) cancelEdits(child);
+    }
+    onReset: cancelEdits(card)
+
     spacing: 7
 
     Item {

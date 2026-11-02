@@ -1531,8 +1531,8 @@ previews.**
   test fails on any relative import that leaves `stacks/ui/settings/`.
 - Tests: `tests/tst_SettingsFilesStacks.qml`, 10 cases on a recording channel:
   the rows' commits and resets with missing-field defaults, the rule list
-  (catalog plus rule-only ids, sorted case-insensitively by QV4's
-  `localeCompare` as WebKit did), the search and its empty row, rule choices
+  (catalog plus rule-only ids, sorted by name using QV4's `localeCompare`),
+  the search and its empty row, rule choices
   and Add, rows kept across echoes, Match dock plate and the glass rows,
   selection rows, Size limit, every reset target, and the cache hint
   ("1,024"). The Settings suite reports 49 passes.
@@ -1593,6 +1593,47 @@ previews.**
   sidebar's Layout dot (that run had reset Icons first). Memory there:
   Appearance 168, Files 178, Stacks 177 MiB PSS.
 - Live, release 91 (user, 2026-11-02): verified ("Right on point").
+
+**Stage 3 review fixes — 2026-11-03 (package release 92):**
+
+- When Match dock plate hides the Grid's own glass rows, they cancel their
+  unfinished edits through the existing `cancelEdit` contract. A stepper's
+  old 220 ms timer could otherwise overwrite the fresh plate copy after a
+  quick on/off toggle. Only the glass rows cancel; other groups' edits stay
+  active.
+- The native Settings test runner pins `QLocale` to English/United States
+  before creating the QML engine. The rule-order assertion had assumed that
+  locale's ordering of "kitty" and "Konsole"; under `C.UTF-8`, the required
+  check failed. Rule assertions find applications by id. Production Settings
+  keeps the user's locale and its existing `localeCompare` ordering.
+- `src/settings_icons/worker.rs` owns one shared decoder for the host, with at
+  most one active catalogue and one queued replacement. New requests cancel
+  the active catalogue and replace queued work immediately. Each Settings
+  view holds a request guard, dropped on replacement, close or destruction;
+  the generation check still guards delivery. Cancellation stops before the
+  next icon; an in-progress gdk-pixbuf decode finishes and its rendering stays
+  cached. No decoder runs on the GTK thread.
+- Four canonical-echo QML regressions cover returning to matching and making
+  a fresh copy, with a preview either sent or still queued, while a Fan edit
+  remains pending. All four failed before the fix; the Settings suite now
+  reports 53 passes under both `C.UTF-8` and `en_US.UTF-8`. Three coordinated
+  worker tests cover replacing pending work while decoding is blocked,
+  cancellation during the final decode, and cancelling a queued request;
+  another checks that the icon walker stops after the current icon.
+- Release build, Rust/frontend/Node tests, all eight native CTest suites,
+  `scripts/stacks-run.sh --check` and `makepkg -f -c --nodeps` pass. The package
+  carries the fixed glass rows and excludes the QML test fixtures.
+- Installed-layout Wayland rig `qml-pkg92-fixes` (1.5 scale, `C.UTF-8`): all
+  eleven Files/Stacks saved-config states equal release 91. Drag, edge resize,
+  vertical zoom/restore, minimize/activate, close/reopen at 946 × 988 and
+  host-kill teardown pass; nothing remains after close or 3 s after killing
+  the host. The reference-locale run `qml-pkg92-en` (`en_US.UTF-8`) matches all
+  eleven states too. Its thirteen pane crops preserve the release 91 layout:
+  Files has at most 138 pixels differing by more than 8 levels (bottom),
+  search/no-match differ by at most one level, and Stacks by at most two.
+  All four Settings instance logs have no QML binding/type errors. The idle
+  decoder thread is intentionally shared across window opens; cancellation
+  of a blocked decode is checked by the coordinated Rust tests, not the rig.
 
 **Not covered yet:**
 

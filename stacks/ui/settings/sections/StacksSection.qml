@@ -34,6 +34,7 @@ Column {
     spacing: 22
 
     GroupBlock {
+        id: gridGroup
         width: section.width
         title: "Grid"
         resettable: !Baseline.settingsEqual(section.grid, section.baseGrid)
@@ -55,7 +56,11 @@ Column {
             channel: section.channel; path: ["grid"]
             key: "match_plate"; label: "Match dock plate"; hint: "Give the Grid panel the dock plate's glass" }
         PlateRows {
+            id: gridGlass
             visible: !section.matching
+            // Matching drops the own copy. Its hidden rows must not commit
+            // an old draft into a fresh copy if matching is turned off again.
+            onVisibleChanged: if (!visible) gridGroup.cancelEdits(gridGlass)
             plate: section.grid.glass || {}
             base: section.glassBase
             channel: section.channel

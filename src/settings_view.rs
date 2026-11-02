@@ -54,6 +54,8 @@ struct Inner {
     /// The latest catalog sent to the QML window; an older one still being
     /// rendered is dropped when it finishes.
     catalog: Cell<u64>,
+    /// Dropping the guard cancels remaining icons on replacement or close.
+    catalog_request: RefCell<Option<crate::settings_icons::Request>>,
 }
 
 /// Longest line the QML window reads. The application catalog carried every
@@ -111,6 +113,7 @@ impl SettingsView {
             pid: child.id(),
             qml,
             catalog: Cell::new(0),
+            catalog_request: RefCell::new(None),
         }));
         let (tx, rx) = async_channel::unbounded::<String>();
         std::thread::spawn(move || {
@@ -157,12 +160,13 @@ impl SettingsView {
     }
 
     fn send_catalog(&self, json: String) {
+        if self.0.closed.get() {
+            return;
+        }
         let generation = self.0.catalog.get() + 1;
         self.0.catalog.set(generation);
-        let (tx, rx) = async_channel::bounded::<String>(1);
-        std::thread::spawn(move || {
-            let _ = tx.send_blocking(crate::settings_icons::slim(&json));
-        });
+        let (request, rx) = crate::settings_icons::request(json);
+        self.0.catalog_request.replace(Some(request));
         let weak = Rc::downgrade(&self.0);
         glib::spawn_future_local(async move {
             let Ok(slim) = rx.recv().await else {
@@ -170,6 +174,7 @@ impl SettingsView {
             };
             if let Some(inner) = weak.upgrade() {
                 if inner.catalog.get() == generation && !inner.closed.get() {
+                    inner.catalog_request.borrow_mut().take();
                     SettingsView(inner).send_call("applyCatalog", &slim);
                 }
             }
@@ -206,6 +211,7 @@ impl SettingsView {
         }
         if matches!(event, Event::Closed) {
             self.0.closed.set(true);
+            self.0.catalog_request.borrow_mut().take();
             // The process exits on its own once its window is gone.
             *self.0.stdin.borrow_mut() = None;
         }

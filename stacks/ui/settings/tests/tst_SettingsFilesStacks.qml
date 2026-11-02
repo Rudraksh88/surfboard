@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import "../sections" as Sections
+import "../lib/settings-channel.mjs" as Channel
 
 // Files and menus and Stacks on a recording channel: what each row, rule and
 // group reset sends, which rows show, and that the rule rows are kept (not
@@ -91,6 +92,11 @@ Item {
         function rules(section) {
             return all(section, item => item.application !== undefined && item.chosen !== undefined);
         }
+        function rule(section, appId) {
+            const found = rules(section).find(item => item.application.app_id === appId);
+            verify(found !== undefined, appId);
+            return found;
+        }
         function args(index) {
             return JSON.stringify(Array.from(spy.signalArguments[index]));
         }
@@ -142,13 +148,13 @@ Item {
             const [section] = filesSection({ app_overrides: { "org.custom.app": true, firefox: false }, enabled: true, limit: 10 },
                                            { app_overrides: { "zed.dev": false }, enabled: true, limit: 10 });
             compare(group(section, "Per-app Recent Files").note, "2 rules");
-            // QV4's localeCompare orders as WebKit's did: case-insensitive
+            // The native test runner pins en_US collation for this order.
             compare(shownIds(section).join(), ["firefox", "kitty", "org.kde.konsole", "org.custom.app", "zed.dev"].join());
-            const firefox = rules(section)[0];
+            const firefox = rule(section, "firefox");
             compare(firefox.mode, "off");
             verify(firefox.changed);
-            verify(!rules(section)[1].changed);
-            verify(rules(section)[4].changed, "a baseline rule the config dropped");
+            verify(!rule(section, "kitty").changed);
+            verify(rule(section, "zed.dev").changed, "a baseline rule the config dropped");
             const search = find(section, item => item.placeholder === "Search apps");
             search.text = " KO ";
             compare(shownIds(section).join(), "org.kde.konsole");
@@ -229,6 +235,84 @@ Item {
             verify(!row(own, "Squircle character").changed);
             radius.sendCommit(32);
             compare(JSON.stringify(ownLog[0]), JSON.stringify(["commit", "grid", "glass", "radius", 32]));
+        }
+
+        // The real patch channel and canonical echoes, following the host's
+        // copy/drop/edit rules in config/stacks.rs. Hold the frame to exercise
+        // a glass preview folded into the matching commit as well.
+        function echoingStacks(section) {
+            let state = section.stacks;
+            const messages = [];
+            let frames = {};
+            let nextFrame = 0;
+            const channel = Channel.createPatchChannel(message => {
+                messages.push(message);
+                const next = Object.assign({}, state);
+                for (const key in message.patch) {
+                    const patch = message.patch[key];
+                    const group = Object.assign({}, state[key]);
+                    if (key === "grid") {
+                        if (patch.match_plate === true) group.glass = null;
+                        else if (patch.match_plate === false && group.glass === null)
+                            group.glass = Object.assign({}, canvas.glass);
+                        if (group.glass !== null && patch.glass)
+                            group.glass = Object.assign({}, group.glass, patch.glass);
+                    } else Object.assign(group, patch);
+                    next[key] = group;
+                }
+                state = next;
+                section.stacks = JSON.parse(JSON.stringify(state));
+            }, {
+                previewType: "stackspreview", commitType: "stackscommit",
+                schedule: callback => { frames[++nextFrame] = callback; return nextFrame; },
+                cancel: id => { delete frames[id]; },
+            });
+            section.channel = channel;
+            return {
+                messages: messages,
+                state: () => state,
+                frame: () => {
+                    const batch = frames;
+                    frames = {};
+                    for (const id in batch) batch[id]();
+                },
+            };
+        }
+
+        function test_matchingCancelsDiscardedGlassEdit_data() {
+            return [
+                { tag: "matching, sent preview", recreate: false, frame: true },
+                { tag: "matching, queued preview", recreate: false, frame: false },
+                { tag: "fresh copy, sent preview", recreate: true, frame: true },
+                { tag: "fresh copy, queued preview", recreate: true, frame: false },
+            ];
+        }
+        function test_matchingCancelsDiscardedGlassEdit(data) {
+            const [section] = stacksSection({ glass: Object.assign({}, canvas.glass, { radius: 40 }) });
+            const host = echoingStacks(section);
+            // Another group's pending edit must survive the mode change.
+            row(section, "Curve").schedule(101);
+            const radius = row(section, "Corner radius");
+            const field = find(radius, item => item.input !== undefined);
+            mouseClick(field, field.width - 10, 6);
+            verify(radius.editing);
+            if (data.frame) host.frame();
+            const match = row(section, "Match dock plate");
+            mouseClick(match);
+            verify(host.state().grid.glass === null);
+            if (data.recreate) {
+                mouseClick(match);
+                compare(host.state().grid.glass.radius, canvas.glass.radius);
+            }
+            const beforeIdle = host.messages.length;
+            wait(300);
+            // Only the Fan edit may commit after discarding the glass.
+            compare(host.messages.length, beforeIdle + 1);
+            compare(JSON.stringify(host.messages[beforeIdle].patch), JSON.stringify({ fan: { bend: 101 } }));
+            verify(!radius.editing);
+            compare(host.state().fan.bend, 101);
+            if (data.recreate) compare(host.state().grid.glass.radius, canvas.glass.radius);
+            else verify(host.state().grid.glass === null);
         }
 
         function test_selectionRows() {

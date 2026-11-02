@@ -11,6 +11,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 use base64::prelude::*;
@@ -18,39 +19,72 @@ use serde_json::Value;
 
 use crate::dock_icons::{data_url_bytes, decode, square};
 
+mod worker;
+pub(crate) use worker::{request, Request};
+
 /// Covers the 20 px tile up to a device pixel ratio of 3.
 pub const SIZE: i32 = 64;
 
 /// Source data URL hash → small data URL (None: it could not be decoded).
-/// The host keeps it across Settings opens; it holds one entry per app.
+/// The host keeps each source's rendering across Settings opens.
 static MEMO: LazyLock<Mutex<HashMap<u64, Option<String>>>> = LazyLock::new(Default::default);
 
 /// Every `icon` field in `json` holding a `data:image/…` URL becomes the small
 /// rendering, or null when it cannot be decoded (the row's initial). Slow on
-/// first sight of an icon: call it off the GTK thread.
-pub fn slim(json: &str) -> String {
-    let Ok(mut value) = serde_json::from_str::<Value>(json) else {
-        return json.to_string();
-    };
-    walk(&mut value);
-    value.to_string()
+/// first sight of an icon: the worker calls this off the GTK thread. A
+/// cancelled request finishes its current icon, then stops before the next.
+fn slim(json: &str, cancelled: &AtomicBool) -> Option<String> {
+    slim_with(json, cancelled, small)
 }
 
-fn walk(value: &mut Value) {
+fn slim_with(
+    json: &str,
+    cancelled: &AtomicBool,
+    mut icon: impl FnMut(&str) -> Option<String>,
+) -> Option<String> {
+    if cancelled.load(Ordering::Relaxed) {
+        return None;
+    }
+    let Ok(mut value) = serde_json::from_str::<Value>(json) else {
+        return Some(json.to_string());
+    };
+    walk(&mut value, cancelled, &mut icon)?;
+    if cancelled.load(Ordering::Relaxed) {
+        return None;
+    }
+    Some(value.to_string())
+}
+
+fn walk(
+    value: &mut Value,
+    cancelled: &AtomicBool,
+    icon: &mut impl FnMut(&str) -> Option<String>,
+) -> Option<()> {
+    if cancelled.load(Ordering::Relaxed) {
+        return None;
+    }
     match value {
-        Value::Array(items) => items.iter_mut().for_each(walk),
+        Value::Array(items) => {
+            for item in items {
+                walk(item, cancelled, icon)?;
+            }
+        }
         Value::Object(fields) => {
             for (key, field) in fields.iter_mut() {
+                if cancelled.load(Ordering::Relaxed) {
+                    return None;
+                }
                 match field {
                     Value::String(text) if key == "icon" && text.starts_with("data:image/") => {
-                        *field = small(text).map_or(Value::Null, Value::String);
+                        *field = icon(text).map_or(Value::Null, Value::String);
                     }
-                    _ => walk(field),
+                    _ => walk(field, cancelled, icon)?,
                 }
             }
         }
         _ => {}
     }
+    Some(())
 }
 
 fn small(data_url: &str) -> Option<String> {
@@ -79,6 +113,10 @@ mod tests {
     use super::*;
     use gtk4::gdk_pixbuf::{Colorspace, Pixbuf, PixbufLoader};
     use gtk4::prelude::*;
+
+    fn slim_now(json: &str) -> String {
+        slim(json, &AtomicBool::new(false)).unwrap()
+    }
 
     fn data_url(mime: &str, bytes: &[u8]) -> String {
         format!("data:{mime};base64,{}", BASE64_STANDARD.encode(bytes))
@@ -109,7 +147,7 @@ mod tests {
             {"app_id": "e", "name": "E", "icon": null},
         ])
         .to_string();
-        let out: Value = serde_json::from_str(&slim(&json)).unwrap();
+        let out: Value = serde_json::from_str(&slim_now(&json)).unwrap();
         assert_eq!(size_of(out[0]["icon"].as_str().unwrap()), (SIZE, SIZE), "vectors render at SIZE");
         assert_eq!(size_of(out[1]["icon"].as_str().unwrap()), (SIZE, SIZE), "large rasters shrink");
         assert_eq!(size_of(out[2]["icon"].as_str().unwrap()), (40, 40), "small rasters are squared, not upscaled");
@@ -118,14 +156,30 @@ mod tests {
         assert_eq!(out[1]["name"], "B");
         assert!(out[1]["icon"].as_str().unwrap().len() < 16 * 1024);
         // a second pass answers from the memo with the same URLs
-        assert_eq!(slim(&json), out.to_string());
+        assert_eq!(slim_now(&json), out.to_string());
     }
 
     #[test]
     fn other_payloads_pass_through() {
-        assert_eq!(slim("not json"), "not json");
+        assert_eq!(slim_now("not json"), "not json");
         let json = r#"[{"app_id":"x","name":"X","icon":"folder"}]"#;
-        let out: Value = serde_json::from_str(&slim(json)).unwrap();
+        let out: Value = serde_json::from_str(&slim_now(json)).unwrap();
         assert_eq!(out, serde_json::from_str::<Value>(json).unwrap());
+    }
+
+    #[test]
+    fn cancellation_finishes_the_current_icon_but_skips_the_rest() {
+        let cancelled = AtomicBool::new(false);
+        let mut calls = 0;
+        let json = r#"[{"icon":"data:image/png;base64,a"},{"icon":"data:image/png;base64,b"}]"#;
+        let result = slim_with(json, &cancelled, |_| {
+            calls += 1;
+            cancelled.store(true, Ordering::Relaxed);
+            Some("rendered".to_string())
+        });
+        assert!(result.is_none());
+        assert_eq!(calls, 1);
+        // Already cancelled requests do not start even their first icon.
+        assert!(slim_with(json, &cancelled, |_| panic!("cancelled decode")).is_none());
     }
 }

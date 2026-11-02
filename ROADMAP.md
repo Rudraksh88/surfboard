@@ -98,7 +98,9 @@ commit when you do.
   with canonical-echo interaction tests (user-verified 2026-11-02). Stage 3
   (release 91, user-verified 2026-11-02): Files and menus and Stacks; the
   host sends the QML window each app icon rasterised to 64 px, so opening
-  Files adds 12 MiB rather than 37 (WebKit: 36). Next stages:
+  Files adds 12 MiB rather than 37 (WebKit: 36). Release 92 cancels discarded
+  Grid glass edits, fixes the test locale, and bounds catalogue decoding to
+  one cancellable worker with one queued replacement. Next stages:
   Presets/Advanced/Updates, then keyboard focus and Tab order for every
   section, then QML by default.
   Later, measured: the host diet and folding the dock into the stacks

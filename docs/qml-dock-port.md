@@ -1185,7 +1185,7 @@ The user saw the count off centre and pixellated (the asterisk was crisp).
   take the host about 7 MiB lower, from the trim experiment) and folding the
   dock into the stacks process.
 
-## Slice 7 log — 2026-11-01 (Settings to QML; stages 1–2 = releases 86–90)
+## Slice 7 log — 2026-11-01 (Settings to QML; stages 1–3 = releases 86–91)
 
 **Decisions (user, 2026-11-01), from the measurements below:**
 
@@ -1500,6 +1500,100 @@ previews.**
   channel level.
 - Live, release 90 (user, 2026-11-02): verified ("perfect").
 
+**Stage 3 — 2026-11-02 (package release 91): Files and menus, Stacks.**
+
+- Code: `sections/FilesSection.qml` and `StacksSection.qml`; new controls
+  `TextField` (the field fill, inset shadow, optional magnifier, placeholder,
+  and the accent border with its 3 px ring on focus, which a click shows
+  too), `PushButton` and `AppRuleRow`; `GroupBlock.note` (the rule count in
+  place of a reset); `lib/stack-settings.mjs` (ported with its tests) and
+  `lib/recent-rules.mjs`, tested in `stacks/settings-pages.test.mjs`.
+  `SettingsWindow.qml` sends `recentoverride`.
+- Messages, as the page sent them:
+  - Recent files and Context menus read their rows under the patch keys
+    with the page's defaults (Recent Files, media and places on unless
+    false, arrows off unless true); each reset commits that baseline object.
+  - A rule's pop-up sends `recentoverride` with `enabled` true, false or
+    null (Automatic); Add or Enter sends a trimmed custom id as true and
+    clears both fields; a blank id sends nothing.
+  - Stacks' groups reset by target (`grid`, `thumbnails`, `video`, `fan`,
+    `new_pins`, `cache`). Match dock plate is on while the Grid has no glass
+    and commits `grid.match_plate`; the Grid glass rows compare against the
+    baseline's glass, else the baseline plate. Size limit maps no limit to
+    null.
+- The rule rows are made again only when the set of apps changes. An echo
+  updates them in place, and the search hides rows rather than remaking
+  them. Each row decodes its icon once.
+- Quickshell resolves a shell's imports only inside its directory: an import
+  of the dock's `folder-menu.mjs` loaded as `qrc:/qs-blackhole`, and the
+  window never opened (the plain QML test engine allowed it). The sort list
+  is repeated, a node test keeps it equal to the dock's, and another node
+  test fails on any relative import that leaves `stacks/ui/settings/`.
+- Tests: `tests/tst_SettingsFilesStacks.qml`, 10 cases on a recording channel:
+  the rows' commits and resets with missing-field defaults, the rule list
+  (catalog plus rule-only ids, sorted case-insensitively by QV4's
+  `localeCompare` as WebKit did), the search and its empty row, rule choices
+  and Add, rows kept across echoes, Match dock plate and the glass rows,
+  selection rows, Size limit, every reset target, and the cache hint
+  ("1,024"). The Settings suite reports 49 passes.
+- **Icons.** The catalog carried each app's icon file as a data URL. In the
+  memprobe (20 real icons, 4.4 MiB of data URLs), Settings opened on Files
+  measured:
+
+  | Icons sent as | PSS (MiB) |
+  |---|---|
+  | the icon files as data URLs | 264–274 |
+  | the dock's 512 px master files | 176–186 |
+  | rasters at 64 px, SVGs as they were | 205–226 |
+  | the 9 SVGs alone, as they were | 203–221 |
+  | no icons | 143–168 |
+
+  Qt SVG's renders of real app icons cost about 50 MiB by themselves, and
+  large PNGs most of the rest; `cache: false` saved about 10, and
+  synchronous or file-URL loading changed little. The host now rasterises each
+  icon for the QML window (`src/settings_icons.rs`, reusing
+  `dock_icons.rs`'s gdk-pixbuf decode): a square PNG of at most 64 px, made
+  off the GTK thread and kept in memory for the host's life. 4.4 MiB of data
+  URLs become 114 KiB: 170 ms the first time, 2.7 ms after. The WebKit page
+  still gets the files.
+- Rule icons decode at the tile's size in device pixels: decoded at 20 they
+  were upscaled ×1.5 and soft. Drawn one texel per device pixel, they sample
+  nearest, so they stay sharp where a row puts the tile on half a device
+  pixel (WebKit snaps it). Their ink centres sit within 0.6 device px of
+  WebKit's.
+- Parity (rig `settingsfiles`; WebKit `web-s7f1`/`web-s7f2`, QML `qml-s7f5`):
+  - Thirteen states: Files top, search typed (focus ring), no match, a
+    rule's menu, a rule on, a custom id added, Files bottom; Stacks top, its
+    menu, matched, after the Grid reset, bottom and mid. 1.7–2.9 % of the
+    pane's pixels differ by more than 8 levels; the bottoms differ by the
+    scroll-end stall (user decision, stage 2).
+  - Measured residue, as in stages 1–2: the Add label sits 0.4 device px
+    right inside an identical button; field and card borders cover 1.5
+    device rows where WebKit snaps them to 1; the outline photos resample
+    differently.
+- End to end (rig `settingsfiles`): eleven saved-config states agree between
+  WebKit and QML: a rule on and back to Automatic, a custom id by Enter, the
+  Recent Files toggle and reset, the arrows toggle and the menus reset, Match
+  dock plate off and on, and the Grid reset.
+- Memory, rig, the Settings process tree with the real catalog:
+
+  | Page | WebKit PSS / VRAM | QML before slimming | QML |
+  |---|---|---|---|
+  | Appearance | 299 / 403 | 180 / 133 | 180 / 133 |
+  | Files and menus | 335 / 406 | 217 / 117 | 192 / 119 |
+  | Stacks | 350 / 560 | 228 / 121 | 188 / 121 |
+
+- Release build, Rust (two new `settings_icons` tests)/frontend/Node tests,
+  the eight native CTest suites, `scripts/stacks-run.sh --check` and
+  `makepkg -f -c --nodeps` pass; the package carries the new files and no
+  tests. Installed-layout rig `qml-pkg91`: the Files/Stacks states and both
+  stages' saved-config sequences equal WebKit's, the lifecycle passes (946 ×
+  988 kept, nothing left 3 s after killing the host), the Settings logs
+  have no QML warnings, and the shots equal the checkout run's except the
+  sidebar's Layout dot (that run had reset Icons first). Memory there:
+  Appearance 168, Files 178, Stacks 177 MiB PSS.
+- Live, release 91 (user, 2026-11-02): verified ("Right on point").
+
 **Not covered yet:**
 
 - keyboard focus rings and Tab order, and keyboard scrolling of the column
@@ -1509,8 +1603,7 @@ previews.**
 - under valgrind (offscreen, software) Quickshell crashed once in
   `QQuickItem::geometryChange` during completion; eight native loads did not
   reproduce it;
-- the catalog's data-URI icons cost the window about 25 MiB; Files and
-  menus (stage 3) is where they get used and slimmed.
+- the WebKit page still receives the catalog's icons as the icon files.
 
 ## Risks and open questions
 

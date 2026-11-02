@@ -95,20 +95,11 @@ impl DockIcons {
     }
 
     fn render(&self, data_url: &str, path: &std::path::Path) -> bool {
-        let Some((header, payload)) = data_url.split_once(',') else {
+        let Some((bytes, vector)) = data_url_bytes(data_url) else {
             return false;
         };
-        let bytes = if header.ends_with(";base64") {
-            match BASE64_STANDARD.decode(payload) {
-                Ok(bytes) => bytes,
-                Err(_) => return false,
-            }
-        } else {
-            payload.as_bytes().to_vec()
-        };
-        let vector = header.starts_with("data:image/svg");
-        let Some(image) = decode(&bytes, vector) else {
-            eprintln!("[dock-icons] could not decode a {header} icon");
+        let Some(image) = decode(&bytes, vector, MASTER) else {
+            eprintln!("[dock-icons] could not decode a {} icon", data_url.split(',').next().unwrap_or(""));
             return false;
         };
         let Some(master) = square(&image) else {
@@ -123,14 +114,25 @@ impl DockIcons {
     }
 }
 
-/// Decode at most MASTER px on the long side: vectors at exactly MASTER,
+/// A `data:image/…` URL's bytes, and whether they are a vector (SVG).
+pub(crate) fn data_url_bytes(data_url: &str) -> Option<(Vec<u8>, bool)> {
+    let (header, payload) = data_url.split_once(',')?;
+    let bytes = if header.ends_with(";base64") {
+        BASE64_STANDARD.decode(payload).ok()?
+    } else {
+        payload.as_bytes().to_vec()
+    };
+    Some((bytes, header.starts_with("data:image/svg")))
+}
+
+/// Decode at most `size` px on the long side: vectors at exactly `size`,
 /// rasters scaled down only.
-fn decode(bytes: &[u8], vector: bool) -> Option<Pixbuf> {
+pub(crate) fn decode(bytes: &[u8], vector: bool, size: i32) -> Option<Pixbuf> {
     let loader = PixbufLoader::new();
     loader.connect_size_prepared(move |loader, width, height| {
         let (width, height) = (width.max(1), height.max(1));
         let long = width.max(height) as f64;
-        let scale = if vector { MASTER as f64 / long } else { (MASTER as f64 / long).min(1.0) };
+        let scale = if vector { size as f64 / long } else { (size as f64 / long).min(1.0) };
         loader.set_size(
             ((width as f64 * scale).round() as i32).max(1),
             ((height as f64 * scale).round() as i32).max(1),
@@ -142,7 +144,7 @@ fn decode(bytes: &[u8], vector: bool) -> Option<Pixbuf> {
 }
 
 /// Centre the image on a transparent square of its long side (contain fit).
-fn square(image: &Pixbuf) -> Option<Pixbuf> {
+pub(crate) fn square(image: &Pixbuf) -> Option<Pixbuf> {
     let (width, height) = (image.width(), image.height());
     let side = width.max(height);
     if width == height && image.has_alpha() {
@@ -166,7 +168,7 @@ mod tests {
     #[test]
     fn masters_are_square_contain_fit_and_never_upscaled() {
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24"><rect width="48" height="24" fill="red"/></svg>"#;
-        let vector = decode(svg, true).expect("svg decodes");
+        let vector = decode(svg, true, MASTER).expect("svg decodes");
         assert_eq!((vector.width(), vector.height()), (512, 256));
         let master = square(&vector).unwrap();
         assert_eq!((master.width(), master.height()), (512, 512));
@@ -179,7 +181,7 @@ mod tests {
         let small = Pixbuf::new(Colorspace::Rgb, true, 8, 40, 40).unwrap();
         small.fill(0xff0000ff);
         let png = small.save_to_bufferv("png", &[]).unwrap();
-        let raster = decode(&png, false).unwrap();
+        let raster = decode(&png, false, MASTER).unwrap();
         assert_eq!((raster.width(), raster.height()), (40, 40), "rasters are not upscaled");
     }
 

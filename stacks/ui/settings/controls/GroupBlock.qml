@@ -1,8 +1,9 @@
 import QtQuick
 import ".."
 
-// A System Settings group: a small header with the group's reset, the
-// rounded list card holding the rows (the default children), and a footnote.
+// A System Settings group: a small header with the group's reset (or a
+// note), the rounded list card holding the rows (the default children), and a
+// footnote.
 Column {
     id: group
 
@@ -10,6 +11,8 @@ Column {
     property string footnote
     property bool resettable: false
     property string resetTip
+    // a note in place of the reset (Per-app Recent Files' rule count)
+    property string note
     default property alias rows: card.data
     signal reset()
 
@@ -37,7 +40,18 @@ Column {
             font.weight: Font.DemiBold
             font.letterSpacing: 0.065
         }
+        UiText {
+            visible: group.note !== ""
+            x: parent.width - 3 - width
+            anchors.verticalCenter: parent.verticalCenter
+            text: group.note
+            color: Style.inkLo
+            font.pixelSize: 11
+            font.weight: Style.labelWeight
+            elide: Text.ElideNone
+        }
         GhostButton {
+            visible: group.note === ""
             x: parent.width - 3 - width
             anchors.verticalCenter: parent.verticalCenter
             enabled: group.resettable

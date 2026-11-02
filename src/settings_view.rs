@@ -50,10 +50,15 @@ struct Inner {
     closed: Cell<bool>,
     handler: Handler,
     pid: u32,
+    qml: bool,
+    /// The latest catalog sent to the QML window; an older one still being
+    /// rendered is dropped when it finishes.
+    catalog: Cell<u64>,
 }
 
-/// Longest line the QML window reads: the application catalog carries every
-/// app's icon as a data URI (several MiB with real icons).
+/// Longest line the QML window reads. The application catalog carried every
+/// app's icon file as a data URI (several MiB with real icons); its icons now
+/// arrive rasterised small (about 6 KiB each), and the limit stays generous.
 const MAX_LINE: usize = 64 << 20;
 
 impl SettingsView {
@@ -104,6 +109,8 @@ impl SettingsView {
             closed: Cell::new(false),
             handler: Rc::new(handler),
             pid: child.id(),
+            qml,
+            catalog: Cell::new(0),
         }));
         let (tx, rx) = async_channel::unbounded::<String>();
         std::thread::spawn(move || {
@@ -134,9 +141,39 @@ impl SettingsView {
     }
 
     /// `window.__settings.<entry>(<json>)`, dropped while the page is loading.
+    /// The QML window gets the catalog with its icons rasterised small
+    /// (src/settings_icons.rs), rendered off the GTK thread.
     pub fn call(&self, entry: &str, json: &str) {
+        if self.0.qml && entry == "applyCatalog" {
+            self.send_catalog(json.to_string());
+            return;
+        }
+        self.send_call(entry, json);
+    }
+
+    fn send_call(&self, entry: &str, json: &str) {
         let entry = Value::String(entry.to_string());
         self.send(&format!("{{\"call\":{entry},\"args\":[{json}]}}\n"));
+    }
+
+    fn send_catalog(&self, json: String) {
+        let generation = self.0.catalog.get() + 1;
+        self.0.catalog.set(generation);
+        let (tx, rx) = async_channel::bounded::<String>(1);
+        std::thread::spawn(move || {
+            let _ = tx.send_blocking(crate::settings_icons::slim(&json));
+        });
+        let weak = Rc::downgrade(&self.0);
+        glib::spawn_future_local(async move {
+            let Ok(slim) = rx.recv().await else {
+                return;
+            };
+            if let Some(inner) = weak.upgrade() {
+                if inner.catalog.get() == generation && !inner.closed.get() {
+                    SettingsView(inner).send_call("applyCatalog", &slim);
+                }
+            }
+        });
     }
 
     pub fn present(&self) {

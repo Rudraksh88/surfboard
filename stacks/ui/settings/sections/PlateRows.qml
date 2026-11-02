@@ -53,11 +53,11 @@ Column {
         min: 0; max: 1; step: 0.01 }
     ToggleRow { visible: !rows.dual; source: rows.plate; base: rows.base; channel: rows.channel; path: rows.path
         key: "glass_outer_plus_darker"; label: "Side emphasis"; hint: "Darker sides, softer top and bottom" }
-    SliderRow { visible: !rows.dual && rows.plate.glass_outer_plus_darker; source: rows.plate; base: rows.base
+    SliderRow { visible: !rows.dual && rows.plate.glass_outer_plus_darker === true; source: rows.plate; base: rows.base
         channel: rows.channel; path: rows.path
         key: "glass_outer_center_strength"; label: "Top & bottom"; hint: "Strength relative to the sides"
         min: 0; max: 1; step: 0.01 }
-    SliderRow { visible: !rows.dual && rows.plate.glass_outer_plus_darker; source: rows.plate; base: rows.base
+    SliderRow { visible: !rows.dual && rows.plate.glass_outer_plus_darker === true; source: rows.plate; base: rows.base
         channel: rows.channel; path: rows.path
         key: "glass_outer_corner_reach"; label: "Corner reach"; hint: "How far the darker sides wrap"
         min: 0; max: 1; step: 0.01 }

@@ -101,6 +101,9 @@ FloatingWindow {
         if (enabled !== (config && config.thumb_single_window === true))
             host.send({ type: "setpreviewsingle", enabled: enabled });
     }
+    function setRecentOverride(appId, enabled) {
+        host.send({ type: "recentoverride", app_id: appId, enabled: enabled });
+    }
 
     function zoom() {
         // KWin owns the vertical maximize and its restore geometry; the host
@@ -171,7 +174,7 @@ FloatingWindow {
             title: window.titles[window.section] || "Settings"
             connected: window.connected
             section: ({ appearance: appearance, layout: layoutPage, behavior: behaviorPage,
-                        previews: previewsPage })[window.section] || notYet
+                        previews: previewsPage, files: filesPage, stacks: stacksPage })[window.section] || notYet
         }
 
         // the double outline: a dark outer ring over a light inner hairline
@@ -248,6 +251,27 @@ FloatingWindow {
             baselineSingle: window.baseline.thumb_single_window === true
             onSingleChosen: enabled => window.setPreviewSingle(enabled)
             onNavigate: target => window.section = target
+        }
+    }
+    Component {
+        id: filesPage
+        FilesSection {
+            recentFiles: window.config.recent_files
+            menus: window.config.menus
+            baseRecent: window.baseline.recent_files
+            baseMenus: window.baseline.menus
+            catalog: window.host.catalog
+            channel: window.host.filesMenu
+            onOverrideChosen: (appId, enabled) => window.setRecentOverride(appId, enabled)
+        }
+    }
+    Component {
+        id: stacksPage
+        StacksSection {
+            stacks: window.config.stacks
+            base: window.baseline.stacks
+            basePlate: window.baseline.surfaces.plate
+            channel: window.host.stacks
         }
     }
     Component {

@@ -27,6 +27,7 @@ mod process;
 mod recents;
 mod paths;
 mod settings_surface;
+mod settings_icons;
 mod settings_view;
 mod settings_window;
 mod settings_zoom;

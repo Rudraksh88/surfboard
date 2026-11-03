@@ -12,6 +12,9 @@ QtObject {
     property var current: null
     readonly property bool open: current !== null
 
+    // Stop the anchor's pane before placement; keyboard reveals finish first.
+    signal opening(Item anchor, bool keyboard)
+
     function opened(overlay) {
         if (current && current !== overlay) current.close();
         current = overlay;

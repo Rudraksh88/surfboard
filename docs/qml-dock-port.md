@@ -1955,7 +1955,9 @@ behaviour rather than matching that.
   - Tab rings the sidebar, and Down switches to Layout.
   - The enabled Icons reset is the first page stop; the knob, button, menu,
     well, hue and preset rings render.
-  - Right/Up commit `icon_size`; Page Down on a slider pages its value.
+  - Up on the slider (step `field-up`) committed `icon_size`; Right landed
+    on the reset. The review below corrects the missed field coverage.
+    Page Down on a slider pages its value.
   - The Behavior mode menu opens on Space, moves on Down, closes on Escape
     (config unchanged) and chooses on Return (`auto_hide`, then back).
   - End/Home scroll Appearance; a press hides the ring and Tab brings it
@@ -1986,6 +1988,95 @@ behaviour rather than matching that.
   identical to the checkout's.
 - Live, release 98 (user, 2026-11-03): verified ("perfect"), no opacity
   bump needed.
+
+**Keyboard review fixes — 2026-11-03 (package release 99):**
+
+- A value field starts editing on a change, not on focus. An untouched field
+  adopts canonical echoes, so Up/Down after a delayed reset steps from the
+  reset value rather than the old draft. Each edit captures its opening value
+  for Escape: the host echoes live previews too, so its latest value cannot
+  serve as the rollback value. Return or the idle commit ends that edit; a
+  later edit gets a fresh opening value, even while the field keeps focus.
+- Empty and incomplete numeric text counts as an edit without sending an
+  invalid preview. Escape cancels it before another Escape can close the
+  window. Return or blur on invalid text also restores the opening value,
+  including undoing earlier valid previews. Typing after a keyboard step
+  stops its idle timer so it cannot commit partway through typing.
+- Opening a menu or picker announces its anchor before placement. The pane
+  completes any pending reveal scroll first; the remaining animation can no
+  longer dismiss the newly opened overlay or move its anchor afterward.
+  User scrolling still dismisses overlays.
+- The real sections and patch channel add canonical-echo regressions for a
+  delayed reset, queued and echoed steps/typing, multiple steps, invalid
+  text, new edits after Return/idle, and typing over a pending step. The
+  keyboard shell checks immediate opening during reveal for both menus and
+  pickers, their revealed anchors, and subsequent wheel dismissal. The
+  recording-only shell remakes its page between tests so drafts do not leak
+  across cases. All six original review reproductions now pass; the integrated
+  suite adds 16 cases and reports 116 passes under `C.UTF-8` and
+  `en_US.UTF-8` (the latter with `TZ=America/New_York`).
+- Corrected the external parity rig's `settingskeys` sequence: the enabled
+  Icons reset has its own `sk-reset` stop, then `sk-slider` and `sk-field`
+  reach the range and number field respectively. Previously, Right targeted
+  reset and did nothing; the step labelled `field-up` actually exercised the
+  range. That invalidates the old runs' number-field evidence, while their
+  menu, picker and ring evidence still stands. The driver now checks saved
+  values and window counts: Right must increment, a number-field Up/Escape
+  must cancel, a settled Up must increment, and empty/incomplete edits must
+  consume Escape. These behaviors also distinguish the two focused controls.
+- Checkout Wayland rig `qml-keyboard-review-fixes1` (1.5 scale): icon size
+  58 → 59 on the range, remains 59 after a canceled field step, then 60 after
+  a settled step; both invalid edits keep the window open. The shots show
+  the correct range and field rings. Menu choice/cancel, picker Tab/rings,
+  column scrolling and close pass; no Settings process remains after close.
+  Delayed reset echoes and opening during reveal use controlled offscreen
+  timing in the regressions above.
+- Native build, all eight CTest suites, Node tests and
+  `scripts/stacks-run.sh --check` pass. `makepkg -f -c --nodeps` passes with
+  the release Rust/frontend/Node/native checks. The extracted release 99
+  package matches all five changed runtime QML files and excludes QML tests.
+- Installed-layout Wayland rig `qml-pkg99-keyboard-fixes`: all ten recorded
+  keyboard states match the checkout run, including the actual number-field
+  cancellation and invalid edits. Both drivers exit successfully, and no
+  Settings process remains after close.
+
+**Keyboard review nits — 2026-11-04 (folded into release 99):**
+
+- Overlay opens carry their input source explicitly. Keyboard opens finish
+  the reveal before placement; pointer opens stop a wheel glide at its current
+  offset, keeping the button under the pointer. Both menu and picker have
+  regression coverage, alongside the existing keyboard-reveal checks.
+- An untouched value field keeps full selection when an echo changes its
+  text, including a value that grows in length. An existing partial selection
+  or deliberate caret does not acquire select-all. The delayed-reset Tab test
+  now checks selection too. Removed StepperField's unused `focused` signal;
+  focus loss still settles the field.
+- The rig types a valid replacement, lets it preview, then cancels it. This
+  has no idle timer or 220 ms deadline; pending-step cancellation remains in
+  the controlled QML tests. Right probes whether the first page stop is reset
+  or range, so a baseline-matching Icons group is supported. The reverse Tab
+  count uses the host's canonical snapshot after the edits, since those edits
+  can change reset availability. The old run's log now says which control
+  each key actually reached.
+- Six new cases cover pointer opens during wheel glide and selection across
+  changed echoes. The four cases that should change failed before these nits
+  were fixed; all six pass afterward, as do the keyboard-reveal checks. The
+  full native suite reports 122 QML passes, all eight CTest suites pass, and
+  Node tests and `scripts/stacks-run.sh --check` pass.
+- Checkout Wayland rig `qml-keyboard-nits-reset`: the first stop is the
+  enabled reset. Right on the range saves 59; typing 60 then Escape keeps
+  59, and Up saves 60. The rest of the menu/picker/ring/scroll sequence passes
+  and closing leaves no Settings process. The rebuilt release 99 passes
+  `makepkg -f -c --nodeps` under `en_US.UTF-8` and `TZ=America/New_York`,
+  including Rust/frontend/Node/native checks. Its six changed runtime QML
+  files match the working tree and QML tests remain excluded.
+- Installed-layout Wayland rig `qml-pkg99-keyboard-nits-baseline` starts
+  with Icons matching baseline: the first stop is the range. Right saves 61,
+  typing 62 then Escape keeps 61, and Up saves 62. Both rig variants record
+  eleven states, pass the new assertions, and close without a Settings
+  process remaining. Glide and changed-echo timing use the controlled
+  offscreen regressions; the Wayland runs exercise native focus, keys, menus
+  and the picker.
 
 **Not covered yet:**
 

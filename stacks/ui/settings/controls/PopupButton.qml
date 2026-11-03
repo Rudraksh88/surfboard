@@ -34,14 +34,15 @@ Item {
             KeyFocus.key();
             opens = !event.isAutoRepeat && button.visible;
         }
-        if (opens && !button.open) button.toggle();
+        if (opens && !button.open) button.toggle(true);
     }
 
-    function toggle() {
+    function toggle(keyboard = false) {
         if (menu) {
             menu.close();
             return;
         }
+        Overlays.opening(button, keyboard);
         menu = menuComponent.createObject(Overlays.layer, { anchor: button });
         Overlays.opened(menu);
     }

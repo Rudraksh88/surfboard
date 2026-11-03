@@ -115,8 +115,14 @@ commit when you do.
   decisions, 2026-11-03): rings after a key only, and the sidebar as one Tab
   stop with Up/Down. Every control is a Tab stop except the traffic lights.
   Menus, the colour picker, sliders and fields work from the keyboard, the
-  column scrolls by keys, and Tab reveals what it focuses. Next: QML by
-  default (stage 5).
+  column scrolls by keys, and Tab reveals what it focuses. Release 98 makes
+  picker preset rings visible in their own colours. Release 99 hardens number
+  edits against delayed echoes, restores their opening value on Escape, and
+  keeps Tab's select-all across untouched echoes. Keyboard opens finish their
+  reveal scroll; pointer opens stop a glide in place. The corrected Wayland
+  rig checks the slider and number field separately without a cancellation
+  deadline, and supports Icons both matching and differing from baseline.
+  Next: QML by default (stage 5).
   Later, measured: the host diet and folding the dock into the stacks
   process.
 

@@ -53,6 +53,16 @@ Item {
         target: KeyFocus
         function onArrived(item) { pane.reveal(item); }
     }
+    Connections {
+        target: Overlays
+        function onOpening(anchor, keyboard) {
+            if (!loader.item || !KeyFocus.within(anchor, loader.item) || !lerp.running) return;
+            // Keyboard opens finish the reveal before placement. A pointer
+            // open stops a wheel glide in place, keeping the anchor under it.
+            lerp.running = false;
+            if (keyboard) scroller.contentY = Math.max(0, Math.min(pane.maxScroll, lerp.goal));
+        }
+    }
 
     Rectangle {
         anchors.fill: parent

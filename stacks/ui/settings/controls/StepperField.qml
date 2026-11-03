@@ -15,7 +15,6 @@ Item {
     property bool dirty: false
     readonly property alias input: input
     signal edited(string text)
-    signal focused()
     signal settled()
     signal cancelled()
     signal stepped(int direction)
@@ -78,7 +77,7 @@ Item {
         text: field.text
         onTextEdited: field.edited(text)
         activeFocusOnTab: true
-        onActiveFocusChanged: activeFocus ? field.focused() : field.settled()
+        onActiveFocusChanged: if (!activeFocus) field.settled()
         Keys.onReturnPressed: event => { field.settled(); selectAll(); }
         Keys.onEnterPressed: event => { field.settled(); selectAll(); }
         Keys.onEscapePressed: event => {

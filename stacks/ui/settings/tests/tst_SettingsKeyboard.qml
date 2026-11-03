@@ -79,7 +79,8 @@ Item {
             width: parent.width - x
             height: parent.height
             connected: true
-            section: ({ layout: layoutPage, behavior: behaviorPage, previews: previewsPage, files: fieldsPage })[canvas.section]
+            section: ({ layout: layoutPage, behavior: behaviorPage, previews: previewsPage, files: fieldsPage,
+                        overlays: overlayPage })[canvas.section]
                 || emptyPage
         }
         Settings.OverlayLayer {
@@ -144,6 +145,22 @@ Item {
         }
     }
     Component {
+        id: overlayPage
+        Column {
+            spacing: 24
+            property alias button: button
+            property alias well: well
+            Item { width: 1; height: 1100 }
+            Controls.PopupButton {
+                id: button
+                value: "a"
+                options: [{ value: "a", label: "First" }, { value: "b", label: "Second" }]
+            }
+            Controls.ColorWell { id: well; value: "#3366CC" }
+            Item { width: 1; height: 1100 }
+        }
+    }
+    Component {
         id: emptyPage
         Item { height: 100 }
     }
@@ -156,6 +173,9 @@ Item {
 
         function init() {
             Settings.Overlays.dismiss();
+            // This channel records without echoing. Recreate the page so a
+            // preceding test's optimistic draft cannot leak into the next.
+            canvas.section = "";
             canvas.section = "layout";
             canvas.layoutBase = canvas.layout;
             canvas.channel.log.length = 0;
@@ -508,6 +528,52 @@ Item {
             keyClick(Qt.Key_Tab);
             compare(rowOf(focused()).label, "Icon size");
             tryCompare(pane.flickable, "contentY", 0, 2000);
+        }
+
+        function test_openOverlayDuringFocusReveal_data() {
+            return [{ tag: "menu", picker: false }, { tag: "picker", picker: true }];
+        }
+        function test_openOverlayDuringFocusReveal(data) {
+            canvas.section = "overlays";
+            keyClick(Qt.Key_Tab);
+            keyClick(Qt.Key_Tab);
+            if (data.picker) keyClick(Qt.Key_Tab);
+            const control = data.picker ? pane.page.well : pane.page.button;
+            compare(focused(), control);
+            // Open immediately, before the scroll animation can finish.
+            keyClick(Qt.Key_Space);
+            verify(control.open);
+            const y = pane.flickable.contentY;
+            verify(y > 0);
+            const rect = control.mapToItem(pane.flickable, 0, 0, control.width, control.height);
+            verify(rect.y >= 0 && rect.y + rect.height <= pane.flickable.height,
+                   "placement must use the revealed anchor");
+            wait(150);
+            verify(control.open, "remaining reveal frames must not dismiss the overlay");
+            compare(pane.flickable.contentY, y);
+            // User scrolling still dismisses an open overlay.
+            mouseWheel(pane, 50, 120, 0, 120);
+            tryVerify(() => !control.open, 1000);
+        }
+
+        function test_pointerOpenDuringWheelGlide_data() {
+            return [{ tag: "menu", picker: false }, { tag: "picker", picker: true }];
+        }
+        function test_pointerOpenDuringWheelGlide(data) {
+            canvas.section = "overlays";
+            const control = data.picker ? pane.page.well : pane.page.button;
+            verify(waitForRendering(control));
+            pane.flickable.contentY = 1000;
+            mouseWheel(pane, 50, 320, 0, -120);
+            const y = pane.flickable.contentY;
+            // Click while the wheel's target is still ahead of the viewport.
+            mouseClick(control, control.width / 2, control.height / 2,
+                       Qt.LeftButton, Qt.NoModifier, 0);
+            verify(control.open);
+            compare(pane.flickable.contentY, y, "a pointer open must stop in place");
+            wait(150);
+            verify(control.open);
+            compare(pane.flickable.contentY, y, "the glide must stay stopped");
         }
 
         function test_wheelPassesThePressCatcher() {

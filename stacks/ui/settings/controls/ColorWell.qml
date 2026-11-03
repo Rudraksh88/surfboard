@@ -27,7 +27,7 @@ Item {
     implicitWidth: Math.max(112, 1 + 5 + 16 + 8 + Math.ceil(hex.implicitWidth) + 8 + 4 + 11 + 1)
     implicitHeight: 26
     activeFocusOnTab: true
-    Keys.onPressed: event => { if (KeyFocus.activation(event, well) && !well.open) well.show(); }
+    Keys.onPressed: event => { if (KeyFocus.activation(event, well) && !well.open) well.show(true); }
 
     function adopt(color) {
         draft = color;
@@ -42,8 +42,9 @@ Item {
     onValueChanged: sync()
     Component.onCompleted: sync()
 
-    function show() {
+    function show(keyboard = false) {
         adopt(Color.normalizeHexColor(value, draft));
+        Overlays.opening(well, keyboard);
         picker = pickerComponent.createObject(Overlays.layer, { well: well });
         Overlays.opened(picker);
     }

@@ -19,6 +19,9 @@ FormRow {
 
     property real draft: 0
     property bool editing: false
+    // Canonical echoes include our live previews. Escape needs the value from
+    // before this edit, not the most recent echo of the draft.
+    property real original: 0
     // the field's text while it is being typed, else null
     property var typed: null
     readonly property bool collapsed: Slider.collapsed(min, max)
@@ -28,7 +31,14 @@ FormRow {
     function sync() {
         if (editing) return;
         const next = Slider.shown(value, min, max);
-        if (next !== null) draft = next;
+        if (next === null || next === draft) return;
+        const input = field ? field.input : null;
+        // Replacing TextInput.text drops its selection. Keep Tab's select-all
+        // across an untouched echo, without selecting a deliberate caret/range.
+        const selectedAll = input && input.activeFocus && input.text.length > 0
+            && input.selectedText === input.text;
+        draft = next;
+        if (selectedAll) input.selectAll();
     }
     // A normalized echo can keep the same number (e.g. 60.4 rounds to 60).
     // Its new source object must still replace an already-finished draft.
@@ -46,11 +56,16 @@ FormRow {
         field.refresh();
     }
 
+    function beginEdit() {
+        if (!editing) original = draft;
+        editing = true;
+    }
+
     // the slider and stepper path: live preview plus the idle commit
     function schedule(raw) {
         const next = Slider.bounded(raw, min, max);
         if (next === null) return;
-        editing = true;
+        beginEdit();
         draft = next;
         sendPreview(next);
         idle.restart();
@@ -67,10 +82,13 @@ FormRow {
         sendCommit(next);
     }
     function typedInput(raw) {
-        editing = true;
+        beginEdit();
+        // Typing takes over a pending step and settles on Return or blur.
+        idle.stop();
+        // Empty and incomplete numbers are edits too, but never previews.
+        typed = raw;
         // WebKit's number input reads "" for anything not a number
         if (raw.trim() === "" || !Number.isFinite(Number(raw))) return;
-        typed = raw;
         const numeric = Number(raw);
         if (numeric >= min && numeric <= max) {
             draft = numeric;
@@ -79,11 +97,14 @@ FormRow {
     }
     function settleNumber() {
         if (!editing && typed === null) return;
-        // Focus alone (Tab passing through) typed nothing and has no step
-        // pending: it commits nothing, so no echo it held back is undone.
+        // A press that never scheduled a change has nothing to settle.
         if (typed === null && !idle.running) {
             editing = false;
             field.refresh();
+            return;
+        }
+        if (typed !== null && (typed.trim() === "" || !Number.isFinite(Number(typed)))) {
+            cancelNumber();
             return;
         }
         const next = Slider.bounded(typed !== null ? typed : draft, min, max);
@@ -99,10 +120,11 @@ FormRow {
         sendCommit(next);
     }
     function cancelNumber() {
+        const next = Slider.shown(original, min, max);
         idle.stop();
         typed = null;
         editing = false;
-        draft = Number(value);
+        if (next !== null) draft = next;
         field.refresh();
         sendPreview(draft);
     }
@@ -123,7 +145,7 @@ FormRow {
             min: row.min
             max: row.max
             step: row.step
-            onPressed: row.editing = true
+            onPressed: row.beginEdit()
             onMoved: value => row.schedule(value)
             onReleased: changed => changed ? row.commitSlider() : row.settleIdlePress()
         }
@@ -138,7 +160,6 @@ FormRow {
                 function refresh() {
                     input.text = Qt.binding(() => field.text);
                 }
-                onFocused: row.editing = true
                 onEdited: text => row.typedInput(text)
                 onSettled: row.settleNumber()
                 onCancelled: row.cancelNumber()

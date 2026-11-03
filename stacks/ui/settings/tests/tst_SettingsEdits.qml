@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import ".." as Settings
 import "../sections" as Sections
 import "../lib/settings-channel.mjs" as Channel
 
@@ -10,6 +11,8 @@ Item {
     id: canvas
     width: 900
     height: 1800
+    property int escapes: 0
+    Keys.onEscapePressed: escapes += 1
 
     readonly property var layout: ({
         auto_fit_icons: true, bottom_padding: 16, falloff_radius: 220, floating_margin: 4,
@@ -31,10 +34,17 @@ Item {
     Component { id: layoutComponent; Sections.LayoutSection { width: 550 } }
     Component { id: behaviorComponent; Sections.BehaviorSection { width: 550; dockMode: "floating"; baselineDockMode: "floating" } }
     Component { id: previewsComponent; Sections.PreviewsSection { width: 550 } }
+    Settings.FocusKeeper { anchors.fill: parent; fallback: canvas }
 
     TestCase {
         name: "SettingsEdits"
         when: windowShown
+
+        function init() {
+            canvas.escapes = 0;
+            canvas.forceActiveFocus();
+            Settings.KeyFocus.pressed();
+        }
 
         function find(item, predicate) {
             if (predicate(item)) return item;
@@ -209,6 +219,164 @@ Item {
             compare(fixture.host.state().icon_size, 60);
             compare(control.draft, 60, "the same canonical number still has to replace the draft");
             compare(input.text, "60");
+        }
+
+        function test_keyboardStepAfterDelayedResetEcho() {
+            const fixture = page("layout", { icon_size: 58 }, true);
+            const reset = find(group(fixture.section, "Icons"), item => item.icon === "rotate-ccw" && item.clicked !== undefined);
+            reset.forceActiveFocus();
+            keyClick(Qt.Key_Space);
+            compare(fixture.host.state().icon_size, 60);
+            compare(fixture.section.layout.icon_size, 58, "reset echo is still in transit");
+            keyClick(Qt.Key_Tab);
+            compare(canvas.Window.activeFocusItem.objectName, "valueSlider");
+            keyClick(Qt.Key_Tab);
+            const control = row(fixture.section, "Icon size");
+            const input = field(control).input;
+            compare(canvas.Window.activeFocusItem, input);
+            fixture.host.echo();
+            compare(input.text, "60", "focus alone must not hold back the reset echo");
+            compare(input.selectedText, "60", "the reset echo must keep Tab's select-all");
+            keyClick(Qt.Key_Up);
+            fixture.host.frame();
+            compare(fixture.host.state().icon_size, 61);
+        }
+
+        function test_untouchedEchoKeepsFullSelection_data() {
+            return [
+                { tag: "whole value", key: "icon_size", label: "Icon size", before: 58, after: 60, selection: "all", keys: [Qt.Key_7, Qt.Key_0], typed: "70" },
+                { tag: "longer value", key: "indicator_offset", label: "Indicator offset", before: 6, after: 10, selection: "all", keys: [Qt.Key_7], typed: "7" },
+                { tag: "partial selection", key: "icon_size", label: "Icon size", before: 58, after: 60, selection: "partial" },
+                { tag: "deliberate cursor", key: "icon_size", label: "Icon size", before: 58, after: 60, selection: "cursor" },
+            ];
+        }
+        function test_untouchedEchoKeepsFullSelection(data) {
+            const changes = {};
+            changes[data.key] = data.before;
+            const fixture = page("layout", changes, true);
+            const control = row(fixture.section, data.label);
+            const input = field(control).input;
+            input.forceActiveFocus();
+            if (data.selection === "all") input.selectAll();
+            else if (data.selection === "partial") input.select(0, 1);
+            else input.cursorPosition = 1;
+            // Another action completes while this untouched field has focus.
+            fixture.host.channel.commit(data.key, data.after);
+            fixture.host.echo();
+            compare(input.text, String(data.after));
+            verify(!control.editing);
+            if (data.selection === "all") {
+                compare(input.selectedText, input.text);
+                for (const key of data.keys) keyClick(key);
+                compare(input.text, data.typed, "typing replaces the new canonical value");
+                fixture.host.frame();
+                compare(fixture.host.state()[data.key], Number(data.typed));
+            } else {
+                verify(input.selectedText !== input.text, "an echo must not introduce select-all");
+            }
+        }
+
+        function test_numberEscapeWithCanonicalEcho_data() {
+            return [
+                { tag: "queued step", typed: false, sent: false },
+                { tag: "echoed step", typed: false, sent: true },
+                { tag: "queued typing", typed: true, sent: false },
+                { tag: "echoed typing", typed: true, sent: true },
+            ];
+        }
+        function test_numberEscapeWithCanonicalEcho(data) {
+            const fixture = page("layout");
+            const control = row(fixture.section, "Icon size");
+            const input = field(control).input;
+            input.forceActiveFocus();
+            if (data.typed) {
+                input.selectAll();
+                keyClick(Qt.Key_7);
+                keyClick(Qt.Key_0);
+            } else {
+                keyClick(Qt.Key_Up);
+                keyClick(Qt.Key_Up);
+            }
+            if (data.sent) fixture.host.frame();
+            keyClick(Qt.Key_Escape);
+            fixture.host.frame();
+            compare(canvas.escapes, 0);
+            compare(canvas.Window.activeFocusItem, input);
+            compare(input.text, "60");
+            compare(fixture.host.state().icon_size, 60);
+            wait(300);
+            compare(fixture.host.messages.filter(message => message.type === "commit").length, 0);
+            keyClick(Qt.Key_Escape);
+            compare(canvas.escapes, 1, "only the next Escape reaches the window");
+        }
+
+        function test_incompleteNumber_data() {
+            return [
+                { tag: "empty Escape", minus: false, finish: Qt.Key_Escape },
+                { tag: "minus Escape", minus: true, finish: Qt.Key_Escape },
+                { tag: "preview then empty Escape", minus: false, finish: Qt.Key_Escape, preview: true },
+                { tag: "preview then minus Escape", minus: true, finish: Qt.Key_Escape, preview: true },
+                { tag: "empty Return", minus: false, finish: Qt.Key_Return, preview: true },
+                { tag: "minus blur", minus: true, finish: Qt.Key_Tab, preview: true },
+            ];
+        }
+        function test_incompleteNumber(data) {
+            const fixture = page("layout");
+            const control = row(fixture.section, "Icon size");
+            const input = field(control).input;
+            input.forceActiveFocus();
+            if (data.preview) {
+                input.selectAll();
+                keyClick(Qt.Key_7);
+                keyClick(Qt.Key_0);
+                fixture.host.frame();
+                compare(fixture.host.state().icon_size, 70);
+            }
+            input.selectAll();
+            keyClick(data.minus ? Qt.Key_Minus : Qt.Key_Backspace);
+            compare(input.text, data.minus ? "-" : "");
+            keyClick(data.finish);
+            fixture.host.frame();
+            compare(canvas.escapes, 0);
+            compare(input.text, "60");
+            compare(fixture.host.state().icon_size, 60, "an invalid edit must also undo its earlier previews");
+            compare(fixture.host.messages.filter(message => message.type === "commit").length, 0);
+        }
+
+        function test_newEditAfterCommitGetsANewRollbackValue_data() {
+            return [{ tag: "Return", idle: false }, { tag: "idle", idle: true }];
+        }
+        function test_newEditAfterCommitGetsANewRollbackValue(data) {
+            const fixture = page("layout");
+            const input = field(row(fixture.section, "Icon size")).input;
+            input.forceActiveFocus();
+            keyClick(Qt.Key_Up);
+            if (data.idle) wait(300);
+            else keyClick(Qt.Key_Return);
+            compare(fixture.host.state().icon_size, 61);
+            keyClick(Qt.Key_Up);
+            fixture.host.frame();
+            compare(fixture.host.state().icon_size, 62);
+            keyClick(Qt.Key_Escape);
+            fixture.host.frame();
+            compare(fixture.host.state().icon_size, 61);
+            compare(input.text, "61");
+        }
+
+        function test_typingReplacesTheStepTimer() {
+            const fixture = page("layout");
+            const input = field(row(fixture.section, "Icon size")).input;
+            input.forceActiveFocus();
+            keyClick(Qt.Key_Up);
+            input.selectAll();
+            keyClick(Qt.Key_7);
+            keyClick(Qt.Key_0);
+            fixture.host.frame();
+            wait(300);
+            compare(fixture.host.messages.filter(message => message.type === "commit").length, 0);
+            keyClick(Qt.Key_Escape);
+            fixture.host.frame();
+            compare(fixture.host.state().icon_size, 60);
         }
 
         function test_visibilityEditsBeforeEcho_data() {

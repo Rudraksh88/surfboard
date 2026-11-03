@@ -2078,6 +2078,41 @@ behaviour rather than matching that.
   offscreen regressions; the Wayland runs exercise native focus, keys, menus
   and the picker.
 
+**Stage 5, step 1 — 2026-11-04 (package release 100): QML by default.**
+
+- User decisions (2026-11-04): two steps. Release 100 makes the QML
+  Settings the default and keeps WebKit as a fallback; release 101 deletes
+  the WebKit Settings, the Svelte frontend and its toolchain. The parked
+  WebKit Settings-opening work is deleted outright: the untracked
+  `docs/settings-opening.md`, `src/settings_open.rs`, `src/surface_alpha.rs`,
+  `frontend/src/lib/settings-opening{,.test}.js`, and the stash holding
+  `src/settings_open_trace.rs`. The gitignored chat exports in `frontend/`
+  move to `transcripts/` when `frontend/` goes.
+- `settings_view::qml_requested` is true unless
+  `SURFBOARD_SETTINGS_FRONTEND=webkit` (a pure `qml_for`, unit-tested);
+  `=qml` and an empty value also mean QML. The Updates and Advanced
+  frontend line follows it.
+- Wayland rig `settings` step, checkout release build, both with nothing
+  left after close:
+
+  | | Settings processes | Open → mapped |
+  |---|---|---|
+  | `qml-s5-default` (no variable) | Quickshell on `settings/shell.qml` | 314 / 390 ms |
+  | `qml-s5-webkit` (`=webkit`) | WebKit web and network processes | 149 / 178 ms |
+
+  As stage 1 measured, WebKit maps sooner and fills in later; QML's first
+  frame has the content. The rig's `SETTINGS_QML` now treats an unset
+  variable as QML.
+- Package release 100 (`makepkg -f -c --nodeps`, its Rust/frontend/Node and
+  native checks pass). Installed-layout rig `qml-pkg100-default`, no
+  variable set: `settings` opens Quickshell Settings (mapped 389 / 463 ms)
+  with no WebKit process, and `settingskeys` passes its assertions (icon
+  size 58 → 59 on the range, 59 after the cancelled typing, 60 after Up).
+  Escape closes with nothing left. The Settings logs have only the portal
+  app-id warning.
+- Live, release 100 (user, 2026-11-04): installed and checked, everything
+  as before.
+
 **Not covered yet:**
 
 - the tooltip and menu colours are measured over the sidebar and content

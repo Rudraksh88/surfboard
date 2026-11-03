@@ -18,8 +18,10 @@
 //!   process zooms its own);
 //! - `{"closing": true}`: the window is closing.
 //!
-//! `SURFBOARD_SETTINGS_FRONTEND=qml` opens the QML Settings (slice 7,
-//! `stacks/ui/settings/`) in its own Quickshell process instead.
+//! The QML Settings (slice 7, `stacks/ui/settings/`) in its own Quickshell
+//! process is the default since package release 100;
+//! `SURFBOARD_SETTINGS_FRONTEND=webkit` opens the WebKit one until its
+//! deletion (release 101).
 
 use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader, Write};
@@ -220,9 +222,14 @@ impl SettingsView {
     }
 }
 
-/// Whether Settings opens as the QML window (`SURFBOARD_SETTINGS_FRONTEND=qml`).
+/// Whether Settings opens as the QML window: unless
+/// `SURFBOARD_SETTINGS_FRONTEND=webkit` asks for the WebKit one.
 pub fn qml_requested() -> bool {
-    std::env::var("SURFBOARD_SETTINGS_FRONTEND").is_ok_and(|value| value == "qml")
+    qml_for(std::env::var("SURFBOARD_SETTINGS_FRONTEND").ok().as_deref())
+}
+
+fn qml_for(frontend: Option<&str>) -> bool {
+    frontend != Some("webkit")
 }
 
 /// Quickshell on the QML Settings shell, opening at `width` x `height`.
@@ -275,7 +282,15 @@ fn parse_event(line: &str) -> Option<Event> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_event, Event};
+    use super::{parse_event, qml_for, Event};
+
+    #[test]
+    fn qml_is_the_default_and_webkit_is_asked_for() {
+        assert!(qml_for(None));
+        assert!(qml_for(Some("qml")));
+        assert!(qml_for(Some("")));
+        assert!(!qml_for(Some("webkit")));
+    }
 
     #[test]
     fn window_lines_become_events() {

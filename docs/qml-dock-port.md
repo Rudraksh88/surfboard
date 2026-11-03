@@ -2216,6 +2216,59 @@ deleted.**
   the edge reached 0–5 s after the spawn), passed 14 of 14 on package 101.
   The fix goes in release 102.
 
+**Release 102 — 2026-11-04: a watchdog for the startup reveal.**
+
+- User decision (2026-11-04): the root cause of the stall above is not
+  confirmed, so release 102 adds a watchdog and gate logging rather than a
+  guess. Reading `Startup.qml` gives one way the stall could become
+  permanent: a lost chain leaves `pending` set, and every later
+  `scheduleReveal` returns early. But each step of the chain either times
+  out or runs again on the next reveal, so a chain can only be lost by an
+  exception (for example, one queued frame callback throwing drops the
+  rest of that frame), and that would have been logged.
+- `lib/startup-gate.mjs` (node-tested): `watchdogEligible` is true when the
+  dock is on screen at rest, with tiles and a settled row, and the startup
+  reveal has neither begun nor finished. One exception: a plate that has
+  been shown but has not yet mapped under the window is a legitimate wait,
+  with its own two-second fallback. `gateLine` formats the gate's state.
+- `Startup.qml`:
+  - a one-second watchdog runs the reveal itself if that state lasts: it
+    shows the plate, waits for the window to map above it, then calls
+    `begin`. On the normal path the reveal begins a few frames after the
+    state starts, or during the slide-in, so the state never lasts.
+  - When the watchdog fires it always logs one warning,
+    `[startup] watchdog: ...`, with the whole gate: last step, `pending`,
+    decode state, layout and plate signals, stacking, hidden/sliding and
+    queued frame callbacks.
+  - Under `SURFBOARD_REVEAL_DEBUG=1`, every gate step logs a `[startup]`
+    line.
+  - Test scaffold `SURFBOARD_STARTUP_STALL=1`: the first reveal scheduled
+    loses its chain with `pending` left set.
+- Wayland rig:
+  - The first version also required the window to be mapped above the
+    plate (`stacked`). The package run `qml-pkg102-edge0` (pointer already
+    on the edge at spawn, stall injected) showed that was wrong: the stall
+    hit before the reveal had shown the plate, so neither the plate nor the
+    window ever mapped, and the watchdog waited forever. Stacking is now
+    awaited only once the plate is shown, and the rescue shows the plate
+    itself.
+  - Checkout, with the stall injected: `qml-r102-stall2`, six host
+    restarts, the edge reached after the tiles, at the spawn, or 0.5 or 2 s
+    after it. Each logged one watchdog warning and one `begin`; the dance
+    started 1.34–1.43 s after the slide was scheduled, and the shots show
+    the icons up.
+  - Checkout, normal path: `qml-r102-normal2` runs `startup`, `restart`,
+    `dodge`, `bouncehide`, `coldhidden`, `hoststart` and four
+    `hostcoldhidden` cycles. Every dock start that lived to its reveal took
+    the normal gate path to `begin`, with no watchdog line and no QML
+    errors.
+  - Package release 102 (all `makepkg` checks pass; 259 Node tests), four
+    `hostcoldhidden` cycles each way: `qml-pkg102b-stall` rescued 4 of 4
+    through the watchdog, and `qml-pkg102b-normal` revealed 4 of 4 with no
+    watchdog line.
+- Live, release 102 (user, 2026-11-04): installed and checked, all as
+  expected, no stall.
+
 **Not covered yet:**
 
 - the tooltip and menu colours are measured over the sidebar and content
@@ -2223,7 +2276,9 @@ deleted.**
 - under valgrind (offscreen, software) Quickshell crashed once in
   `QQuickItem::geometryChange` during completion; eight native loads did not
   reproduce it;
-- the startup stall above (release 102).
+- the startup stall's root cause: if it happens again, the watchdog's
+  warning in the dock's Quickshell log names the step where the gate
+  stopped.
 
 ## Risks and open questions
 

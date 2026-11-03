@@ -129,7 +129,9 @@ commit when you do.
   or soup: about 18 MiB less PSS in the rig, and the package shrinks from
   11.5 to 6.9 MB. That ends slice 7. Open: twice after the install, a
   hidden cold start revealed the plate without icons (the startup sequence
-  never ran; not reproduced on the rig); release 102 fixes it.
+  never ran; not reproduced on the rig). Release 102 adds a one-second
+  watchdog that runs the startup reveal itself and logs the gate's state
+  (user-verified 2026-11-04).
   Later, measured: the host diet and folding the dock into the stacks
   process.
 

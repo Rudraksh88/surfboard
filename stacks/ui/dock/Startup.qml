@@ -4,7 +4,11 @@
 // later, every icon and separator springs in, staggered. Hover, the dots and
 // the row's transitions wait for `done`. A dock the host keeps hidden at
 // startup gets its resting plate and decodes now and dances after the reveal.
+// A watchdog (lib/startup-gate.mjs) runs the reveal itself, and logs the gate,
+// if the dock sits on screen without it.
 import QtQuick
+import Quickshell
+import "lib/startup-gate.mjs" as Gate
 
 QtObject {
     id: startup
@@ -38,10 +42,64 @@ QtObject {
     property real revealStartedAt: 0
     readonly property FrameStats stats: FrameStats {}
 
+    // The gate's last step and how often it was evaluated: the watchdog's
+    // warning and SURFBOARD_REVEAL_DEBUG's `[startup]` lines carry them.
+    property string step: "init"
+    property int evaluations: 0
+    // Test scaffold, SURFBOARD_STARTUP_STALL=1: the first reveal scheduled
+    // loses its chain with `pending` left set, the stall the watchdog covers.
+    readonly property bool stallTest: Quickshell.env("SURFBOARD_STARTUP_STALL") === "1"
+    property bool stallUsed: false
+
+    function gateState() {
+        return {
+            step: step, evaluations: evaluations, mounted: mounted, pending: pending,
+            decoded: decoded, decoding: decoding, waiters: decodeWaiters.length,
+            layoutSignaled: layoutSignaled, plateShown: plateShown,
+            ready: tileSet.ready, tiles: tileSet.display.length, slideReady: dock.slideReady,
+            stacked: dock.iconsStacked, hidden: visibility.hidden, sliding: visibility.sliding,
+            frameQueue: dock.frameQueue.pending.length
+        };
+    }
+    function trace(name) {
+        step = name;
+        if (revealDebug && !done) console.log(`[startup] ${Gate.gateLine(gateState())}`);
+    }
+
+    // On screen at rest, everything in place, and no reveal: normally a few
+    // frames; past WATCHDOG_MS the reveal was lost.
+    readonly property bool watchdogEligible: Gate.watchdogEligible({
+        done: done, reveal: reveal, ready: tileSet.ready, tiles: tileSet.display.length,
+        slideReady: dock.slideReady, stacked: dock.iconsStacked, plateShown: plateShown,
+        hidden: visibility.hidden, sliding: visibility.sliding
+    })
+    onWatchdogEligibleChanged: watchdogEligible ? watchdog.restart() : watchdog.stop()
+    readonly property Timer watchdog: Timer {
+        interval: Gate.WATCHDOG_MS
+        onTriggered: startup.rescue()
+    }
+    function rescue() {
+        if (!watchdogEligible) return;
+        console.warn(`[startup] watchdog: on screen ${Gate.WATCHDOG_MS} ms without the startup reveal; running it now. `
+            + Gate.gateLine(gateState()));
+        mounted = true;
+        signalLayout();
+        // The plate first, then the icons once the window maps above it.
+        showPlate();
+        whenStacked(() => {
+            if (!done && !reveal) begin();
+        });
+    }
+
     // The page's startup effect: re-run on the row, slideReady and the hidden
     // state.
     function evaluate() {
-        if (done || !tileSet.ready || !dock.slideReady) return;
+        if (done) return;
+        evaluations++;
+        if (!tileSet.ready || !dock.slideReady) {
+            trace("evaluate:waiting");
+            return;
+        }
         if (tileSet.display.length === 0) {
             done = true;
             signalLayout();
@@ -55,10 +113,12 @@ QtObject {
         if (visibility.hidden) {
             // Ship the resting plate now (the host would otherwise reveal the
             // early width and snap-expand it on screen) and warm the icons.
+            trace("evaluate:hidden");
             showPlate();
             decode(null);
             return;
         }
+        trace("evaluate:schedule");
         scheduleReveal();
     }
 
@@ -89,6 +149,7 @@ QtObject {
             if (then) then();
             return;
         }
+        trace("decode:start");
         if (then) decodeWaiters.push(then);
         if (decoding) return;
         decoding = true;
@@ -100,6 +161,7 @@ QtObject {
             }
             decoded = true;
             decoding = false;
+            trace("decode:done");
             const waiters = decodeWaiters;
             decodeWaiters = [];
             for (const fn of waiters) fn();
@@ -132,11 +194,21 @@ QtObject {
     function stopped() { return done || reveal || visibility.hidden; }
 
     function scheduleReveal() {
-        if (reveal || done || pending) return;
+        if (reveal || done || pending) {
+            if (pending) trace("schedule:already-pending");
+            return;
+        }
         pending = true;
+        if (stallTest && !stallUsed) {
+            stallUsed = true;
+            trace("schedule:stall-test");
+            return;
+        }
+        trace("schedule");
         decode(() => {
             if (stopped()) {
                 pending = false;
+                trace("decoded:stopped");
                 return;
             }
             showPlate();
@@ -146,16 +218,20 @@ QtObject {
                 if (!lead || !stacked) return;
                 if (stopped()) {
                     pending = false;
+                    trace("proceed:stopped");
                     return;
                 }
+                trace("proceed");
                 dock.frameQueue.after(1, () => {
                     if (stopped()) {
                         pending = false;
+                        trace("frame-1:stopped");
                         return;
                     }
                     dock.frameQueue.after(1, () => {
                         if (stopped()) {
                             pending = false;
+                            trace("frame-2:stopped");
                             return;
                         }
                         begin();
@@ -169,6 +245,7 @@ QtObject {
 
     function begin() {
         const keys = tileSet.display.map(g => tileSet.keyOf(g)).filter(Boolean);
+        trace("begin");
         pending = false;
         tileSet.setRevealKeys(keys);
         dock.send({ type: "startuprevealstarted" });

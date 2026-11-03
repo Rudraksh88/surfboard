@@ -431,9 +431,22 @@ Item {
                 verify(Settings.KeyFocus.within(focused(), picker));
             }
             compare(focused().parent.modelData, "#FF375F");
+            // a preset's ring is its own colour at the accent ring's alpha
+            const ring = ringOf(focused());
+            verify(ring.visible);
+            verify(Qt.colorEqual(ring.color, Qt.rgba(1, 0x37 / 255, 0x5F / 255, 0.22)));
             keyClick(Qt.Key_Tab);
             compare(focused().objectName, "saturationField");
             keyClick(Qt.Key_Tab, Qt.ShiftModifier);
+            compare(focused().parent.modelData, "#FF375F");
+            // black and graphite ring in white, at the same alpha
+            for (let i = 0; i < 10; i++) keyClick(Qt.Key_Tab, Qt.ShiftModifier);
+            compare(focused().parent.modelData, "#3A3A3C");
+            verify(Qt.colorEqual(ringOf(focused()).color, Qt.rgba(1, 1, 1, 0.22)));
+            keyClick(Qt.Key_Tab);
+            compare(focused().parent.modelData, "#000000");
+            verify(Qt.colorEqual(ringOf(focused()).color, Qt.rgba(1, 1, 1, 0.22)));
+            for (let i = 0; i < 9; i++) keyClick(Qt.Key_Tab);
             compare(focused().parent.modelData, "#FF375F");
             // Space on a preset commits it
             keyClick(Qt.Key_Space);

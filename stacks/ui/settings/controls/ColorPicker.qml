@@ -270,6 +270,8 @@ Item {
                 Item {
                     id: cell
                     required property string modelData
+                    // too dark for the panel: a white mark and a white ring
+                    readonly property bool dark: modelData === "#3A3A3C" || modelData === "#000000"
                     width: (picker.inner - 6 * 8) / 7
                     height: 24
                     Item {
@@ -286,9 +288,16 @@ Item {
                         }
                         scale: chip.containsMouse ? 1.09 : 1
                         Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.BezierSpline; easing.bezierCurve: Style.ease } }
+                        // in the preset's own colour (white for the dark ones) at
+                        // the ring's alpha: the accent halo was hard to see
+                        // beside the swatches
                         FocusRing {
                             box: Qt.rect(0, 0, dot.width, dot.height)
                             radius: 12
+                            color: {
+                                const preset = cell.dark ? Qt.color("white") : Qt.color(cell.modelData);
+                                return Qt.rgba(preset.r, preset.g, preset.b, Style.accentSoft.a);
+                            }
                             focused: dot.activeFocus
                         }
                         Swatch {
@@ -304,7 +313,7 @@ Item {
                             width: 10
                             height: 10
                             radius: 5
-                            color: cell.modelData === "#3A3A3C" || cell.modelData === "#000000" ? "#a0ffffff" : "#a0000000"
+                            color: cell.dark ? "#a0ffffff" : "#a0000000"
                         }
                         MouseArea {
                             id: chip

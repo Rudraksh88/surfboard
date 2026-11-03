@@ -1971,6 +1971,22 @@ behaviour rather than matching that.
 - Live, release 97 (user, 2026-11-03): verified, every behaviour as
   expected.
 
+**Release 98 — 2026-11-03 (user nit on release 97):**
+
+- The picker's preset rings were hard to notice in the accent halo. Each
+  preset now rings in its own colour at the same alpha (22 %). In the rig,
+  black and graphite came out nearly invisible: a dark tint over the dark
+  panel, which more alpha would not fix. Those two ring in white instead (user
+  decision, 2026-11-03), using the rule the selection mark already used.
+  `FocusRing` takes a `color` (default: the accent).
+- Rig `qml-keys5`: rings on the white, graphite, black, red, blue and pink
+  presets, all visible. The Settings suite gives 100 passes, with the
+  preset ring colours asserted. Package release 98, installed layout
+  (`qml-pkg98-keys`): the same saved-config sequence, and preset crops
+  identical to the checkout's.
+- Live, release 98 (user, 2026-11-03): verified ("perfect"), no opacity
+  bump needed.
+
 **Not covered yet:**
 
 - the tooltip and menu colours are measured over the sidebar and content

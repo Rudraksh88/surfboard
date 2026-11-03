@@ -310,8 +310,8 @@ private:
     QHash<const QAction *, QImage> m_glyphCache;
 };
 
-// A header or item image: a data: URI (the WebKit dock's icons) or a local
-// file:// URL (the QML dock's cached icon masters).
+// A header or item image: a data: URI or a local file:// URL (the dock's
+// cached icon masters).
 static QPixmap pixmapFromDataUri(const QString &uri)
 {
     if (uri.startsWith(QStringLiteral("file://")))

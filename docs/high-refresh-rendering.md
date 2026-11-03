@@ -1,5 +1,9 @@
 # High-refresh (120Hz) rendering
 
+> History: this covers the WebKit surfaces. Package release 85 deleted the
+> WebKit dock, and release 101 deleted the WebKit Settings and
+> `src/monitor_shim.rs`; read file references here at commit `8b994a4`.
+
 How the dock went from a hard **60fps** ceiling to riding the display's real
 refresh rate (**~120fps**), and why the fixes look the way they do.
 

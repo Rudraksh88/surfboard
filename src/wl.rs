@@ -33,8 +33,9 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 
 /// Height (px) of the invisible anchor surface used as the panel reference for
 /// minimize-geometry. Anchored to the true screen bottom (margin 0), so the
-/// frontend derives each icon's y within it as ANCHOR_H - MARGIN_BOTTOM -
-/// PAD_BOTTOM - BASE. MUST stay in sync with ANCHOR_H in App.svelte.
+/// dock derives each icon's y within it as ANCHOR_H - bottom margin (0 when
+/// docked) - PAD_BOTTOM - BASE. MUST stay in sync with the literal 256 in
+/// `publish()`'s `mingeom` rects in stacks/ui/dock/shell.qml.
 // Covers the complete normalized layout envelope (96px icon + 64px lower
 // padding + 48px floating margin = 208px) without allowing a negative target.
 const ANCHOR_H: i32 = 256;

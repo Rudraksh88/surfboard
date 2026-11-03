@@ -97,8 +97,8 @@ arguments. `SURFBOARD_QUICKSHELL` overrides the Quickshell command or path; its
 Qt compatibility is the caller's responsibility. `SURFBOARD_STACK_BACKEND`
 names another folder adapter.
 
-When `bun` comes from `~/.bun` rather than pacman, build with `--nodeps`, which
-also skips installing the other makedepends and dependencies: install new ones,
+To build without pacman resolving dependencies, use `--nodeps`, which skips
+installing the depends, makedepends and checkdepends: install new ones,
 including `quickshell`, by hand. From `packaging/`:
 
 ```sh
@@ -111,8 +111,9 @@ Update the file name when `pkgver` or `pkgrel` changes.
 
 ## Validation
 
-`makepkg` runs the Rust (dock and adapter), frontend, Fan layout and native
-CTest suites. `scripts/release-check.sh` also checks the development runtime.
+`makepkg` runs the Rust (dock and adapter), Node (dock, Settings and Fan
+logic) and native CTest suites. `scripts/release-check.sh` also checks the
+development runtime.
 The opt-in hosted Wayland tests (`stacks/test_hosted.py`, Python as a dev tool
 only) start the helper through `surfboard --stacks --host`;
 `STACKS_TEST_SURFBOARD` selects an installed or staged binary:

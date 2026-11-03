@@ -39,9 +39,9 @@ export function statusHint(status) {
     : 'No source tree on this machine — update manually';
 }
 
-/// "release · frontend qml · built 3 Nov, 09:05".
+/// "release · built 3 Nov, 09:05".
 export function buildLine(status, words) {
-  return status ? `${status.profile} · frontend ${status.frontend} · built ${stamp(status.built_ms, words)}` : '…';
+  return status ? `${status.profile} · built ${stamp(status.built_ms, words)}` : '…';
 }
 
 export function versionText(status) {

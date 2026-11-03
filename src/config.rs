@@ -2088,32 +2088,6 @@ fn path() -> std::path::PathBuf {
         .join("config.json")
 }
 
-/// One-time move of the pre-rename config directory (svelte-dock → surfboard)
-/// so existing settings, pins, and icon overrides survive the product rename.
-/// Called before the first read of anything under the config dir.
-pub fn migrate_legacy_config_dir() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        let home = std::env::var("HOME").unwrap_or_default();
-        let cfg = std::env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| format!("{home}/.config"));
-        let base = std::path::PathBuf::from(cfg);
-        let new = base.join("surfboard");
-        let old = base.join("svelte-dock");
-        if !new.exists() && old.is_dir() {
-            match std::fs::rename(&old, &new) {
-                Ok(()) => eprintln!(
-                    "[config] migrated {} -> {}",
-                    old.display(),
-                    new.display()
-                ),
-                Err(error) => {
-                    eprintln!("[config] could not migrate legacy config dir: {error}")
-                }
-            }
-        }
-    });
-}
-
 /// The saved settings as they are, for a reader that must not change them
 /// (a standalone stack): no migration, nothing written.
 pub fn read() -> Config {
@@ -2126,7 +2100,6 @@ pub fn read() -> Config {
 }
 
 pub fn load() -> Config {
-    migrate_legacy_config_dir();
     let mut config = read();
     // Split any inline presets into the store, then drop them from the file.
     // Done here rather than at first store access so every entry point — dock,

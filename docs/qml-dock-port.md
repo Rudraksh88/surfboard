@@ -2113,6 +2113,109 @@ behaviour rather than matching that.
 - Live, release 100 (user, 2026-11-04): installed and checked, everything
   as before.
 
+**Stage 5, step 2 — 2026-11-04 (package release 101): WebKit and Svelte
+deleted.**
+
+- User decisions (2026-11-04):
+  - The two assets the host builds from move to a root `assets/`
+    (`app-icon.png`, the 1024 px master, and `stack-close.svg`).
+    `dock_icons.rs`, `apps.rs`' dev-tree fallback and the PKGBUILD's hicolor
+    icons read them there. The Settings copy of the app icon is 228 px, too
+    small for the 512 px hicolor size.
+  - The Updates "This build" line drops `frontend qml`, and `surfboard
+    --build` drops `frontend=`. Copy Diagnostics never had the field.
+  - `nodejs` becomes a `checkdepends`: `check()` still runs the node suites
+    for the QML libraries. Bun was measured as the runner: it runs the same
+    26 files unchanged (254 of 254 tests pass on either runner), in about
+    0.55 s warm against node's 0.78 s, using about 150 MiB against 90–100.
+    Node stays, since the files use `node:test`.
+  - The old docs stay as history, with a note at the top
+    (`settings-ui.md`, `settings-ui-redesign.md`,
+    `high-refresh-rendering.md`).
+  - The one-time `svelte-dock` → `surfboard` config folder move goes, along
+    with `install-desktop.sh`'s removal of the old desktop file names: only
+    the user ever ran the old name, and neither leftover exists.
+- Deleted:
+  - all of `frontend/` (48 tracked files after the two asset moves, plus
+    the untracked `node_modules`, `dist` and dev-server log);
+  - `src/settings_window.rs`, `src/webhost.rs` and `src/monitor_shim.rs`,
+    with `-rdynamic` in `build.rs`;
+  - the `webkit6` crate (`Cargo.lock` also loses `javascriptcore6` and
+    `soup3`), and the `--settings-surface` branch;
+  - `settings_view`'s WebKit spawn path, `qml_requested`/`qml_for` and its
+    `qml` flag, so the catalog always goes out with its small icons;
+  - the `settings_shape` and `wayland_mask` `#[path]` includes of the
+    plate's files (the plate keeps them);
+  - the window commands only the WebKit process acted on
+    (`SettingsCommand::{Close, Minimize, Zoom, OverlayState}`); the QML
+    window closes and minimizes itself and asks for zoom with
+    `{"zoom": true}`;
+  - `webkitgtk-6.0`, `bun` and `nodejs` from the PKGBUILD's dependencies,
+    and its frontend build, test and install.
+- The four gitignored chat exports moved to `transcripts/`. Dock-era
+  WebKit comments in `main.rs`, `apps.rs`, `settings_zoom.rs` and
+  `menu/main.cpp` are reworded. `src/wl.rs`'s anchor height now names its
+  real partner, the literal 256 in `shell.qml`'s `publish()` minimize
+  rects (it named `App.svelte`).
+- `scripts/release-check.sh` called `scripts/stacks-run.sh` directly, but
+  that script is tracked without the exec bit, so the gate stopped there. It
+  now runs it through `bash`.
+- Checks:
+  - `cargo build --release`: no warnings;
+  - `cargo test --release`: 203, 9, 10, 70 and 5 tests pass;
+  - `ctest` (`TZ=America/New_York`, `C.UTF-8` and `en_US.UTF-8`): 8 of 8,
+    with the Settings suite's 122 checks;
+  - `node --test`: 254 tests pass;
+  - `stacks-run.sh --check` and `release-check.sh` pass.
+- Package release 101 (`makepkg -f -c --nodeps`, with no bun on PATH):
+
+  | | Release 100 | Release 101 |
+  |---|---|---|
+  | Package | 11,462,936 B | 6,917,246 B |
+  | Installed | 33 MiB | 17 MiB |
+  | `/usr/bin/surfboard` | 24.2 MB | 8.9 MB |
+  | `ldd` lines | 159 | 114 |
+
+  The package lost exactly `/usr/share/surfboard/frontend/` (six files).
+  Its binary has no `--settings-surface` string, `ldd` finds no WebKit,
+  JavaScriptCore or soup, and the hicolor icons are byte-identical to 100's.
+- Memory, Wayland rig `settings` step, the two extracted packages
+  alternated (the step now records the host's WebKit, JavaScriptCore and
+  soup mappings). Release 100's host maps `libwebkitgtk-6.0`,
+  `libjavascriptcoregtk-6.0` and `libsoup-3.0` at startup without using
+  them; release 101 maps none:
+
+  | Host PSS (MiB) | before | open-1 | closed-1 (10 s) | open → mapped (ms) |
+  |---|---|---|---|---|
+  | `qml-ab101-100-1` | 83.3 | 93.2 | 74.8 | 341 / 340 |
+  | `qml-ab101-101-1` | 65.7 | 76.7 | 57.8 | 340 / 379 |
+  | `qml-ab101-100-2` | 83.9 | 96.0 | 76.5 | 339 / 415 |
+  | `qml-ab101-101-2` | 65.1 | 77.0 | 58.0 | 394 / 364 |
+
+  The host is about 18 MiB smaller at every point; open timing is
+  unchanged.
+- Rig, no variable set:
+  - `qml-r101-checkout2` (checkout release build) and `qml-pkg101-a` (the
+    package) run `settings` and `settingskeys`. Both leave nothing after
+    close, and the icon size goes 58 → 59 on the range, stays 59 after the
+    cancelled typing, and reaches 60 on Up.
+  - `qml-pkg101-pages` (the package) runs `settingspages`, `settingsfiles`
+    and `settingsstage4` to the end. The Updates page reads "release ·
+    built 4 Nov, 03:31".
+  - The Settings logs have only the portal app-id and theme warnings.
+- Live, release 101 (user, 2026-11-04): checked, everything as before,
+  with one exception. The first two host starts after the install (the
+  install's restart and one by hand) began hidden behind a window. On
+  every reveal the plate came up without icons: the QML dock's startup
+  sequence never ran (no `startup` frame line, and the stacks helper never
+  warmed). The host's six-second settle fallback reveals the plate anyway.
+  The next two starts were normal. No log has an error. Until then, every
+  live start since 1 November that began hidden had run the sequence,
+  including restart spam under `stress -c 16`. A rig step,
+  `hostcoldhidden` (whole-host restarts behind a maximized window, with
+  the edge reached 0–5 s after the spawn), passed 14 of 14 on package 101.
+  The fix goes in release 102.
+
 **Not covered yet:**
 
 - the tooltip and menu colours are measured over the sidebar and content
@@ -2120,7 +2223,7 @@ behaviour rather than matching that.
 - under valgrind (offscreen, software) Quickshell crashed once in
   `QQuickItem::geometryChange` during completion; eight native loads did not
   reproduce it;
-- the WebKit page still receives the catalog's icons as the icon files.
+- the startup stall above (release 102).
 
 ## Risks and open questions
 

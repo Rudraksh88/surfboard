@@ -23,7 +23,7 @@ Item {
     })
     function updates(changes) {
         return Object.assign({
-            version: "0.1.0", profile: "release", frontend: "qml", install: "pacman",
+            version: "0.1.0", profile: "release", install: "pacman",
             built_ms: new Date(2026, 10, 3, 9, 5).getTime(),
             source: { path: "/src", head_hash: "50cc8c3", head_subject: "Keep it", head_ms: 0, dirty: false, build_behind: false },
         }, changes || {});
@@ -158,7 +158,7 @@ Item {
             verify(find(section, item => item.text === "STABLE") !== null);
             section.status = canvas.updates();
             compare(row(section, "You're up to date").hint, "Surfboard 0.1.0 · source at 50cc8c3");
-            compare(row(section, "This build").hint, "release · frontend qml · built 3 Nov, 09:05");
+            compare(row(section, "This build").hint, "release · built 3 Nov, 09:05");
             verify(find(section, item => item.text === "Version 0.1.0") !== null);
             section.status = canvas.updates({ profile: "debug", install: "source" });
             verify(find(section, item => item.text === "DEV BUILD") !== null);

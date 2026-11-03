@@ -1,9 +1,8 @@
 //! macOS-style zoom for the Settings toplevel: ask KWin to toggle vertical
 //! maximize while retaining the normal geometry it already owns. Wayland
 //! clients cannot move themselves, so the compositor is the only reliable
-//! place to implement this operation. The WebKit Settings process zooms its
-//! own window; for the QML one (its own Quickshell process) the host does it
-//! on the window's request, by that process's pid.
+//! place to implement this operation. The Settings window (its own Quickshell
+//! process) asks, and the host does it by that process's pid.
 
 const ZOOM_SCRIPT: &str = r#"
 const targetPid = __PID__;

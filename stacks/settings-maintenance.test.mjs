@@ -65,7 +65,7 @@ test('the update text follows the probe; pacman is the default command', () => {
   assert.equal(statusTitle(null), 'Checking build status…');
   assert.equal(statusHint(null), 'Comparing the running build with the source tree');
   const source = { head_hash: '50cc8c3', head_subject: 'Keep it', dirty: true, build_behind: false };
-  const status = { version: '0.1.0', profile: 'release', frontend: 'qml', install: 'pacman', built_ms: new Date(2026, 10, 3, 9, 5).getTime(), source };
+  const status = { version: '0.1.0', profile: 'release', install: 'pacman', built_ms: new Date(2026, 10, 3, 9, 5).getTime(), source };
   assert.equal(statusTitle(status), "You're up to date");
   assert.equal(statusHint(status), 'Surfboard 0.1.0 · source at 50cc8c3 · uncommitted changes');
   const behind = Object.assign({}, status, { source: Object.assign({}, source, { build_behind: true, dirty: false }) });
@@ -75,8 +75,8 @@ test('the update text follows the probe; pacman is the default command', () => {
   assert.equal(statusTitle(none), 'Built from source');
   assert.equal(statusHint(none), 'No source tree on this machine — update manually');
   assert.equal(buildLine(null, WORDS), '…');
-  assert.equal(buildLine(status, WORDS), 'release · frontend qml · built 3 Nov, 09:05');
-  assert.equal(buildLine(Object.assign({}, status, { built_ms: null }), WORDS), 'release · frontend qml · built unknown');
+  assert.equal(buildLine(status, WORDS), 'release · built 3 Nov, 09:05');
+  assert.equal(buildLine(Object.assign({}, status, { built_ms: null }), WORDS), 'release · built unknown');
   assert.equal(versionText(null), 'Version …');
   assert.equal(versionText(status), 'Version 0.1.0');
   assert.equal(buildTag(status), 'Stable');

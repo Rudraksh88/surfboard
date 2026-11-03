@@ -20,8 +20,8 @@ provider/indexer architecture or accumulate isolated probes.
 - Test sorting/cache/state logic and use disposable folders for mutations. Use
   real Downloads read-only for large-folder evidence. Native focus/menu/drag/blur
   require actual Wayland validation; builds alone do not establish acceptance.
-- Run the relevant checks for changed code. If Rust/frontend changes, run cargo
-  test/build or frontend bun run test/build; for the dock, node --test
-  stacks/*.test.cjs stacks/*.test.mjs and scripts/stacks-run.sh --check.
+- Run the relevant checks for changed code. If Rust changes, run cargo
+  test/build; for the dock and Settings, node --test stacks/*.test.cjs
+  stacks/*.test.mjs, scripts/stacks-run.sh --check and the native ctest.
   Documentation-only edits need link and whitespace review. Log measured
   evidence and remaining limitations honestly.

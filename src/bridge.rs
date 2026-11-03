@@ -346,16 +346,6 @@ pub fn parse(raw: &str) -> Option<Command> {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum SettingsCommand {
     Ready,
-    Close,
-    Minimize,
-    /// macOS-style zoom (green traffic light): grow the window to the
-    /// monitor's full working height, keeping the current width.
-    Zoom,
-    /// A custom WebView overlay is open. The native titlebar gesture yields
-    /// its next press so the page can perform normal outside-click dismissal.
-    OverlayState {
-        open: bool,
-    },
     SurfacePreview {
         patch: crate::config::SurfaceSettingsPatch,
     },
@@ -654,10 +644,6 @@ mod tests {
             Some(SettingsCommand::Ready)
         ));
         assert!(matches!(
-            parse_settings(r#"{"type":"close"}"#),
-            Some(SettingsCommand::Close)
-        ));
-        assert!(matches!(
             parse_settings(
                 r##"{"type":"surfacepreview","patch":{"plate":{"radius":31.5,"outline_style":"glass","outer_outline_color":"#234567","glass_rim_light":0.4,"glass_outer_plus_darker":false,"glass_outer_corner_reach":0.2},"tooltip":{"glass_outer_plus_darker":false,"glass_outer_center_strength":0.8},"counter_badge":{"size":24,"background_color":"#123456"}}}"##
             ),
@@ -756,18 +742,6 @@ mod tests {
         assert!(matches!(
             parse_settings(r#"{"type":"resetlayout"}"#),
             Some(SettingsCommand::ResetLayout)
-        ));
-        assert!(matches!(
-            parse_settings(r#"{"type":"minimize"}"#),
-            Some(SettingsCommand::Minimize)
-        ));
-        assert!(matches!(
-            parse_settings(r#"{"type":"zoom"}"#),
-            Some(SettingsCommand::Zoom)
-        ));
-        assert!(matches!(
-            parse_settings(r#"{"type":"overlaystate","open":true}"#),
-            Some(SettingsCommand::OverlayState { open: true })
         ));
         assert!(matches!(
             parse_settings(r#"{"type":"savepreset","name":"Work"}"#),

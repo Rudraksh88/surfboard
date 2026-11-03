@@ -1,9 +1,9 @@
-//! app_id -> display name + themed icon (as a data URI the WebView can render).
+//! app_id -> display name + themed icon (as a data URI).
 //!
 //! Loads the matching .desktop from disk for the human name and icon key, then
 //! resolves the icon through the freedesktop icon theme. Results are cached per
-//! app_id; icons are inlined as base64 data URIs so the http(s)-origin WebView
-//! can show them without cross-scheme file:// loads.
+//! app_id; icons are inlined as base64 data URIs, which the dock's icon masters
+//! (src/dock_icons.rs) and the Settings catalog (src/settings_icons.rs) decode.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -328,14 +328,14 @@ fn exec_argv0_base(exec: &str) -> Option<String> {
 }
 
 /// The Surfboard app icon from a development tree (target/<profile>/surfboard
-/// -> repo/frontend/src/assets), where no hicolor entry is installed.
+/// -> repo/assets), where no hicolor entry is installed.
 fn dev_tree_app_icon() -> Option<String> {
     let path = std::env::current_exe()
         .ok()?
         .parent()?
         .parent()?
         .parent()?
-        .join("frontend/src/assets/app-icon.png");
+        .join("assets/app-icon.png");
     if !path.is_file() {
         return None;
     }

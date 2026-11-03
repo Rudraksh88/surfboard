@@ -6,21 +6,21 @@
 # git source array when publishing to the AUR.
 pkgname=surfboard
 pkgver=0.1.0
-pkgrel=100
-pkgdesc="Dock for KDE Plasma (Wayland): Rust + GTK4 layer-shell host, Svelte UI, KIO launching"
+pkgrel=101
+pkgdesc="Dock for KDE Plasma (Wayland): Rust + GTK4 layer-shell host, QML UI, KIO launching"
 arch=(x86_64)
 url="https://example.invalid/surfboard" # TODO: repository URL when published
 license=(custom) # TODO: add a LICENSE file and set this properly
-depends=(gtk4 gtk4-layer-shell webkitgtk-6.0 qt6-base qt6-declarative
+depends=(gtk4 gtk4-layer-shell qt6-base qt6-declarative
          qt6-wayland qt6-svg kio kservice kiconthemes karchive kwindowsystem layer-shell-qt kpipewire
          'quickshell>=0.3.0' cairo wayland dav1d libjpeg-turbo)
-makedepends=(rust cmake bun nodejs imagemagick qt6-shadertools wayland-protocols pkgconf)
+makedepends=(rust cmake imagemagick qt6-shadertools wayland-protocols pkgconf)
+checkdepends=(nodejs)
 optdepends=('ffmpeg: video thumbnails in folder stacks (includes ffprobe)')
 options=(!lto) # cargo profile owns codegen
 
 build() {
   cd "$startdir/.."
-  (cd frontend && bun install --frozen-lockfile && bun run build)
   cargo build --release
   cmake -S stacks/native -B "$srcdir/stacks-native-build" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_TESTING=ON
@@ -30,7 +30,6 @@ build() {
 check() {
   cd "$startdir/.."
   cargo test --release
-  (cd frontend && bun run test)
   node --test stacks/*.test.cjs stacks/*.test.mjs
   ctest --test-dir "$srcdir/stacks-native-build" --output-on-failure
 }
@@ -58,10 +57,6 @@ package() {
   install -Dm644 packaging/surfboard-stacks.desktop \
     "$pkgdir/usr/share/applications/surfboard-stacks.desktop"
 
-  # Built frontend, served in-process over dock:// (src/webhost.rs).
-  install -d "$pkgdir/usr/share/surfboard/frontend"
-  cp -r frontend/dist/. "$pkgdir/usr/share/surfboard/frontend/"
-
   # KWin restricted-protocol grants: Exec paths here MUST match the installed
   # binary paths above (KWin compares against /proc/PID/exe).
   install -Dm644 packaging/surfboard.desktop \
@@ -78,7 +73,7 @@ package() {
   # an unlisted size (e.g. 1024x1024) is INVISIBLE to freedesktop icon lookup.
   local size
   for size in 512 256 128 64 48 32 16; do
-    magick frontend/src/assets/app-icon.png -resize "${size}x${size}" \
+    magick assets/app-icon.png -resize "${size}x${size}" \
       "$srcdir/surfboard-$size.png"
     install -Dm644 "$srcdir/surfboard-$size.png" \
       "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/surfboard.png"

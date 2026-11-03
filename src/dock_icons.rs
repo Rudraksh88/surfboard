@@ -68,11 +68,11 @@ impl DockIcons {
     pub fn assets(&self) -> Value {
         let app_icon = format!(
             "data:image/png;base64,{}",
-            BASE64_STANDARD.encode(include_bytes!("../frontend/src/assets/app-icon.png"))
+            BASE64_STANDARD.encode(include_bytes!("../assets/app-icon.png"))
         );
         let stack_arrow = format!(
             "data:image/svg+xml;base64,{}",
-            BASE64_STANDARD.encode(include_bytes!("../frontend/src/assets/stack-close.svg"))
+            BASE64_STANDARD.encode(include_bytes!("../assets/stack-close.svg"))
         );
         serde_json::json!({
             "app_icon": self.master_url(&app_icon),

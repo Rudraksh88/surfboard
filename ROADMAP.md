@@ -122,10 +122,14 @@ commit when you do.
   reveal scroll; pointer opens stop a glide in place. The corrected Wayland
   rig checks the slider and number field separately without a cancellation
   deadline, and supports Icons both matching and differing from baseline.
-  Release 100 makes the QML Settings the default (stage 5, step 1;
-  `SURFBOARD_SETTINGS_FRONTEND=webkit` is the fallback). Next: release 101
-  deletes the WebKit Settings, the Svelte frontend, bun/nodejs and
-  webkitgtk-6.0 (user decision, 2026-11-04).
+  Release 100 makes the QML Settings the default (stage 5, step 1).
+  Release 101 (stage 5, step 2; user-verified 2026-11-04) deletes the WebKit Settings, the Svelte `frontend/`, bun and
+  `webkitgtk-6.0`. Node stays only as a `checkdepends`, and the host
+  assets move to `assets/`. The host no longer maps WebKit, JavaScriptCore
+  or soup: about 18 MiB less PSS in the rig, and the package shrinks from
+  11.5 to 6.9 MB. That ends slice 7. Open: twice after the install, a
+  hidden cold start revealed the plate without icons (the startup sequence
+  never ran; not reproduced on the rig); release 102 fixes it.
   Later, measured: the host diet and folding the dock into the stacks
   process.
 

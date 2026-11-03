@@ -26,11 +26,8 @@ apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 service_menus="${XDG_DATA_HOME:-$HOME/.local/share}/kio/servicemenus"
 
 if [[ "$profile" == "uninstall" ]]; then
-  # current names + pre-rename svelte-dock leftovers
   rm -fv "$apps/surfboard.desktop" "$apps/surfboard-thumbnailer.desktop" \
-    "$service_menus/surfboard-add.desktop" \
-    "$apps/svelte-dock.desktop" "$apps/svelte-dock-thumbnailer.desktop" \
-    "$service_menus/svelte-dock-add.desktop"
+    "$service_menus/surfboard-add.desktop"
   kbuildsycoca6 >/dev/null 2>&1 || true
   echo "dev grants removed; packaged entries (if installed) now apply"
   exit 0

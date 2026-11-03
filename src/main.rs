@@ -8,7 +8,6 @@ mod dock_view;
 mod folder_icon;
 mod launcher;
 mod launch_watch;
-mod monitor_shim;
 mod mpris;
 mod notify;
 mod pinning;
@@ -29,18 +28,9 @@ mod paths;
 mod settings_surface;
 mod settings_icons;
 mod settings_view;
-mod settings_window;
 mod settings_zoom;
-mod webhost;
 mod visibility;
 mod wl;
-
-#[allow(dead_code)]
-#[path = "bin/surfboard_plate/shape.rs"]
-mod settings_shape;
-#[allow(dead_code)]
-#[path = "bin/surfboard_plate/wayland_mask.rs"]
-mod wayland_mask;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -259,8 +249,8 @@ fn sibling_binary_available(name: &str) -> bool {
 
 /// Which build this actually is. Cheap to print and it settles an expensive class of
 /// confusion: a `cargo build` leaves target/release untouched, so a release run can be
-/// hours behind the source while the frontend (served from frontend/dist, or vite in a
-/// debug build) is current — changes appear to have "not worked" when they never ran.
+/// hours behind the source while the QML surfaces (loaded from the checkout) are
+/// current — changes appear to have "not worked" when they never ran.
 fn build_marker() -> String {
     // The running executable's own mtime, not a compile-time stamp: build.rs does not
     // re-run on every compile, so an env! stamp would report the wrong build. This is
@@ -275,9 +265,8 @@ fn build_marker() -> String {
         .map(|formatted| formatted.to_string())
         .unwrap_or_else(|| "unknown".into());
     format!(
-        "profile={} frontend={} built={built}",
+        "profile={} built={built}",
         if cfg!(debug_assertions) { "debug" } else { "release" },
-        if cfg!(debug_assertions) { "vite:5173" } else { "dock://dist" },
     )
 }
 
@@ -286,11 +275,6 @@ fn main() -> glib::ExitCode {
     // Before the UTF-8 argument list: stack folders may have any name.
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "--stacks") {
         return glib::ExitCode::from(stack_runtime::cli(std::env::args_os().skip(2)));
-    }
-    // The Settings window's own process, started by the dock (src/settings_view.rs).
-    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--settings-surface") {
-        let args: Vec<String> = std::env::args().skip(2).collect();
-        return settings_window::run(&args);
     }
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--build") {
@@ -615,10 +599,9 @@ fn main() -> glib::ExitCode {
     app.run()
 }
 
-/// What every GTK window of this executable needs, the dock host's and the
-/// Settings process's alike.
+/// What every GTK window of the dock host needs.
 fn prepare_display() {
-    // Transparent windows (the edge strip, the Settings glass). Also kill any
+    // Transparent windows (the edge strip). Also kill any
     // GTK-theme CSD border/shadow (e.g. Mojave's .solid-csd 1px border).
     let provider = gtk4::CssProvider::new();
     provider.load_from_string(
@@ -710,7 +693,7 @@ fn build_dock(app: &Application) {
 
     // The dock surface: the QML dock in its own Quickshell process
     // (src/dock_qml.rs, docs/qml-dock-port.md). Everything that talks to it goes
-    // through DockView; no WebKit object exists in this process.
+    // through DockView.
     let webview = DockView::new();
 
     // one Wayland connection, shared: dispatched on the wl thread, requests
@@ -1652,7 +1635,7 @@ fn build_dock(app: &Application) {
         std::mem::forget(places::watch(refresh));
     }
 
-    // Rust -> Svelte: stream MPRIS player snapshots from the D-Bus thread. The
+    // Rust -> dock: stream MPRIS player snapshots from the D-Bus thread. The
     // watcher sends on every change; serialize once here and push only when
     // the JSON actually differs (players re-announce identical state a lot).
     if let Some(mpris_conn) = mpris_conn.clone() {
@@ -1675,7 +1658,7 @@ fn build_dock(app: &Application) {
         });
     }
 
-    // Rust -> Svelte: stream window snapshots from the wl thread
+    // Rust -> dock: stream window snapshots from the wl thread
     if let Some(conn) = conn {
         let (tx, rx) = async_channel::unbounded::<wl::Snapshot>();
         let (anchor_tx, anchor_rx) = async_channel::bounded::<WlSurface>(1);
@@ -1715,8 +1698,8 @@ fn build_dock(app: &Application) {
             while let Ok(mut snapshot) = rx.recv().await {
                 // A heavy app map fires a burst of window events; only the newest
                 // state matters. Collapse anything already queued so we do ONE
-                // serialize + evaluate_javascript instead of N interrupts into the
-                // WebKit render process while an animation is playing.
+                // serialize + send instead of N interrupts into the dock
+                // surface while an animation is playing.
                 while let Ok(newer) = rx.try_recv() {
                     snapshot = newer;
                 }
@@ -2027,11 +2010,6 @@ fn open_settings(
                     push_settings_catalog(&webview, &settings_applications);
                     spawn_updates_probe(&webview);
                 }
-                // src/settings_window.rs: never sent here.
-                bridge::SettingsCommand::Close
-                | bridge::SettingsCommand::Minimize
-                | bridge::SettingsCommand::Zoom
-                | bridge::SettingsCommand::OverlayState { .. } => {}
                 bridge::SettingsCommand::SurfacePreview { patch } => {
                     let mut next = config.borrow().surfaces.clone();
                     next.apply_patch(&patch);
@@ -2695,7 +2673,6 @@ fn settings_snapshot_json(
 struct UpdatesStatus {
     version: &'static str,
     profile: &'static str,
-    frontend: &'static str,
     /// "pacman" when the running binary is owned by a pacman package, else
     /// "source" — picks which update command the UI offers.
     install: &'static str,
@@ -2747,13 +2724,6 @@ fn probe_updates_status() -> UpdatesStatus {
     UpdatesStatus {
         version: env!("CARGO_PKG_VERSION"),
         profile: if cfg!(debug_assertions) { "debug" } else { "release" },
-        frontend: if settings_view::qml_requested() {
-            "qml"
-        } else if cfg!(debug_assertions) {
-            "vite:5173"
-        } else {
-            "dock://dist"
-        },
         install: if pacman_owned_install() { "pacman" } else { "source" },
         built_ms,
         source: probe_source_status(built_ms),
@@ -5414,7 +5384,7 @@ struct DockVisibilityInner {
     edge_pointer_ownership: Cell<EdgePointerOwnership>,
     // Last pointer position reported by the edge surface. On reveal it is
     // translated into icon-window coordinates so magnification does not rely
-    // on a later WebKit mousemove from a stationary pointer.
+    // on a later surface pointer move from a stationary pointer.
     edge_pointer: Cell<Option<(f64, f64)>>,
     // The edge surface is an Overlay layer while the icon surface is Top. A
     // reveal must commit the icon input region before punching the click-
@@ -5463,7 +5433,7 @@ struct DockVisibilityInner {
     // reveal. Once it starts, obstruction/auto-hide changes are deferred until
     // the icons finish entering so the plate cannot retract beneath them.
     startup_reveal_active: Cell<bool>,
-    // Logical visibility changes first put WebKit in a prepared, off-screen
+    // Logical visibility changes first put the dock surface in a prepared, off-screen
     // state. A generation-matched ack then starts its transform and the
     // independently-clocked native plate together; stale acks cannot reveal
     // either layer after a subsequent transition.
@@ -6055,7 +6025,7 @@ impl DockVisibilityManager {
             return;
         }
 
-        // Prepare WebKit without removing its off-screen transform. The plate
+        // Prepare the dock surface without removing its off-screen transform. The plate
         // remains hidden until the host calls the frontend's synchronous start
         // method and that evaluation completes. Keep icon input inert even if
         // pre-armed zoom publishes new geometry during the visibility slide.
@@ -6067,8 +6037,9 @@ impl DockVisibilityManager {
         self.sync_frontend();
 
         // A broken/reloaded frontend must not strand the dock without its
-        // plate forever. Normal readiness takes two WebKit frames; this is a
-        // failure-only escape hatch, deliberately beyond observed stalls.
+        // plate forever. Normal readiness takes a couple of surface frames (two
+        // in the WebKit dock this was tuned on); this is a failure-only escape
+        // hatch, deliberately beyond observed stalls.
         let manager = self.clone();
         *self.0.plate_reveal_timer.borrow_mut() = Some(glib::timeout_add_local_once(
             std::time::Duration::from_millis(1_500),
@@ -6624,10 +6595,10 @@ impl DockVisibilityManager {
             return;
         }
         self.0.pointer_inside.set(false);
-        // Hand the frontend the crossing directly. Its own DOM mouseleave is the same
-        // event two hops later, and WebKit can hold that one for seconds under
-        // crossing churn (ZPR-29), leaving the row magnified with the pointer long
-        // gone. This is the enter path's mirror image (see pointer_enter/seedPointer).
+        // Hand the frontend the crossing directly. Its own leave event is the same
+        // event two hops later, and the WebKit dock could hold that one for seconds
+        // under crossing churn (ZPR-29), leaving the row magnified with the pointer
+        // long gone. This is the enter path's mirror image (see pointer_enter/seedPointer).
         // Usually redundant now: under a grab `pointer_motion` has already said this,
         // and without one the pointer crossed the silhouette on its way out.
         self.send_pointer_left();

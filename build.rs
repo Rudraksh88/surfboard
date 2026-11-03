@@ -15,11 +15,6 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
 
-    // Export the dock binary's dynamic symbols so its gdk_monitor_get_{width,height}_mm
-    // definitions (src/monitor_shim.rs) preempt libgtk's for WebKit's vblank monitor.
-    // Scoped to the main bin; the plate/menu helpers don't need it.
-    println!("cargo:rustc-link-arg-bin=surfboard=-rdynamic");
-
     // wayland-client's system backend is needed to wrap GTK's wl_display for
     // plate blur regions. gtk4-layer-shell interposes Wayland symbols and must
     // be loaded first or it cannot assign layer-surface roles.

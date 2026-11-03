@@ -7,13 +7,11 @@ cd "$(dirname "$0")/.."
 
 echo "== host tests"
 cargo test
-echo "== frontend tests + production build"
-(cd frontend && bun run test && bun run build)
 echo "== stacks logic"
 python3 -m unittest discover -s stacks -p 'test_*.py'
 node --test stacks/*.test.cjs stacks/*.test.mjs
 echo "== stacks native build + tests"
-scripts/stacks-run.sh --check
+bash scripts/stacks-run.sh --check
 ctest --test-dir build/stacks-native --output-on-failure
 echo "== release build"
 cargo build --release
@@ -29,8 +27,6 @@ for bin in surfboard surfboard-plate surfboard-tooltip surfboard-menu \
     exit 1
   fi
 done
-[[ -f frontend/dist/settings.html ]] \
-  && echo "  ok frontend dist" || { echo "  MISSING frontend dist" >&2; exit 1; }
 
 echo "== grant sanity"
 # KWin matches a grant's Exec= against /proc/PID/exe. Local dev grants in

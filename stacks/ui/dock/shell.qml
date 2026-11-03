@@ -364,6 +364,7 @@ Scope {
             restPlateShown = drawnPlateWidth;
         }
         if (fitEasing || drag.active) return;
+        // Minimize targets, in the host's anchor surface (256 = ANCHOR_H, src/wl.rs).
         const rects = [];
         displayTiles.forEach((tile, i) => {
             for (const w of tile.windows || []) {

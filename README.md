@@ -2,7 +2,7 @@
 
 A KDE Plasma (Wayland) dock. Native host in **Rust** (GTK4 + gtk4-layer-shell);
 the dock surface in **QML** on Quickshell (`stacks/ui/dock/`); the Settings
-window in **Svelte** on WebKitGTK 6, in its own process while it is open. The
+window in **QML** too (`stacks/ui/settings/`), in its own process while it is open. The
 host owns system integration (window management, launchers, D-Bus); the
 surfaces own the UI.
 
@@ -69,20 +69,11 @@ Folder stacks also need the system `quickshell` package
 that `scripts/stacks-run.sh` builds; see
 [stacks packaging and development setup](docs/stacks-packaging.md).
 
-The dock surface is QML (`stacks/ui/dock/`); `scripts/stacks-run.sh --check`
-builds the native module it loads. A debug host serves the Settings page from
-the vite dev server, so for Settings also run Terminal A:
+The dock and Settings are QML (`stacks/ui/`); `scripts/stacks-run.sh --check`
+builds the native module they load. Then run the dock host:
 
 ```
-cd frontend
-bun install
-bun run dev       # vite on http://127.0.0.1:5173
-```
-
-Terminal B — the dock host:
-
-```
-cargo run         # Settings loads DOCK_URL, default http://127.0.0.1:5173
+cargo run
 ```
 
 Enable **Show menu arrows** in **Settings → Files and menus → Context menus**

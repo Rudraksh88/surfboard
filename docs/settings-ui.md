@@ -1,5 +1,10 @@
 # Settings UI architecture plan
 
+> History: this is the Svelte/WebKit Settings. The QML Settings
+> (`stacks/ui/settings/`, [qml-dock-port.md](qml-dock-port.md), slice 7)
+> replaced it, and package release 101 deleted it; read file references
+> here at commit `8b994a4`.
+
 Status: accepted design; normal-window lifecycle, compositor-blurred visual
 pass, interactive Appearance, reactive Layout, Behavior, Window Previews,
 Files and Menus, and Advanced diagnostics are implemented.

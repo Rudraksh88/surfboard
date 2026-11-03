@@ -1,31 +1,24 @@
-//! The Settings window the host talks to (docs/qml-dock-port.md, slice 6).
+//! The Settings window the host talks to (docs/qml-dock-port.md, slices 6
+//! and 7).
 //!
-//! Settings runs in its own process, `surfboard --settings-surface`
-//! (src/settings_window.rs). That process owns the window and its WebView and
-//! exits when Settings closes, so no WebKit process outlives the window. The
-//! host keeps every setting's logic. As with the dock (src/dock_view.rs), each
-//! host → Settings call is `window.__settings.<entry>(json)` in the page's
-//! terms, so a Settings surface written in QML can take the same calls.
+//! Settings is QML (`stacks/ui/settings/`) in its own Quickshell process,
+//! started per open; it exits when Settings closes. The host keeps every
+//! setting's logic. Each host → Settings call is one of the window's entries
+//! by name (`applySnapshot`, `applyCatalog`, ...), the names the WebKit page's
+//! `window.__settings` had until package release 101.
 //!
 //! JSON lines over stdio. Host → window: `{"call": entry, "args": [json]}` and
 //! `{"present": true}`. Window → host:
-//! - `{"msg": {..}}`: an object the page posts, except the ones the window
-//!   acts on itself (close, minimize, zoom and the overlay state);
+//! - `{"msg": {..}}`: a Settings message (`bridge::parse_settings`); the
+//!   window closes and minimizes itself;
 //! - `{"opened": {"width", "height", "mask"}}`: the size it opened at and
 //!   whether its input mask is attached;
 //! - `{"size": [w, h]}`: a size the user resized it to, to keep;
-//! - `{"zoom": true}`: zoom the window (the QML window asks; the WebKit
-//!   process zooms its own);
+//! - `{"zoom": true}`: zoom the window (src/settings_zoom.rs);
 //! - `{"closing": true}`: the window is closing.
-//!
-//! The QML Settings (slice 7, `stacks/ui/settings/`) in its own Quickshell
-//! process is the default since package release 100;
-//! `SURFBOARD_SETTINGS_FRONTEND=webkit` opens the WebKit one until its
-//! deletion (release 101).
 
 use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::process::CommandExt;
 use std::process::{ChildStdin, Stdio};
 use std::rc::Rc;
 
@@ -52,8 +45,7 @@ struct Inner {
     closed: Cell<bool>,
     handler: Handler,
     pid: u32,
-    qml: bool,
-    /// The latest catalog sent to the QML window; an older one still being
+    /// The latest catalog sent to the window; an older one still being
     /// rendered is dropped when it finishes.
     catalog: Cell<u64>,
     /// Dropping the guard cancels remaining icons on replacement or close.
@@ -73,27 +65,12 @@ impl SettingsView {
         height: i32,
         handler: impl Fn(&SettingsView, Event) + 'static,
     ) -> Option<Self> {
-        let qml = qml_requested();
-        let mut command = if qml {
-            match qml_command(width, height) {
-                Ok(command) => command,
-                Err(error) => {
-                    eprintln!("[settings] could not start the QML Settings window: {error}");
-                    return None;
-                }
+        let mut command = match qml_command(width, height) {
+            Ok(command) => command,
+            Err(error) => {
+                eprintln!("[settings] could not start the Settings window: {error}");
+                return None;
             }
-        } else {
-            // This very binary, even once an upgrade or a rebuild has replaced
-            // the file it started from (its path then no longer opens), so the
-            // window always speaks this host's protocol. The process renames
-            // itself from "exe" (settings_window::run).
-            let mut command = std::process::Command::new("/proc/self/exe");
-            command
-                .arg0("surfboard")
-                .arg("--settings-surface")
-                .arg(width.to_string())
-                .arg(height.to_string());
-            command
         };
         let spawned = command
             .stdin(Stdio::piped())
@@ -113,7 +90,6 @@ impl SettingsView {
             closed: Cell::new(false),
             handler: Rc::new(handler),
             pid: child.id(),
-            qml,
             catalog: Cell::new(0),
             catalog_request: RefCell::new(None),
         }));
@@ -145,11 +121,11 @@ impl SettingsView {
         Some(view)
     }
 
-    /// `window.__settings.<entry>(<json>)`, dropped while the page is loading.
-    /// The QML window gets the catalog with its icons rasterised small
-    /// (src/settings_icons.rs), rendered off the GTK thread.
+    /// The window's `entry` with `json` as its argument. The catalog goes with
+    /// its icons rasterised small (src/settings_icons.rs), rendered off the
+    /// GTK thread.
     pub fn call(&self, entry: &str, json: &str) {
-        if self.0.qml && entry == "applyCatalog" {
+        if entry == "applyCatalog" {
             self.send_catalog(json.to_string());
             return;
         }
@@ -222,16 +198,6 @@ impl SettingsView {
     }
 }
 
-/// Whether Settings opens as the QML window: unless
-/// `SURFBOARD_SETTINGS_FRONTEND=webkit` asks for the WebKit one.
-pub fn qml_requested() -> bool {
-    qml_for(std::env::var("SURFBOARD_SETTINGS_FRONTEND").ok().as_deref())
-}
-
-fn qml_for(frontend: Option<&str>) -> bool {
-    frontend != Some("webkit")
-}
-
 /// Quickshell on the QML Settings shell, opening at `width` x `height`.
 fn qml_command(width: i32, height: i32) -> Result<std::process::Command, String> {
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -242,7 +208,7 @@ fn qml_command(width: i32, height: i32) -> Result<std::process::Command, String>
         .env("SURFBOARD_SETTINGS_WIDTH", width.to_string())
         .env("SURFBOARD_SETTINGS_HEIGHT", height.to_string())
         // Settings' text is distance-field (stacks/ui/settings/controls/UiText.qml);
-        // grayscale like WebKit's on the translucent window, not LCD fringes
+        // grayscale on the translucent window, not LCD fringes
         .env("QSG_DISTANCEFIELD_ANTIALIASING", "gray");
     Ok(command)
 }
@@ -282,15 +248,7 @@ fn parse_event(line: &str) -> Option<Event> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_event, qml_for, Event};
-
-    #[test]
-    fn qml_is_the_default_and_webkit_is_asked_for() {
-        assert!(qml_for(None));
-        assert!(qml_for(Some("qml")));
-        assert!(qml_for(Some("")));
-        assert!(!qml_for(Some("webkit")));
-    }
+    use super::{parse_event, Event};
 
     #[test]
     fn window_lines_become_events() {

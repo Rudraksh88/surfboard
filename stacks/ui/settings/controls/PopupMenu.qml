@@ -1,11 +1,15 @@
 import QtQuick
 import "../lib/overlay-place.mjs" as Place
+import "../lib/keyboard.mjs" as Kb
 import ".."
 
 // The pop-up button's menu (kit menu: translucent panel, checkmark gutter,
 // 24 px items), opened in the overlay layer with the selected item over the
 // button. The current item is highlighted from the start; hovering moves the
-// highlight (macOS menus snap, no fade).
+// highlight (macOS menus snap, no fade). It takes the keyboard while open, as
+// a macOS menu does: Up/Down and Home/End move the highlight, typing selects
+// by label, Return or Space chooses, Escape closes; other keys do nothing.
+// Closing gives focus back to the button if the menu had it.
 Item {
     id: menu
 
@@ -18,6 +22,13 @@ Item {
     signal closing()
 
     readonly property var highlighted: hovered !== undefined ? hovered : value
+    readonly property int highlightIndex: {
+        for (let i = 0; i < options.length; i++)
+            if (options[i].value === highlighted) return i;
+        return -1;
+    }
+    // type-select's letters so far; a pause starts over
+    property string typed: ""
     readonly property int selected: {
         for (let i = 0; i < options.length; i++)
             if (options[i].value === value) return i;
@@ -35,9 +46,14 @@ Item {
         close();
     }
     function close() {
+        if (menu.activeFocus && anchor) anchor.forceActiveFocus();
         closing();
         Overlays.closed(menu);
         menu.destroy();
+    }
+    function choose(value) {
+        menu.close();
+        menu.chosen(value);
     }
     function place() {
         if (!anchor || !parent) return;
@@ -49,7 +65,40 @@ Item {
         width = at.width;
         height = at.height;
     }
-    Component.onCompleted: place()
+    Component.onCompleted: {
+        place();
+        forceActiveFocus();
+    }
+
+    Keys.onPressed: event => {
+        event.accepted = true;
+        if (event.key === Qt.Key_Escape) {
+            KeyFocus.key();
+            menu.cancel();
+            return;
+        }
+        if (KeyFocus.activation(event, menu)) {
+            if (menu.highlightIndex >= 0) menu.choose(menu.options[menu.highlightIndex].value);
+            return;
+        }
+        const index = Kb.listStep(KeyFocus.action(event), menu.highlightIndex, menu.options.length);
+        if (index !== null) {
+            menu.hovered = menu.options[index].value;
+            return;
+        }
+        if (event.text.length === 1 && event.text.trim() !== ""
+                && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+            menu.typed += event.text;
+            typePause.restart();
+            const found = Kb.typeSelect(menu.options.map(option => option.label), menu.typed, menu.highlightIndex);
+            if (found >= 0) menu.hovered = menu.options[found].value;
+        }
+    }
+    Timer {
+        id: typePause
+        interval: 1000
+        onTriggered: menu.typed = ""
+    }
 
     opacity: 0
     NumberAnimation on opacity { from: 0; to: 1; duration: 120; easing.type: Easing.BezierSpline; easing.bezierCurve: Style.cssEaseOut }
@@ -134,11 +183,7 @@ Item {
                     hoverEnabled: true
                     onEntered: menu.hovered = item.modelData.value
                     onExited: if (menu.hovered === item.modelData.value) menu.hovered = undefined
-                    onClicked: {
-                        const value = item.modelData.value;
-                        menu.close();
-                        menu.chosen(value);
-                    }
+                    onClicked: menu.choose(item.modelData.value)
                 }
             }
         }

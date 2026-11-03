@@ -5,12 +5,15 @@ import ".."
 // The colour picker popover (ColorPicker.svelte): saturation/brightness field,
 // hue strip, hex field and presets. It lives in the overlay layer; its well
 // (ColorWell) owns the colour state. It scales in from 97.5 % and 2 px over
-// 130 ms (cubic out), and back out the same way when closed.
+// 130 ms (cubic out), and back out the same way when closed. Tab cycles its
+// own controls (KeyFocus keeps to a `keyScope` overlay): the field, the hue,
+// the hex field and the presets; Return on the field or the hue closes it.
 Item {
     id: picker
 
     property ColorWell well
     readonly property Item anchor: well
+    readonly property bool keyScope: true
     property bool above: false
     property real shown: 0
     readonly property var presets: ["#FFFFFF", "#D1D1D6", "#8E8E93", "#3A3A3C", "#000000", "#FF453A",
@@ -105,10 +108,14 @@ Item {
             width: picker.inner
             height: 142
             property bool dragging: false
+            readonly property bool ringed: activeFocus && KeyFocus.visible
+            activeFocusOnTab: true
 
             function update(px, py) {
                 picker.well.setHsv({ h: picker.well.hsv.h, s: px / width, v: 1 - py / height }, false);
             }
+            Keys.onReturnPressed: { KeyFocus.key(); picker.close(); }
+            Keys.onEnterPressed: { KeyFocus.key(); picker.close(); }
             Keys.onPressed: event => {
                 const step = (event.modifiers & Qt.ShiftModifier) ? 0.1 : 0.01;
                 const hsv = picker.well.hsv;
@@ -119,6 +126,7 @@ Item {
                 else if (event.key === Qt.Key_Down) next = { h: hsv.h, s: hsv.s, v: hsv.v - step };
                 if (!next) return;
                 event.accepted = true;
+                KeyFocus.key();
                 picker.well.setHsv(next, true);
             }
 
@@ -179,11 +187,17 @@ Item {
                     }
                 }
             }
+            // :focus-visible lifts the inner hairline from 12 to 16 %
+            FocusRing {
+                box: Qt.rect(0, 0, field.width, field.height)
+                radius: 7
+                focused: field.activeFocus
+            }
             Swatch {
                 anchors.fill: parent
                 radius: 7
                 color: "transparent"
-                innerRing: Qt.rgba(1, 1, 1, 0.12)
+                innerRing: Qt.rgba(1, 1, 1, field.ringed ? 0.16 : 0.12)
             }
             MouseArea {
                 anchors.fill: parent
@@ -211,6 +225,7 @@ Item {
 
         HueStrip {
             width: picker.inner
+            onCloseRequested: picker.close()
             hue: picker.well.hsv.h
             onMoved: hue => picker.well.setHsv({ h: hue, s: picker.well.hsv.s, v: picker.well.hsv.v }, false)
             onReleased: picker.well.commitDraft()
@@ -262,14 +277,26 @@ Item {
                         x: (cell.width - 24) / 2
                         width: 24
                         height: 24
+                        // :focus-visible: the soft ring stands in for the dark
+                        // outer one and the inner hairline lifts to 22 %
+                        readonly property bool ringed: activeFocus && KeyFocus.visible
+                        activeFocusOnTab: true
+                        Keys.onPressed: event => {
+                            if (KeyFocus.activation(event, dot)) picker.well.setHex(cell.modelData, true);
+                        }
                         scale: chip.containsMouse ? 1.09 : 1
                         Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.BezierSpline; easing.bezierCurve: Style.ease } }
+                        FocusRing {
+                            box: Qt.rect(0, 0, dot.width, dot.height)
+                            radius: 12
+                            focused: dot.activeFocus
+                        }
                         Swatch {
                             anchors.fill: parent
                             radius: 12
                             color: cell.modelData
-                            innerRing: Qt.rgba(1, 1, 1, 0.18)
-                            outerRing: Qt.rgba(0, 0, 0, 0.7)
+                            innerRing: Qt.rgba(1, 1, 1, dot.ringed ? 0.22 : 0.18)
+                            outerRing: dot.ringed ? "transparent" : Qt.rgba(0, 0, 0, 0.7)
                         }
                         Rectangle {
                             visible: cell.modelData === picker.well.draft

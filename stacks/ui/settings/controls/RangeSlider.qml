@@ -1,10 +1,14 @@
 import QtQuick
 import "../lib/slider-value.mjs" as Slider
+import "../lib/keyboard.mjs" as Kb
 import ".."
 
 // The macOS slider as the page styled its range input: 4 px track with the
 // accent fill, a 19 px light knob with two soft shadows. A press anywhere puts
 // the knob's centre under the pointer and snaps to the step, as WebKit does.
+// A Tab stop: the arrows step, Page Up/Down move a tenth, Home/End go to the
+// ends, each key a move and its release as WebKit sends input and change per
+// key (so nothing waits on a timer), and the knob wears the ring.
 Item {
     id: slider
     objectName: "valueSlider"
@@ -26,6 +30,17 @@ Item {
     implicitHeight: 20
     enabled: !collapsed
     opacity: enabled ? 1 : 0.4
+    activeFocusOnTab: true
+    Keys.onPressed: event => {
+        const next = Kb.rangeKey(KeyFocus.action(event), slider.value, slider.min, slider.max, slider.step);
+        if (next === null) return;
+        // at an end the key is still the slider's, not the page's scroll
+        event.accepted = true;
+        KeyFocus.key();
+        if (next === slider.value || !slider.visible) return;
+        slider.moved(next);
+        slider.released(true);
+    }
 
     Rectangle {
         y: 8
@@ -66,6 +81,13 @@ Item {
             offsetY: 0.5
             blur: 1
             color: Qt.rgba(0, 0, 0, 0.35)
+        }
+        // first in the page's shadow list, so over the other two
+        FocusRing {
+            box: Qt.rect(0, 0, knob.width, knob.height)
+            radius: knob.width / 2
+            spread: 3.5
+            focused: slider.activeFocus
         }
         Rectangle {
             anchors.fill: parent

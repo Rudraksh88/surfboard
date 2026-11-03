@@ -1848,10 +1848,131 @@ shots equal release 91's. User-verified.
   clipboard rejection are covered by the QML regressions; the rig exercises
   the normal preset and clipboard flow.
 
+**Keyboard pass — 2026-11-03 (package release 97):**
+
+The WebKit page's keyboard behaviour was incidental. Tab followed DOM
+order. `button:focus { outline: none }` hid the focus on push, row, icon and
+reset buttons and on the link row. Pop-up menu items were reachable only at
+the document's end, without arrow keys. This pass designs the keyboard
+behaviour rather than matching that.
+
+- User decisions (2026-11-03, all recommendations):
+  - The sidebar is one Tab stop; Up/Down and Home/End switch the section at
+    once (macOS System Settings).
+  - Every focusable control gets a ring, including the buttons WebKit left
+    without one.
+  - The traffic lights are not Tab stops.
+  - In a text field with text, Escape clears it; a second Escape, or Escape
+    elsewhere, closes the window.
+- Rings show only after a key, like the page's `:focus-visible`, and the
+  next pointer press hides them. Text, value and hex fields keep their ring
+  on click (`:focus-within`), as before. `controls/FocusRing.qml` draws the
+  page's `0 0 0 3px var(--accent-soft)` halo through `BoxShadow`: 3.5 px
+  around switches and slider knobs, as their CSS has it. The page's
+  per-control variants are kept:
+  - the well's accent border;
+  - the outline thumbnail's 2 px accent;
+  - the picker field's 16 % hairline;
+  - the preset swatch's soft ring in place of its dark one;
+  - the hue thumb losing its drop shadow;
+  - the link row's ring inside the row's tint shape.
+- `KeyFocus.qml` (singleton) and `FocusKeeper.qml` (the window's topmost
+  item):
+  - Tab and Shift+Tab are window `Shortcut`s, so they run before the focused
+    item gets the key. Qt would otherwise handle Tab inside any
+    `activeFocusOnTab` item, unseen.
+  - `KeyFocus.tab()` walks Qt's focus chain (`nextItemInFocusChain`). It
+    keeps to an open picker (`keyScope`), does nothing while a menu is
+    open, skips the children of a focused non-stop (a Loader), selects a
+    text field's text, and announces the item so the column reveals it.
+  - A press catcher (a `MouseArea` that refuses every press) hides the
+    rings and passes the press on.
+- Measured Qt behaviour (offscreen probe):
+  - a disabled focused item hands focus to its focus scope: the window's
+    content item, or the page's Loader;
+  - a destroyed one hands it to its Loader;
+  - a hidden one keeps it.
+
+  Focus that falls to an enclosing non-stop goes to the shell, so Escape and
+  the scroll keys still work, and Tab continues after the item that lost
+  it. Activation ignores hidden or disabled items. The `Shift+Tab` sequence
+  matches Shift+Tab; `Backtab` does not.
+- Keys:
+  - Space, Return and Enter press buttons and toggles (not on auto-repeat).
+  - Sliders: the arrows step, Page Up/Down move a tenth of the range, and
+    Home/End go to the ends. Each key previews and commits at once, as
+    WebKit's `input` and `change` do, so Escape-closing right after a step
+    loses nothing.
+  - Value fields: Up/Down step like the chevrons. Return settles and keeps
+    the field with its text selected (WebKit blurred it). Escape cancels a
+    typed text or an uncommitted step, and otherwise goes on to close.
+  - Text fields: Up/Down go to the text's start and end.
+  - Pop-up buttons: Space, Return, Up or Down opens the menu. The menu takes
+    every key while open: Up/Down and Home/End move the highlight, typing
+    selects by label (one letter repeated cycles), Return or Space chooses,
+    and Escape closes. Closing hands focus back to the button.
+  - Colour wells: Space or Return opens the picker with its field focused.
+    Return on the field or hue closes and commits. The hue takes the range
+    keys and commits each one. Space on a preset applies it. Escape
+    restores, and focus returns to the well.
+  - Outline style is a radio group: the chosen thumbnail is the only Tab
+    stop, and the arrows choose the other one.
+- Column keys (`lib/keyboard.mjs`) go through the wheel's lerp: Up/Down
+  move 40 px, Page Up/Down and Space/Shift+Space move 0.875 of the view,
+  plus Home/End. They come from any control that leaves the key alone, the
+  sidebar or nothing focused; none run while an overlay is open. A control
+  reached by Tab is scrolled clear of the 44 px fades. Within a fade's
+  width of either end, it scrolls to that end.
+- Found during design: tabbing through a value field committed its draft
+  on leaving (as WebKit's blur did). The draft can be stale while focused,
+  since echoes don't resync then. A focus that typed nothing and has no step
+  pending now commits nothing.
+- Tests:
+  - `tests/tst_SettingsKeyboard.qml`, 19 cases on the window's shell
+    (sidebar, pane, overlay layer, `FocusKeeper`) with a recording channel;
+  - `stacks/settings-keyboard.test.mjs`, 5 cases (scroll steps, reveal,
+    range keys, list steps, type-select).
+
+  The Settings suite reports 100 passes under `C.UTF-8` and `en_US.UTF-8`
+  (CTest with `TZ=America/New_York`), in 28.7 s; its CTest timeout went from
+  30 to 60 s.
+- Memory, same session, the same release binary on HEAD's QML and on this
+  pass's (scratch trees; rig README), `settingsfiles` per-page PSS, in MiB:
+
+  | QML | Appearance | Files | Stacks |
+  |---|---|---|---|
+  | HEAD, 3 runs | 200, 200, 204 | 207, 210, 212 | 207, 207, 211 |
+  | rings always made, 2 runs | 205, 204 | 216, 212 | 214, 211 |
+  | rings made when shown, 2 runs | 205, 201 | 211, 212 | 212, 210 |
+
+  HEAD's own runs spread by 4–5 MiB. The always-made rings, about a hundred
+  idle `ShaderEffect`s per page, cost roughly 3–4 MiB, so `FocusRing` now
+  makes its shadow in a Loader only while shown. That costs +2–3 MiB, within
+  noise. The saved-config sequences of all seven runs are equal.
+- Wayland rig `qml-keys2`, repeated with the lazy rings as `qml-keys3`
+  (checkout, 1.5 scale, KWin fake-input key events, new `settingskeys`
+  step). The two runs' shots differ by at most two levels:
+  - Tab rings the sidebar, and Down switches to Layout.
+  - The enabled Icons reset is the first page stop; the knob, button, menu,
+    well, hue and preset rings render.
+  - Right/Up commit `icon_size`; Page Down on a slider pages its value.
+  - The Behavior mode menu opens on Space, moves on Down, closes on Escape
+    (config unchanged) and chooses on Return (`auto_hide`, then back).
+  - End/Home scroll Appearance; a press hides the ring and Tab brings it
+    back.
+  - Escape with nothing to cancel closes the window, and nothing remains.
+  - The Settings log has only the theme warnings.
+- Package release 97 (`makepkg -f -c --nodeps`; CTest's eight suites pass
+  with `TZ=America/New_York`). The extracted package has the new files and
+  no QML tests. Installed-layout rig `qml-pkg97-keys`: the same saved-config
+  sequence as `qml-keys3`. The shots are equal within two levels, except the
+  overlay scrollbar caught mid-fade after End/Home (up to 8 levels, at the
+  window's right edge).
+- Live, release 97 (user, 2026-11-03): verified, every behaviour as
+  expected.
+
 **Not covered yet:**
 
-- keyboard focus rings and Tab order, and keyboard scrolling of the column
-  (one pass before stage 5, user decision);
 - the tooltip and menu colours are measured over the sidebar and content
   backgrounds, not derived;
 - under valgrind (offscreen, software) Quickshell crashed once in

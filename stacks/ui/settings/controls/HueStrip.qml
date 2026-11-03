@@ -1,8 +1,10 @@
 import QtQuick
+import "../lib/keyboard.mjs" as Kb
 import ".."
 
 // The picker's hue range (0..359, step 1): a rainbow pill with a 10 x 22
 // outlined thumb whose centre follows the pointer, as WebKit's range input.
+// A Tab stop with the range input's keys; each key moves and commits.
 Item {
     id: strip
 
@@ -10,9 +12,25 @@ Item {
     property bool changedDuringPress: false
     signal moved(real hue)
     signal released()
+    signal closeRequested()
 
     implicitHeight: 18
     readonly property real thumbWidth: 10
+    // :focus-visible: the ring in place of the thumb's drop shadow
+    readonly property bool ringed: activeFocus && KeyFocus.visible
+
+    activeFocusOnTab: true
+    Keys.onReturnPressed: { KeyFocus.key(); strip.closeRequested(); }
+    Keys.onEnterPressed: { KeyFocus.key(); strip.closeRequested(); }
+    Keys.onPressed: event => {
+        const next = Kb.rangeKey(KeyFocus.action(event), strip.hue, 0, 359, 1);
+        if (next === null) return;
+        event.accepted = true;
+        KeyFocus.key();
+        if (next === strip.hue) return;
+        strip.moved(next);
+        strip.released();
+    }
 
     Rectangle {
         anchors.fill: parent
@@ -42,11 +60,17 @@ Item {
         width: strip.thumbWidth
         height: 22
         BoxShadow {
+            visible: !strip.ringed
             box: Qt.rect(0, 0, thumb.width, thumb.height)
             radius: 5
             offsetY: 2
             blur: 5
             color: Qt.rgba(0, 0, 0, 0.35)
+        }
+        FocusRing {
+            box: Qt.rect(0, 0, thumb.width, thumb.height)
+            radius: 5
+            focused: strip.activeFocus
         }
         Rectangle {
             x: -1

@@ -148,7 +148,15 @@ FloatingWindow {
         readonly property var backing: shell.Window.window
         onBackingChanged: if (backing) backing.flags = backing.flags | Qt.FramelessWindowHint
 
-        Keys.onEscapePressed: Overlays.open ? Overlays.current.cancel() : window.closeWindow()
+        // Escape, and the scroll keys from the sidebar or from nothing focused
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_Escape) {
+                event.accepted = true;
+                Overlays.open ? Overlays.current.cancel() : window.closeWindow();
+                return;
+            }
+            pane.scrollKey(event);
+        }
 
         // a press on nothing in particular takes focus from a typed field
         TapHandler {
@@ -217,6 +225,12 @@ FloatingWindow {
         TooltipLayer {
             id: tips
             Component.onCompleted: Overlays.tips = tips
+        }
+
+        // last: its press catcher is the topmost item
+        FocusKeeper {
+            anchors.fill: parent
+            fallback: shell
         }
     }
 

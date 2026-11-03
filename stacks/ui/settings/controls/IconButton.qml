@@ -3,7 +3,8 @@ import ".."
 
 // The 26 px icon button of a preset row (.icon-button): the push button's
 // fill and shadows around a 13 px icon. Hover lightens it at once; a danger
-// button turns its icon red over a red tint instead.
+// button turns its icon red over a red tint instead. A Tab stop; Space or
+// Return clicks it.
 Item {
     id: button
 
@@ -16,7 +17,14 @@ Item {
 
     implicitWidth: 26
     implicitHeight: 26
+    activeFocusOnTab: true
+    Keys.onPressed: event => { if (KeyFocus.activation(event, button)) button.clicked(); }
 
+    FocusRing {
+        box: Qt.rect(0, 0, button.width, button.height)
+        radius: Style.controlRadius
+        focused: button.activeFocus
+    }
     BoxShadow {
         box: Qt.rect(0, 0, button.width, button.height)
         radius: Style.controlRadius

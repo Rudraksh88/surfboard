@@ -4,7 +4,7 @@ import ".."
 // The macOS push button (FilesSection.svelte .push-button): 24 px, 14 px
 // padding (Advanced's: 8), the pop-up button's fill and shadows; hover and
 // press lighten it over 200 ms. Narrower than its label (Advanced's grid
-// cells), the label ellipsizes.
+// cells), the label ellipsizes. A Tab stop; Space or Return clicks it.
 Item {
     id: button
 
@@ -15,7 +15,14 @@ Item {
     // WebKit sizes the button from the label in its 1/64 px layout units
     implicitWidth: padding + Math.ceil(label.implicitWidth * 64) / 64 + padding
     implicitHeight: 24
+    activeFocusOnTab: true
+    Keys.onPressed: event => { if (KeyFocus.activation(event, button)) button.clicked(); }
 
+    FocusRing {
+        box: Qt.rect(0, 0, button.width, button.height)
+        radius: Style.controlRadius
+        focused: button.activeFocus
+    }
     BoxShadow {
         box: Qt.rect(0, 0, button.width, button.height)
         radius: Style.controlRadius

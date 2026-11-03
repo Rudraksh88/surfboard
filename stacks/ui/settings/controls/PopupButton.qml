@@ -2,7 +2,8 @@ import QtQuick
 import ".."
 
 // The macOS pop-up button (kit: 24 px, radius 6, 12 px text inset, stacked
-// chevrons) with its in-window menu (PopupMenu), as PopupButton.svelte.
+// chevrons) with its in-window menu (PopupMenu), as PopupButton.svelte. A Tab
+// stop: Space, Return, Up or Down opens the menu, which then has the keys.
 Item {
     id: button
 
@@ -24,6 +25,17 @@ Item {
     // units (a whole px made "Dodge windows" 0.9 px wider than the page's)
     implicitWidth: Math.max(compact ? 76 : 110, 12 + Math.ceil(label.implicitWidth * 64) / 64 + 8 + 20 + 2)
     implicitHeight: compact ? 22 : 24
+    activeFocusOnTab: true
+    Keys.onPressed: event => {
+        let opens = KeyFocus.activation(event, button);
+        const action = KeyFocus.action(event);
+        if (action === "up" || action === "down") {
+            event.accepted = true;
+            KeyFocus.key();
+            opens = !event.isAutoRepeat && button.visible;
+        }
+        if (opens && !button.open) button.toggle();
+    }
 
     function toggle() {
         if (menu) {
@@ -34,6 +46,11 @@ Item {
         Overlays.opened(menu);
     }
 
+    FocusRing {
+        box: Qt.rect(0, 0, button.width, button.height)
+        radius: Style.controlRadius
+        focused: button.activeFocus
+    }
     BoxShadow {
         box: Qt.rect(0, 0, button.width, button.height)
         radius: Style.controlRadius

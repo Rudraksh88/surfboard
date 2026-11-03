@@ -1,10 +1,13 @@
 import QtQuick
 import "controls"
 import "lib/scroll-fx.mjs" as Fx
+import "lib/keyboard.mjs" as Kb
 
 // The content side (SettingsApp.svelte .content): the section title, the
 // section's scroll column with its edge fades and lerped wheel (scroll-fx.js),
 // and the overlay scrollbar. `section` is the current section's component.
+// Keys scroll the column through the same lerp (keyboard.mjs), and a control
+// that takes keyboard focus is scrolled clear of the fades.
 Item {
     id: pane
 
@@ -12,6 +15,7 @@ Item {
     property Component section
     property bool connected: false
     readonly property alias flickable: scroller
+    readonly property Item page: loader.item
 
     // padding 0 28 24; the column is at most 580 wide, centred
     readonly property real inner: width - 56
@@ -21,6 +25,33 @@ Item {
     function resetScroll() {
         lerp.running = false;
         scroller.contentY = 0;
+    }
+    function scrollTo(target) {
+        lerp.goal = target;
+        lerp.running = true;
+    }
+    readonly property real maxScroll: Math.max(0, scroller.contentHeight - scroller.height)
+    // Up/Down, Page Up/Down, Home/End and Space that the focused control left
+    // alone; none while a menu or the picker is open, which scrolling closes
+    function scrollKey(event) {
+        if (!connected || Overlays.open) return;
+        const target = Kb.scrollTarget(KeyFocus.action(event), lerp.running ? lerp.goal : scroller.contentY,
+                                       scroller.height, maxScroll);
+        if (target === null) return;
+        event.accepted = true;
+        scrollTo(target);
+    }
+    // the ring's 3.5 px stays inside too
+    function reveal(item) {
+        if (!loader.item || !KeyFocus.within(item, loader.item)) return;
+        const r = item.mapToItem(scroller.contentItem, 0, 0, item.width, item.height);
+        const target = Kb.revealTarget(r.y - 4, r.y + r.height + 4, lerp.running ? lerp.goal : scroller.contentY,
+                                       scroller.height, maxScroll, Fx.FADE_RANGE);
+        if (target !== null) scrollTo(target);
+    }
+    Connections {
+        target: KeyFocus
+        function onArrived(item) { pane.reveal(item); }
     }
 
     Rectangle {
@@ -69,6 +100,8 @@ Item {
         height: pane.height - 24 - Style.topbarHeight
 
         readonly property var fade: Fx.fades(scroller.contentY, scroller.contentHeight, scroller.height)
+
+        Keys.onPressed: event => pane.scrollKey(event)
 
         layer.enabled: fade.top > 0 || fade.bottom > 0
         layer.effect: ShaderEffect {

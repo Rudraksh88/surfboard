@@ -4,7 +4,9 @@ import ".."
 // The page's text field (FilesSection.svelte .text-field): 24 px, the field
 // fill with an inset shadow, an optional magnifier, a placeholder. Focused, its
 // border turns accent and a 3 px soft ring appears (`:focus-within`, which a
-// click shows too), both over 120 ms. Enter is `accepted`.
+// click shows too), both over 120 ms. Enter is `accepted`. A Tab stop (Tab
+// selects the text); Escape clears the text, or with none goes on to close
+// the window; Up/Down go to the text's start and end, as macOS fields do.
 Item {
     id: field
 
@@ -83,7 +85,14 @@ Item {
         font.family: Style.fontUi
         font.pixelSize: 12
         clip: true
+        activeFocusOnTab: true
         Keys.onReturnPressed: field.accepted()
         Keys.onEnterPressed: field.accepted()
+        Keys.onEscapePressed: event => {
+            if (text !== "") text = "";
+            else event.accepted = false;
+        }
+        Keys.onUpPressed: cursorPosition = 0
+        Keys.onDownPressed: cursorPosition = length
     }
 }

@@ -1,8 +1,11 @@
 import QtQuick
 import "controls"
+import "lib/keyboard.mjs" as Kb
 
 // The sidebar (SettingsApp.svelte .sidebar): window lights, the wordmark,
-// the section list with its changed dots, and the connection line.
+// the section list with its changed dots, and the connection line. The list
+// is one Tab stop: Up/Down and Home/End switch the section at once, as the
+// macOS System Settings sidebar does, and the chosen row wears the ring.
 Item {
     id: sidebar
 
@@ -71,75 +74,99 @@ Item {
         smooth: true
     }
 
-    Column {
+    Item {
+        id: list
         x: 15
         y: 130
         width: sidebar.inner
-        spacing: 4
+        height: rows.height
+        activeFocusOnTab: true
 
-        Repeater {
-            model: sidebar.sections
-            Item {
-                id: entry
-                required property var modelData
-                readonly property bool active: modelData.id === sidebar.selected
-                readonly property bool changed: sidebar.changes[modelData.id] === true
-                width: parent.width
-                height: 32
+        Keys.onPressed: event => {
+            // Space and Return: the focused row is already the chosen one
+            if (KeyFocus.activation(event, list)) return;
+            const ids = sidebar.sections.map(section => section.id);
+            const index = Kb.listStep(KeyFocus.action(event), ids.indexOf(sidebar.selected), ids.length);
+            if (index === null) return;
+            event.accepted = true;
+            KeyFocus.key();
+            if (ids[index] !== sidebar.selected) sidebar.select(ids[index]);
+        }
 
-                Rectangle {
-                    anchors.fill: parent
-                    radius: 7
-                    color: entry.active ? Style.accent : area.containsMouse ? Qt.rgba(1, 1, 1, 0.06) : "transparent"
-                }
-                Icon {
-                    x: 10
-                    anchors.verticalCenter: parent.verticalCenter
-                    name: entry.modelData.icon
-                    size: 16
-                    // currentColor at 82 % under an 82 % opacity
-                    opacity: entry.active ? 1 : 0.82 * 0.82
-                }
-                // centred by the grid, not a line-height: no floored leading
-                UiText {
-                    x: 10 + 19 + 9
-                    y: (parent.height - height) / 2
-                    width: parent.width - x - 10
-                    text: entry.modelData.label
-                    color: entry.active ? "white" : Qt.rgba(1, 1, 1, 0.82)
-                    font.weight: Font.Medium
-                    font.letterSpacing: 0.065
-                }
+        Column {
+            id: rows
+            width: parent.width
+            spacing: 4
+
+            Repeater {
+                model: sidebar.sections
                 Item {
-                    x: parent.width - 10 - 6
-                    y: (parent.height - 6) / 2
-                    width: 6
-                    height: 6
-                    opacity: entry.changed ? 1 : 0
-                    visible: opacity > 0
-                    Behavior on opacity {
-                        id: dotFade
-                        enabled: sidebar.settled
-                        NumberAnimation { duration: dotFade.targetValue > 0 ? 150 : 200 }
-                    }
-                    BoxShadow {
-                        box: Qt.rect(0, 0, 6, 6)
-                        radius: 3
-                        blur: 7
-                        color: entry.active ? Qt.rgba(1, 1, 1, 0.4) : Qt.rgba(90 / 255, 200 / 255, 250 / 255, 0.48)
+                    id: entry
+                    required property var modelData
+                    readonly property bool active: modelData.id === sidebar.selected
+                    readonly property bool changed: sidebar.changes[modelData.id] === true
+                    width: parent.width
+                    height: 32
+
+                    FocusRing {
+                        box: Qt.rect(0, 0, entry.width, entry.height)
+                        radius: 7
+                        focused: entry.active && list.activeFocus
                     }
                     Rectangle {
                         anchors.fill: parent
-                        radius: 3
-                        color: entry.active ? "white" : Style.changed
+                        radius: 7
+                        color: entry.active ? Style.accent : area.containsMouse ? Qt.rgba(1, 1, 1, 0.06) : "transparent"
                     }
-                }
-                MouseArea {
-                    id: area
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    onPressed: entry.forceActiveFocus()
-                    onClicked: sidebar.select(entry.modelData.id)
+                    Icon {
+                        x: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: entry.modelData.icon
+                        size: 16
+                        // currentColor at 82 % under an 82 % opacity
+                        opacity: entry.active ? 1 : 0.82 * 0.82
+                    }
+                    // centred by the grid, not a line-height: no floored leading
+                    UiText {
+                        x: 10 + 19 + 9
+                        y: (parent.height - height) / 2
+                        width: parent.width - x - 10
+                        text: entry.modelData.label
+                        color: entry.active ? "white" : Qt.rgba(1, 1, 1, 0.82)
+                        font.weight: Font.Medium
+                        font.letterSpacing: 0.065
+                    }
+                    Item {
+                        x: parent.width - 10 - 6
+                        y: (parent.height - 6) / 2
+                        width: 6
+                        height: 6
+                        opacity: entry.changed ? 1 : 0
+                        visible: opacity > 0
+                        Behavior on opacity {
+                            id: dotFade
+                            enabled: sidebar.settled
+                            NumberAnimation { duration: dotFade.targetValue > 0 ? 150 : 200 }
+                        }
+                        BoxShadow {
+                            box: Qt.rect(0, 0, 6, 6)
+                            radius: 3
+                            blur: 7
+                            color: entry.active ? Qt.rgba(1, 1, 1, 0.4) : Qt.rgba(90 / 255, 200 / 255, 250 / 255, 0.48)
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 3
+                            color: entry.active ? "white" : Style.changed
+                        }
+                    }
+                    MouseArea {
+                        id: area
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onPressed: list.forceActiveFocus()
+                        onClicked: sidebar.select(entry.modelData.id)
+                    }
                 }
             }
         }

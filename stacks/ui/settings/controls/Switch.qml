@@ -9,10 +9,18 @@ Item {
 
     property bool checked: false
     property bool pressed: false
+    // its row has keyboard focus: 0 0 0 3.5px accent-soft
+    property bool focusRing: false
 
     implicitWidth: 54
     implicitHeight: 24
 
+    FocusRing {
+        box: Qt.rect(0, 0, toggle.width, toggle.height)
+        radius: toggle.height / 2
+        spread: 3.5
+        focused: toggle.focusRing
+    }
     Box {
         anchors.fill: parent
         radius: height / 2

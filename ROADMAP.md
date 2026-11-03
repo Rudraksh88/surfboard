@@ -111,8 +111,12 @@ commit when you do.
   optically, one device px lower than the page's line boxes put it, and shows
   changed dots without a fade when a page opens. Release 96 displays preset
   names literally and clears stale Copy Command success feedback after a
-  failed retry. Next: keyboard focus and Tab order for every section, then
-  QML by default.
+  failed retry. Release 97 is the keyboard pass for every section (user
+  decisions, 2026-11-03): rings after a key only, and the sidebar as one Tab
+  stop with Up/Down. Every control is a Tab stop except the traffic lights.
+  Menus, the colour picker, sliders and fields work from the keyboard, the
+  column scrolls by keys, and Tab reveals what it focuses. Next: QML by
+  default (stage 5).
   Later, measured: the host diet and folding the dock into the stacks
   process.
 

@@ -5,7 +5,9 @@ import ".."
 // The colour well and its picker's state (ColorPicker.svelte): the well shows
 // the colour and opens the picker (ColorPicker.qml) in the overlay layer.
 // Edits preview live; a drag's end, a hue change, Enter, a preset or closing
-// the picker commits; Escape restores the colour it opened with.
+// the picker commits; Escape restores the colour it opened with. A Tab stop:
+// Space or Return opens the picker, and closing it brings focus back here when
+// the picker had it.
 Item {
     id: well
 
@@ -19,9 +21,13 @@ Item {
     property var hsv: ({ h: 0, s: 0, v: 0 })
     property ColorPicker picker: null
     readonly property bool open: picker !== null
+    // the page's `.color-well:focus-visible, .color-well.open`
+    readonly property bool lit: open || (activeFocus && KeyFocus.visible)
 
     implicitWidth: Math.max(112, 1 + 5 + 16 + 8 + Math.ceil(hex.implicitWidth) + 8 + 4 + 11 + 1)
     implicitHeight: 26
+    activeFocusOnTab: true
+    Keys.onPressed: event => { if (KeyFocus.activation(event, well) && !well.open) well.show(); }
 
     function adopt(color) {
         draft = color;
@@ -58,10 +64,11 @@ Item {
             preview(lastCommitted);
         }
         const closing = picker;
+        const hadFocus = KeyFocus.within(well.Window.activeFocusItem, closing);
         picker = null;
         Overlays.closed(closing);
         closing.leave();
-        if (!commitIt) well.forceActiveFocus();
+        if (!commitIt || hadFocus) well.forceActiveFocus();
     }
     function setHsv(next, commitIt) {
         hsv = {
@@ -92,7 +99,7 @@ Item {
 
     // focus ring + accent border while open (0 0 0 3px accent-soft)
     Rectangle {
-        visible: well.open
+        visible: well.lit
         x: -3
         y: -3
         width: parent.width + 6
@@ -107,7 +114,7 @@ Item {
         radius: Style.controlRadius
         color: area.containsMouse || well.open ? Qt.rgba(1, 1, 1, 0.04) : Style.fieldBg
         borderWidth: 1
-        borderColor: well.open ? Style.accentLine : Qt.rgba(1, 1, 1, 0.08)
+        borderColor: well.lit ? Style.accentLine : Qt.rgba(1, 1, 1, 0.08)
         Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.BezierSpline; easing.bezierCurve: Style.ease } }
         Behavior on borderColor { ColorAnimation { duration: 120; easing.type: Easing.BezierSpline; easing.bezierCurve: Style.ease } }
     }

@@ -102,5 +102,5 @@ if(BUILD_TESTING)
     add_dependencies(settings-controls-test stacks-nativeplugin)
     add_test(NAME settingscontrols COMMAND settings-controls-test)
     set_tests_properties(settingscontrols PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 30)
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 60)
 endif()

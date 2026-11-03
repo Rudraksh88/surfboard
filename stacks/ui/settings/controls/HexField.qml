@@ -67,6 +67,7 @@ Item {
             hexField.well.hexText = text.toUpperCase();
             hexField.well.setHex(hexField.well.hexText, false);
         }
+        activeFocusOnTab: true
         onActiveFocusChanged: if (!activeFocus) hexField.settle()
         Keys.onReturnPressed: { hexField.settle(); selectAll(); }
         Keys.onEnterPressed: { hexField.settle(); selectAll(); }

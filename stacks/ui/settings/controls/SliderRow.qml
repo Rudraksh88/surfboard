@@ -5,7 +5,9 @@ import ".."
 // The macOS settings row with a slider and a stepper field (frontend
 // SliderRow.svelte), same contract: the slider and the steppers preview
 // live and commit 220 ms after the last move; typing previews in-range
-// values and commits on Enter or leaving the field; Escape restores.
+// values and commits on Enter or leaving the field; Escape restores. The
+// slider's keys commit each step, as a release does; the field's Up/Down take
+// the stepper path.
 FormRow {
     id: row
 
@@ -77,6 +79,13 @@ FormRow {
     }
     function settleNumber() {
         if (!editing && typed === null) return;
+        // Focus alone (Tab passing through) typed nothing and has no step
+        // pending: it commits nothing, so no echo it held back is undone.
+        if (typed === null && !idle.running) {
+            editing = false;
+            field.refresh();
+            return;
+        }
         const next = Slider.bounded(typed !== null ? typed : draft, min, max);
         typed = null;
         editing = false;
@@ -90,6 +99,7 @@ FormRow {
         sendCommit(next);
     }
     function cancelNumber() {
+        idle.stop();
         typed = null;
         editing = false;
         draft = Number(value);
@@ -124,6 +134,7 @@ FormRow {
                 id: field
                 text: row.typed !== null ? row.typed : Slider.format(row.draft, row.step)
                 collapsed: row.collapsed
+                dirty: row.typed !== null || idle.running
                 function refresh() {
                     input.text = Qt.binding(() => field.text);
                 }
@@ -134,6 +145,8 @@ FormRow {
                 onStepped: direction => {
                     row.typed = null;
                     row.schedule(row.draft + direction * row.step);
+                    // typed text the step replaced (the field keeps focus)
+                    refresh();
                 }
             }
             UiText {

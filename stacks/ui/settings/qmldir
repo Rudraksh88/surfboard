@@ -1,9 +1,11 @@
 singleton Style 1.0 Style.qml
 singleton Overlays 1.0 Overlays.qml
+singleton KeyFocus 1.0 KeyFocus.qml
 OverlayLayer 1.0 OverlayLayer.qml
 Host 1.0 Host.qml
 SettingsWindow 1.0 SettingsWindow.qml
 Sidebar 1.0 Sidebar.qml
 SectionPane 1.0 SectionPane.qml
+FocusKeeper 1.0 FocusKeeper.qml
 TrafficLights 1.0 TrafficLights.qml
 WindowFrame 1.0 WindowFrame.qml

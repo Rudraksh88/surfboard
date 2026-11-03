@@ -3,11 +3,16 @@ import ".."
 
 // The kit's "Stepper/Inside Field": a 24 px value field with a 19 px chevron
 // column. The row owns the value logic; this is the field and its buttons.
+// The field is a Tab stop (the chevrons are not, as on the page); Up/Down step
+// like the chevrons, Return settles and keeps the field, and Escape cancels a
+// `dirty` edit, else goes on to close the window.
 Item {
     id: field
 
     property string text
     property bool collapsed: false
+    // an edit Escape would cancel: typed text, or a step not yet committed
+    property bool dirty: false
     readonly property alias input: input
     signal edited(string text)
     signal focused()
@@ -72,10 +77,16 @@ Item {
         validator: RegularExpressionValidator { regularExpression: /[-+0-9.eE]*/ }
         text: field.text
         onTextEdited: field.edited(text)
+        activeFocusOnTab: true
         onActiveFocusChanged: activeFocus ? field.focused() : field.settled()
-        Keys.onReturnPressed: event => { field.settled(); field.forceActiveFocus(); }
-        Keys.onEnterPressed: event => { field.settled(); field.forceActiveFocus(); }
-        Keys.onEscapePressed: event => { field.cancelled(); field.forceActiveFocus(); }
+        Keys.onReturnPressed: event => { field.settled(); selectAll(); }
+        Keys.onEnterPressed: event => { field.settled(); selectAll(); }
+        Keys.onEscapePressed: event => {
+            if (field.dirty) field.cancelled();
+            else event.accepted = false;
+        }
+        Keys.onUpPressed: event => { KeyFocus.key(); field.stepped(1); }
+        Keys.onDownPressed: event => { KeyFocus.key(); field.stepped(-1); }
     }
 
     Item {

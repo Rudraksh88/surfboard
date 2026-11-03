@@ -5,7 +5,8 @@ import ".."
 // 11 px padding, an optional 12 px icon 6 px before the label, the control
 // fill and shadows. Hover lightens it at once (no transition, no pressed
 // shade); disabled it fades to 42 % and takes no pointer, hover included (a
-// disabled Qt item still sees hover, so the hover state checks `enabled`).
+// disabled Qt item still sees hover, so the hover state checks `enabled`). A
+// Tab stop; Space or Return clicks it.
 Item {
     id: button
 
@@ -22,7 +23,14 @@ Item {
     implicitWidth: 11 + (icon ? 12 + 6 : 0) + Math.ceil(label.implicitWidth * 64) / 64 + 11
     implicitHeight: 26
     opacity: enabled ? 1 : 0.42
+    activeFocusOnTab: true
+    Keys.onPressed: event => { if (KeyFocus.activation(event, button)) button.clicked(); }
 
+    FocusRing {
+        box: Qt.rect(0, 0, button.width, button.height)
+        radius: Style.controlRadius
+        focused: button.activeFocus
+    }
     BoxShadow {
         box: Qt.rect(0, 0, button.width, button.height)
         radius: Style.controlRadius

@@ -4,6 +4,9 @@ import ".."
 // Outline style: Dual or Glass as two thumbnails (OutlineStyleRow.svelte).
 // The dock plate shows a plate with icons over the wallpaper (pre-rendered
 // from the page's SVG); the tooltip and the Grid show photographed pills.
+// A radio group, as the page's: the chosen thumbnail is the one Tab stop (the
+// first while neither is chosen), the arrows choose the other and move focus
+// with it, Space or Return chooses the focused one.
 FormRow {
     id: row
 
@@ -20,14 +23,39 @@ FormRow {
     alignTop: true
     padBottom: 12
 
+    readonly property int chosenIndex: row.options.findIndex(option => option.value === row.current)
+
+    function choose(index) {
+        if (row.options[index].value !== row.current) row.sendCommit(row.options[index].value);
+    }
+
     Row {
         spacing: 10
         Repeater {
+            id: optionItems
             model: row.options
             Item {
                 id: option
                 required property var modelData
+                required property int index
                 readonly property bool selected: row.current === modelData.value
+                readonly property bool ringed: activeFocus && KeyFocus.visible
+                activeFocusOnTab: selected || (row.chosenIndex < 0 && index === 0)
+                Keys.onPressed: event => {
+                    if (KeyFocus.activation(event, option)) {
+                        row.choose(option.index);
+                        return;
+                    }
+                    const action = KeyFocus.action(event);
+                    const step = action === "left" || action === "up" ? -1
+                               : action === "right" || action === "down" ? 1 : 0;
+                    if (step === 0) return;
+                    event.accepted = true;
+                    KeyFocus.key();
+                    const next = (option.index + step + row.options.length) % row.options.length;
+                    optionItems.itemAt(next).forceActiveFocus();
+                    row.choose(next);
+                }
                 width: 120
                 height: 68 + 10 + caption.height
 
@@ -50,13 +78,19 @@ FormRow {
                         fragmentShader: "qrc:/surfboard/stacks/clipfade.frag.qsb"
                     }
                 }
+                // :focus-visible: 2 px accent like the chosen one, and the ring
+                FocusRing {
+                    box: Qt.rect(thumb.x, thumb.y, thumb.width, thumb.height)
+                    radius: 8
+                    focused: option.activeFocus
+                }
                 // the hairline sits above the image: 1 px, 2 px accent when chosen
                 Rectangle {
                     anchors.fill: thumb
                     radius: 8
                     color: "transparent"
-                    border.width: option.selected ? 2 : 1
-                    border.color: option.selected ? Style.accent
+                    border.width: option.selected || option.ringed ? 2 : 1
+                    border.color: option.selected || option.ringed ? Style.accent
                                 : area.containsMouse ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.1)
                     Behavior on border.color { ColorAnimation { duration: 140; easing.type: Easing.BezierSpline; easing.bezierCurve: Style.ease } }
                 }
@@ -76,7 +110,7 @@ FormRow {
                     anchors.fill: parent
                     hoverEnabled: true
                     onPressed: option.forceActiveFocus()
-                    onClicked: if (!option.selected) row.sendCommit(option.modelData.value)
+                    onClicked: row.choose(option.index)
                     Tip { text: option.modelData.hint }
                 }
             }

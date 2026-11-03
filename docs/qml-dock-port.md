@@ -1818,6 +1818,36 @@ shots equal release 91's. User-verified.
 - Live, release 95 (user, 2026-11-03): verified ("Perfect"). Committed with
   stage 4; the 149 leftover rig `ksecretd` processes were ended too.
 
+**Stage 4 review fixes — 2026-11-03 (package release 96):**
+
+- `UiText` defaults to `Text.PlainText`. Legal preset names such as
+  `Work<br>Night` were interpreted as markup in the saved row and current
+  baseline; names, paths and status messages now display literally. The
+  formatted presets-folder footnote still opts into rich text explicitly,
+  and Load/Save still send the original, unescaped preset name to the host.
+- A failed Copy Command retry stops the feedback timer and clears the old
+  success label and icon. Previously, a success followed by a failed copy
+  inside 1.6 s still said Copied. A later success starts its usual interval.
+- Three preset regressions compare the baseline and saved labels' layout
+  dimensions with explicit plain text (line breaks, formatting tags and an
+  entity), and check Load/Save names. The rich footnote is checked too. A
+  copy regression exercises success, failure, then success and expiry. All
+  four new cases failed before the fixes; the Settings suite now reports 81
+  passes under `C.UTF-8` and `en_US.UTF-8` with `TZ=America/New_York`.
+- Release build, Rust/frontend/Node tests, all eight native CTest suites,
+  `scripts/stacks-run.sh --check` and `makepkg -f -c --nodeps` pass. The
+  extracted package includes both fixes and excludes the QML test fixtures.
+- Installed-layout Wayland rig `qml-pkg96-fixes` (1.5 scale): all nine preset
+  states equal release 95, the export/import choosers and import/delete cards
+  take focus and return it to Settings, both copy actions reach the clipboard,
+  and the three About URLs match. Drag, resize, zoom/restore, minimize,
+  close/reopen at 946 × 988 and host-kill teardown pass; nothing remains after
+  close or 3 s after killing the host. The Presets top/typed/Include pins
+  upper-pane crops differ from release 95 by at most two channel levels;
+  all three Settings logs have no QML binding/type errors. Markup names and
+  clipboard rejection are covered by the QML regressions; the rig exercises
+  the normal preset and clipboard flow.
+
 **Not covered yet:**
 
 - keyboard focus rings and Tab order, and keyboard scrolling of the column

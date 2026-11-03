@@ -31,7 +31,11 @@ Column {
     property bool copied: false
     function copyCommand() {
         // no "Copied" for a copy that did not happen
-        if (!copyText(command)) return;
+        if (!copyText(command)) {
+            copiedTimer.stop();
+            copied = false;
+            return;
+        }
         copied = true;
         copiedTimer.restart();
     }

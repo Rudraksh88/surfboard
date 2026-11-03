@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import "../sections" as Sections
+import "../controls" as Controls
 
 // Presets on a recording `send`: each action's message, the page's own state
 // (the typed name, Include pins, the notice's fade) across echoes and a page
@@ -28,6 +29,10 @@ Item {
     Component {
         id: presetsComponent
         Sections.PresetsSection { width: 564; words: canvas.words; now: canvas.noon }
+    }
+    Component {
+        id: literalTextComponent
+        Controls.UiText { textFormat: Text.PlainText }
     }
 
     TestCase {
@@ -102,6 +107,41 @@ Item {
             section.activePreset = null;
             verify(find(section, item => item.label === "Factory defaults") !== null);
             compare(find(section, item => item.title === "Saved presets").count, "3");
+        }
+
+        function test_presetNamesRenderLiterally_data() {
+            return [
+                { tag: "line break", name: "Work<br>Night" },
+                { tag: "formatting", name: "<b>Night</b>" },
+                { tag: "entity", name: "<b>A &amp; B</b>" },
+            ];
+        }
+        function test_presetNamesRenderLiterally(data) {
+            const [section, sent] = page({
+                presets: [{ name: data.name, version: "0.1.0", saved_ms: canvas.noon }],
+                activePreset: data.name,
+                changed: true,
+            });
+            // Both the current baseline and the saved row must display the
+            // name as Svelte did, not interpret it as formatting or entities.
+            const labels = all(section, item => item.text === data.name && item.lineBox !== undefined);
+            compare(labels.length, 2);
+            for (const label of labels) {
+                const literal = createTemporaryObject(literalTextComponent, canvas, {
+                    text: data.name, font: label.font, lineBox: label.lineBox, width: label.width,
+                });
+                verify(literal !== null);
+                compare(label.implicitWidth, literal.implicitWidth, "literal name width");
+                compare(label.contentHeight, literal.contentHeight, "literal name height");
+            }
+            // Rendering must not escape or otherwise change the host's name.
+            mouseClick(button(presetRow(section, data.name), "Load"));
+            nameField(section).text = data.name;
+            mouseClick(button(section, "Save preset"));
+            compare(JSON.stringify(sent), JSON.stringify([
+                { type: "loadpreset", name: data.name },
+                { type: "savepreset", name: data.name },
+            ]));
         }
 
         function test_baselineMarkCrossfades() {
@@ -224,6 +264,8 @@ Item {
             const block = find(section, item => item.title === "Saved presets");
             verify(block.footnote.indexOf("~/a &amp; &lt;b&gt;") > 0);
             compare(block.footnoteFormat, Text.RichText);
+            verify(find(block, item => item.rich === true && item.textFormat === Text.RichText) !== null,
+                   "the formatted footnote explicitly keeps rich text");
             section.presetsDir = "";
             verify(block.footnote.indexOf("Each one is a file") < 0);
         }

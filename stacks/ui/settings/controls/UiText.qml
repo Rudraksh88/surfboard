@@ -27,6 +27,9 @@ Text {
     font.pixelSize: Style.labelSize
     font.hintingPreference: Font.PreferNoHinting
     color: Style.inkHi
+    // Names, paths and status messages are literal text. Formatted
+    // footnotes opt in to rich text explicitly.
+    textFormat: Text.PlainText
     renderType: Text.QtRendering
     lineHeightMode: Text.FixedHeight
     lineHeight: box

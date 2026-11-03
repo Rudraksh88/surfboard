@@ -192,6 +192,25 @@ Item {
             compare(button(again, "Check for Updates").enabled, true);
         }
 
+        function test_failedCopyRetryClearsSuccess() {
+            const [section, sent, board] = page(updatesComponent, { status: canvas.updates() });
+            const copy = button(section, "Copy Command");
+            mouseClick(copy);
+            compare(copy.text, "Copied");
+            board.accept = false;
+            mouseClick(copy);
+            compare(copy.text, "Copy Command", "the latest attempt failed");
+            compare(copy.icon, "copy");
+            compare(board.texts.length, 1);
+            // A later success starts a fresh feedback interval.
+            board.accept = true;
+            mouseClick(copy);
+            compare(copy.text, "Copied");
+            compare(board.texts.length, 2);
+            tryCompare(copy, "text", "Copy Command", 2500);
+            compare(sent.length, 0);
+        }
+
         function test_copyCommandAndLinks() {
             const [section, sent, board] = page(updatesComponent, { status: canvas.updates() });
             const copy = button(section, "Copy Command");

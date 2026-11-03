@@ -26,6 +26,7 @@ Item {
     readonly property real rule: first ? 0 : 1
     readonly property real contentTop: rule + 7
     readonly property real contentHeight: height - contentTop - 7
+    readonly property real textNudge: Style.rowTextNudge(Window.window ? Window.window.devicePixelRatio : Screen.devicePixelRatio)
     function place(itemHeight) {
         return contentTop + (contentHeight - itemHeight) / 2;
     }
@@ -62,7 +63,7 @@ Item {
     Item {
         id: copy
         x: 14 + (row.leadWidth > 0 ? row.leadWidth + 10 : 0)
-        y: row.place(height)
+        y: row.place(height) + row.textNudge
         width: Math.max(0, trailing.x - 10 - x)
         height: Style.labelLine + 2 + Style.hintLine
 

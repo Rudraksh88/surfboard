@@ -10,6 +10,10 @@ Item {
     // section id → whether it differs from the baseline
     property var changes: ({})
     property bool connected: false
+    // The first snapshot puts its dots up at once, as the page drew them
+    // with the window; changes after it fade.
+    property bool settled: false
+    onConnectedChanged: if (connected) Qt.callLater(() => sidebar.settled = sidebar.connected)
     readonly property alias lights: lights
     signal select(string section)
     signal closeRequested()
@@ -113,7 +117,11 @@ Item {
                     height: 6
                     opacity: entry.changed ? 1 : 0
                     visible: opacity > 0
-                    Behavior on opacity { NumberAnimation { duration: entry.changed ? 150 : 200 } }
+                    Behavior on opacity {
+                        id: dotFade
+                        enabled: sidebar.settled
+                        NumberAnimation { duration: dotFade.targetValue > 0 ? 150 : 200 }
+                    }
                     BoxShadow {
                         box: Qt.rect(0, 0, 6, 6)
                         radius: 3

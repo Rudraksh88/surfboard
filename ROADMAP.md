@@ -107,8 +107,10 @@ commit when you do.
   place of internal shape numbers (Copy Diagnostics keeps them), and the
   About footnote names Qt Quick (user decisions, 2026-11-03). Preset save,
   load, delete, import and export match WebKit end to end through the host
-  dialogs. Next: keyboard focus and Tab order for every
-  section, then QML by default.
+  dialogs. Release 95 (the user's nits, user-verified) centres row text optically, one
+  device px lower than the page's line boxes put it, and shows changed dots
+  without a fade when a page opens. Next: keyboard focus and Tab order for
+  every section, then QML by default.
   Later, measured: the host diet and folding the dock into the stacks
   process.
 

@@ -43,6 +43,14 @@ QtObject {
     readonly property real hintLine: 14
     // CSS 510: WebKit asks fontconfig for Medium (its weight buckets)
     readonly property int labelWeight: Font.Medium
+    // Rows centre their text's line boxes, as the page's CSS did, and SF
+    // Pro's tall descent leaves the glyphs (cap top to last baseline) 0.6 to
+    // 0.8 px above the row's centre, which read as sitting high (user,
+    // 2026-11-03; WebKit drew them the same). Rows move their text down by
+    // that much in whole device px (1 at 1.5), so glyphs keep their phase.
+    function rowTextNudge(dpr) {
+        return Math.round(0.6 * dpr) / dpr;
+    }
 
     // CSS timing curves, as Easing.BezierSpline control points
     readonly property var easeOut: [0, 0, 0.2, 1, 1, 1]          // tailwind ease-out

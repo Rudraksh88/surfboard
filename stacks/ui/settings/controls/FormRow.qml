@@ -34,6 +34,10 @@ Item {
     // and text before the new canonical value arrives.
     signal cancelEdit()
 
+    // Made and bound: a dot that appears from here on came from a change.
+    property bool settled: false
+    Component.onCompleted: settled = true
+
     function sendPreview(value) {
         preview(value);
         if (channel) channel.preview.apply(null, path.concat([key, value]));
@@ -49,6 +53,7 @@ Item {
     readonly property real contentTop: rule + Style.rowPadY
     readonly property real contentHeight: height - contentTop - padBottom
 
+    readonly property real textNudge: Style.rowTextNudge(Window.window ? Window.window.devicePixelRatio : Screen.devicePixelRatio)
     function place(itemHeight) {
         return alignTop ? contentTop : contentTop + (contentHeight - itemHeight) / 2;
     }
@@ -67,7 +72,7 @@ Item {
     Item {
         id: copy
         x: Style.rowPadX
-        y: row.place(height)
+        y: row.place(height) + row.textNudge
         width: trailing.x - Style.rowGap - x
         height: row.hint ? Style.labelLine + 2 + Style.hintLine : Style.labelLine
 
@@ -86,6 +91,7 @@ Item {
             y: (Style.labelLine - 6) / 2
             active: row.changed || fading.running
             sourceComponent: ChangedDot {
+                fadeIn: row.settled
                 changed: row.changed
                 restorable: row.baseValue !== undefined
                 from: row.baseValue

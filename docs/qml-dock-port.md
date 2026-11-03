@@ -1777,6 +1777,47 @@ shots equal release 91's. User-verified.
   Presets 189, Advanced 180, Updates 190 MiB PSS. The three Settings logs
   have only the rig's theme and portal warnings.
 
+- Live, release 94 (user, 2026-11-03): verified ("works flawlessly so
+  far"), with two nits, fixed in release 95.
+
+**Release 95 — 2026-11-03 (user nits on release 94):**
+
+- Row text sat high (user: "they don't look centered, especially in
+  Presets"). Measured in the rig: QML's text lands on WebKit's device rows
+  exactly, so this is the page's own centring. Rows centre their line
+  boxes, and SF Pro's tall descent leaves the glyph band (label cap top to
+  last baseline) 0.6–0.8 logical px above the row's centre on every page
+  (Include pins: 1.25 device px). `Style.rowTextNudge` moves row text down
+  by that much in whole device px (1 at 1.5, so glyphs keep their phase):
+  FormRow (every slider, toggle, pop-up, colour, outline and link row),
+  ActionRow, DetailRow's label and hint, AppRuleRow. The changed dot moves
+  with its label; controls, marks and status lights stay on the row's
+  centre; DetailRow's right-hand detail already centres in its 15 px box.
+  Rig `qml-nudge1` against the release 94 runs: every measured line on
+  Appearance, Layout, Behavior, Window previews, Files, Stacks, Presets,
+  Advanced and Updates moved exactly one device row, and Include pins'
+  band now sits 0.25 device px off centre. A deliberate departure from
+  WebKit.
+- Changed dots faded in on every page open (pre-existing since stage 1):
+  each dot is made as its row differs and always faded in from 0. The page
+  drew dots present at mount without a transition. `ChangedDot.fadeIn` is
+  now false for dots made with their row (FormRow and AppRuleRow set
+  `settled` at completion; rule and preset rows made later, when the
+  catalogue lands, count as made with their page). The sidebar's dots
+  appear at once with the first snapshot and fade after that. Their fade
+  durations were bound to the same flag as their opacity, so they could swap
+  (seen in stage 4); they now time by `Behavior.targetValue`.
+- Tests: `tests/tst_SettingsDots.qml`, 4 cases (a page made with changes,
+  rule rows made later, the sidebar's first snapshot, the text nudge); all
+  four failed on release 94's controls. The Settings suite reports 77
+  passes under `C.UTF-8` and `en_US.UTF-8`.
+- Package release 95, installed layout (`qml-pkg95`): the stage 4 flow's
+  nine saved states, dialogs, copies and links equal release 94's, the
+  lifecycle passes, the Settings logs are clean, and the text sits one
+  device row lower than release 94's.
+- Live, release 95 (user, 2026-11-03): verified ("Perfect"). Committed with
+  stage 4; the 149 leftover rig `ksecretd` processes were ended too.
+
 **Not covered yet:**
 
 - keyboard focus rings and Tab order, and keyboard scrolling of the column

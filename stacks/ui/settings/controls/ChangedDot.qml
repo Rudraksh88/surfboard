@@ -18,15 +18,23 @@ Item {
         ? format(from) + " → " + format(to) + (restorable ? " — click restores" : "")
         : "Changed from baseline"
 
-    // made as it appears, so it fades in from 0
-    property bool shown: false
+    // Made as it appears: it fades in from 0 when a change made it, and is
+    // there at once when its page or row was just made (the page drew it
+    // without a transition on mount).
+    property bool fadeIn: true
+    property bool shown: !fadeIn
     Component.onCompleted: shown = true
 
     implicitWidth: 6
     implicitHeight: 6
     opacity: shown && changed ? 1 : 0
     visible: opacity > 0
-    Behavior on opacity { NumberAnimation { duration: dot.changed ? 150 : 200 } }
+    // timed by where it goes: a duration bound to `changed` could update
+    // after the fade had started
+    Behavior on opacity {
+        id: fade
+        NumberAnimation { duration: fade.targetValue > 0 ? 150 : 200 }
+    }
 
     BoxShadow {
         box: Qt.rect(0, 0, 6, 6)

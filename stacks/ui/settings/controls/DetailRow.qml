@@ -17,6 +17,7 @@ Item {
     readonly property real rule: first ? 0 : 1
     readonly property real contentTop: rule + Style.rowPadY
     readonly property real contentHeight: height - contentTop - Style.rowPadY
+    readonly property real textNudge: Style.rowTextNudge(Window.window ? Window.window.devicePixelRatio : Screen.devicePixelRatio)
     function place(itemHeight) {
         return contentTop + (contentHeight - itemHeight) / 2;
     }
@@ -63,7 +64,7 @@ Item {
     Item {
         id: copy
         x: Style.rowPadX + (lamp.visible ? 7 + 10 : 0)
-        y: row.place(height)
+        y: row.place(height) + row.textNudge
         width: Math.max(0, detailText.x - 10 - x)
         height: row.hint ? Style.labelLine + 2 + Style.hintLine : Style.labelLine
 
@@ -84,6 +85,7 @@ Item {
         }
     }
 
+    // its `normal` 15 px line box already centres the glyphs: no nudge
     UiText {
         id: detailText
         readonly property real room: row.width - 2 * Style.rowPadX - (lamp.visible ? 7 + 10 : 0) - 10

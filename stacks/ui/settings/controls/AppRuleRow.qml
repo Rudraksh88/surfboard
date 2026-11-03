@@ -16,10 +16,15 @@ Item {
     property bool changed: false
     signal chosen(string mode)
 
+    // Made and bound: a dot that appears from here on came from a change.
+    property bool settled: false
+    Component.onCompleted: settled = true
+
     readonly property bool first: !parent || parent.visibleChildren[0] === row
     readonly property real rule: first ? 0 : 1
     readonly property real contentTop: rule + Style.rowPadY
     readonly property real contentHeight: height - contentTop - Style.rowPadY
+    readonly property real textNudge: Style.rowTextNudge(Window.window ? Window.window.devicePixelRatio : Screen.devicePixelRatio)
     function place(itemHeight) {
         return contentTop + (contentHeight - itemHeight) / 2;
     }
@@ -74,7 +79,7 @@ Item {
     Item {
         id: copy
         x: Style.rowPadX + 24 + 10
-        y: row.place(height)
+        y: row.place(height) + row.textNudge
         width: menu.x - 10 - x
         height: Style.labelLine + 1 + appId.height
 
@@ -91,7 +96,7 @@ Item {
             x: name.width + 7
             y: (Style.labelLine - 6) / 2
             active: row.changed || fading.running
-            sourceComponent: ChangedDot { changed: row.changed }
+            sourceComponent: ChangedDot { changed: row.changed; fadeIn: row.settled }
         }
         Timer {
             id: fading

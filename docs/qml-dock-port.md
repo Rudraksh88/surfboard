@@ -1185,7 +1185,7 @@ The user saw the count off centre and pixellated (the asterisk was crisp).
   take the host about 7 MiB lower, from the trim experiment) and folding the
   dock into the stacks process.
 
-## Slice 7 log — 2026-11-01 (Settings to QML; stages 1–3 = releases 86–91)
+## Slice 7 log — 2026-11-01 (Settings to QML; stages 1–4 = releases 86–94)
 
 **Decisions (user, 2026-11-01), from the measurements below:**
 
@@ -1643,6 +1643,139 @@ rows until the host restarted). The worker now catches a panic in
 had; the next request decodes normally. A worker test covers it. Installed
 layout `qml-pkg93`: the eleven saved-config states equal WebKit's and the
 shots equal release 91's. User-verified.
+
+**Stage 4 — 2026-11-03 (package release 94): Presets, Advanced, Updates.**
+
+- User decisions (2026-11-03, recommendations taken):
+  - Dates follow the user's time format (LC_TIME). WebKit printed US dates
+    whatever LC_TIME said (`navigator.language` en-US with LC_TIME=en_IN,
+    WebKitGTK probe), so the QML page differs there on purpose: "Saved
+    7 Sept", "built 3 Nov, 06:32".
+  - The About footnote reads "Rust · Qt Quick · GTK4.", and the host reports
+    `frontend qml` while the QML Settings is the one in use
+    (`settings_view::qml_requested`).
+  - Advanced is rewritten in plain terms (the user: it read like internal
+    mumbo-jumbo). Maintenance keeps Reload Dock UI, Restart Surfboard and
+    Copy Diagnostics; one Status group shows the blur preview, blur saved to
+    KWin and the window preview helper, with the reapply-blur ghost button.
+    Surface contract, the surface-mask row, the revision footnote and the
+    duplicate Re-synchronize button are gone; Copy Diagnostics still copies
+    every raw value, key for key as the page did.
+- Code: `sections/PresetsSection.qml`, `AdvancedSection.qml`,
+  `UpdatesSection.qml`; controls `ActionRow` (the 48 px two-line row with
+  trailing controls, an optional mark column and the active tint),
+  `RowButton` (the 26 px push button with an icon), `IconButton`,
+  `DetailRow`; `GroupBlock` gains a count, header actions, `hasReset`, a
+  rich-text footnote and a trailer (the notice line); `PushButton` takes a
+  padding and ellipsizes in a narrow cell; `TextField.maximumLength`.
+  `lib/dates.mjs`, `preset-label.mjs`, `updates.mjs` and `diagnostics.mjs`,
+  tested in `stacks/settings-presets.test.mjs` and
+  `settings-maintenance.test.mjs`. Every action is a page message, as the
+  page sent it. The clipboard is Quickshell's (`Quickshell.clipboardText`,
+  read back to tell Copied from Copy Failed); the rig's `wl-paste` got the
+  diagnostics (2,355 bytes) and the command from both frontends.
+- Assets: the app icon at 3x (228 px, area-averaged from the 1024 px
+  master), its shadow pre-rendered from its alpha (rig
+  `settingsqml/tools/hero.py`) and five icon variants (green and blue
+  checks, the red trash, the reapply glyph). WebKit's `drop-shadow()` uses
+  the third length as the Gaussian's standard deviation, not half of it:
+  that reading fits its render within 2 levels (mean 0.26), the box-shadow
+  reading misses by up to 18. The shadow ships at 1.5x: the 3x file,
+  decoded and scaled at run time, kept about 20 MiB in the process (the
+  icon's own scaled decode measured within noise). The install copies
+  `*.png` now.
+- Found on the way:
+  - Qt rounds font sizes to whole px: `pointSize: 7.875` lays out at 11 px
+    (`fontInfo.pixelSize`). The footnote's 10.5 px mono run came out 4.7 %
+    wider than WebKit's and broke lines early; it is 10 px with 0.3 px letter
+    spacing, the same 6.3 px advance (170.02 against 170.10 px). Stage 1's
+    11.5 px hex field lays out at 12 px for the same reason (user-verified
+    as it is; unchanged).
+  - Qt rich text with a CSS line height puts a fixed line's whole leading
+    above the glyphs, plain text half of it; `UiText` moves rich text up by
+    the other half. A line holding the mono run sits 0.25 px higher than
+    WebKit's (offscreen at 4x), inside the accepted residue.
+  - A JS array passed to a `var` property through `createObject` reads back
+    array-like (`Array.isArray` false): the preset names iterate by length.
+  - A Behavior's duration bound to the same flag as its value can update
+    after the fade has started (the dot and check swapped durations); the
+    fades time by `Behavior.targetValue`.
+  - An item shown while `visibleChildren.length > 0` never shows: an
+    invisible parent hides its children. The trailer has an explicit
+    `trailerShown`.
+- Parity (rig `settingsstage4`, WebKit `web-st4c`, QML `qml-st4c`):
+  - Presets top, typed name with the focus ring, Include pins on, the
+    danger hover and after the edits: 3.0–3.1 % of the pane's pixels differ
+    by more than 8 levels; Updates top and Copied: 2.3 % (stages 1–3:
+    1.5–2.9 %). The ends differ by the scroll-end stall (user decision);
+    Advanced differs by design. Text differs only where decided (dates,
+    `frontend qml`).
+- End to end (same run pair): nine saved states (`active_preset` and the
+  presets folder) agree: a save by Enter, Load, Export… with pins through
+  the portal chooser, Import preset… through the chooser and the import card
+  (merge), a delete through the confirmation card, a save by the button,
+  Restore defaults and the rescan. The portal chooser and the dialog card
+  each come up active above Settings, and Settings is active again after
+  each; Reload Dock UI respawns the dock surface with Settings open. The
+  About buttons reach a rig URL handler with the three URLs. Restart
+  Surfboard (rig `settingsrestart`, a stand-in `systemctl` that SIGTERMs the
+  host and its children as the unit's control-group stop does): the host
+  runs `systemctl --user --no-block restart surfboard.service`, the Settings
+  process ends with it, no core dumps, and its log has only the rig's theme
+  and portal warnings, as do all four QML Settings logs of these runs.
+- Memory:
+
+  | Page | Rig, Settings tree (PSS / VRAM MiB) | WebKit, same run pair | Standalone PSS |
+  |---|---|---|---|
+  | Presets | 197 / 127 | 297 / 394 | 150 |
+  | Advanced | 194 / 123 | 302 / 464 | 136–150 |
+  | Updates | 203 / 112 | 309 / 534 | 148–150 |
+
+- Rig fix: services the rig's private bus activated had no
+  `WAYLAND_DISPLAY`, so `xdg-desktop-portal-kde` fell back to `wayland-0`,
+  the user's session. The first stage 4 run's file choosers opened on the
+  real desktop, and 149 portal backends (and 149 `ksecretd`) had piled up
+  since 2026-10-31. `parity/session.sh` now sets the rig bus's activation
+  environment, and `bus-cleanup.sh` ends the bus's processes when the
+  session stops. The 149 portal backends were ended with the user's OK.
+- First-pass checklist, scenarios checked:
+  1. Local state against interruptions (tests): the typed name and Include
+     pins survive echoes (a new list, a new baseline, a notice) and start
+     empty and off on a page made again (a section switch or a reopen, as
+     the page's component). The notice fades with its text, comes back with
+     a new one mid-fade, and a page made again shows one that is still live
+     (host state, 9 s). Copied, Copy Failed and Copy Command restart their
+     timers on a repeat, a failed copy never says Copied, and destroying the
+     page with a timer running is clean. Checking for updates ends on any
+     fresh status, an equal one included, and with no answer stays until the
+     page is made again, as the page did. These pages have no group resets,
+     changed-dot restores or hidden rows.
+  2. No channel drafts here; preset rows are kept across echoes (test).
+  3. Only page messages; nothing resends the config.
+  4. Tooltips only; they hide when their item goes.
+  5. Dialog results and notices reach the open window and are dropped once
+     Settings is closed (host, unchanged); an updates answer for a closed
+     window writes to a closed pipe and is dropped.
+  6. Date code takes its words as data: node tests in three time zones,
+     one across a DST change; the QML suite (71 passes) under `C.UTF-8`,
+     `en_US.UTF-8` and `TZ=America/New_York`.
+  7. The import guard passes; the icon and shadow live in `assets/`.
+  8. Memory above.
+  9. The diff re-read: a group with header actions still showed its reset
+     unless told not to (now hidden whenever it has actions), and a
+     completion hook with a wrong comment was dropped.
+- Checks: `cargo test --release`, `cargo build --release`, node (249),
+  CTest 8/8, the Settings suite, `scripts/stacks-run.sh --check`, frontend
+  (23), and `makepkg -f -c --nodeps` (its check runs CTest; the package
+  carries the new files and no QML tests).
+- Installed layout (`qml-pkg94`, the extracted package): the nine saved
+  states equal the checkout run's, the dialogs come up active and hand
+  focus back the same way, both copies and the three links work, and the
+  lifecycle passes (946 × 988 kept, nothing left after close or 3 s after
+  killing the host). The pane shots equal the checkout's within one level
+  except the build stamp and the notice's temporary path. Memory there:
+  Presets 189, Advanced 180, Updates 190 MiB PSS. The three Settings logs
+  have only the rig's theme and portal warnings.
 
 **Not covered yet:**
 

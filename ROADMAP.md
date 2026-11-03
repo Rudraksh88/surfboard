@@ -100,8 +100,14 @@ commit when you do.
   host sends the QML window each app icon rasterised to 64 px, so opening
   Files adds 12 MiB rather than 37 (WebKit: 36). Release 92 cancels discarded
   Grid glass edits, fixes the test locale, and bounds catalogue decoding to
-  one cancellable worker with one queued replacement. Next stages:
-  Presets/Advanced/Updates, then keyboard focus and Tab order for every
+  one cancellable worker with one queued replacement; release 93 keeps that
+  worker alive after a decoder panic (user-verified). Stage 4 (release 94,
+  user-verified 2026-11-03): Presets, Advanced and Updates. Dates follow
+  the user's time format (LC_TIME), the Advanced page shows plain status in
+  place of internal shape numbers (Copy Diagnostics keeps them), and the
+  About footnote names Qt Quick (user decisions, 2026-11-03). Preset save,
+  load, delete, import and export match WebKit end to end through the host
+  dialogs. Next: keyboard focus and Tab order for every
   section, then QML by default.
   Later, measured: the host diet and folding the dock into the stacks
   process.

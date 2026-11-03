@@ -2,8 +2,8 @@ import QtQuick
 import ".."
 
 // A System Settings group: a small header with the group's reset (or a
-// note), the rounded list card holding the rows (the default children), and a
-// footnote.
+// note, or the group's own actions), the rounded list card holding the rows
+// (the default children), a footnote, and an optional trailer under it.
 Column {
     id: group
 
@@ -13,6 +13,17 @@ Column {
     property string resetTip
     // a note in place of the reset (Per-app Recent Files' rule count)
     property string note
+    // groups that only show state have no reset at all
+    property bool hasReset: true
+    // beside the title, one shade back (Saved presets' count)
+    property string count
+    // the header's own buttons, 4 px apart, in place of the reset
+    property alias actions: actionRow.data
+    // Text.RichText for a footnote with an inline run in another face
+    property int footnoteFormat: Text.PlainText
+    // after the footnote (Presets' notice line), shown while trailerShown
+    property alias trailer: trailerItem.data
+    property bool trailerShown: false
     default property alias rows: card.data
     signal reset()
 
@@ -33,12 +44,22 @@ Column {
         width: group.width
         height: 28
         UiText {
+            id: titleText
             x: 3
             anchors.verticalCenter: parent.verticalCenter
             text: group.title
             color: Style.ink
             font.weight: Font.DemiBold
             font.letterSpacing: 0.065
+        }
+        UiText {
+            visible: group.count !== ""
+            x: titleText.x + Math.ceil(titleText.implicitWidth * 64) / 64 + 10
+            anchors.verticalCenter: parent.verticalCenter
+            text: group.count
+            color: Style.inkLo
+            font.weight: Font.DemiBold
+            elide: Text.ElideNone
         }
         UiText {
             visible: group.note !== ""
@@ -50,8 +71,14 @@ Column {
             font.weight: Style.labelWeight
             elide: Text.ElideNone
         }
+        Row {
+            id: actionRow
+            x: parent.width - 3 - width
+            height: parent.height
+            spacing: 4
+        }
         GhostButton {
-            visible: group.note === ""
+            visible: group.note === "" && group.hasReset && actionRow.children.length === 0
             x: parent.width - 3 - width
             anchors.verticalCenter: parent.verticalCenter
             enabled: group.resettable
@@ -86,14 +113,26 @@ Column {
     }
 
     UiText {
+        id: footnoteText
         visible: group.footnote !== ""
         x: 3
         width: group.width - 6
-        text: group.footnote
+        textFormat: group.footnoteFormat
+        // rich text takes its fixed line height from CSS, not lineHeight
+        text: textFormat === Text.RichText
+            ? "<div style=\"line-height:" + box + "px\">" + group.footnote + "</div>"
+            : group.footnote
         color: Style.inkLo
         font.pixelSize: 11
         wrapMode: Text.WordWrap
         elide: Text.ElideNone
         lineBox: 11 * 1.45
+    }
+
+    Item {
+        id: trailerItem
+        visible: group.trailerShown
+        width: group.width
+        height: childrenRect.y + childrenRect.height
     }
 }

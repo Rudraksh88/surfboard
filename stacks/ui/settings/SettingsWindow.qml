@@ -105,6 +105,14 @@ FloatingWindow {
         host.send({ type: "recentoverride", app_id: appId, enabled: enabled });
     }
 
+    // The system clipboard (Quickshell's, a QClipboard). Wayland takes a
+    // selection only from the focused window, which a click in Settings is;
+    // reading it back says whether it landed.
+    function copyText(text) {
+        Quickshell.clipboardText = text;
+        return Quickshell.clipboardText === text;
+    }
+
     function zoom() {
         // KWin owns the vertical maximize and its restore geometry; the host
         // runs the script on this process
@@ -174,7 +182,8 @@ FloatingWindow {
             title: window.titles[window.section] || "Settings"
             connected: window.connected
             section: ({ appearance: appearance, layout: layoutPage, behavior: behaviorPage,
-                        previews: previewsPage, files: filesPage, stacks: stacksPage })[window.section] || notYet
+                        previews: previewsPage, files: filesPage, stacks: stacksPage,
+                        advanced: advancedPage, presets: presetsPage, updates: updatesPage })[window.section] || notYet
         }
 
         // the double outline: a dark outer ring over a light inner hairline
@@ -272,6 +281,36 @@ FloatingWindow {
             base: window.baseline.stacks
             basePlate: window.baseline.surfaces.plate
             channel: window.host.stacks
+        }
+    }
+    Component {
+        id: advancedPage
+        AdvancedSection {
+            snapshot: window.host.snapshot
+            runtime: window.host.runtimeStatus
+            windowWidth: window.width
+            windowHeight: window.height
+            copyText: text => window.copyText(text)
+            onSend: message => window.host.send(message)
+        }
+    }
+    Component {
+        id: presetsPage
+        PresetsSection {
+            presets: window.host.snapshot.presets || []
+            presetsDir: window.host.snapshot.presets_dir || ""
+            activePreset: typeof window.config.active_preset === "string" ? window.config.active_preset : null
+            changed: window.changes.presets === true
+            notice: window.host.presetNotice
+            onSend: message => window.host.send(message)
+        }
+    }
+    Component {
+        id: updatesPage
+        UpdatesSection {
+            status: window.host.updatesStatus
+            copyText: text => window.copyText(text)
+            onSend: message => window.host.send(message)
         }
     }
     Component {

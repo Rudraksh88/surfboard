@@ -1,0 +1,61 @@
+// The Updates page's text, from the host's UpdatesStatus probe (version,
+// build stamp, source tree git state; null until the first probe lands).
+// Ported from UpdatesSection.svelte.
+import { stamp } from './dates.mjs';
+
+export const REPO_URL = 'https://github.com/Rudraksh88/rock';
+export const DEV_URL = 'https://github.com/Rudraksh88';
+export const ISSUES_URL = `${REPO_URL}/issues/new`;
+
+// Picked by the host's install probe. The source flow must never be shown for
+// a pacman install: install-desktop.sh's dev grants shadow the packaged ones
+// and quietly break it, hence the pacman default while status is loading.
+const UPDATE_COMMANDS = {
+  pacman: 'git pull && cd packaging && makepkg -fi',
+  source: 'git pull && cargo build --release && scripts/install-desktop.sh release',
+};
+
+export function updateCommand(status) {
+  return (status && UPDATE_COMMANDS[status.install]) || UPDATE_COMMANDS.pacman;
+}
+
+function dirtyNote(source) {
+  return source && source.dirty ? ' · uncommitted changes' : '';
+}
+
+export function statusTitle(status) {
+  const source = status ? status.source || null : null;
+  if (!status) return 'Checking build status…';
+  if (source && source.build_behind) return 'Update available from source';
+  return source ? "You're up to date" : 'Built from source';
+}
+
+export function statusHint(status) {
+  const source = status ? status.source || null : null;
+  if (!status) return 'Comparing the running build with the source tree';
+  if (source && source.build_behind) return `Source is at ${source.head_hash} · ${source.head_subject}${dirtyNote(source)}`;
+  return source
+    ? `Surfboard ${status.version} · source at ${source.head_hash}${dirtyNote(source)}`
+    : 'No source tree on this machine — update manually';
+}
+
+/// "release · frontend qml · built 3 Nov, 09:05".
+export function buildLine(status, words) {
+  return status ? `${status.profile} · frontend ${status.frontend} · built ${stamp(status.built_ms, words)}` : '…';
+}
+
+export function versionText(status) {
+  return `Version ${status && status.version ? status.version : '…'}`;
+}
+
+export function buildTag(status) {
+  return status && status.profile === 'debug' ? 'Dev build' : 'Stable';
+}
+
+export function updateFootnote(status) {
+  return 'Checks compare the running build with the local source tree — nothing touches the network, '
+    + 'and the dock never runs privileged steps itself. '
+    + (status && status.install === 'source'
+      ? 'The command above rebuilds the checkout and re-wires its desktop entries from your terminal.'
+      : 'The command above rebuilds the package and installs it from your terminal.');
+}

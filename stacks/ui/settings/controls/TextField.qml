@@ -11,6 +11,7 @@ Item {
     property alias text: input.text
     property string placeholder
     property bool search: false
+    property alias maximumLength: input.maximumLength
     readonly property alias input: input
     signal accepted()
 

@@ -2,16 +2,18 @@ import QtQuick
 import ".."
 
 // The macOS push button (FilesSection.svelte .push-button): 24 px, 14 px
-// padding, the pop-up button's fill and shadows; hover and press lighten it
-// over 200 ms.
+// padding (Advanced's: 8), the pop-up button's fill and shadows; hover and
+// press lighten it over 200 ms. Narrower than its label (Advanced's grid
+// cells), the label ellipsizes.
 Item {
     id: button
 
     property string text
+    property real padding: 14
     signal clicked()
 
     // WebKit sizes the button from the label in its 1/64 px layout units
-    implicitWidth: 14 + Math.ceil(label.implicitWidth * 64) / 64 + 14
+    implicitWidth: padding + Math.ceil(label.implicitWidth * 64) / 64 + padding
     implicitHeight: 24
 
     BoxShadow {
@@ -39,10 +41,10 @@ Item {
     UiText {
         id: label
         anchors.centerIn: parent
+        width: Math.min(Math.ceil(implicitWidth * 64) / 64, Math.max(0, button.width - 2 * button.padding))
         text: button.text
         font.pixelSize: 12
         font.weight: Style.labelWeight
-        elide: Text.ElideNone
     }
 
     MouseArea {

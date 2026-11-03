@@ -30,8 +30,13 @@ Text {
     renderType: Text.QtRendering
     lineHeightMode: Text.FixedHeight
     lineHeight: box
+    // Rich text (a footnote with an inline mono run, its line height set in
+    // CSS by the caller) puts a fixed line's whole leading above the glyphs
+    // where plain text puts half: move it up by the other half.
+    readonly property bool rich: textFormat === Text.RichText
     topPadding: Math.floor((box - ascentPx - descentPx) / 2) + ascentPx - metrics.ascent
-    height: Math.max(1, lineCount) * box
+        - (rich ? (box - metrics.ascent - metrics.descent) / 2 : 0)
+    height: rich ? Math.max(box, Math.round(contentHeight / box) * box) : Math.max(1, lineCount) * box
     verticalAlignment: Text.AlignTop
     elide: Text.ElideRight
     // centring anchors would round to whole logical px (1.5 device px)

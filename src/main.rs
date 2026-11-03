@@ -2747,7 +2747,13 @@ fn probe_updates_status() -> UpdatesStatus {
     UpdatesStatus {
         version: env!("CARGO_PKG_VERSION"),
         profile: if cfg!(debug_assertions) { "debug" } else { "release" },
-        frontend: if cfg!(debug_assertions) { "vite:5173" } else { "dock://dist" },
+        frontend: if settings_view::qml_requested() {
+            "qml"
+        } else if cfg!(debug_assertions) {
+            "vite:5173"
+        } else {
+            "dock://dist"
+        },
         install: if pacman_owned_install() { "pacman" } else { "source" },
         built_ms,
         source: probe_source_status(built_ms),

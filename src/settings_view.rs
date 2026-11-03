@@ -71,7 +71,7 @@ impl SettingsView {
         height: i32,
         handler: impl Fn(&SettingsView, Event) + 'static,
     ) -> Option<Self> {
-        let qml = std::env::var("SURFBOARD_SETTINGS_FRONTEND").is_ok_and(|value| value == "qml");
+        let qml = qml_requested();
         let mut command = if qml {
             match qml_command(width, height) {
                 Ok(command) => command,
@@ -218,6 +218,11 @@ impl SettingsView {
         let handler = self.0.handler.clone();
         handler(self, event);
     }
+}
+
+/// Whether Settings opens as the QML window (`SURFBOARD_SETTINGS_FRONTEND=qml`).
+pub fn qml_requested() -> bool {
+    std::env::var("SURFBOARD_SETTINGS_FRONTEND").is_ok_and(|value| value == "qml")
 }
 
 /// Quickshell on the QML Settings shell, opening at `width` x `height`.

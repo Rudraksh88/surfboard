@@ -9,20 +9,19 @@ export const WATCHDOG_MS = 1000;
 
 /// Whether the dock is on screen, at rest, with everything the startup reveal
 /// waits for (tiles, a settled row), yet the reveal has neither begun nor
-/// finished. A plate already shown but not yet mapped under the window
-/// (stacked) is a legitimate wait with its own fallback; a plate never shown
-/// is not: the reveal shows it first, so a reveal lost before that leaves the
-/// plate and the window unmapped for good.
+/// finished. Only an active, bounded stacking wait suspends the watchdog.
+/// A shown plate alone does not imply such a wait: the hidden warm-up shows
+/// the plate without scheduling one.
 export function watchdogEligible(state) {
   return !state.done && !state.reveal && Boolean(state.ready) && state.tiles > 0
     && Boolean(state.slideReady) && !state.hidden && !state.sliding
-    && (Boolean(state.stacked) || !state.plateShown);
+    && !state.stackWaiting;
 }
 
 const GATE_KEYS = [
-  'step', 'evaluations', 'mounted', 'pending', 'decoded', 'decoding', 'waiters',
+  'step', 'attempt', 'evaluations', 'mounted', 'pending', 'decoded', 'decoding', 'waiters',
   'layoutSignaled', 'plateShown', 'ready', 'tiles', 'slideReady', 'stacked',
-  'hidden', 'sliding', 'frameQueue',
+  'stackWaiting', 'hidden', 'sliding', 'frameQueue',
 ];
 
 /// The gate's state as one `key=value` line, keys in a fixed order (missing

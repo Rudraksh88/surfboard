@@ -131,7 +131,9 @@ commit when you do.
   hidden cold start revealed the plate without icons (the startup sequence
   never ran; not reproduced on the rig). Release 102 adds a one-second
   watchdog that runs the startup reveal itself and logs the gate's state
-  (user-verified 2026-11-04).
+  (user-verified 2026-11-04). Release 103 tracks the actual bounded stacking
+  wait, recovers a lost reveal after hidden warm-up, and cancels pending
+  attempts on hide so stale callbacks cannot consume the next reveal.
   Later, measured: the host diet and folding the dock into the stacks
   process.
 

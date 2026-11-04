@@ -27,6 +27,8 @@ QtObject {
     property bool pending: false
     property bool layoutSignaled: false
     property bool completionSignaled: false
+    // A hide or watchdog rescue supersedes all callbacks of the old attempt.
+    property int attempt: 0
     property var revealTimer: null
     property var springKeys: []
 
@@ -53,11 +55,12 @@ QtObject {
 
     function gateState() {
         return {
-            step: step, evaluations: evaluations, mounted: mounted, pending: pending,
+            step: step, attempt: attempt, evaluations: evaluations, mounted: mounted, pending: pending,
             decoded: decoded, decoding: decoding, waiters: decodeWaiters.length,
             layoutSignaled: layoutSignaled, plateShown: plateShown,
             ready: tileSet.ready, tiles: tileSet.display.length, slideReady: dock.slideReady,
-            stacked: dock.iconsStacked, hidden: visibility.hidden, sliding: visibility.sliding,
+            stacked: dock.iconsStacked, stackWaiting: stackWaiting,
+            hidden: visibility.hidden, sliding: visibility.sliding,
             frameQueue: dock.frameQueue.pending.length
         };
     }
@@ -70,7 +73,7 @@ QtObject {
     // frames; past WATCHDOG_MS the reveal was lost.
     readonly property bool watchdogEligible: Gate.watchdogEligible({
         done: done, reveal: reveal, ready: tileSet.ready, tiles: tileSet.display.length,
-        slideReady: dock.slideReady, stacked: dock.iconsStacked, plateShown: plateShown,
+        slideReady: dock.slideReady, stackWaiting: stackWaiting,
         hidden: visibility.hidden, sliding: visibility.sliding
     })
     onWatchdogEligibleChanged: watchdogEligible ? watchdog.restart() : watchdog.stop()
@@ -82,12 +85,14 @@ QtObject {
         if (!watchdogEligible) return;
         console.warn(`[startup] watchdog: on screen ${Gate.WATCHDOG_MS} ms without the startup reveal; running it now. `
             + Gate.gateLine(gateState()));
+        const token = startAttempt();
         mounted = true;
         signalLayout();
         // The plate first, then the icons once the window maps above it.
         showPlate();
+        if (abandoned(token, "rescue:plate")) return;
         whenStacked(() => {
-            if (!done && !reveal) begin();
+            if (!abandoned(token, "rescue:stacked")) begin();
         });
     }
 
@@ -172,33 +177,71 @@ QtObject {
     // The icons never show before the window is above the plate: this surface
     // maps on setIconsStacked, so the gate is open once it is mapped; a plate
     // that never comes up must not hold the icons forever.
+    property var stackCallback: null
+    readonly property bool stackWaiting: stackCallback !== null
+    readonly property Timer stackDeadline: Timer {
+        interval: startup.stackTimeoutMs
+        onTriggered: startup.finishStackWait()
+    }
+    readonly property Connections stackingChanges: Connections {
+        target: startup.dock
+        function onIconsStackedChanged() {
+            if (startup.stackWaiting && startup.dock.iconsStacked) startup.finishStackWait();
+        }
+    }
+    function cancelStackWait() {
+        stackCallback = null;
+        stackDeadline.stop();
+    }
+    function finishStackWait() {
+        const then = stackCallback;
+        cancelStackWait();
+        if (then) then();
+    }
     function whenStacked(then) {
+        // One wait per attempt; a new wait replaces the old one.
+        cancelStackWait();
         if (dock.iconsStacked) {
             then();
             return;
         }
-        let called = false;
-        const once = () => {
-            if (called) return;
-            called = true;
-            then();
-        };
-        const watch = () => {
-            if (dock.iconsStacked) once();
-            else if (!called) dock.setTimer(watch, 16);
-        };
-        dock.setTimer(once, stackTimeoutMs);
-        watch();
+        stackCallback = then;
+        stackDeadline.start();
     }
 
     function stopped() { return done || reveal || visibility.hidden; }
+
+    function startAttempt() {
+        attempt++;
+        pending = true;
+        cancelStackWait();
+        return attempt;
+    }
+    function abandoned(token, stage) {
+        if (token !== attempt) return true;
+        if (!stopped()) return false;
+        pending = false;
+        trace(stage + ":stopped");
+        return true;
+    }
+    readonly property Connections visibilityChanges: Connections {
+        target: startup.visibility
+        function onHiddenChanged() {
+            if (!startup.visibility.hidden || startup.done || startup.reveal) return;
+            if (!startup.pending && !startup.stackWaiting) return;
+            startup.attempt++;
+            startup.pending = false;
+            startup.cancelStackWait();
+            startup.trace("cancel:hidden");
+        }
+    }
 
     function scheduleReveal() {
         if (reveal || done || pending) {
             if (pending) trace("schedule:already-pending");
             return;
         }
-        pending = true;
+        const token = startAttempt();
         if (stallTest && !stallUsed) {
             stallUsed = true;
             trace("schedule:stall-test");
@@ -206,34 +249,19 @@ QtObject {
         }
         trace("schedule");
         decode(() => {
-            if (stopped()) {
-                pending = false;
-                trace("decoded:stopped");
-                return;
-            }
+            if (abandoned(token, "decoded")) return;
             showPlate();
+            if (abandoned(token, "plate")) return;
             let lead = false;
             let stacked = false;
             const proceed = () => {
                 if (!lead || !stacked) return;
-                if (stopped()) {
-                    pending = false;
-                    trace("proceed:stopped");
-                    return;
-                }
+                if (abandoned(token, "proceed")) return;
                 trace("proceed");
                 dock.frameQueue.after(1, () => {
-                    if (stopped()) {
-                        pending = false;
-                        trace("frame-1:stopped");
-                        return;
-                    }
+                    if (abandoned(token, "frame-1")) return;
                     dock.frameQueue.after(1, () => {
-                        if (stopped()) {
-                            pending = false;
-                            trace("frame-2:stopped");
-                            return;
-                        }
+                        if (abandoned(token, "frame-2")) return;
                         begin();
                     });
                 });

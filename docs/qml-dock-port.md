@@ -2269,6 +2269,62 @@ deleted.**
 - Live, release 102 (user, 2026-11-04): installed and checked, all as
   expected, no stall.
 
+**Startup watchdog review fixes — 2026-11-04 (package release 103):**
+
+- Only an active, bounded stacking wait suspends the watchdog. Hidden warm-up
+  shows the plate without creating that wait, so a lost visible-state
+  evaluation can now recover even while the stacking acknowledgement is
+  absent. The wait has a two-second deadline. Completion or cancellation
+  stops that timer and releases its callback. Stacking
+  completes on the host's `iconsStackedChanged` signal, without polling.
+- A hide cancels an unstarted attempt immediately and clears `pending` and
+  its stacking wait. Normal and rescue paths carry attempt tokens. Callbacks
+  queued before the hide check their token and do nothing if their attempt
+  was cancelled or replaced. The next visible cycle can start normally.
+  Gate logs include `attempt` and `stackWaiting`.
+- The original review's offscreen reproductions all pass. A dedicated
+  `dockstartup` native suite runs the production `Startup.qml` with real
+  timers, controlled host events and frame ticks. Nine cases (11 reported
+  passes) cover the lost visible evaluation with and without stacking, a hide
+  during normal/rescue waits with acknowledgement/timeout, the next visible
+  cycle, hide/show before the old deadline, stale frames, and preserving an
+  active wait's deadline. Hide/show before the old deadline is a lifecycle
+  guard that also passes on release 102; it is not regression proof. Node
+  tests cover the updated eligibility rule. The wait's replacement behavior
+  is documented at `whenStacked()` for future callers.
+- All nine native suites, Node tests and `scripts/stacks-run.sh --check`
+  pass. The release 103 package passes `makepkg -f -c --nodeps` under
+  `en_US.UTF-8` and `TZ=America/New_York`, including Rust/Node/native checks.
+  Its startup files match the working tree, its runtime resolves to packaged
+  paths, and both dock and Settings test fixtures stay excluded.
+- Normal Wayland rig `qml-r103-normal` runs startup, surface restart,
+  cold-hidden and two whole-host hidden starts (edge at spawn and after
+  warm-up). Each hidden start reports one reveal start/completion. Five
+  surface instances reached `begin`, with no watchdog warnings or QML
+  errors.
+- Installed-layout rig `qml-pkg103-stall`, with the lost-chain injection:
+  both hidden host starts recover, with the pointer at the edge from spawn
+  or arriving after hidden warm-up. Each logs one watchdog warning and one
+  `begin`, and reports one startup/reveal completion. The captured dock has
+  its icons up and the logs have no QML errors. The specific missed-evaluation
+  and hide-during-wait races use controlled timing in the native regressions;
+  the original live stall's root cause remains unconfirmed.
+- Follow-up nits are folded into this release: stacking completion is
+  signal-driven, wait replacement is documented, and the hide/show lifecycle
+  guard was verified against release 102 as well. During final validation the
+  system Qt changed from 6.11.1 to 6.12.0, requiring a native rebuild. Five
+  existing preset checks depended on JSON property order; they now compare
+  message contents structurally, preserving the same assertions on either Qt.
+- The rebuilt Qt 6.12 package passes all checks, including 122 Settings and
+  11 startup passes. Final installed-layout runs `qml-pkg103-nits-normal2`
+  and `qml-pkg103-nits-stall2` each complete two hidden starts (edge at spawn
+  and after warm-up). Every cycle has one startup/reveal completion; the
+  normal cycles have no watchdog warning and the injected stalls each have
+  one. No QML errors are logged. The updated system also produces GTK helper
+  protocol/portal errors, and the plate is absent in the normal screenshot;
+  these runs establish startup recovery, not renewed rendering parity after
+  the system upgrade. The earlier Qt 6.11 runs above remain the visual evidence.
+
 **Not covered yet:**
 
 - the tooltip and menu colours are measured over the sidebar and content

@@ -103,4 +103,12 @@ if(BUILD_TESTING)
     add_test(NAME settingscontrols COMMAND settings-controls-test)
     set_tests_properties(settingscontrols PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 60)
+    qt_add_executable(dock-startup-test dock_startup_test.cpp)
+    target_link_libraries(dock-startup-test PRIVATE Qt6::QuickTest Qt6::Quick)
+    target_compile_definitions(dock-startup-test PRIVATE
+        QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../ui/dock/tests"
+        STACKS_TEST_IMPORTS="${CMAKE_CURRENT_SOURCE_DIR}/testqml")
+    add_test(NAME dockstartup COMMAND dock-startup-test)
+    set_tests_properties(dockstartup PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 45)
 endif()

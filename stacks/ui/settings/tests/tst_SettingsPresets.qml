@@ -138,10 +138,10 @@ Item {
             mouseClick(button(presetRow(section, data.name), "Load"));
             nameField(section).text = data.name;
             mouseClick(button(section, "Save preset"));
-            compare(JSON.stringify(sent), JSON.stringify([
+            compare(sent, [
                 { type: "loadpreset", name: data.name },
                 { type: "savepreset", name: data.name },
-            ]));
+            ]);
         }
 
         function test_baselineMarkCrossfades() {
@@ -172,7 +172,7 @@ Item {
             mouseClick(button(section, "Restore defaults"));
             mouseClick(button(section, "Import preset…"));
             mouseClick(find(section, item => item.tip === "Re-read the presets folder"));
-            compare(JSON.stringify(sent), JSON.stringify([
+            compare(sent, [
                 { type: "loadpreset", name: "Badges" },
                 { type: "exportpreset", name: "Badges", include_pins: false },
                 { type: "deletepreset", name: "Badges" },
@@ -182,7 +182,7 @@ Item {
                 { type: "loaddefaults" },
                 { type: "importpreset" },
                 { type: "rescanpresets" },
-            ]));
+            ]);
             // the active, unchanged preset's Load does nothing
             mouseClick(button(presetRow(section, "Night"), "Load"));
             compare(sent.length, 9);
@@ -201,7 +201,7 @@ Item {
             field.text = "  Night two ";
             verify(save.enabled);
             mouseClick(save);
-            compare(JSON.stringify(sent), JSON.stringify([{ type: "savepreset", name: "Night two" }]));
+            compare(sent, [{ type: "savepreset", name: "Night two" }]);
             compare(field.text, "");
             verify(!save.enabled);
             // Enter saves; a second Enter finds the field empty

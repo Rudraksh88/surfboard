@@ -441,7 +441,9 @@ fn build(app: &Application) {
     label.set_valign(gtk4::Align::Start);
     overlay.set_child(Some(&bubble));
     overlay.add_overlay(&label);
-    window.set_child(Some(&overlay));
+    // The compositor blur region rides on the content under GTK 4.24
+    // (wayland_mask::BlurRegion).
+    window.set_child(Some(&wayland_mask::BlurRegion::new(&overlay)));
 
     // Keep one mapped surface and park it offscreen when hidden. Remapping made
     // the compositor briefly reuse stale blur content at tooltip boundaries.

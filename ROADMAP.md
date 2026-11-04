@@ -134,6 +134,11 @@ commit when you do.
   (user-verified 2026-11-04). Release 103 tracks the actual bounded stacking
   wait, recovers a lost reveal after hidden warm-up, and cancels pending
   attempts on hide so stale callbacks cannot consume the next reveal.
+  Release 104 (2026-11-04, user-verified pixel for pixel) recovers from
+  the GTK 4.24 / KWin 6.8 system upgrade. GTK now owns each surface's
+  background-effect object, and a second one is a fatal protocol error, so
+  the plate and tooltip blur regions travel as render content instead
+  ([gtk-4.24-kwin-6.8-upgrade.md](docs/gtk-4.24-kwin-6.8-upgrade.md)).
   Later, measured: the host diet and folding the dock into the stacks
   process.
 

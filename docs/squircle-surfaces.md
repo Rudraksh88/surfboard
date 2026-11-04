@@ -123,6 +123,24 @@ mask still work. Only compositor frost degrades. Empty regions are never sent
 to the legacy protocol because an empty legacy blur region may mean the whole
 surface.
 
+### GTK 4.24 owns the background effect (package release 104)
+
+GTK 4.24 (from the 4.23 series) creates its own
+`ext_background_effect_surface_v1` for every surface it maps, and a second
+object on the same `wl_surface` ends the connection with a protocol error
+on KWin 6.8. Under GTK 4.23+, `wayland_mask` therefore creates no effect
+object of its own. Each helper window's only child is a `BlurRegion`
+widget, drawn first. It expresses the same spans as render content: a
+copy of the transparent background, pasted, blurred at radius 20 and
+filled with the span rectangles. GDK computes exactly those pixels as the
+region and sends them on its own object. The client's pixels do not change.
+Older GTK keeps the direct protocol path above.
+
+The diagnosis, rejected alternatives, evidence (exact regions,
+bit-identical shots against the direct path, cost) and rig lessons are in
+[gtk-4.24-kwin-6.8-upgrade.md](gtk-4.24-kwin-6.8-upgrade.md).
+`SURFBOARD_BLUR_REGION_DEBUG=1` logs each span list handed to GTK.
+
 ### Better Blur DX alpha pass (2026-10-21)
 
 When the loaded effect reports `alpha-threshold-rim` and its alpha mask is on,

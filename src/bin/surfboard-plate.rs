@@ -631,7 +631,9 @@ fn build(app: &Application) {
             }
         });
     }
-    window.set_child(Some(&plate_canvas));
+    // The compositor blur region rides on the content under GTK 4.24
+    // (wayland_mask::BlurRegion).
+    window.set_child(Some(&wayland_mask::BlurRegion::new(&plate_canvas)));
     // gtk-layer-shell assigns the surface role while mapping. Do not request
     // the GDK/Wayland surface before present(), or GTK realizes a toplevel.
     let plate_mask = Rc::new(RefCell::new(None::<PlateMask>));

@@ -1,9 +1,11 @@
 use std::error::Error;
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void};
+use std::sync::OnceLock;
 
 use gtk4::glib::translate::ToGlibPtr;
 use gtk4::prelude::*;
-use gtk4::{gdk, ApplicationWindow};
+use gtk4::subclass::prelude::*;
+use gtk4::{gdk, glib, graphene, ApplicationWindow};
 use wayland_client::backend::{Backend, ObjectId};
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::{wl_compositor, wl_region, wl_registry, wl_surface};
@@ -30,6 +32,7 @@ pub struct SpanRect {
 unsafe extern "C" {
     fn gdk_wayland_display_get_wl_display(display: *mut gdk::ffi::GdkDisplay) -> *mut c_void;
     fn gdk_wayland_surface_get_wl_surface(surface: *mut gdk::ffi::GdkSurface) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
 }
 
 pub struct SurfaceEffect {
@@ -37,27 +40,31 @@ pub struct SurfaceEffect {
 }
 
 impl SurfaceEffect {
+    /// The window's child must be a [`BlurRegion`] for the blur region to
+    /// reach the compositor under GTK 4.24 (see `gtk_owns_background_effect`).
     #[allow(dead_code)]
     pub fn new(window: &ApplicationWindow) -> Option<Self> {
-        Some(Self::from_surface(&window.surface()?, None))
+        Self::from_window(window, None)
     }
 
     /// Opt in only for surfaces whose compositor blur also follows the
     /// committed alpha multiplier. The plate keeps its existing slide path.
     #[allow(dead_code)]
     pub fn with_opacity(window: &ApplicationWindow, opacity: f64) -> Option<Self> {
-        Some(Self::from_surface(&window.surface()?, Some(opacity)))
+        Self::from_window(window, Some(opacity))
     }
 
-    fn from_surface(gdk_surface: &gdk::Surface, opacity: Option<f64>) -> Self {
-        let wayland = match WaylandMask::new(gdk_surface, opacity) {
+    fn from_window(window: &ApplicationWindow, opacity: Option<f64>) -> Option<Self> {
+        let gdk_surface = window.surface()?;
+        let region = window.child().and_downcast::<BlurRegion>();
+        let wayland = match WaylandMask::new(&gdk_surface, opacity, region) {
             Ok(mask) => Some(mask),
             Err(error) => {
                 eprintln!("[surface-effect] compositor effect unavailable: {error}");
                 None
             }
         };
-        Self { wayland }
+        Some(Self { wayland })
     }
 
     pub fn apply(&self, spans: &[SpanRect]) {
@@ -117,10 +124,19 @@ enum Effect {
         blur: org_kde_kwin_blur::OrgKdeKwinBlur,
         contrast: Option<org_kde_kwin_contrast::OrgKdeKwinContrast>,
     },
+    /// GTK owns the surface's background effect (see
+    /// `gtk_owns_background_effect`): the region goes through the content.
+    Gdk(BlurRegion),
+    /// GTK owns it and the window has no [`BlurRegion`]: no blur region.
+    None,
 }
 
 impl WaylandMask {
-    fn new(gdk_surface: &gdk::Surface, opacity: Option<f64>) -> Result<Self, Box<dyn Error>> {
+    fn new(
+        gdk_surface: &gdk::Surface,
+        opacity: Option<f64>,
+        region: Option<BlurRegion>,
+    ) -> Result<Self, Box<dyn Error>> {
         let display = gdk_surface.display();
         let display_ptr = unsafe { gdk_wayland_display_get_wl_display(display.to_glib_none().0) };
         let surface_ptr =
@@ -145,9 +161,31 @@ impl WaylandMask {
                 1..=1,
                 (),
             ) {
-            let effect = manager.get_background_effect(&surface, &qh, ());
-            manager.destroy();
-            Effect::Ext(effect)
+            if gtk_owns_background_effect() {
+                // A second effect object on the same wl_surface is a protocol
+                // error that ends the whole connection (KWin 6.8: "surface
+                // already has an associated blur object"). GDK sets its own
+                // object's region from the surface content, so the region
+                // travels as render nodes (BlurRegion); legacy KDE blur is not
+                // mixed in on top of GTK's object.
+                manager.destroy();
+                match region {
+                    Some(region) => Effect::Gdk(region),
+                    None => {
+                        eprintln!(
+                            "[surface-effect] GTK {}.{} owns this surface's background \
+                             effect and the window has no BlurRegion: no blur region",
+                            gtk4::major_version(),
+                            gtk4::minor_version()
+                        );
+                        Effect::None
+                    }
+                }
+            } else {
+                let effect = manager.get_background_effect(&surface, &qh, ());
+                manager.destroy();
+                Effect::Ext(effect)
+            }
         } else {
             let blur_manager = globals
                 .bind::<org_kde_kwin_blur_manager::OrgKdeKwinBlurManager, _, _>(&qh, 1..=1, ())?;
@@ -187,7 +225,11 @@ impl WaylandMask {
     fn apply(&self, spans: &[SpanRect]) {
         // An empty legacy KDE blur region can mean the entire surface. Sizes
         // are clamped by the caller, but never broaden the effect if that changes.
-        if spans.is_empty() {
+        if spans.is_empty() || matches!(self.effect, Effect::None) {
+            return;
+        }
+        if let Effect::Gdk(region) = &self.effect {
+            region.set_spans(spans);
             return;
         }
 
@@ -198,6 +240,7 @@ impl WaylandMask {
         }
         match &self.effect {
             Effect::Ext(effect) => effect.set_blur_region(Some(&region)),
+            Effect::Gdk(_) | Effect::None => {}
             Effect::Legacy { blur, contrast } => {
                 blur.set_region(Some(&region));
                 blur.commit();
@@ -229,6 +272,7 @@ impl Drop for WaylandMask {
         }
         match &self.effect {
             Effect::Ext(effect) => effect.destroy(),
+            Effect::Gdk(_) | Effect::None => {}
             Effect::Legacy { blur, contrast } => {
                 blur.release();
                 if let Some(contrast) = contrast {
@@ -241,6 +285,184 @@ impl Drop for WaylandMask {
 }
 
 struct MaskState;
+
+/// GTK 4.24 (the 4.23 development series onwards) creates its own
+/// `ext_background_effect_surface_v1` for every surface it maps whenever the
+/// compositor offers the global, for CSS `backdrop-filter`. Earlier GTK never
+/// touches the protocol.
+fn gtk_owns_background_effect() -> bool {
+    (gtk4::major_version(), gtk4::minor_version()) >= (4, 23)
+}
+
+/// GTK counts a blur of the copied background as background blur from this
+/// radius on (gsk/gskblurutils.c, BACKGROUND_BLUR_THRESHOLD in 4.24).
+const BACKGROUND_BLUR_RADIUS: f64 = 20.0;
+
+/// The GTK 4.14/4.22 calls the content-derived region needs, resolved at run
+/// time: the bindings predate them, and older GTK must still load the binary.
+struct CopyPaste {
+    push_copy: unsafe extern "C" fn(*mut gtk4::ffi::GtkSnapshot),
+    append_paste: unsafe extern "C" fn(
+        *mut gtk4::ffi::GtkSnapshot,
+        *const graphene::ffi::graphene_rect_t,
+        usize,
+    ),
+    push_fill: unsafe extern "C" fn(*mut gtk4::ffi::GtkSnapshot, *mut c_void, i32),
+    path_builder_new: unsafe extern "C" fn() -> *mut c_void,
+    path_builder_add_rect: unsafe extern "C" fn(*mut c_void, *const graphene::ffi::graphene_rect_t),
+    path_builder_free_to_path: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    path_unref: unsafe extern "C" fn(*mut c_void),
+}
+
+const GSK_FILL_RULE_WINDING: i32 = 0;
+
+fn copy_paste() -> Option<&'static CopyPaste> {
+    static FNS: OnceLock<Option<CopyPaste>> = OnceLock::new();
+    FNS.get_or_init(|| {
+        let symbol = |name: &[u8]| {
+            let found = unsafe { dlsym(std::ptr::null_mut(), name.as_ptr().cast()) };
+            (!found.is_null()).then_some(found)
+        };
+        // SAFETY: the symbols are GTK's own, with the C signatures declared on
+        // the fields (gtk/gtksnapshot.h, gsk/gskpathbuilder.h, gsk/gskpath.h).
+        let fns = unsafe {
+            Some(CopyPaste {
+                push_copy: std::mem::transmute(symbol(b"gtk_snapshot_push_copy\0")?),
+                append_paste: std::mem::transmute(symbol(b"gtk_snapshot_append_paste\0")?),
+                push_fill: std::mem::transmute(symbol(b"gtk_snapshot_push_fill\0")?),
+                path_builder_new: std::mem::transmute(symbol(b"gsk_path_builder_new\0")?),
+                path_builder_add_rect: std::mem::transmute(symbol(b"gsk_path_builder_add_rect\0")?),
+                path_builder_free_to_path: std::mem::transmute(
+                    symbol(b"gsk_path_builder_free_to_path\0")?,
+                ),
+                path_unref: std::mem::transmute(symbol(b"gsk_path_unref\0")?),
+            })
+        };
+        if fns.is_none() {
+            eprintln!("[surface-effect] GTK lacks copy/paste snapshots: no blur region");
+        }
+        fns
+    })
+    .as_ref()
+}
+
+/// The blur region as content GDK reads it back from: a copy of the
+/// background so far, pasted over the spans' bounds, blurred, and filled with
+/// the spans as a path. GDK rasterises a fill path at pixel centres, so
+/// integer span rectangles come back as exactly these pixels. Drawn before
+/// anything else, the copy is the window's transparent background, and its
+/// blur stays fully transparent: the client's pixels do not change.
+fn append_blur_region(snapshot: &gtk4::Snapshot, spans: &[SpanRect]) {
+    if spans.is_empty() || !gtk_owns_background_effect() {
+        return;
+    }
+    let Some(fns) = copy_paste() else {
+        return;
+    };
+    let rect = |x: i32, y: i32, width: i32, height: i32| {
+        graphene::Rect::new(x as f32, y as f32, width as f32, height as f32)
+    };
+    let left = spans.iter().map(|s| s.x).min().unwrap_or(0);
+    let top = spans.iter().map(|s| s.y).min().unwrap_or(0);
+    let right = spans.iter().map(|s| s.x + s.width).max().unwrap_or(0);
+    let bottom = spans.iter().map(|s| s.y + s.height).max().unwrap_or(0);
+    let bounds = rect(left, top, right - left, bottom - top);
+    let raw: *mut gtk4::ffi::GtkSnapshot = snapshot.to_glib_none().0;
+    unsafe {
+        let builder = (fns.path_builder_new)();
+        for span in spans {
+            let r = rect(span.x, span.y, span.width, span.height);
+            (fns.path_builder_add_rect)(builder, r.to_glib_none().0);
+        }
+        let path = (fns.path_builder_free_to_path)(builder);
+        (fns.push_copy)(raw);
+        (fns.push_fill)(raw, path, GSK_FILL_RULE_WINDING);
+        (fns.path_unref)(path);
+        snapshot.push_blur(BACKGROUND_BLUR_RADIUS);
+        (fns.append_paste)(raw, bounds.to_glib_none().0, 0);
+        snapshot.pop(); // blur
+        snapshot.pop(); // fill
+        snapshot.pop(); // copy
+    }
+}
+
+mod blur_region_imp {
+    use std::cell::RefCell;
+
+    use gtk4::glib;
+    use gtk4::prelude::*;
+    use gtk4::subclass::prelude::*;
+
+    use super::SpanRect;
+
+    #[derive(Default)]
+    pub struct BlurRegion {
+        pub spans: RefCell<Vec<SpanRect>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for BlurRegion {
+        const NAME: &'static str = "SurfboardBlurRegion";
+        type Type = super::BlurRegion;
+        type ParentType = gtk4::Widget;
+
+        fn class_init(klass: &mut Self::Class) {
+            klass.set_layout_manager_type::<gtk4::BinLayout>();
+        }
+    }
+
+    impl ObjectImpl for BlurRegion {
+        fn dispose(&self) {
+            while let Some(child) = self.obj().first_child() {
+                child.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for BlurRegion {
+        fn snapshot(&self, snapshot: &gtk4::Snapshot) {
+            // First, so the copy is the window's transparent background.
+            super::append_blur_region(snapshot, &self.spans.borrow());
+            self.parent_snapshot(snapshot);
+        }
+    }
+}
+
+glib::wrapper! {
+    /// A window's only child, wrapping its content, that carries the surface's
+    /// compositor blur region when GTK owns the background effect.
+    pub struct BlurRegion(ObjectSubclass<blur_region_imp::BlurRegion>)
+        @extends gtk4::Widget,
+        @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
+}
+
+impl BlurRegion {
+    pub fn new(child: &impl IsA<gtk4::Widget>) -> Self {
+        let region: Self = glib::Object::new();
+        child.set_parent(&region);
+        region
+    }
+
+    fn set_spans(&self, spans: &[SpanRect]) {
+        let changed = {
+            let mut stored = self.imp().spans.borrow_mut();
+            let changed = stored.as_slice() != spans;
+            if changed {
+                *stored = spans.to_vec();
+            }
+            changed
+        };
+        if changed && std::env::var_os("SURFBOARD_BLUR_REGION_DEBUG").is_some() {
+            // One line per change: the rectangles GDK must send as the region.
+            let rects: Vec<String> =
+                spans.iter().map(|s| format!("{},{},{},{}", s.x, s.y, s.width, s.height)).collect();
+            eprintln!("[blur-region] {}", rects.join(" "));
+        }
+        if changed {
+            self.queue_draw();
+        }
+    }
+}
 
 fn alpha_multiplier(opacity: f64) -> u32 {
     (opacity.clamp(0.0, 1.0) * f64::from(u32::MAX)).round() as u32

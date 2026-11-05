@@ -221,6 +221,46 @@ class HostedTests(unittest.TestCase):
                 wait("shown", "10")  # unavailable folder is a visible error, not a crash
                 helper.finish()
 
+    def test_warm_prepares_silently_and_the_next_opening_shows(self):
+        # The dock sends a fresh helper the last Grid opening as "warm"
+        # (src/stacks.rs): it prepares that folder without mapping or
+        # reporting anything, and only while idle.
+        with tempfile.TemporaryDirectory(prefix="surfboard-hosted-warm-") as directory:
+            root = Path(directory)
+            folder = root / "warm folder"
+            folder.mkdir()
+            for i in range(8):
+                (folder / f"file-{i}.txt").write_text("fixture")
+            with Helper(self, root) as helper:
+                send, wait, quiet = helper.send, helper.wait, helper.quiet
+                output = os.environ["STACKS_TEST_OUTPUT"]
+
+                def request(op, token=None, target=folder, screen=output):
+                    message = dict(op=op, folder=str(target), screen=screen, x=1400, bottom=90,
+                                   view="grid", limit=5, scale=1.5)
+                    if token:
+                        message["token"] = token
+                    send(**message)
+
+                wait("ready")
+                request("warm")
+                request("warm", target=root / "missing")
+                request("warm", screen="nonexistent-output")
+                self.assertEqual(quiet(1.5), [], "a warm-up reports nothing")
+                request("open", "1")
+                shown = wait("shown", "1")
+                self.assertEqual((shown["view"], shown["items"]), ("grid", 5))
+                request("warm", target=root)  # not while a stack is open
+                self.assertEqual([m for m in quiet(1.0) if m.get("event") != "opened"], [])
+                send(op="close", token="1")
+                wait("closed", "1")
+                request("open", "2")
+                shown = wait("shown", "2")
+                self.assertEqual(shown["items"], 5, "the ignored warm-up left the folder alone")
+                send(op="close", token="2")
+                wait("closed", "2")
+                helper.finish()
+
     @unittest.skipUnless(os.environ.get("STACKS_TEST_UNPLUG_OUTPUT"),
                          "requires a second output it may disable (a disposable compositor only)")
     def test_outputs_transfer_and_unplug(self):

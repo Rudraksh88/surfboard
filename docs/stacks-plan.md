@@ -1145,7 +1145,10 @@ Since release 108 the dock also recycles a helper that has shown a stack:
 ten seconds after the stack closes, without a reopen, the helper is retired
 the same way and a fresh one prewarmed, because a used helper kept about
 150 MiB more than a fresh one (measured; `docs/qml-dock-port.md`, "Memory
-follow-up").
+follow-up"). Since release 109, when the last opening was a Grid, the dock
+sends the fresh helper that opening as `warm`: it prepares the folder's
+selection, delegates and previews without showing anything, so the next
+Grid opens as quickly as a warm reopen, for about 60 MiB.
 
 **The folder adapter is Rust now** (`stacks/folder/`, binary
 `surfboard-stack-folder`, a workspace member built with the dock and

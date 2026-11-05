@@ -24,6 +24,9 @@ Scope {
     property string fileManager: ""
     property string outputName: ""
     property var pendingOpen: null
+    // Preparing a fresh helper for the next opening (op "warm"): the last
+    // folder's selection, delegates and decoded previews, with no window.
+    property bool warming: false
     // Grid rows the window is sized for, fixed at each opening's first
     // selection so filtering never resizes the surface.
     property int gridRows: 1
@@ -99,7 +102,8 @@ Scope {
     }
     function receive(message) {
         if (hostGone) return;
-        if (message.op === "open" && message.style) applyStyle(message.style);
+        if ((message.op === "open" || message.op === "warm") && message.style) applyStyle(message.style);
+        if (message.op === "warm") { warm(message); return; }
         if (message.op === "close") {
             pendingOpen = null;
             token = message.token || token;
@@ -128,8 +132,6 @@ Scope {
             return;
         }
         const nextGrid = message.view === "grid";
-        const nextLimit = Math.max(1, Math.min(50, Math.floor(Number(message.limit) || (nextGrid ? 50 : 8))));
-        const nextSort = sorts.includes(message.sort) ? message.sort : "modified";
         // Transfer output/folder/view only after the old surface's zero-alpha commit.
         // Reopening during a focus-loss dismissal waits for that unmap too: KWin
         // returns keyboard focus to a layer surface only when it maps, and a
@@ -144,31 +146,52 @@ Scope {
         }
         pendingOpen = null;
         token = message.token;
+        finalFrame.cancel();
+        closing = false;
+        adopt(message, screen);
+        motion.to = 1;
+        if (panel.visible) { motion.restart(); focusView(); }
+        report("opened");
+    }
+    // The folder, view and placement an opening (or a warm-up) brings, then
+    // its selection. Shared so a warm-up prepares exactly what the opening
+    // that follows will ask for: the Grid keeps rows, delegates and decoded
+    // previews between openings of one folder (FolderSource.applySelection,
+    // previews decoded at outputScale).
+    function adopt(message, screen) {
+        warming = false;
         outputName = message.screen;
         panel.screen = screen;
         requestedX = Math.max(0, Math.min(screen.width, Number(message.x)));
         arrowAnchor = typeof message.arrow === "number" ? message.arrow : -1;
         bottomMargin = Math.max(0, Math.min(screen.height - 80, Number(message.bottom)));
         outputScale = Number(message.scale) > 0 ? Number(message.scale) : 0;
-        finalFrame.cancel();
-        closing = false;
         // Reset search before refreshing; clearing its text emits filterChanged.
         source.cancel();
         gridView.resetSession();
         filterDelay.stop();
         if (!panel.visible) gridSized = false;
-        grid = nextGrid;
-        requestedLimit = nextLimit;
-        source.sort = nextSort;
+        grid = message.view === "grid";
+        requestedLimit = Math.max(1, Math.min(50, Math.floor(Number(message.limit) || (grid ? 50 : 8))));
+        source.sort = sorts.includes(message.sort) ? message.sort : "modified";
         source.reversed = message.reversed === true;
         source.folder = message.folder;
         title = typeof message.title === "string" ? message.title : "";
         fileManager = typeof message.file_manager === "string" ? message.file_manager : "";
         source.query = "";
         source.refresh();
-        motion.to = 1;
-        if (panel.visible) { motion.restart(); focusView(); }
-        report("opened");
+    }
+    // A fresh helper (the dock replaces a used one, src/stacks.rs) prepares
+    // the folder the dock last opened: type compilation, the selection, the
+    // Grid's delegates and their decoded previews, all without mapping the
+    // window, which would create the graphics context. Only an idle helper
+    // warms; the next opening replaces whatever this prepared.
+    function warm(message) {
+        if (!hosted || panel.visible || closing || pendingOpen || !message.folder) return;
+        const screen = Quickshell.screens.find(s => s.name === message.screen);
+        if (!screen) return;
+        adopt(message, screen);
+        warming = true;
     }
     function focusView() {
         // A hidden Grid/search field can retain focus across resident openings.
@@ -253,6 +276,8 @@ Scope {
         limit: app.grid ? Math.min(50, app.requestedLimit)
             : FanLayout.itemLimit(panel.screen.height-app.bottomMargin-24, app.requestedLimit, FanStyle.bend)
         onSelectionReady: {
+            // A warm-up only prepares: the window maps with the opening.
+            if (app.warming) { app.warming = false; return; }
             if (!app.gridSized) {
                 app.gridRows = Math.ceil(model.count / gridView.columnsFor(panel.implicitWidth));
                 app.gridSized = true;
@@ -264,6 +289,7 @@ Scope {
             }
         }
         onErrorChanged: {
+            if (app.warming) { if (error) app.warming = false; return; }
             // An unavailable Grid opens one row tall around its explanation.
             if (error && !app.gridSized) { app.gridRows = 1; app.gridSized = true; }
             if (error && !panel.visible) { panel.visible = true; motion.restart(); app.focusView(); }

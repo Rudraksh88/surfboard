@@ -110,6 +110,19 @@ impl Requests {
     }
 }
 
+/// An opening as the `warm` request a fresh helper gets: the same folder,
+/// view, limit, sort, placement and scale, without a token (nothing is shown
+/// or reported), with the full style (a new helper has none).
+fn warm_request(open: &Value, style: &Value) -> Value {
+    let mut warm = open.clone();
+    if let Some(fields) = warm.as_object_mut() {
+        fields.remove("token");
+        fields.insert("op".into(), json!("warm"));
+        fields.insert("style".into(), style.clone());
+    }
+    warm
+}
+
 /// The files of a helper's Add to Dock request: a selection's (`uris`), or
 /// one launcher's (`uri`, from a helper that predates selections). As many as
 /// a Grid shows at most.
@@ -152,6 +165,9 @@ struct Inner {
     /// This helper process has shown a stack: it keeps the Grid's or Fan's
     /// scene graph, driver and decode memory (about 150 MiB) after closing.
     used: Cell<bool>,
+    /// The last opening as a `warm` request (no token, the full style), for
+    /// the fresh helper that replaces a used one (`schedule_recycle`).
+    last_open: RefCell<Option<Value>>,
     requests: RefCell<Requests>,
     style: RefCell<crate::stack_style::SentStyle>,
     held: Rc<Cell<bool>>,
@@ -185,6 +201,7 @@ impl Stacks {
             process_generation: Cell::new(0),
             ready: Cell::new(false),
             used: Cell::new(false),
+            last_open: RefCell::new(None),
             requests: RefCell::new(Requests::default()),
             style: RefCell::new(Default::default()),
             held,
@@ -281,6 +298,7 @@ impl Stacks {
         if let Some(name) = file_manager {
             open["file_manager"] = json!(name);
         }
+        *self.0.last_open.borrow_mut() = Some(warm_request(&open, &style));
         if let Some(style) = self.0.style.borrow_mut().changed(style) {
             open["style"] = style;
         }
@@ -375,7 +393,32 @@ impl Stacks {
             eprintln!("[stacks] replacing the helper that showed a stack with a fresh one");
             stacks.shutdown_with_error(None);
             stacks.prewarm();
+            stacks.warm();
         });
+    }
+
+    /// Have a fresh helper prepare the last opening's folder (its selection,
+    /// the Grid's delegates and decoded previews) without showing it, so the
+    /// next Grid opening after a recycle is as quick as a warm one (rig,
+    /// 50 items: first frame 122 → 100 ms, last preview 292 → 30 ms). It
+    /// costs the fresh helper about 60 MiB (71 → 135 MiB PSS). Only a Grid
+    /// is warmed: the Fan rebuilds its rows at every opening, so warming
+    /// gained it 5 ms for the same memory. The style goes with it and counts
+    /// as sent.
+    fn warm(&self) {
+        let Some(message) = self.0.last_open.borrow().clone() else {
+            return;
+        };
+        if message["view"] != "grid" {
+            return;
+        }
+        if self.0.child.borrow().is_none() {
+            return;
+        }
+        if let Some(style) = message.get("style") {
+            let _ = self.0.style.borrow_mut().changed(style.clone());
+        }
+        let _ = self.write(&message);
     }
 
     /// Start the helper before the first opening, which then skips its
@@ -556,6 +599,20 @@ impl Stacks {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_warm_request_is_the_opening_without_its_token_and_with_the_full_style() {
+        let open = serde_json::json!({"op":"open", "token":"7", "folder":"/f", "screen":"DP-1",
+            "x":1.0, "bottom":90, "view":"grid", "limit":50, "sort":"modified", "reversed":false, "scale":1.5});
+        let style = serde_json::json!({"tooltip":{"radius":6}});
+        let warm = super::warm_request(&open, &style);
+        assert_eq!(warm["op"], "warm");
+        assert!(warm.get("token").is_none());
+        assert_eq!(warm["style"], style);
+        for key in ["folder", "screen", "x", "bottom", "view", "limit", "sort", "reversed", "scale"] {
+            assert_eq!(warm[key], open[key], "{key}");
+        }
+    }
+
     #[test]
     fn only_a_used_idle_helper_is_recycled_and_only_once_per_close() {
         use super::recycle_due;

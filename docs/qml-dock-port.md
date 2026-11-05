@@ -2336,7 +2336,7 @@ deleted.**
   warning in the dock's Quickshell log names the step where the gate
   stopped.
 
-## Memory follow-up — 2026-11-05 (release 108)
+## Memory follow-up — 2026-11-05 (releases 108–109)
 
 The port's last item: the host diet and folding the dock into the stacks
 process. Measured in the headless rig (`~/dev/surfboard-grid-rig/iconglass`,
@@ -2367,6 +2367,26 @@ helper still finishes drags, file jobs and a clipboard it owns. Its late
 generation, where they used to be dropped once a helper was replaced. In the rig:
 232 → 71 MiB after closing, the reopened stack works, and closes again to
 71 MiB.
+
+**A recycled helper is warmed for the Grid (release 109, user request).**
+A fresh helper's first opening was slower than a warm reopen. Profiled
+(`openprof`, 4 fresh and 24 warm openings per case, the dock's scale), the
+Grid of 50 drew its first frame at 122 ms against 110 ms warm, but its
+previews finished at 292 ms against 96 ms: the fresh helper built every
+delegate (42 ms against 1 ms) and decoded every preview again. The Fan
+drew at 90 ms against 55 ms. The dock now remembers its last opening and
+sends the fresh helper that opening as `{"op":"warm"}`, without a token and
+with the full style. The helper adopts the folder exactly as an opening
+does (`adopt()` in `stacks/ui/shell.qml`, shared by both) and runs its
+selection without mapping the window, so no graphics context is created
+and nothing is reported. Its warm Grid keeps rows, delegates and decoded
+previews for the opening that follows. Warmed, that first Grid opening
+drew at 100 ms with every preview ready at 30 ms, as warm as a reopen. It
+costs the fresh helper about 60 MiB (71 → 133–137 MiB PSS for Downloads,
+117–121 for a smaller folder; a used helper was 188–232). Only a Grid is
+warmed: the Fan rebuilds its rows at every opening, and warming gained it
+5 ms for the same memory. Hosted test
+`test_warm_prepares_silently_and_the_next_opening_shows`.
 
 **The host no longer holds icons as base64.** It held 18.7 MiB of
 `data:image/…;base64` text (47 strings, measured by scanning its heap), much

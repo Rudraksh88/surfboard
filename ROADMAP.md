@@ -141,7 +141,9 @@ commit when you do.
   ([gtk-4.24-kwin-6.8-upgrade.md](docs/gtk-4.24-kwin-6.8-upgrade.md)).
   Memory follow-up (release 108, 2026-11-05): the host no longer keeps
   icons as base64 (69 → 39 MiB in the rig), and a stacks helper that has
-  shown a stack is replaced 10 s after it closes (232 → 71 MiB). The merge
+  shown a stack is replaced 10 s after it closes (232 → 71 MiB; after a
+  Grid, about 135 MiB with the replacement warmed so the next Grid opens as
+  fast as a warm reopen, release 109). The merge
   into one process was dropped by decision. The Quickshells show as
   `surfboard-dock`, `surfboard-stacks` and `surfboard-settings`, and the
   global menu names Settings

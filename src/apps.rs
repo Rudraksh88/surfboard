@@ -1,14 +1,18 @@
-//! app_id -> display name + themed icon (as a data URI).
+//! app_id -> display name + themed icon (as the icon file's URL).
 //!
 //! Loads the matching .desktop from disk for the human name and icon key, then
 //! resolves the icon through the freedesktop icon theme. Results are cached per
-//! app_id; icons are inlined as base64 data URIs, which the dock's icon masters
-//! (src/dock_icons.rs) and the Settings catalog (src/settings_icons.rs) decode.
+//! app_id. An icon is handed over as its file's `file://` URL, checked but not
+//! read, which the dock's icon masters (src/dock_icons.rs), the Settings
+//! catalog (src/settings_icons.rs) and the edit dialog read when they render
+//! it. Only a pasted override stays a `data:` URL. Until release 108 every icon
+//! was inlined as base64 and the host held about 19 MiB of it (measured).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use base64::prelude::*;
+use gtk4::glib;
+
 use freedesktop_desktop_entry::{get_languages_from_env, DesktopEntry};
 
 use crate::wl::{Task, SETTINGS_APP_ID};
@@ -19,7 +23,7 @@ use crate::wl::{Task, SETTINGS_APP_ID};
 // scale. Max icon size at max zoom measures ~256 device px, so 512 keeps a 2x
 // margin; themes without a 512 entry still return their nearest size.
 const ICON_SIZE: u16 = 512;
-const MAX_ICON_BYTES: u64 = 8 * 1024 * 1024;
+pub(crate) const MAX_ICON_BYTES: u64 = 8 * 1024 * 1024;
 
 /// A task enriched for the frontend.
 #[derive(serde::Serialize)]
@@ -28,7 +32,7 @@ pub struct UiTask {
     pub title: String,
     pub app_id: String,
     pub name: String,
-    pub icon: Option<String>, // data URI
+    pub icon: Option<String>, // file URL (or a pasted data URL)
     pub active: bool,
     pub minimized: bool,
 }
@@ -50,7 +54,7 @@ impl Resolver {
         }
     }
 
-    /// (display name, themed icon data URI) for an app_id — used to enrich both
+    /// (display name, themed icon URL) for an app_id — used to enrich both
     /// running-app meta and app-kind pins.
     pub fn meta(&mut self, app_id: &str) -> (String, Option<String>) {
         self.lookup(app_id)
@@ -119,7 +123,7 @@ impl Resolver {
                 if !path.is_absolute() {
                     Err("Icon path must be absolute".to_string())
                 } else {
-                    icon_data_uri(&path)
+                    icon_url(&path)
                 }
             }
             "theme" => {
@@ -132,7 +136,7 @@ impl Resolver {
                         .with_cache()
                         .find()
                         .ok_or_else(|| format!("Theme icon '{value}' was not found"));
-                    path.and_then(|path| icon_data_uri(&path))
+                    path.and_then(|path| icon_url(&path))
                 }
             }
             _ => Err("Unsupported icon source".to_string()),
@@ -339,7 +343,7 @@ fn dev_tree_app_icon() -> Option<String> {
     if !path.is_file() {
         return None;
     }
-    icon_data_uri(&path).ok()
+    icon_url(&path).ok()
 }
 
 fn resolve_icon(key: &str, theme: &str) -> Option<String> {
@@ -353,36 +357,44 @@ fn resolve_icon(key: &str, theme: &str) -> Option<String> {
             .find()?
     };
 
-    icon_data_uri(&path).ok()
+    icon_url(&path).ok()
 }
 
 fn override_cache_key(src: &str, value: &str) -> String {
     format!("{src}\0{value}")
 }
 
-fn icon_data_uri(path: &std::path::Path) -> Result<String, String> {
+/// The icon file's `file://` URL, once it is known to be a supported, readable
+/// image of at most `MAX_ICON_BYTES`. Its bytes are read only where it is
+/// rendered (src/dock_icons.rs), never held here.
+fn icon_url(path: &std::path::Path) -> Result<String, String> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let mime = match ext.as_str() {
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "webp" => "image/webp",
-        _ => return Err("Icon must be SVG, PNG, JPEG, or WebP".to_string()),
-    };
+    if !matches!(ext.as_str(), "svg" | "png" | "jpg" | "jpeg" | "webp") {
+        return Err("Icon must be SVG, PNG, JPEG, or WebP".to_string());
+    }
     let metadata =
         std::fs::metadata(path).map_err(|_| "Icon file could not be read".to_string())?;
+    if !metadata.is_file() || std::fs::File::open(path).is_err() {
+        return Err("Icon file could not be read".to_string());
+    }
     if metadata.len() > MAX_ICON_BYTES {
         return Err("Icon file is larger than 8 MiB".to_string());
     }
-    let bytes = std::fs::read(path).map_err(|_| "Icon file could not be read".to_string())?;
-    Ok(format!(
-        "data:{mime};base64,{}",
-        BASE64_STANDARD.encode(bytes)
-    ))
+    glib::filename_to_uri(path, None)
+        .map(|uri| uri.to_string())
+        .map_err(|_| "Icon file could not be read".to_string())
+}
+
+/// The path behind a `file://` icon URL.
+pub(crate) fn file_url_path(url: &str) -> Option<PathBuf> {
+    if !url.starts_with("file://") {
+        return None;
+    }
+    glib::filename_from_uri(url).ok().map(|(path, _)| path)
 }
 
 pub(crate) fn validate_data_url(value: &str) -> Result<String, String> {
@@ -492,17 +504,31 @@ mod tests {
         let mut resolver = Resolver::new();
         let value = path.to_string_lossy();
         let first = resolver.resolve_icon_override("path", &value).unwrap();
-        std::fs::write(
-            &path,
-            b"<svg xmlns=\"http://www.w3.org/2000/svg\"><path/></svg>",
-        )
-        .unwrap();
-        let cached = resolver.resolve_icon_override("path", &value).unwrap();
-        assert_eq!(cached, first);
-
+        // The file's URL, not its bytes.
+        assert!(first.starts_with("file:///"), "{first}");
+        assert_eq!(file_url_path(&first).as_deref(), Some(path.as_path()));
+        // Gone from disk, the cached answer stands until a reload checks again.
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(resolver.resolve_icon_override("path", &value).unwrap(), first);
         resolver.invalidate_icon_override("path", &value);
-        let reloaded = resolver.resolve_icon_override("path", &value).unwrap();
-        assert_ne!(reloaded, first);
-        let _ = std::fs::remove_file(path);
+        assert_eq!(
+            resolver.resolve_icon_override("path", &value),
+            Err("Icon file could not be read".to_string())
+        );
+    }
+
+    #[test]
+    fn icon_urls_are_checked_but_not_read() {
+        let dir = std::env::temp_dir().join(format!("surfboard-icon-url-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let spaced = dir.join("icon 512x512@2x (11).png");
+        std::fs::write(&spaced, b"not decoded here").unwrap();
+        let url = icon_url(&spaced).unwrap();
+        assert!(url.contains("%20"), "{url}");
+        assert_eq!(file_url_path(&url).as_deref(), Some(spaced.as_path()));
+        assert_eq!(icon_url(&dir.join("a.gif")), Err("Icon must be SVG, PNG, JPEG, or WebP".to_string()));
+        assert_eq!(icon_url(&dir.join("missing.png")), Err("Icon file could not be read".to_string()));
+        assert_eq!(file_url_path("data:image/png;base64,AA=="), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

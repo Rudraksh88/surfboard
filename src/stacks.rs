@@ -135,10 +135,23 @@ fn notice(message: &Value) -> Option<(String, String)> {
 #[derive(Clone)]
 pub struct Stacks(Rc<Inner>);
 
+/// How long a closed stack's helper stays warm for a reopen before the dock
+/// replaces it (`schedule_recycle`).
+const RECYCLE_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether a helper that has shown a stack is due for replacement: still the
+/// same process and the same (closed) request as when the timer started.
+fn recycle_due(scheduled: (u64, u64), current: (u64, u64), used: bool, held: bool, running: bool) -> bool {
+    scheduled == current && used && !held && running
+}
+
 struct Inner {
     child: RefCell<Option<Child>>,
     process_generation: Cell<u64>,
     ready: Cell<bool>,
+    /// This helper process has shown a stack: it keeps the Grid's or Fan's
+    /// scene graph, driver and decode memory (about 150 MiB) after closing.
+    used: Cell<bool>,
     requests: RefCell<Requests>,
     style: RefCell<crate::stack_style::SentStyle>,
     held: Rc<Cell<bool>>,
@@ -171,6 +184,7 @@ impl Stacks {
             child: RefCell::new(None),
             process_generation: Cell::new(0),
             ready: Cell::new(false),
+            used: Cell::new(false),
             requests: RefCell::new(Requests::default()),
             style: RefCell::new(Default::default()),
             held,
@@ -276,6 +290,7 @@ impl Stacks {
             ));
             return;
         }
+        self.0.used.set(true);
         self.publish();
         self.arm_deadline(Deadline::Open);
     }
@@ -335,6 +350,32 @@ impl Stacks {
 
     pub fn shutdown(&self) {
         self.shutdown_with_error(None);
+    }
+
+    /// A helper that has shown a stack keeps about 150 MiB after it closes
+    /// (scene graph, driver and decode state; heap trimming does not release
+    /// it), against about 75 MiB fresh. Once a stack has stayed closed for
+    /// `RECYCLE_AFTER`, retire this helper (it still finishes drags, file jobs
+    /// and a clipboard it owns) and start a fresh one, so the next opening is
+    /// still prewarmed. A reopen within that time reuses the warm helper.
+    fn schedule_recycle(&self) {
+        let scheduled = (self.0.requests.borrow().generation, self.0.process_generation.get());
+        let weak = Rc::downgrade(&self.0);
+        glib::timeout_add_local_once(RECYCLE_AFTER, move || {
+            let Some(inner) = weak.upgrade() else {
+                return;
+            };
+            let current = (inner.requests.borrow().generation, inner.process_generation.get());
+            let held = inner.requests.borrow().held;
+            let running = inner.child.borrow().is_some();
+            if !recycle_due(scheduled, current, inner.used.get(), held, running) {
+                return;
+            }
+            let stacks = Stacks(inner);
+            eprintln!("[stacks] replacing the helper that showed a stack with a fresh one");
+            stacks.shutdown_with_error(None);
+            stacks.prewarm();
+        });
     }
 
     /// Start the helper before the first opening, which then skips its
@@ -426,6 +467,7 @@ impl Stacks {
         let process_generation = self.0.process_generation.get() + 1;
         self.0.process_generation.set(process_generation);
         self.0.ready.set(false);
+        self.0.used.set(false);
         *self.0.child.borrow_mut() = Some(child);
         let (tx, rx) = async_channel::bounded(32);
         std::thread::spawn(move || {
@@ -446,8 +488,21 @@ impl Stacks {
                 let Some(inner) = weak.upgrade() else {
                     return;
                 };
+                // A retired or replaced helper still finishes its drags and
+                // file jobs: their failures and launches are reported from
+                // any generation. Everything else belongs to the current one.
+                if message["event"] == "notify" {
+                    if let Some((summary, body)) = notice(&message) {
+                        crate::notify::action_error(&summary, &body);
+                    }
+                    continue;
+                }
+                if let Some(launch) = crate::launch_watch::launched(&message) {
+                    crate::launch_watch::watch(launch);
+                    continue;
+                }
                 if inner.process_generation.get() != process_generation {
-                    return;
+                    continue;
                 }
                 if message["event"] == "ready" {
                     inner.ready.set(true);
@@ -457,16 +512,6 @@ impl Stacks {
                     if !uris.is_empty() {
                         (inner.pin)(&uris);
                     }
-                    continue;
-                }
-                if message["event"] == "notify" {
-                    if let Some((summary, body)) = notice(&message) {
-                        crate::notify::action_error(&summary, &body);
-                    }
-                    continue;
-                }
-                if let Some(launch) = crate::launch_watch::launched(&message) {
-                    crate::launch_watch::watch(launch);
                     continue;
                 }
                 let was_closing = inner.requests.borrow().closing;
@@ -479,6 +524,9 @@ impl Stacks {
                         stacks.arm_deadline(Deadline::Close);
                     }
                     stacks.publish();
+                    if !stacks.0.requests.borrow().held {
+                        stacks.schedule_recycle();
+                    }
                 }
             }
             if let Some(inner) = weak.upgrade() {
@@ -508,6 +556,22 @@ impl Stacks {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_used_idle_helper_is_recycled_and_only_once_per_close() {
+        use super::recycle_due;
+        // Closed since the timer started, the same process, which showed a stack.
+        assert!(recycle_due((4, 2), (4, 2), true, false, true));
+        // Reopened (new request) or reopened and closed again: that close has
+        // its own timer.
+        assert!(!recycle_due((4, 2), (5, 2), true, false, true));
+        // Already replaced or retired meanwhile.
+        assert!(!recycle_due((4, 2), (4, 3), true, false, true));
+        assert!(!recycle_due((4, 2), (4, 2), true, false, false));
+        // Still showing, or a fresh helper that never showed one.
+        assert!(!recycle_due((4, 2), (4, 2), true, true, true));
+        assert!(!recycle_due((4, 2), (4, 2), false, false, true));
+    }
+
     use super::*;
 
     #[test]

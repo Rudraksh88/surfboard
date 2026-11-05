@@ -7,9 +7,15 @@
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// The process names the Quickshells run under (see `quickshell_command`).
+pub const STACKS_PROCESS: &str = "surfboard-stacks";
+pub const DOCK_PROCESS: &str = "surfboard-dock";
+pub const SETTINGS_PROCESS: &str = "surfboard-settings";
 
 #[derive(Debug, PartialEq)]
 pub struct Runtime {
@@ -198,7 +204,7 @@ impl Launch {
 /// launch wears the dock's saved style; hosted, the dock sends it with the
 /// first opening.
 pub fn command(runtime: &Runtime, launch: &Launch) -> Command {
-    let mut command = Command::new(&runtime.quickshell);
+    let mut command = quickshell_command(&runtime.quickshell, STACKS_PROCESS);
     command.arg("--path").arg(&runtime.ui);
     if launch.host {
         command.env("SURFBOARD_STACK_HOST", "1");
@@ -238,15 +244,66 @@ pub fn command(runtime: &Runtime, launch: &Launch) -> Command {
     command
 }
 
+/// Quickshell under its own process name, so process monitors tell the dock,
+/// the stacks helper and Settings apart (all are the same Quickshell binary).
+/// argv[0] carries the name into the command line. The kernel takes the
+/// process name (`comm`, at most 15 bytes) from the path it executes, so the
+/// exec goes through a symlink of that name in the runtime directory.
+/// `/proc/<pid>/exe` still resolves to Quickshell: KWin's class for layer
+/// surfaces, its Wayland grant lookup and Quickshell's crash handler (which
+/// re-executes `/proc/self/exe`) see no change. Without a usable runtime
+/// directory only argv[0] changes.
+pub fn quickshell_command(quickshell: &Path, name: &str) -> Command {
+    // One folder per Quickshell binary: a development host on another one
+    // never repoints the packaged dock's links between their creation and use.
+    let target_dir = |dir: PathBuf| {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        quickshell.hash(&mut hasher);
+        dir.join(format!("{:016x}", hasher.finish()))
+    };
+    let program = exec_dir().map(target_dir).and_then(|dir| exec_link(&dir, quickshell, name).ok());
+    let mut command = Command::new(program.as_deref().unwrap_or(quickshell));
+    command.arg0(name);
+    command
+}
+
+fn exec_dir() -> Option<PathBuf> {
+    if cfg!(test) {
+        // Per test thread: tests run in parallel and each cleans up its own.
+        let thread = format!("{:?}", std::thread::current().id()).replace(|c: char| !c.is_ascii_digit(), "");
+        return Some(std::env::temp_dir().join(format!("surfboard-exec-test-{}-{thread}", std::process::id())));
+    }
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| PathBuf::from(dir).join("surfboard/exec"))
+}
+
+/// `dir/name` as a symlink to `target`, replaced atomically when it points
+/// elsewhere (another Quickshell, a checkout's build).
+fn exec_link(dir: &Path, target: &Path, name: &str) -> std::io::Result<PathBuf> {
+    let link = dir.join(name);
+    if std::fs::read_link(&link).is_ok_and(|current| current == target) {
+        return Ok(link);
+    }
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let staged = dir.join(format!(".{name}.{}", std::process::id()));
+    let _ = std::fs::remove_file(&staged);
+    std::os::unix::fs::symlink(target, &staged)?;
+    std::fs::rename(&staged, &link)?;
+    Ok(link)
+}
+
 /// Quickshell on another hosted shell of this runtime (`ui/<name>/shell.qml`:
 /// the dock surface, Settings), speaking the host's JSON lines on stdio
 /// (HostChannel lives in the native module) with lines up to `max_line`.
-pub fn hosted_shell(runtime: &Runtime, name: &str, app_id: &str, max_line: usize) -> Result<Command, String> {
+/// `process` is the name it runs under (`quickshell_command`).
+pub fn hosted_shell(runtime: &Runtime, name: &str, process: &str, app_id: &str, max_line: usize) -> Result<Command, String> {
     let shell = runtime.ui.with_file_name(name).join("shell.qml");
     if !shell.is_file() {
         return Err(format!("missing {}", shell.display()));
     }
-    let mut command = Command::new(&runtime.quickshell);
+    let mut command = quickshell_command(&runtime.quickshell, process);
     command.arg("--path").arg(&shell);
     let mut imports = runtime.imports.clone().into_os_string();
     if let Some(existing) = std::env::var_os("QML_IMPORT_PATH").filter(|p| !p.is_empty()) {
@@ -627,6 +684,35 @@ mod tests {
     }
 
     #[test]
+    fn exec_links_follow_their_target() {
+        let dir = std::env::temp_dir().join(format!("surfboard-exec-link-{}", std::process::id()));
+        let first = Path::new("/usr/bin/true");
+        let link = exec_link(&dir, first, "surfboard-dock").unwrap();
+        assert_eq!(link, dir.join("surfboard-dock"));
+        assert_eq!(std::fs::read_link(&link).unwrap(), first);
+        // Reused as is, then repointed in place for another Quickshell.
+        assert_eq!(exec_link(&dir, first, "surfboard-dock").unwrap(), link);
+        let second = Path::new("/usr/bin/false");
+        exec_link(&dir, second, "surfboard-dock").unwrap();
+        assert_eq!(std::fs::read_link(&link).unwrap(), second);
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+        // Each Quickshell binary gets its own folder of links.
+        let a = quickshell_command(Path::new("/usr/bin/true"), "surfboard-dock");
+        let b = quickshell_command(Path::new("/usr/bin/false"), "surfboard-dock");
+        assert_ne!(a.get_program(), b.get_program());
+        assert_eq!(std::fs::read_link(a.get_program()).unwrap(), Path::new("/usr/bin/true"));
+        // A started command really runs under the link's name.
+        let output = quickshell_command(Path::new("/usr/bin/sh"), "surfboard-probe")
+            .args(["-c", "cat /proc/$$/comm; printf '%s\\n' \"$0\""])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "surfboard-probe\nsurfboard-probe\n");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(exec_dir().unwrap());
+    }
+
+    #[test]
     fn a_hosted_launch_gets_the_helper_environment() {
         let fixture = Fixture::new("environment");
         let (_, imports, executable) = fixture.bundle(true);
@@ -637,7 +723,10 @@ mod tests {
             .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned())))
             .collect();
         let get = |key: &str| env.get(key).cloned().flatten().unwrap_or_default();
-        assert_eq!(command.get_program(), fixture.root.join("bin/quickshell"));
+        // Started through a symlink named for process monitors.
+        let program = Path::new(command.get_program());
+        assert_eq!(program.file_name(), Some(OsStr::new(STACKS_PROCESS)));
+        assert_eq!(std::fs::read_link(program).unwrap(), fixture.root.join("bin/quickshell"));
         assert_eq!(command.get_args().collect::<Vec<_>>(), [OsStr::new("--path"), runtime.ui.as_os_str()]);
         assert_eq!(get("SURFBOARD_STACK_HOST"), "1");
         assert_eq!(get("QS_APP_ID"), "surfboard-stacks");
@@ -647,5 +736,6 @@ mod tests {
         assert_eq!(get("SURFBOARD_STACK_SORT"), "modified");
         assert_eq!((get("SURFBOARD_STACK_X"), get("SURFBOARD_STACK_BOTTOM")), ("-1.0".into(), "90".into()));
         assert!(!env.contains_key("SURFBOARD_STACK_TOOLTIP"), "hosted style comes with the first opening");
+        let _ = std::fs::remove_dir_all(exec_dir().unwrap());
     }
 }

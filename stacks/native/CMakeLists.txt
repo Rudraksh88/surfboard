@@ -86,6 +86,13 @@ if(BUILD_TESTING)
     target_link_libraries(blurshape-test PRIVATE stacks-native Qt6::Test Qt6::DBus)
     add_test(NAME blurshape COMMAND blurshape-test)
     set_tests_properties(blurshape PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+    # Started through a symlink of another name, as the dock starts Quickshell:
+    # the published class must stay the real executable's.
+    add_test(NAME blurshape-renamed COMMAND sh -c
+        "ln -sfn \"$1\" renamed-surfboard-probe && exec ./renamed-surfboard-probe defaultsToExecutableName"
+        sh $<TARGET_FILE:blurshape-test>)
+    set_tests_properties(blurshape-renamed PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
     qt_add_executable(gridscroll-test gridscroll_test.cpp)
     target_link_libraries(gridscroll-test PRIVATE Qt6::Test Qt6::Quick Qt6::GuiPrivate)
     target_compile_definitions(gridscroll-test PRIVATE

@@ -222,7 +222,7 @@ impl QmlDock {
 fn command() -> Result<std::process::Command, String> {
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let runtime = crate::stack_runtime::resolve(&executable, &|key| std::env::var_os(key))?;
-    crate::stack_runtime::hosted_shell(&runtime, "dock", "surfboard-dock", MAX_LINE)
+    crate::stack_runtime::hosted_shell(&runtime, "dock", crate::stack_runtime::DOCK_PROCESS, "surfboard-dock", MAX_LINE)
 }
 
 /// One host → surface line. `args` is "" or JSON texts joined by ", ".

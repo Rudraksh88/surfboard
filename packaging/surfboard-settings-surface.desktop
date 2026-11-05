@@ -1,0 +1,14 @@
+[Desktop Entry]
+# Identity only: the app ID of the Settings window (QS_APP_ID, the
+# xdg-toplevel app id), so the global menu, task switcher and window rules show
+# "Surfboard Settings" instead of the executable, Quickshell. Never launched.
+# KWin grants restricted Wayland protocols from the FIRST application entry
+# whose Exec resolves to a client's executable, so this Exec must not be
+# /usr/bin/surfboard (it would shadow surfboard.desktop's window-management
+# grant) nor /usr/bin/quickshell.
+Type=Application
+Name=Surfboard Settings
+Exec=true
+Icon=surfboard
+NoDisplay=true
+Terminal=false

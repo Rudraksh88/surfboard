@@ -52,6 +52,9 @@ private slots:
         BlurShape shape;
         QVERIFY(!shape.appId().isEmpty());
         QCOMPARE(shape.appId(), BlurShape::defaultAppId());
+        // The executable KWin sees, also when started through a symlink of
+        // another name (CTest blurshape-renamed; the dock's process names).
+        QCOMPARE(shape.appId(), QStringLiteral("blurshape-test"));
         QVERIFY(!shape.supported());
         QVERIFY(!shape.published());
     }

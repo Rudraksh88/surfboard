@@ -47,6 +47,12 @@ mod tests {
             let exec = field("Exec=").unwrap();
             let program = exec.split_whitespace().next().unwrap().to_string();
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            // Identity-only entries (an app id's name and icon, never
+            // launched) run `true`, which is no Wayland client.
+            if program == "true" {
+                assert_eq!(field("NoDisplay=").as_deref(), Some("true"), "{name} must stay hidden");
+                continue;
+            }
             if let Some(other) = seen.insert(program.clone(), name.clone()) {
                 panic!("{name} and {other} both run {program}");
             }

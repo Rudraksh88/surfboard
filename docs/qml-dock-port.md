@@ -2336,6 +2336,70 @@ deleted.**
   warning in the dock's Quickshell log names the step where the gate
   stopped.
 
+## Memory follow-up — 2026-11-05 (release 108)
+
+The port's last item: the host diet and folding the dock into the stacks
+process. Measured in the headless rig (`~/dev/surfboard-grid-rig/iconglass`,
+steps `stackmem`, `RIG_HEAPSCAN`, `RIG_PRELOAD`, `RIG_PINS_KEEP`, `RIG_BASELINE`),
+PSS:
+
+| | before | after |
+| --- | --- | --- |
+| host (`surfboard`) | 64–69 MiB | 39 MiB |
+| stacks helper, idle | 75 MiB | 71–75 MiB |
+| stacks helper, after a stack has been open | 223–255 MiB, for good | 71 MiB, 10 s after it closes |
+| dock surface (`surfboard-dock`) | 156–190 MiB | unchanged |
+| an empty Quickshell with one panel | 85 MiB | — |
+
+**The merge was dropped (user, 2026-11-05).** It would have saved only the
+idle helper's 75 MiB. A helper that has shown a Grid or Fan keeps about
+150 MiB more after it closes (scene graph, driver and decode state; a
+periodic `malloc_trim` released none of it), and in one process that would
+stay in the always-on dock, which cannot be restarted invisibly. A stack
+crash would also have taken the dock down.
+
+**Instead the helper is recycled** (`src/stacks.rs`, `schedule_recycle`): ten
+seconds after a stack closes, if it has not been reopened, the dock retires
+the helper that showed it and starts a fresh, prewarmed one. Opens stay
+instant. A reopen within those ten seconds reuses the warm helper. The old
+helper still finishes drags, file jobs and a clipboard it owns. Its late
+`notify` and `launched` messages are now reported from any helper
+generation, where they used to be dropped once a helper was replaced. In the rig:
+232 → 71 MiB after closing, the reopened stack works, and closes again to
+71 MiB.
+
+**The host no longer holds icons as base64.** It held 18.7 MiB of
+`data:image/…;base64` text (47 strings, measured by scanning its heap), much
+of it your 1024 px pin icons. The resolver now hands each theme or path icon
+over as its file's `file://` URL, checked but not read (`src/apps.rs`). The
+dock masters, the Settings catalog and the edit dialog (given a plain path)
+read the file when they render it, keyed by path, size and modification
+time. A pin icon file deleted from disk keeps its last master for the
+session, as the cached base64 did. Pasted `data:` overrides are unchanged. The dock's icons are
+pixel-identical in the rig (at most 1 level). With the base64 gone,
+`malloc_trim` frees nothing more on the host (39 against 41 MiB), so there
+is no trim call.
+
+**Process names.** The Quickshells ran as `quickshell` in process monitors.
+They now start through `$XDG_RUNTIME_DIR/surfboard/exec/<binary hash>/<name>`
+symlinks with argv[0] set (`stack_runtime::quickshell_command`):
+`surfboard-dock`, `surfboard-stacks`, `surfboard-settings` (the kernel's
+process name keeps the first 15 characters, as with the other helpers).
+`/proc/<pid>/exe` still resolves to Quickshell, so KWin's class for layer
+surfaces, the `quickshell@dock` blur key, Wayland grants and Quickshell's
+crash handler are unchanged. `BlurShape` now reads its class from
+`/proc/self/exe`, because Qt's `applicationFilePath()` follows the symlink
+name (CTest `blurshape-renamed`). Settings' app id
+`surfboard-settings-surface` gets an identity-only
+`surfboard-settings-surface.desktop` ("Surfboard Settings"), so the global
+menu names it.
+
+**Open:** the dock surface sits about 95 MiB above an empty Quickshell, and
+the tile count does not change it (6 pins 166 MiB, 23 pins 156 MiB, within
+run-to-run noise). Most of it is about 40 separately mapped anonymous blocks
+of 4–32 MiB. Attributing them needs a heap profiler (heaptrack is not
+installed).
+
 ## Risks and open questions
 
 - **SVG rasterizer differences** (resvg vs WebKit's Skia). The 512 px → 100–180 px

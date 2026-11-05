@@ -203,7 +203,7 @@ fn qml_command(width: i32, height: i32) -> Result<std::process::Command, String>
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let runtime = crate::stack_runtime::resolve(&executable, &|key| std::env::var_os(key))?;
     let mut command =
-        crate::stack_runtime::hosted_shell(&runtime, "settings", "surfboard-settings-surface", MAX_LINE)?;
+        crate::stack_runtime::hosted_shell(&runtime, "settings", crate::stack_runtime::SETTINGS_PROCESS, crate::wl::SETTINGS_APP_ID, MAX_LINE)?;
     command
         .env("SURFBOARD_SETTINGS_WIDTH", width.to_string())
         .env("SURFBOARD_SETTINGS_HEIGHT", height.to_string())

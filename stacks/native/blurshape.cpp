@@ -14,7 +14,12 @@ constexpr int kGiveUpAfterMs = 10000;
 }
 
 QString BlurShape::defaultAppId() {
-    // KWin names layer-shell windows after the client executable.
+    // KWin names layer-shell windows after the client executable, read from
+    // /proc/<pid>/exe. The dock starts Quickshell through a symlink named for
+    // process monitors (surfboard-dock), which Qt's applicationFilePath()
+    // reports; the executable behind it is what KWin sees.
+    const QString executable = QFileInfo(QStringLiteral("/proc/self/exe")).symLinkTarget();
+    if (!executable.isEmpty()) return QFileInfo(executable).fileName();
     return QFileInfo(QCoreApplication::applicationFilePath()).fileName();
 }
 

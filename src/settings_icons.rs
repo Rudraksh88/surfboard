@@ -1,23 +1,21 @@
 //! Icons for the QML Settings window (docs/qml-dock-port.md, slice 7 stage 3).
 //!
-//! The application catalog carries each app's icon as the resolver's `data:`
-//! URL (src/apps.rs): the icon file itself, often a 1024 px PNG or a large
-//! SVG. Files and menus draws them at 20 px. Decoding the sources there cost
+//! The application catalog carries each app's icon as the resolver hands it
+//! over (src/apps.rs): the icon file's URL (a pasted `data:` URL for some
+//! overrides), often a 1024 px PNG or a large SVG. Files and menus draws them at 20 px. Decoding the sources there cost
 //! the QML window about 110 MiB for 20 real icons, half of it Qt SVG's renders
 //! of the vector ones (measured). So each icon is rasterised once, off the GTK
 //! thread, to a square PNG of at most SIZE px (vectors at SIZE, rasters never
 //! upscaled), and the window gets that as a small `data:` URL instead.
 
-use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 use base64::prelude::*;
 use serde_json::Value;
 
-use crate::dock_icons::{data_url_bytes, decode, square};
+use crate::dock_icons::{decode, icon_bytes, icon_key, is_icon, square};
 
 mod worker;
 pub(crate) use worker::{request, Request};
@@ -25,11 +23,12 @@ pub(crate) use worker::{request, Request};
 /// Covers the 20 px tile up to a device pixel ratio of 3.
 pub const SIZE: i32 = 64;
 
-/// Source data URL hash → small data URL (None: it could not be decoded).
+/// Source icon key (`dock_icons::icon_key`) → small data URL (None: it could
+/// not be decoded).
 /// The host keeps each source's rendering across Settings opens.
 static MEMO: LazyLock<Mutex<HashMap<u64, Option<String>>>> = LazyLock::new(Default::default);
 
-/// Every `icon` field in `json` holding a `data:image/…` URL becomes the small
+/// Every `icon` field in `json` holding an icon (a file or data URL) becomes the small
 /// rendering, or null when it cannot be decoded (the row's initial). Slow on
 /// first sight of an icon: the worker calls this off the GTK thread. A
 /// cancelled request finishes its current icon, then stops before the next.
@@ -75,7 +74,7 @@ fn walk(
                     return None;
                 }
                 match field {
-                    Value::String(text) if key == "icon" && text.starts_with("data:image/") => {
+                    Value::String(text) if key == "icon" && is_icon(text) => {
                         *field = icon(text).map_or(Value::Null, Value::String);
                     }
                     _ => walk(field, cancelled, icon)?,
@@ -87,22 +86,20 @@ fn walk(
     Some(())
 }
 
-fn small(data_url: &str) -> Option<String> {
-    let mut hasher = DefaultHasher::new();
-    data_url.hash(&mut hasher);
-    let key = hasher.finish();
+fn small(source: &str) -> Option<String> {
+    let key = icon_key(source)?;
     if let Some(found) = MEMO.lock().ok()?.get(&key) {
         return found.clone();
     }
-    let rendered = render(data_url);
+    let rendered = render(source);
     if let Ok(mut memo) = MEMO.lock() {
         memo.insert(key, rendered.clone());
     }
     rendered
 }
 
-fn render(data_url: &str) -> Option<String> {
-    let (bytes, vector) = data_url_bytes(data_url)?;
+fn render(source: &str) -> Option<String> {
+    let (bytes, vector) = icon_bytes(source)?;
     let image = decode(&bytes, vector, SIZE)?;
     let png = square(&image)?.save_to_bufferv("png", &[]).ok()?;
     Some(format!("data:image/png;base64,{}", BASE64_STANDARD.encode(png)))
@@ -111,6 +108,7 @@ fn render(data_url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dock_icons::data_url_bytes;
     use gtk4::gdk_pixbuf::{Colorspace, Pixbuf, PixbufLoader};
     use gtk4::prelude::*;
 

@@ -139,8 +139,14 @@ commit when you do.
   background-effect object, and a second one is a fatal protocol error, so
   the plate and tooltip blur regions travel as render content instead
   ([gtk-4.24-kwin-6.8-upgrade.md](docs/gtk-4.24-kwin-6.8-upgrade.md)).
-  Later, measured: the host diet and folding the dock into the stacks
-  process.
+  Memory follow-up (release 108, 2026-11-05): the host no longer keeps
+  icons as base64 (69 → 39 MiB in the rig), and a stacks helper that has
+  shown a stack is replaced 10 s after it closes (232 → 71 MiB). The merge
+  into one process was dropped by decision. The Quickshells show as
+  `surfboard-dock`, `surfboard-stacks` and `surfboard-settings`, and the
+  global menu names Settings
+  ([qml-dock-port.md](docs/qml-dock-port.md), "Memory follow-up"). Open: the
+  dock surface's ~95 MiB above an empty Quickshell, unattributed.
 - Icon glass (release 105, 2026-11-05, user-verified): translucent icons
   (Trash, the stack's close arrow) blur what is behind them, shaped by
   their own alpha. The row goes without glass while a drag's lift shadow

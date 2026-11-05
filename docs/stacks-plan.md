@@ -1141,6 +1141,12 @@ last stopped it, and `surfboard --pin` on a folder started it again; a dock
 with no folder pins never started it. The user verified it live on package
 release 39.
 
+Since release 108 the dock also recycles a helper that has shown a stack:
+ten seconds after the stack closes, without a reopen, the helper is retired
+the same way and a fresh one prewarmed, because a used helper kept about
+150 MiB more than a fresh one (measured; `docs/qml-dock-port.md`, "Memory
+follow-up").
+
 **The folder adapter is Rust now** (`stacks/folder/`, binary
 `surfboard-stack-folder`, a workspace member built with the dock and
 installed beside the other helpers). It replaces `folder.py`, `previews.py`

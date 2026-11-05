@@ -3389,7 +3389,7 @@ mod folder_presentation_tests {
         assert_eq!(derived_name, name);
         assert!(derived_icon
             .as_deref()
-            .is_some_and(|icon| icon.starts_with("data:")));
+            .is_some_and(|icon| icon.starts_with("file:///")));
 
         let spec = |pin: &Pin, resolver: &mut apps::Resolver| {
             dialog_spec_for_pin(
@@ -3407,10 +3407,12 @@ mod folder_presentation_tests {
         assert_eq!(plain["title"], format!("Edit \u{201c}{name}\u{201d}"));
         assert_eq!(plain["fields"][0]["value"], name.as_str());
         assert_eq!(plain["fields"][0]["placeholder"], name.as_str());
+        // The dialog previews the icon file by its path.
         assert_eq!(
             plain["fields"][1]["defaultPreview"],
-            derived_icon.as_deref().unwrap()
+            dialog_icon(derived_icon.clone().unwrap()).as_str()
         );
+        assert!(plain["fields"][1]["defaultPreview"].as_str().unwrap().starts_with('/'));
         // A custom name is edited; the folder's own stays the placeholder.
         pin.name = Some("Inbox".into());
         let renamed = spec(&pin, &mut resolver);
@@ -3787,12 +3789,22 @@ fn dialog_spec_for_pin(
                 "type": "icon",
                 "id": "icon",
                 "label": "Icon",
-                "preview": preview,
-                "defaultPreview": derived_icon,
+                "preview": preview.map(dialog_icon),
+                "defaultPreview": derived_icon.map(dialog_icon),
                 "override": override_json,
             },
         ],
     }))
+}
+
+/// An icon for the edit dialog's preview: a file URL as its plain path, which
+/// the dialog loads as a file (SVG at the device ratio, apps.rs); a pasted
+/// data URL as is.
+fn dialog_icon(icon: String) -> String {
+    match apps::file_url_path(&icon) {
+        Some(path) => path.to_string_lossy().into_owned(),
+        None => icon,
+    }
 }
 
 /// Map a dialog `submit` report's `values` onto `apply_presentation`. An

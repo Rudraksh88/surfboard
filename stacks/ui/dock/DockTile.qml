@@ -419,16 +419,19 @@ Item {
         }
     }
 
-    // The active dot's glow (CSS box-shadow 0 0 16px 4px): part of the dot's
-    // ::after, so it paints above the face, under the dot itself.
-    RectangularShadow {
-        anchors.fill: dot
+    // The active dot's glow (the page's box-shadow 0 0 16px 4px): part of the
+    // dot's ::after, so it paints above the face, under the dot itself.
+    // Centred on the dot's unscaled box, as the box-shadow was. Blur 12, not
+    // 16: the RectangularShadow this replaces (blur 16) measured as a
+    // Gaussian of sigma 6, and that tighter glow is the accepted look.
+    DockGlow {
+        x: dot.x + dot.width / 2 - reach
+        y: dot.y + dot.height / 2 - reach
         visible: dot.visible && tile.active
         opacity: dot.opacity
-        radius: dot.radius
-        blur: 16
+        dotRadius: dot.radius
+        blur: 12
         spread: 4
-        color: Qt.rgba(1, 1, 1, 0.6)
     }
 
     // Running dot: bottom edge at bottomFill + indicator_offset above the screen

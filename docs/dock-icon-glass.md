@@ -74,6 +74,33 @@ hand). Steps rest, stare, stack, dragout over the Falls wallpaper; runs
   saturation boost runs again on the already boosted plate (close arrow
   red channel 148 → 167 at T 0.12). Kept; judge live.
 
+## The active dot's glow (release 106, 2026-11-05, user-verified)
+
+The glow (a white box-shadow around the active dot) had two problems once
+the glass was on:
+
+- **Blur.** Its soft white pixels carry alpha, so they got the glass blur
+  too, and around the dot the plate's bottom highlight line was frosted
+  away. It now adds light instead of painting over: premultiplied colour
+  at alpha 0 (plus-lighter), the superluminant-pixel trick the plate's
+  Glass outline already relies on. KWin adds it to the backdrop, and the
+  alpha mask never sees it. In the rig, glass on vs off around the glow
+  differs by 0 pixels (1,524 before).
+- **Star.** Qt's `RectangularShadow` approximation was 15–25 % brighter
+  along the axes than on the diagonals at this blur-to-size ratio: a
+  streak through the dot. `DockGlow.qml` + `dockglow.frag` integrate the
+  exact disk-blurred-by-a-Gaussian per device pixel (16 strips, erf;
+  within 1e-5 of brute-force convolution, the same at every angle).
+
+Size and strength follow the accepted look, not the CSS: the old
+`blur: 16` measured as a Gaussian of sigma 6 over the dot's radius plus
+the spread (7 logical px) at 1.07× (rms 0.0045 of coverage), so the glow
+uses blur 12. Strength 0.45 matches the old over-blend (white at 0.6) over
+a plate 30 % bright. Old and new are within 2–6 levels at every radius in
+the rig, with the axis streak gone. Additive light keeps the backdrop's hue
+where the over-blend pulled it toward white, so on a strongly coloured
+plate the glow reads a little warmer.
+
 ## Open
 
 - Live (user, 2026-11-05): the glass and the drag trade-off are accepted;

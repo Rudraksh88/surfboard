@@ -12,6 +12,14 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// jemalloc settings for the Quickshells (Quickshell links jemalloc, which
+/// by default keeps 4 arenas per CPU, 80 here, and purges an idle arena's
+/// freed pages only when that arena allocates again). Measured in the rig
+/// (PSS): the dock surface 184 → 90 MiB, the stacks helper 77 → 51 MiB idle
+/// and 267 → 160 MiB with a Grid open, with unchanged frame timing and stack
+/// open latency (docs/qml-dock-port.md, "Memory follow-up").
+pub const MALLOC_CONF: &str = "background_thread:true,narenas:2,dirty_decay_ms:1000,muzzy_decay_ms:1000";
+
 /// The process names the Quickshells run under (see `quickshell_command`).
 pub const STACKS_PROCESS: &str = "surfboard-stacks";
 pub const DOCK_PROCESS: &str = "surfboard-dock";
@@ -254,6 +262,17 @@ pub fn command(runtime: &Runtime, launch: &Launch) -> Command {
 /// re-executes `/proc/self/exe`) see no change. Without a usable runtime
 /// directory only argv[0] changes.
 pub fn quickshell_command(quickshell: &Path, name: &str) -> Command {
+    let mut command = named_quickshell(quickshell, name);
+    // A MALLOC_CONF of the user's own wins. Ours is marked so the native
+    // module can drop it once jemalloc has read it: files and apps opened
+    // from a stack must not inherit it (stacks/native/processenv.cpp).
+    if std::env::var_os("MALLOC_CONF").is_none() {
+        command.env("MALLOC_CONF", MALLOC_CONF).env("SURFBOARD_MALLOC_CONF", "1");
+    }
+    command
+}
+
+fn named_quickshell(quickshell: &Path, name: &str) -> Command {
     // One folder per Quickshell binary: a development host on another one
     // never repoints the packaged dock's links between their creation and use.
     let target_dir = |dir: PathBuf| {
@@ -730,6 +749,9 @@ mod tests {
         assert_eq!(command.get_args().collect::<Vec<_>>(), [OsStr::new("--path"), runtime.ui.as_os_str()]);
         assert_eq!(get("SURFBOARD_STACK_HOST"), "1");
         assert_eq!(get("QS_APP_ID"), "surfboard-stacks");
+        if std::env::var_os("MALLOC_CONF").is_none() {
+            assert_eq!((get("MALLOC_CONF"), get("SURFBOARD_MALLOC_CONF")), (MALLOC_CONF.into(), "1".into()));
+        }
         assert!(get("QML_IMPORT_PATH").starts_with(&*imports.to_string_lossy()));
         assert_eq!(get("SURFBOARD_STACK_BACKEND"), runtime.backend.to_string_lossy());
         assert_eq!((get("SURFBOARD_STACK_VIEW"), get("SURFBOARD_STACK_LIMIT")), ("fan".into(), "8".into()));

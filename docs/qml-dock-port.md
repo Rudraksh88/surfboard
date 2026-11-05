@@ -2336,7 +2336,7 @@ deleted.**
   warning in the dock's Quickshell log names the step where the gate
   stopped.
 
-## Memory follow-up — 2026-11-05 (releases 108–109)
+## Memory follow-up — 2026-11-05 (releases 108–110)
 
 The port's last item: the host diet and folding the dock into the stacks
 process. Measured in the headless rig (`~/dev/surfboard-grid-rig/iconglass`,
@@ -2414,11 +2414,41 @@ name (CTest `blurshape-renamed`). Settings' app id
 `surfboard-settings-surface.desktop` ("Surfboard Settings"), so the global
 menu names it.
 
-**Open:** the dock surface sits about 95 MiB above an empty Quickshell, and
-the tile count does not change it (6 pins 166 MiB, 23 pins 156 MiB, within
-run-to-run noise). Most of it is about 40 separately mapped anonymous blocks
-of 4–32 MiB. Attributing them needs a heap profiler (heaptrack is not
-installed).
+**Quickshell's allocator (release 110).** The dock surface sat about
+95 MiB above an empty Quickshell, whatever the number of tiles (6 pins
+166 MiB, 23 pins 156 MiB). heaptrack (rig, `RIG_HEAPTRACK_WAIT=1`, the dock
+under a `SURFBOARD_QUICKSHELL` wrapper) put its peak malloc heap at only
+35.7 MiB. Quickshell links jemalloc 5.4, whose own `operator new` heaptrack
+does not see, and glibc's `malloc_trim` never touched these processes. By
+default jemalloc keeps 4 arenas per CPU (80 on this machine), and purges an
+idle arena's freed pages only when that arena allocates again: about 40
+retained blocks of 4–32 MiB. The host now starts every Quickshell with
+`MALLOC_CONF=background_thread:true,narenas:2,dirty_decay_ms:1000,muzzy_decay_ms:1000`
+(`stack_runtime::MALLOC_CONF`). A `MALLOC_CONF` of the user's own wins, and
+the native module drops ours once jemalloc has read it, so files and apps
+opened from a stack never inherit it (`stacks/native/processenv.cpp`, CTests
+`processenv-*`). The drop runs when the native library loads. The QML plugin
+always needs that library, but a test that calls nothing in it loses it
+under makepkg's `-Wl,--as-needed`, so the test takes the drop function's
+address (the first 110 package build failed there). Rig, PSS:
+
+| | jemalloc defaults | tuned |
+| --- | --- | --- |
+| dock surface | 183–184 MiB | 89–91 MiB |
+| stacks helper, idle | 77 MiB | 50 MiB |
+| stacks helper, Grid open | 256–267 MiB | 139–155 MiB |
+| stacks helper, recycled and warmed | 126–127 MiB | 82–83 MiB |
+| Settings, open | 196–208 MiB | 119–120 MiB |
+| the dock's whole process tree | 558 MiB at the start of this follow-up | 289 MiB |
+
+Arena count did most of it (4 arenas alone: dock 104–109 MiB), the 1 s
+decay a little (decay alone: 147–149 MiB), and the background thread the
+rest (without it 102–107 MiB). One or two arenas measured within 2 MiB of
+each other; two keep the main and render threads apart. Frame timing over
+nine hover sweeps was unchanged (p50 16.66 ms both, p95 17.40 against
+17.47 ms, late frames 2.1 % against 2.0 %, all rig stalls). So was stack
+opening (warmed Grid 100 → 91.5 ms, warm Grid 121.5 → 118.5 ms, Fan within
+1 ms). The rig runs at 60 Hz: 120 Hz is checked live.
 
 ## Risks and open questions
 

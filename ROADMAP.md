@@ -146,9 +146,11 @@ commit when you do.
   fast as a warm reopen, release 109). The merge
   into one process was dropped by decision. The Quickshells show as
   `surfboard-dock`, `surfboard-stacks` and `surfboard-settings`, and the
-  global menu names Settings
-  ([qml-dock-port.md](docs/qml-dock-port.md), "Memory follow-up"). Open: the
-  dock surface's ~95 MiB above an empty Quickshell, unattributed.
+  global menu names Settings. Release 110 tunes Quickshell's jemalloc (2
+  arenas, 1 s decay, background purging): dock surface 184 → 90 MiB,
+  Settings 200 → 120 MiB, the dock's whole process tree 558 → 289 MiB since
+  release 107 ([qml-dock-port.md](docs/qml-dock-port.md), "Memory
+  follow-up").
 - Icon glass (release 105, 2026-11-05, user-verified): translucent icons
   (Trash, the stack's close arrow) blur what is behind them, shaped by
   their own alpha. The row goes without glass while a drag's lift shadow

@@ -101,6 +101,29 @@ the rig, with the axis streak gone. Additive light keeps the backdrop's hue
 where the over-blend pulled it toward white, so on a strongly coloured
 plate the glow reads a little warmer.
 
+## Vibrant dots and separator (release 107, 2026-11-05, user-verified)
+
+The running dots and the separator line use the Grid's subdued vibrancy
+(the secondary text's recipe, `vibrant.frag`): premultiplied grey light at
+alpha light / 15.4, added to the backdrop instead of white painted over it,
+so they take on the plate's hue. Each keeps its old brightness over a plate
+30 % bright, the glow's reference (`lib/vibrancy.mjs`, tested): white at
+0.22 (separator) → lift 0.157, 0.45 (other running apps) → 0.321, solid
+(the active app) → 0.714. The active/inactive change animates the lift.
+
+`VibrantRect` moved from `stacks/ui/surfaces` into the native module:
+Quickshell loads no QML from outside a shell's own directory (an import of
+`../surfaces` from the dock resolves to `qrc:/qs-blackhole`), and the
+native module is the one both shells import.
+
+Rig, Falls plate: dot luminance 137 → 139 and separator 109 → 107, with
+the plate's orange showing (green unchanged, red up, blue down); the active
+dot stays white. The recipe's small alpha gets a sliver of glass blur: at
+most 3 levels on the dots and separator (7 on the active dot's edge).
+Kept on purpose (user, live): the blur's contrast and saturation make the
+dots and line richer. A dragged separator now casts almost no lift shadow,
+which is drawn from alpha.
+
 ## Open
 
 - Live (user, 2026-11-05): the glass and the drag trade-off are accepted;

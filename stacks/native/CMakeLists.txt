@@ -22,7 +22,8 @@ qt_add_qml_module(stacks-native
         fileactions.h fileactions.cpp actionlifetime.h actionlifetime.cpp
         itemlookup.h itemlookup.cpp dragpixmap.h dragpixmap.cpp
         tooltippaint.h tooltippaint.cpp tooltipsurface.h tooltipsurface.cpp
-        mimeicons.h mimeicons.cpp appicons.h appicons.cpp hostchannel.h hostchannel.cpp blurshape.h blurshape.cpp)
+        mimeicons.h mimeicons.cpp appicons.h appicons.cpp hostchannel.h hostchannel.cpp blurshape.h blurshape.cpp
+    QML_FILES VibrantRect.qml)
 qt_add_shaders(stacks-native thumbnail-shaders
     PREFIX "/surfboard/stacks"
     FILES thumbnail.frag vibrant.frag glassblob.frag edgeblur.frag backdropblur.frag dockdim.frag dockblur.frag

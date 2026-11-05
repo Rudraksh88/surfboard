@@ -4,6 +4,9 @@
 // shadows are off it carries the page's lift shadow, drop-shadow(0 10px 18px
 // rgba(0, 0, 0, 0.5)), which fades out as it lands.
 import QtQuick
+// VibrantRect.
+import Surfboard.Stacks.Native
+import "lib/vibrancy.mjs" as Vibrancy
 
 Item {
     id: follower
@@ -42,13 +45,19 @@ Item {
     }
 
     component Art: Item {
-        Rectangle {
+        // The separator's vibrant line (DockTile).
+        Item {
+            id: separatorLine
             visible: follower.separator
             anchors.centerIn: parent
             width: 2
             height: follower.dock.geometry.base * 0.8
-            radius: 2
-            color: Qt.rgba(1, 1, 1, 0.22)
+            VibrantRect {
+                rectWidth: separatorLine.width
+                rectHeight: separatorLine.height
+                cornerRadius: separatorLine.width / 2
+                lift: Vibrancy.vibrantLift(0.22)
+            }
         }
         IconImage {
             id: image

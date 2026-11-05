@@ -8,6 +8,7 @@ import QtQuick.Effects
 // Loads the native library that carries the shader resources.
 import Surfboard.Stacks.Native
 import "lib/counter-badge.mjs" as Badge
+import "lib/vibrancy.mjs" as Vibrancy
 
 Item {
     id: tile
@@ -92,15 +93,20 @@ Item {
     }
 
     // Separator: a 2 px line, 0.8 of BASE, centred in the box. It springs in
-    // at startup with the icons, about its centre.
-    Rectangle {
+    // at startup with the icons, about its centre. Vibrant light, as bright as
+    // the white at 0.22 it replaces over the reference plate (lib/vibrancy.mjs).
+    Item {
         id: line
         visible: tile.separator && !tile.dragging
         anchors.centerIn: parent
         width: 2
         height: tile.geometry.base * tile.fit * 0.8
-        radius: 2
-        color: Qt.rgba(1, 1, 1, 0.22)
+        VibrantRect {
+            rectWidth: line.width
+            rectHeight: line.height
+            cornerRadius: line.width / 2
+            lift: Vibrancy.vibrantLift(0.22)
+        }
         opacity: tile.held ? 0 : tile.enterPose && tile.enterPose.opacity !== undefined ? tile.enterPose.opacity : 1
         transform: tile.enterPose ? [lineScale, lineTranslate] : []
         Scale {
@@ -429,15 +435,17 @@ Item {
         y: dot.y + dot.height / 2 - reach
         visible: dot.visible && tile.active
         opacity: dot.opacity
-        dotRadius: dot.radius
+        dotRadius: dot.width / 2
         blur: 12
         spread: 4
     }
 
     // Running dot: bottom edge at bottomFill + indicator_offset above the screen
     // edge (the parent places the tile; this offset is from the BASE box bottom).
-    // An exiting tile's dot leaves on its own, quicker curves.
-    Rectangle {
+    // An exiting tile's dot leaves on its own, quicker curves. Vibrant light
+    // (lib/vibrancy.mjs), as bright as the white it replaces over the
+    // reference plate: solid for the active app, 0.45 for the others.
+    Item {
         id: dot
         visible: !tile.separator && !tile.placeholder
         readonly property real size: tile.geometry.indicatorSize
@@ -446,10 +454,15 @@ Item {
         readonly property bool leaving: tile.exiting || tile.dragging
         width: size
         height: size
-        radius: size / 2
         x: (tile.width - size) / 2
         y: tile.height - tile.geometry.indicatorBottom - size
-        color: tile.active ? "white" : Qt.rgba(1, 1, 1, 0.45)
+        property real lift: Vibrancy.vibrantLift(tile.active ? 1 : 0.45)
+        VibrantRect {
+            rectWidth: dot.width
+            rectHeight: dot.height
+            cornerRadius: dot.width / 2
+            lift: dot.lift
+        }
         // Opacity 0 before startup is done; scale and colour already set.
         opacity: on && tile.startupDone ? 1 : 0
         scale: on ? 1 : 0.35
@@ -469,6 +482,6 @@ Item {
                 easing.bezierCurve: dot.leaving ? [0, 0, 0.58, 1, 1, 1] : [0.2, 0.9, 0.25, 1.35, 1, 1]
             }
         }
-        Behavior on color { enabled: tile.startupDone; ColorAnimation { duration: 220; easing.type: Easing.Bezier; easing.bezierCurve: [0.25, 0.1, 0.25, 1, 1, 1] } }
+        Behavior on lift { enabled: tile.startupDone; NumberAnimation { duration: 220; easing.type: Easing.Bezier; easing.bezierCurve: [0.25, 0.1, 0.25, 1, 1, 1] } }
     }
 }

@@ -1,10 +1,10 @@
 import QtQuick
-// Loads the native library that carries the shader resources.
-import Surfboard.Stacks.Native
 
 // A rounded rectangle in MacWhiteLabel's subdued vibrancy: it adds light to
 // whatever is behind it instead of painting over it (vibrant.frag). The quad
-// is padded so the antialiased edge is not clipped.
+// is padded so the antialiased edge is not clipped. Part of the native module
+// so the dock can use it too (Quickshell loads no QML from outside a shell's
+// own directory): the Grid's selection square, the dock's dots and separator.
 ShaderEffect {
     id: rect
     property real rectWidth: 100

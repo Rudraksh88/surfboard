@@ -15,6 +15,10 @@ Item {
     readonly property bool separator: Boolean(icon && icon.separator)
     readonly property real lifted: drag.liftShadow
     readonly property bool liftShadow: !((dock.surfaceSettings.icon_shadow || {}).enabled)
+    // The lift shadow is on screen (lift to the end of its landing fade). The
+    // dock drops its icon glass meanwhile: the compositor shapes that blur by
+    // the window's alpha and cannot tell this shadow from translucent glass.
+    readonly property bool shadowShown: visible && liftShadow && lifted > 0
 
     visible: icon !== null
     z: 60

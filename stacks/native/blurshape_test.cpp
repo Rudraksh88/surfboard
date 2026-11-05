@@ -84,6 +84,18 @@ private slots:
         QVERIFY(!shape.published());
         QVERIFY(fake->shapes.isEmpty());
     }
+    void requiredCapabilityGatesThePublish() {
+        BlurShape shape;
+        shape.setRequiredCapability(QStringLiteral("surface-key-dock"));
+        auto fake = handshake({QStringLiteral("alpha-threshold"), QStringLiteral("alpha-mask-enabled")}, shape);
+        QTRY_VERIFY_WITH_TIMEOUT(shape.status().contains(QStringLiteral("lacks surface-key-dock")), 3000);
+        QVERIFY(!shape.published());
+        QVERIFY(fake->shapes.isEmpty());
+        fake->caps << QStringLiteral("surface-key-dock");
+        shape.setAppId(QStringLiteral("stacks-test@dock"));
+        QTRY_VERIFY_WITH_TIMEOUT(shape.published(), 3000);
+        QCOMPARE(fake->shapes, QStringList{QStringLiteral("stacks-test@dock alpha-threshold 0.32")});
+    }
 };
 
 QTEST_GUILESS_MAIN(BlurShapeTest)

@@ -26,6 +26,9 @@ class BlurShape : public QObject {
     Q_PROPERTY(QString appId READ appId WRITE setAppId NOTIFY changed)
     Q_PROPERTY(double threshold READ threshold WRITE setThreshold NOTIFY changed)
     Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY changed)
+    // One more capability token the effect must report before a publish
+    // means anything (the dock's "<class>@dock" key needs "surface-key-dock").
+    Q_PROPERTY(QString requiredCapability READ requiredCapability WRITE setRequiredCapability NOTIFY changed)
     // True once the effect reported the alpha-threshold capability.
     Q_PROPERTY(bool supported READ supported NOTIFY stateChanged)
     // True after the effect accepted the current shape.
@@ -36,12 +39,14 @@ public:
     QString appId() const { return m_appId; }
     double threshold() const { return m_threshold; }
     bool enabled() const { return m_enabled; }
+    QString requiredCapability() const { return m_requiredCapability; }
     bool supported() const { return m_supported; }
     bool published() const { return m_published; }
     QString status() const { return m_status; }
     void setAppId(const QString &appId);
     void setThreshold(double threshold);
     void setEnabled(bool enabled);
+    void setRequiredCapability(const QString &token);
     // Tests point this at a service that does not exist.
     void setService(const QString &service, const QString &path, const QString &interface);
     int attempts() const { return m_attempts; }
@@ -64,6 +69,7 @@ private:
     QString m_path = QStringLiteral("/org/kde/KWin/Effects/BetterBlurDX");
     QString m_interface = QStringLiteral("org.kde.KWin.Effects.BetterBlurDX");
     QString m_appId;
+    QString m_requiredCapability;
     double m_threshold = 0.5;
     bool m_enabled = false;
     bool m_supported = false;

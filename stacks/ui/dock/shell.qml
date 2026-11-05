@@ -559,6 +559,48 @@ Scope {
             height: visibility.inputGated ? 0 : dock.inputH
         }
 
+        // Icon glass (docs/dock-icon-glass.md): the compositor blurs behind
+        // the row and Better Blur DX's alpha pass shapes that blur by the
+        // icons' own alpha, so translucent art (the Trash, the stack's close
+        // arrow) frosts what is behind it, edge for edge. The shape goes out
+        // under "<executable>@dock" (capability surface-key-dock): the stacks
+        // are the same executable and publish their own threshold. Without
+        // that published shape the effect would fall back to the stacks'
+        // shape or its silhouette mode, so no shape means no blur request.
+        // Only the region's bounding box is blurred: the row's width (the
+        // whole window during a drag) with room for badges, full height for
+        // zoom and bounce. SURFBOARD_DOCK_ICON_GLASS=0 switches it off.
+        // While a drag's lift shadow shows, the whole row goes without glass:
+        // by alpha alone the shadow reads as glass and frosts the backdrop
+        // around the dragged icon.
+        readonly property bool iconGlass: Quickshell.env("SURFBOARD_DOCK_ICON_GLASS") !== "0"
+        BackgroundEffect.blurRegion: !iconGlass || !iconGlassShape.published || visibility.hidden || dock.inputW <= 0
+            || dragFollower.shadowShown ? null : iconGlassRegion
+        BlurShape {
+            id: iconGlassShape
+            // Set from the executable name once created (below).
+            property bool keyed: false
+            // Full blur from this alpha up: under the faintest glass we ship
+            // (the close arrow's fill bottoms out at 0.14), with room for
+            // 8-bit rounding and resampled edges. Fainter pixels (baked icon
+            // shadows, the active dot's glow) get alpha / T of it.
+            threshold: 0.12
+            requiredCapability: "surface-key-dock"
+            enabled: keyed && panel.iconGlass
+            Component.onCompleted: {
+                appId = appId + "@dock";
+                keyed = true;
+            }
+            onStateChanged: console.log("Dock icon glass:", status)
+        }
+        Region {
+            id: iconGlassRegion
+            x: Math.max(0, Math.floor((panel.width - dock.inputW) / 2) - 8)
+            y: 0
+            width: Math.min(panel.width, dock.inputW + 16)
+            height: panel.height
+        }
+
         Item {
             id: content
             anchors.fill: parent
@@ -694,6 +736,7 @@ Scope {
             }
 
             DragFollower {
+                id: dragFollower
                 drag: drag
                 dock: dock
                 dpr: content.dpr

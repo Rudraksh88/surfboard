@@ -48,6 +48,13 @@ void BlurShape::setThreshold(double threshold) {
     if (m_enabled) schedule(0);
 }
 
+void BlurShape::setRequiredCapability(const QString &token) {
+    if (token == m_requiredCapability) return;
+    m_requiredCapability = token;
+    emit changed();
+    if (m_enabled) schedule(0);
+}
+
 void BlurShape::setEnabled(bool enabled) {
     if (enabled == m_enabled) return;
     m_enabled = enabled;
@@ -106,9 +113,11 @@ void BlurShape::probe() {
         const QStringList tokens = reply.value();
         // The kind token is compiled in; the alpha mask itself is a global
         // toggle, so both are needed before a publish means anything.
-        for (const char *required : {kCapability, "alpha-mask-enabled"}) {
-            if (!tokens.contains(QLatin1String(required))) {
-                setState(false, false, QStringLiteral("effect lacks ") + QLatin1String(required) + QStringLiteral(": ")
+        QStringList required{QLatin1String(kCapability), QStringLiteral("alpha-mask-enabled")};
+        if (!m_requiredCapability.isEmpty()) required << m_requiredCapability;
+        for (const QString &token : required) {
+            if (!tokens.contains(token)) {
+                setState(false, false, QStringLiteral("effect lacks ") + token + QStringLiteral(": ")
                                            + tokens.join(QLatin1Char(' ')));
                 return;
             }

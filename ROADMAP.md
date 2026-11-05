@@ -141,6 +141,12 @@ commit when you do.
   ([gtk-4.24-kwin-6.8-upgrade.md](docs/gtk-4.24-kwin-6.8-upgrade.md)).
   Later, measured: the host diet and folding the dock into the stacks
   process.
+- Icon glass (release 105, 2026-11-05, user-verified): translucent icons
+  (Trash, the stack's close arrow) blur what is behind them, shaped by
+  their own alpha. The row goes without glass while a drag's lift shadow
+  shows. It needs the Better Blur DX fork's `<class>@dock` shape
+  key (`surface-key-dock`); without it, no glass
+  ([dock-icon-glass.md](docs/dock-icon-glass.md)).
 
 ## Active — bounded folder stacks (2026-09-21)
 

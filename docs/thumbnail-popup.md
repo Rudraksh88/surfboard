@@ -736,3 +736,22 @@ luma along a row or column of a shot.
 Rig runs `nits3-a` (minimized, maximized: close, restore, unminimize; the
 three clicks sent close:, maximize:, minimize: in that order), `nits3-b`
 and `nits3-c` (the chevron alone).
+
+### Many windows (2026-11-07, release 117)
+
+Tiles shrink uniformly to keep the popup within `maxRowWidth` (half the
+screen), now never narrower than the window buttons' pill (three 16 px
+discs, two 6 px gaps and the 8 px erase reach at either end: 76 px), so
+the buttons no longer overhang a small capture. Past that the popup
+outgrows the cap, up to the screen less the host's 4 px margins
+(`screenWidth`, a new context property); only a row too long even for the
+screen takes tiles below the pill. The shrink also fits the tiles to the
+space the gaps leave: it used to scale the tiles by cap / natural row
+while the gaps kept their size, so a shrunk row overshot the cap by
+(n − 1) · gap · (1 − shrink).
+
+Rig (`thumbglass/session-many.sh`, `COUNT=` placeholder tiles, the user's
+333 x 210 tiles, 16 px gap, 12 px padding), surface widths in logical px:
+7 windows 960, the cap exactly (1016 before); 13 windows 1204 with 76 px
+tiles (the cap would have needed 57 px); 25 windows 1908, 60 px tiles,
+6 px inside either screen edge.

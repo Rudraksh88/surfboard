@@ -3,7 +3,8 @@
 //                  closeable/minimizable/maximizable/serial/node/failed)
 //   host         - Host bridge: activate(uuid), closeWindow(uuid),
 //                  toggleMinimized(uuid), toggleMaximized(uuid), hovered(bool)
-//   maxRowWidth  - px cap for the tile row (tiles shrink uniformly beyond it)
+//   maxRowWidth  - px cap for the popup (tiles shrink uniformly beyond it, down
+//                  to the window buttons' pill); screenWidth - the hard limit
 //   thumbnailWidth/thumbnailHeight/thumbnailGap/thumbnailPadding - live geometry
 // Thumbnails render into uniform configured tiles on the device grid, each
 // capture fitted and centred here (not by PipeWireSourceItem) and cut to the
@@ -62,6 +63,11 @@ Rectangle {
     // at 12, the close disc is concentric with the popup's corner). The
     // title's text box is taller and centred on the row.
     readonly property real buttonSize: 16
+    readonly property real buttonGap: 6
+    // The window buttons' pill: the three discs, and the title erased
+    // `pillReach` past either end of them (shaders/title.frag).
+    readonly property real pillReach: 8
+    readonly property real pillW: 3 * buttonSize + 2 * buttonGap + 2 * pillReach
     readonly property real titleH: buttonSize
     readonly property real titleTextH: 20
     readonly property real titlePad: 14 // left/right inset on the title text
@@ -75,10 +81,19 @@ Rectangle {
     readonly property real titleBrightness: 0.88
     readonly property real vibrancyGain: 1 + 0.5 * titleContrast + titleBrightness
     readonly property int n: repeater.count
-    readonly property real naturalRowW: n * baseTileW + Math.max(0, n - 1) * tileGap
-    readonly property real shrink: Math.min(1, (maxRowWidth - 2 * pad) / Math.max(1, naturalRowW))
-    readonly property real tileW: snapDown(baseTileW * shrink)
-    readonly property real tileH: snapDown(baseTileH * shrink)
+    // Many windows: tiles shrink uniformly so the popup keeps within
+    // maxRowWidth (the gaps keep their size), but never narrower than the
+    // buttons' pill, so the buttons never overhang the capture. Past that the
+    // popup outgrows the cap, up to the screen less the host's 4 px margins;
+    // only a row too long even for the screen takes tiles below the pill.
+    function fitTileW(popupW) {
+        return (popupW - 2 * pad - Math.max(0, n - 1) * tileGap) / Math.max(1, n)
+    }
+    readonly property real tileScale: Math.min(1,
+        Math.max(fitTileW(maxRowWidth), pillW) / baseTileW,
+        fitTileW(screenWidth - 8) / baseTileW)
+    readonly property real tileW: snapDown(baseTileW * tileScale)
+    readonly property real tileH: snapDown(baseTileH * tileScale)
     // Concentric corners: a tile's corner is the popup's, shrunk by how far
     // the tile sits inside the popup's painted edge (its padding, less the
     // painter's inset), and the same squircle (exponent matched to the
@@ -460,7 +475,7 @@ Rectangle {
                             property size size: Qt.size(titleText.width, titleText.height)
                             // The buttons' pill, proud of them by about a
                             // character's width.
-                            property rect pill: Qt.rect(buttons.x - 8, 0, buttons.width + 16, titleText.height)
+                            property rect pill: Qt.rect(buttons.x - panel.pillReach, 0, buttons.width + 2 * panel.pillReach, titleText.height)
                             property real feather: 10
                             property real erase: buttons.opacity
                             property real contrast: panel.titleContrast
@@ -477,7 +492,7 @@ Rectangle {
                         readonly property bool hovered: closeButton.hovered || minimizeButton.hovered
                             || maximizeButton.hovered
                         anchors.verticalCenter: parent.verticalCenter
-                        spacing: 6
+                        spacing: panel.buttonGap
                         opacity: tileHover.hovered ? 1 : 0
                         visible: opacity > 0
                         Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }

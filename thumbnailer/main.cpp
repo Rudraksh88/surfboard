@@ -397,6 +397,7 @@ int main(int argc, char **argv)
     view.rootContext()->setContextProperty(QStringLiteral("windowModel"), &model);
     view.rootContext()->setContextProperty(QStringLiteral("host"), &host);
     view.rootContext()->setContextProperty(QStringLiteral("maxRowWidth"), sr.width() / 2);
+    view.rootContext()->setContextProperty(QStringLiteral("screenWidth"), sr.width());
     view.rootContext()->setContextProperty(QStringLiteral("thumbnailWidth"),
                                            spec.thumbnailWidth);
     view.rootContext()->setContextProperty(QStringLiteral("thumbnailHeight"),

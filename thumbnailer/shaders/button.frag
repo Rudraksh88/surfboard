@@ -8,8 +8,9 @@
 // Glyphs are drawn in the button's 16-unit box; the item extends one unit
 // past it on every side so the disc's antialiased edge is never cut off.
 // Proportions follow macOS's traffic lights (reference shots, 2026-11-06):
-// zoom triangles with their corners at 0.225 of the diameter out from the
-// centre, hypotenuses 0.107 of it either side; restore's touch at the centre.
+// zoom triangles with their hypotenuses 0.107 of the diameter either side of
+// the centre, corners 0.219 of it out (0.225 in the reference read a touch
+// heavy beside the cross); restore's touch at the centre.
 
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
@@ -53,8 +54,8 @@ float glyphDistance(vec2 p)
     if (glyph < 1.5) // minimize
         return segment(p, vec2(4.6, 8.0), vec2(11.4, 8.0), stroke);
     if (glyph < 2.5) // maximize: two corner triangles pointing out
-        return min(triangle(p, vec2(4.4), vec2(9.9, 4.4), vec2(4.4, 9.9)),
-                   triangle(p, vec2(11.6), vec2(6.1, 11.6), vec2(11.6, 6.1)));
+        return min(triangle(p, vec2(4.5), vec2(9.8, 4.5), vec2(4.5, 9.8)),
+                   triangle(p, vec2(11.5), vec2(6.2, 11.5), vec2(11.5, 6.2)));
     if (glyph < 3.5) // restore: pointing in, corners meeting at the centre
         return min(triangle(p, vec2(7.85), vec2(3.4, 7.85), vec2(7.85, 3.4)),
                    triangle(p, vec2(8.15), vec2(12.6, 8.15), vec2(8.15, 12.6)));

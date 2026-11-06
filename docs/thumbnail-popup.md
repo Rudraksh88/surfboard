@@ -695,3 +695,30 @@ Rig runs `nits-base1` (release 113), `nits-bottom1` (titleOnTop false),
 `nits-top1`–`nits-top5`: long titles (`TITLE=`), `MINIMIZED=1 MAXIMIZED=1`
 glyphs, a hovered button (`BUTTON_HOVER=`), and clicks on all three buttons
 of a minimized, maximized window, each sending exactly its pick.
+
+### Spacing (2026-11-07, release 115)
+
+- **Padding, measured.** Rig, two windows at the user's 333 x 210 tiles,
+  padding 12, at 1.5, device px from the painted edge (the surface edge plus
+  the 1 px inset): left 16.5 and bottom 16.5 to the tile, right 17.5. The
+  right's extra pixel is rounding: the tiles snap down to 499 device px
+  each, and a surface of even logical width leaves an odd 37 px beside the
+  row, so one side takes the spare pixel; a single tile leaves an even 38.
+  Left as is: evening it out would only move the pixel into a tile or a
+  gap.
+- **Buttons at the padding.** The title row is now the buttons' height
+  (16), its text box (20) centred on it, and the gap to the capture 12
+  (was 20 and 8, the frame stays put). The buttons sat 2 px low; now the
+  close disc is as far inside the top edge as the tiles are inside the
+  sides, 16.5 device px from both painted edges in the rig. With the user's
+  radius 19 and padding 12 the disc (radius 8, the tiles' concentric
+  radius) is concentric with the popup's corner: rig centre (939, 1245),
+  the corner's exactly.
+- **Erase pill.** 7 px proud of the buttons (was 4), about one more letter,
+  still feathered over 8 px.
+- **Maximize.** Its triangles read a touch heavier than the cross: the
+  corners come in 0.1 unit (0.219 of the diameter, was 0.225) with the
+  hypotenuses and so the 2.4 px gap kept, 7 % less cut-out.
+
+Rig run `nits2-a` (with `nits-top2` before); `thumbglass/profile.py` reads
+luma along a row or column of a shot.

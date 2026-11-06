@@ -56,11 +56,18 @@ Rectangle {
     readonly property real baseTileH: thumbnailHeight
     readonly property real tileGap: snap(thumbnailGap)
     readonly property real pad: thumbnailPadding
-    readonly property real titleH: 20
+    // The title row is the window buttons' height, so they sit as far inside
+    // the popup's top edge as the tiles sit inside its sides: the padding on
+    // both axes (with a corner radius of padding - inset + 8, the user's 19
+    // at 12, the close disc is concentric with the popup's corner). The
+    // title's text box is taller and centred on the row.
+    readonly property real buttonSize: 16
+    readonly property real titleH: buttonSize
+    readonly property real titleTextH: 20
     readonly property real titlePad: 14 // left/right inset on the title text
-    // Title row above the capture (false: below it). Trial layout, 2026-11-06.
+    // Title row above the capture (false: below it), kept in release 114.
     readonly property bool titleOnTop: true
-    readonly property real titleGap: snap(8)
+    readonly property real titleGap: snap(12)
     // The title's vibrancy (MultiEffect's contrast and brightness on white,
     // shaders/title.frag): its light is `vibrancyGain` times its alpha, and
     // the window buttons' discs carry the same light (shaders/button.frag).
@@ -258,14 +265,12 @@ Rectangle {
         property bool allowed: true
         readonly property bool hovered: buttonHover.hovered
         signal activated()
-        width: 16
-        height: 16
+        width: panel.buttonSize
+        height: panel.buttonSize
         ShaderEffect {
-            // one unit proud of the disc, for its antialiased edge
-            x: -1
-            y: -1
-            width: 18
-            height: 18
+            // a unit proud of the disc (its 16-unit box), for its antialiased edge
+            anchors.fill: parent
+            anchors.margins: -button.width / 16
             property real glyph: ["close", "minimize", "maximize", "restore", "unminimize"].indexOf(button.kind)
             property real level: !button.allowed ? 0.12 : buttonHover.hovered ? 0.45 : 0.3
             property real gain: panel.vibrancyGain
@@ -430,7 +435,9 @@ Rectangle {
 
                     Text {
                         id: titleText
-                        anchors.fill: parent
+                        y: panel.snap((titleRow.height - height) / 2)
+                        width: parent.width
+                        height: panel.titleTextH
                         leftPadding: panel.titlePad
                         rightPadding: panel.titlePad
                         text: panel.titleOnly(tile.title)
@@ -451,8 +458,9 @@ Rectangle {
                         layer.textureSize: Qt.size(Math.ceil(width * 2), Math.ceil(height * 2))
                         layer.effect: ShaderEffect {
                             property size size: Qt.size(titleText.width, titleText.height)
-                            // The buttons' pill, a little proud of them.
-                            property rect pill: Qt.rect(buttons.x - 4, 0, buttons.width + 8, titleRow.height)
+                            // The buttons' pill, proud of them by about a
+                            // character's width less the feather.
+                            property rect pill: Qt.rect(buttons.x - 7, 0, buttons.width + 14, titleText.height)
                             property real feather: 8
                             property real erase: buttons.opacity
                             property real contrast: panel.titleContrast

@@ -11,6 +11,10 @@ ShaderEffect {
     property real rectHeight: 100
     property real cornerRadius: 6
     property real lift: 0.14
+    // The plus-darker look (the dock's dots over light backdrops): black at
+    // darkAlpha, crossfaded in by darkness (lib/vibrancy.mjs plusDarkerAlpha).
+    property real darkness: 0
+    property real darkAlpha: 0
     readonly property size rectSize: Qt.size(rectWidth, rectHeight)
     property real padding: 1
     x: -padding

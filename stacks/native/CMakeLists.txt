@@ -22,7 +22,8 @@ qt_add_qml_module(stacks-native
         fileactions.h fileactions.cpp actionlifetime.h actionlifetime.cpp
         itemlookup.h itemlookup.cpp dragpixmap.h dragpixmap.cpp
         tooltippaint.h tooltippaint.cpp tooltipsurface.h tooltipsurface.cpp
-        mimeicons.h mimeicons.cpp appicons.h appicons.cpp hostchannel.h hostchannel.cpp blurshape.h blurshape.cpp processenv.h processenv.cpp
+        mimeicons.h mimeicons.cpp appicons.h appicons.cpp hostchannel.h hostchannel.cpp blurshape.h blurshape.cpp backdropprobe.h backdropprobe.cpp
+        processenv.h processenv.cpp
     QML_FILES VibrantRect.qml)
 qt_add_shaders(stacks-native thumbnail-shaders
     PREFIX "/surfboard/stacks"
@@ -84,6 +85,10 @@ if(BUILD_TESTING)
     set_tests_properties(appicons PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     qt_add_executable(blurshape-test blurshape_test.cpp)
     target_link_libraries(blurshape-test PRIVATE stacks-native Qt6::Test Qt6::DBus)
+    qt_add_executable(backdropprobe-test backdropprobe_test.cpp)
+    target_link_libraries(backdropprobe-test PRIVATE stacks-native Qt6::Test Qt6::DBus)
+    add_test(NAME backdropprobe COMMAND backdropprobe-test)
+    set_tests_properties(backdropprobe PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
     qt_add_executable(processenv-test processenv_test.cpp)
     target_link_libraries(processenv-test PRIVATE stacks-native Qt6::Test)
     add_test(NAME processenv-dropped COMMAND processenv-test)

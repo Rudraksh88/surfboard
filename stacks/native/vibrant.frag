@@ -15,6 +15,8 @@ layout(std140, binding = 0) uniform buf {
     float padding;
     float cornerRadius;
     float lift;
+    float darkness;
+    float darkAlpha;
 };
 
 float roundedDistance(vec2 p, vec2 halfSize, float radius) {
@@ -44,5 +46,11 @@ void main() {
     vec2 full = rectSize + 2.0 * padding;
     vec2 p = qt_TexCoord0 * full - full * 0.5;
     float c = coverage(roundedDistance(p, rectSize * 0.5, cornerRadius));
-    fragColor = vec4(vec3(lift), lift / 15.4) * c * qt_Opacity;
+    // Over a light backdrop the dock's dots turn plus-darker instead: black
+    // at darkAlpha, which the caller sets to amount / backdrop so it takes
+    // `amount` of light away there (a subtraction the compositor's
+    // source-over cannot do directly). darkness crossfades the two.
+    vec4 light = vec4(vec3(lift), lift / 15.4);
+    vec4 dark = vec4(0.0, 0.0, 0.0, darkAlpha);
+    fragColor = mix(light, dark, darkness) * c * qt_Opacity;
 }

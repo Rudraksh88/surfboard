@@ -19,3 +19,40 @@ export function vibrantLift(white, backdrop = REFERENCE_BACKDROP) {
   const d = Math.min(1, Math.max(0, Number(backdrop) || 0));
   return w * (1 - d) / (1 - d / LIGHT_PER_ALPHA);
 }
+
+// Over a light backdrop the dots and separator turn plus-darker instead
+// (docs/adaptive-dots.md). Better Blur DX's backdrop probe reads the blurred
+// plate behind them as luma 0..1. At 0.5 the active dot's light and dark
+// marks are equally strong; a mark goes dark from DARK_FROM and light again
+// below LIGHT_BELOW, so one near the line does not flicker.
+export const DARK_FROM = 0.56;
+export const LIGHT_BELOW = 0.44;
+
+// The next dark state for a mark over `backdrop`; an unknown reading
+// (negative, missing) keeps the current one.
+export function nextDark(dark, backdrop) {
+  const b = Number(backdrop);
+  if (!Number.isFinite(b) || b < 0) return Boolean(dark);
+  return dark ? b >= LIGHT_BELOW : b >= DARK_FROM;
+}
+
+// Plus-darker takes `amount` of light from the backdrop. Source-over can
+// only scale it, so black at amount / backdrop does the same over the
+// backdrop the probe read (and is solid black where the backdrop is darker
+// than the amount, as plus-darker clamps at black). The amounts mirror the
+// light marks' lifts: the dark mark is as strong as the light one was.
+export function plusDarkerAlpha(amount, backdrop) {
+  const k = Math.min(1, Math.max(0, Number(amount) || 0));
+  const b = Number(backdrop);
+  if (!Number.isFinite(b) || b <= k) return k > 0 ? 1 : 0;
+  return k / b;
+}
+
+// The dark dots (user, 2026-11-07): the active dot solid black over any
+// light backdrop; the others take a little less light than their light lift
+// adds (0.26 for 0.321), a touch more transparent, so the two stay distinct.
+export const DARK_INACTIVE = 0.26;
+
+export function darkDotAlpha(active, backdrop) {
+  return active ? 1 : plusDarkerAlpha(DARK_INACTIVE, backdrop);
+}

@@ -37,6 +37,9 @@ Item {
     property real track: 0
     // A folder pin whose stack is open shows the close arrow instead.
     property bool stackClose: false
+    // Better Blur DX's backdrop probe (shell.qml): the dot and the separator
+    // turn plus-darker over light backdrops (BackdropMark).
+    property var probe: null
     property string arrowSource: ""
     // The exact rest raster holds while the icon has grown at most half a
     // device px (1 px to leave it), as the page's resting-raster hysteresis.
@@ -106,6 +109,12 @@ Item {
             rectHeight: line.height
             cornerRadius: line.width / 2
             lift: Vibrancy.vibrantLift(0.22)
+            darkness: lineMark.darkness
+            darkAlpha: Vibrancy.plusDarkerAlpha(lift, lineMark.backdrop)
+        }
+        BackdropMark {
+            id: lineMark
+            probe: tile.separator ? tile.probe : null
         }
         opacity: tile.held ? 0 : tile.enterPose && tile.enterPose.opacity !== undefined ? tile.enterPose.opacity : 1
         transform: tile.enterPose ? [lineScale, lineTranslate] : []
@@ -433,8 +442,8 @@ Item {
     DockGlow {
         x: dot.x + dot.width / 2 - reach
         y: dot.y + dot.height / 2 - reach
-        visible: dot.visible && tile.active
-        opacity: dot.opacity
+        visible: dot.visible && tile.active && dotMark.darkness < 1
+        opacity: dot.opacity * (1 - dotMark.darkness)
         dotRadius: dot.width / 2
         blur: 12
         spread: 4
@@ -457,11 +466,20 @@ Item {
         x: (tile.width - size) / 2
         y: tile.height - tile.geometry.indicatorBottom - size
         property real lift: Vibrancy.vibrantLift(tile.active ? 1 : 0.45)
+        // Over a light backdrop: the active dot solid black, the others
+        // plus-darker (lib/vibrancy.mjs darkDotAlpha).
+        property real darkAlpha: Vibrancy.darkDotAlpha(tile.active, dotMark.backdrop)
         VibrantRect {
             rectWidth: dot.width
             rectHeight: dot.height
             cornerRadius: dot.width / 2
             lift: dot.lift
+            darkness: dotMark.darkness
+            darkAlpha: dot.darkAlpha
+        }
+        BackdropMark {
+            id: dotMark
+            probe: tile.separator || tile.placeholder ? null : tile.probe
         }
         // Opacity 0 before startup is done; scale and colour already set.
         opacity: on && tile.startupDone ? 1 : 0
@@ -483,5 +501,6 @@ Item {
             }
         }
         Behavior on lift { enabled: tile.startupDone; NumberAnimation { duration: 220; easing.type: Easing.Bezier; easing.bezierCurve: [0.25, 0.1, 0.25, 1, 1, 1] } }
+        Behavior on darkAlpha { enabled: tile.startupDone; NumberAnimation { duration: 220; easing.type: Easing.Bezier; easing.bezierCurve: [0.25, 0.1, 0.25, 1, 1, 1] } }
     }
 }

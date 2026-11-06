@@ -157,6 +157,11 @@ commit when you do.
   shows. It needs the Better Blur DX fork's `<class>@dock` shape
   key (`surface-key-dock`); without it, no glass
   ([dock-icon-glass.md](docs/dock-icon-glass.md)).
+- Adaptive dots (2026-11-07, rig-verified): over light backdrops the
+  running dots and the separator turn plus-darker, each at its own x. The
+  Better Blur DX fork reads the dock's blurred backdrop along the dot row
+  when it re-blurs anyway (`surface-probe`) and signals only on change
+  ([adaptive-dots.md](docs/adaptive-dots.md)).
 
 ## Active — bounded folder stacks (2026-09-21)
 

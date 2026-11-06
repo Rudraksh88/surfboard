@@ -593,6 +593,23 @@ Scope {
             }
             onStateChanged: console.log("Dock icon glass:", status)
         }
+        // Adaptive dots (docs/adaptive-dots.md): the effect reads the blurred
+        // backdrop behind this window (the plate and what is behind it) along
+        // the dot row whenever it re-blurs the dock, and signals only when it
+        // changes; the dots and separator turn plus-darker over light ones.
+        // The strip spans the window (bins beyond the blur region read -1),
+        // so the row's width and zoom never move it.
+        BackdropProbe {
+            id: backdropProbe
+            appId: iconGlassShape.appId
+            requiredCapability: "surface-key-dock"
+            enabled: iconGlassShape.keyed && panel.iconGlass
+            readonly property real dotSize: dock.geometry.indicatorSize
+            rect: Qt.rect(0, panel.height - dock.bottomFill - dock.geometry.indicatorBottomOffset - dotSize,
+                          panel.width, dotSize)
+            bins: Math.min(512, Math.ceil(panel.width / 8))
+            onStateChanged: console.log("Dock backdrop probe:", status)
+        }
         Region {
             id: iconGlassRegion
             x: Math.max(0, Math.floor((panel.width - dock.inputW) / 2) - 8)
@@ -682,6 +699,7 @@ Scope {
                         dragging: drag.dragKey === tileKey
                         dropMark: externalDrop.active
                         stackClose: group.kind === "folder" && popups.stackPin === group.id
+                        probe: backdropProbe
                         arrowSource: dock.assets.stack_arrow || ""
                         pose: motion.active(tileKey)
                             ? (motion.tick, motion.pose(tileKey, { rise: Geometry.launchBounceRise(zoom), size: dock.geometry.base * zoom }))

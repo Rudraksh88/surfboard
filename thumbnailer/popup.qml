@@ -16,12 +16,34 @@
 // reads worse than the slower-but-coherent whole-surface animation.
 
 import QtQuick
-import QtQuick.Shapes
 import org.kde.pipewire as PW
 import QtQuick.Effects
+import Surfboard.Thumbnailer
 
 Rectangle {
     id: panel
+
+    // The popup's paint from the host (main.cpp `surfaceStyle`, src/main.rs
+    // `popup_surface`): Settings → Window previews → Popup appearance, the
+    // dock plate's glass while it matches, in the plate's keys, plus its own
+    // corner radius and the tooltip's inset. Fallbacks mirror the plate's
+    // defaults (stacks/ui/surfaces/PlateStyle.qml) and the popup's 10 px.
+    readonly property var paint: surfaceStyle || ({})
+    function paintValue(key, fallback) {
+        const v = paint[key]
+        return v === undefined || v === null ? fallback : v
+    }
+    function paintColor(key, fallback, alpha) {
+        const c = Qt.color(paintValue(key, fallback))
+        return Qt.rgba(c.r, c.g, c.b, alpha)
+    }
+    readonly property real inset: paintValue("inset", 1)
+    // The context's pointer shape, named apart from the painter's own
+    // properties of the same names.
+    readonly property real pointerHeight: arrowHeight
+    readonly property real pointerHalf: arrowHalf
+    readonly property real pointerShoulder: arrowShoulder
+    readonly property real pointerTipRadius: arrowTipRadius
 
     readonly property real baseTileW: thumbnailWidth
     readonly property real baseTileH: thumbnailHeight
@@ -122,20 +144,21 @@ Rectangle {
             radius: r
         }
     }
-    // Shared with C++'s blur metadata publisher. This is exactly bubblePath's
-    // outer-path clamp, so the compositor frost and painted pointer consume one
+    // Shared with C++'s blur metadata publisher. This is exactly the painter's
+    // pointer clamp (tooltippaint.cpp `ArrowCurve::centerX`, the same radius
+    // and inset), so the compositor frost and painted pointer consume one
     // final centre rather than independently approximating it.
     readonly property real arrowDrawnCx: {
-        const left = 1
-        const right = Math.max(panel.width - 1, left)
-        const arrow = panel.arrowMetrics(panel.width, panel.height, 1)
+        const left = panel.inset
+        const right = Math.max(panel.width - panel.inset, left)
+        const arrow = panel.arrowMetrics(panel.width, panel.height, panel.inset)
         const rawCx = arrowCx >= 0 ? arrowCx : panel.width / 2
         const low = left + arrow.radius + arrow.extent + 2
         const high = right - arrow.radius - arrow.extent - 2
         return low <= high ? Math.min(Math.max(rawCx, low), high) : (left + right) / 2
     }
     readonly property real arrowExtentHalf: {
-        return panel.arrowMetrics(panel.width, panel.height, 1).extent
+        return panel.arrowMetrics(panel.width, panel.height, panel.inset).extent
     }
     width: targetW
     height: gridSnap(row.height + 2 * pad) + arrowH
@@ -149,78 +172,42 @@ Rectangle {
         enabled: panel.wReady
         NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
     }
-    radius: 10
-    // The body + pointer are ONE continuous path (see bubblePath): fill and
-    // both outlines follow the arrow exactly like the tooltip helper's cairo
-    // path. The root Rectangle stays as the sized/animated container only.
+    radius: paintValue("radius", 10)
+    // The root Rectangle stays as the sized/animated container only; the
+    // surface below paints body and pointer as one path.
     color: "transparent"
     border.width: 0
 
-    // Port of the tooltip helper's append_tooltip_path (surfboard-tooltip.rs).
-    // Tip and shoulder consume one shared flank budget, so every combination
-    // remains monotonic; cx is clamped using that final joint extent.
-    function bubblePath(w, h, inset) {
-        const KAPPA = 0.5522847498
-        const left = inset
-        const top = inset
-        const right = Math.max(w - inset, left)
-        const polygonTipY = Math.max(h - inset, top)
-        const bodyBottom = Math.max(h - Math.max(0, arrowHeight) - inset, top)
-        const r = Math.max(0, Math.min(panel.radius, (right - left) / 2, (bodyBottom - top) / 2))
-        const hd = r * KAPPA
-        const arrow = panel.arrowMetrics(w, h, inset)
-        const rawCx = arrowCx >= 0 ? arrowCx : w / 2
-        const low = left + r + arrow.extent + 2
-        const high = right - r - arrow.extent - 2
-        const cx = low <= high ? Math.min(Math.max(rawCx, low), high) : (left + right) / 2
-
-        let arrowPath = ""
-        if (arrow.enabled) {
-            const shoulderStartX = cx + arrow.extent
-            const shoulderEndX = cx + arrow.half + arrow.ux * arrow.shoulder
-            const shoulderEndY = bodyBottom + arrow.uy * arrow.shoulder
-            const tipStartX = cx - arrow.ux * arrow.tip
-            const tipStartY = polygonTipY - arrow.uy * arrow.tip
-            const apexY = bodyBottom + arrow.apexHeight
-            arrowPath = " L " + shoulderStartX + " " + bodyBottom
-                + " C " + (cx + arrow.half + arrow.shoulder / 3) + " " + bodyBottom + " " + (cx + arrow.half + arrow.ux * arrow.shoulder / 3) + " " + (bodyBottom + arrow.uy * arrow.shoulder / 3) + " " + shoulderEndX + " " + shoulderEndY
-                + " L " + tipStartX + " " + tipStartY
-                + " C " + (tipStartX + arrow.ux * arrow.tipControl) + " " + (tipStartY + arrow.uy * arrow.tipControl) + " " + (cx + arrow.tipControl) + " " + apexY + " " + cx + " " + apexY
-                + " C " + (cx - arrow.tipControl) + " " + apexY + " " + (2 * cx - (tipStartX + arrow.ux * arrow.tipControl)) + " " + (tipStartY + arrow.uy * arrow.tipControl) + " " + (2 * cx - tipStartX) + " " + tipStartY
-                + " L " + (2 * cx - shoulderEndX) + " " + shoulderEndY
-                + " C " + (cx - arrow.half - arrow.ux * arrow.shoulder / 3) + " " + (bodyBottom + arrow.uy * arrow.shoulder / 3) + " " + (cx - arrow.half - arrow.shoulder / 3) + " " + bodyBottom + " " + (2 * cx - shoulderStartX) + " " + bodyBottom
-        }
-
-        return "M " + (left + r) + " " + top
-            + " L " + (right - r) + " " + top
-            + " C " + (right - r + hd) + " " + top + " " + right + " " + (top + r - hd) + " " + right + " " + (top + r)
-            + " L " + right + " " + (bodyBottom - r)
-            + " C " + right + " " + (bodyBottom - r + hd) + " " + (right - r + hd) + " " + bodyBottom + " " + (right - r) + " " + bodyBottom
-            + arrowPath
-            + " L " + (left + r) + " " + bodyBottom
-            + " C " + (left + r - hd) + " " + bodyBottom + " " + left + " " + (bodyBottom - r + hd) + " " + left + " " + (bodyBottom - r)
-            + " L " + left + " " + (top + r)
-            + " C " + left + " " + (top + r - hd) + " " + (left + r - hd) + " " + top + " " + (left + r) + " " + top
-            + " Z"
-    }
-
-    Shape {
+    // The Grid panel's surface (stacks/ui/surfaces/PlatePanel.qml): the dock
+    // tooltip's cairo painter and arrow equations, fed the plate's (or the
+    // popup's own) fill, outline and glass, with the plate's rules where they
+    // differ from the tooltip's and the glass light carried into the pointer.
+    TooltipSurface {
         anchors.fill: parent
-        preferredRendererType: Shape.CurveRenderer
-        // fill + outer dark line at inset 1 (the old Rectangle border look) …
-        ShapePath {
-            strokeWidth: 1
-            strokeColor: Qt.rgba(0, 0, 0, 0.5)
-            fillColor: Qt.rgba(0, 0, 0, 0.5)
-            PathSvg { path: panel.bubblePath(panel.width, panel.height, 1) }
-        }
-        // … and the subtle white inner line one step inside, like the tooltip.
-        ShapePath {
-            strokeWidth: 0.8
-            strokeColor: Qt.rgba(1, 1, 1, 0.2)
-            fillColor: "transparent"
-            PathSvg { path: panel.bubblePath(panel.width, panel.height, 2) }
-        }
+        continuousArrowLight: true
+        plateRules: true
+        radius: panel.radius
+        cornerRatio: panel.paintValue("k", 0.8)
+        arrowHeight: panel.pointerHeight
+        arrowHalfWidth: panel.pointerHalf
+        arrowShoulder: panel.pointerShoulder
+        arrowTipRadius: panel.pointerTipRadius
+        inset: panel.inset
+        // The painter clamps the pointer exactly as arrowDrawnCx does.
+        arrowX: arrowCx >= 0 ? arrowCx : NaN
+        fillColor: panel.paintColor("background_color", "#000000", panel.paintValue("background_opacity", 0.3))
+        outlineStyle: panel.paintValue("outline_style", "dual")
+        outerOutlineColor: panel.paintColor("outer_outline_color", "#121212", 1)
+        innerOutlineColor: panel.paintColor("inner_outline_color", "#FFFFFF", 1)
+        glassDeepDepth: panel.paintValue("glass_deep_depth", 25.6)
+        glassDeepLight: panel.paintValue("glass_deep_light", 0.06556862745098039)
+        glassRimDepth: panel.paintValue("glass_rim_depth", 2.4)
+        glassRimLight: panel.paintValue("glass_rim_light", 0.38149019607843135)
+        glassOuterWidth: panel.paintValue("glass_outer_width", 1)
+        glassOuterOpacity: panel.paintValue("glass_outer_opacity", 0.5)
+        glassOuterPlusDarker: panel.paintValue("glass_outer_plus_darker", true)
+        glassOuterCenterStrength: panel.paintValue("glass_outer_center_strength", 0.45)
+        glassOuterCornerReach: panel.paintValue("glass_outer_corner_reach", 0.3)
     }
 
     HoverHandler {

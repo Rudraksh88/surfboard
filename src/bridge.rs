@@ -381,7 +381,12 @@ pub enum SettingsCommand {
     SetPreviewSingle {
         enabled: bool,
     },
-    ResetPreviewSettings,
+    /// Without a target, the whole Window previews page (eligibility, size
+    /// and appearance); with one, that group alone.
+    ResetPreviewSettings {
+        #[serde(default)]
+        target: Option<crate::config::PreviewTarget>,
+    },
     FilesMenuPreview {
         patch: crate::config::FilesMenuSettingsPatch,
     },
@@ -716,6 +721,17 @@ mod tests {
             })
         ));
         assert!(parse_settings(r#"{"type":"stackscommit","patch":{"grid":{"blur":1}}}"#).is_none());
+        assert!(matches!(
+            parse_settings(r#"{"type":"resetpreviewsettings"}"#),
+            Some(SettingsCommand::ResetPreviewSettings { target: None })
+        ));
+        assert!(matches!(
+            parse_settings(r#"{"type":"resetpreviewsettings","target":"appearance"}"#),
+            Some(SettingsCommand::ResetPreviewSettings {
+                target: Some(crate::config::PreviewTarget::Appearance)
+            })
+        ));
+        assert!(parse_settings(r#"{"type":"resetpreviewsettings","target":"size"}"#).is_none());
         assert!(matches!(
             parse_settings(r#"{"type":"stackscommit","patch":{"new_pins":{"sort":"added"}}}"#),
             Some(SettingsCommand::StacksCommit { patch })

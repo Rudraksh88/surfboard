@@ -269,6 +269,7 @@ FloatingWindow {
         PreviewsSection {
             previews: window.config.window_previews
             base: window.baseline.window_previews
+            basePlate: window.baseline.surfaces.plate
             channel: window.host.windowPreview
             single: window.config.thumb_single_window === true
             baselineSingle: window.baseline.thumb_single_window === true

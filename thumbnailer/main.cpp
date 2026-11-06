@@ -17,6 +17,10 @@
 //   arrowOffsetX = live VISUAL-center x (moving pointer only); bottom = px from
 //   screen bottom to popup bottom. Later {op:"anchor",arrowOffsetX} lines move
 //   only the pointer without reconciling the window model.
+//   surface = the popup's paint, resolved by the host (src/main.rs
+//   `popup_surface`): the plate's or its own glass in the plate's keys, plus
+//   its corner radius and the tooltip's inset. {op:"style",surface} lines
+//   repaint an open popup when Settings change it.
 //
 // The popup is a non-focusable Overlay layer surface (KeyboardInteractivityNone):
 // dismissal is frontend-owned (grace timer + these hover events). Rendering is
@@ -35,6 +39,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPixmap>
+#include <QQmlEngine>
 #include <QQmlProperty>
 #include <QQmlContext>
 #include <QQuickImageProvider>
@@ -52,6 +57,8 @@
 #include <LayerShellQt/Window>
 
 #include <KWindowEffects>
+
+#include "tooltipsurface.h" // stacks/native: the Grid panel's painter
 
 #include <wayland-client.h> // wl_display_flush/_get_fd (clean unmap flush on dismiss)
 
@@ -171,6 +178,9 @@ struct Spec
     double arrowHalf = 6.3;
     double arrowShoulder = 4;
     double arrowTipRadius = 1.6;
+    // The popup's paint (plate keys + radius + inset); empty keeps the
+    // painter defaults in popup.qml.
+    QVariantMap surface;
     QList<WindowRow> windows;
 };
 
@@ -201,6 +211,7 @@ static Spec parseSpec(const QString &text)
         std::clamp(arrow.value(QStringLiteral("shoulder")).toDouble(4.0), 0.0, 32.0);
     s.arrowTipRadius =
         std::clamp(arrow.value(QStringLiteral("tipRadius")).toDouble(1.6), 0.0, 32.0);
+    s.surface = o.value(QStringLiteral("surface")).toObject().toVariantMap();
     const QString groupIcon = o.value(QStringLiteral("icon")).toString();
     for (const QJsonValue &v : o.value(QStringLiteral("windows")).toArray()) {
         const QJsonObject w = v.toObject();
@@ -380,9 +391,11 @@ int main(int argc, char **argv)
                                                s.arrowTipRadius);
     };
     applyArrowProps(spec);
+    view.rootContext()->setContextProperty(QStringLiteral("surfaceStyle"), spec.surface);
     // Pointer tip x in surface coords; placeMargins refreshes it whenever the
     // surface is (re)placed, so a clamped popup still points at the icon.
     view.rootContext()->setContextProperty(QStringLiteral("arrowCx"), -1.0);
+    qmlRegisterType<TooltipSurface>("Surfboard.Thumbnailer", 1, 0, "TooltipSurface");
     view.setSource(QUrl(QStringLiteral("qrc:/popup.qml")));
     if (view.status() != QQuickView::Ready) {
         emitEvent({{QStringLiteral("event"), QStringLiteral("unavailable")},
@@ -555,6 +568,11 @@ int main(int argc, char **argv)
             }
             return;
         }
+        if (request.value(QStringLiteral("op")).toString() == QLatin1String("style")) {
+            spec.surface = request.value(QStringLiteral("surface")).toObject().toVariantMap();
+            view.rootContext()->setContextProperty(QStringLiteral("surfaceStyle"), spec.surface);
+            return;
+        }
         const Spec next = parseSpec(text);
         if (next.windows.isEmpty()) {
             gracefulQuit(); // group emptied; host will usually have closed stdin already
@@ -574,6 +592,10 @@ int main(int argc, char **argv)
         spec.arrowShoulder = next.arrowShoulder;
         spec.arrowTipRadius = next.arrowTipRadius;
         applyArrowProps(spec);
+        if (!next.surface.isEmpty() && next.surface != spec.surface) {
+            spec.surface = next.surface;
+            view.rootContext()->setContextProperty(QStringLiteral("surfaceStyle"), spec.surface);
+        }
         view.rootContext()->setContextProperty(QStringLiteral("thumbnailWidth"),
                                                spec.thumbnailWidth);
         view.rootContext()->setContextProperty(QStringLiteral("thumbnailHeight"),

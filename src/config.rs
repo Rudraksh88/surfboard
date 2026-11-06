@@ -571,6 +571,16 @@ pub struct WindowPreviewSettings {
     pub tile_gap: f64,
     #[serde(default = "default_thumbnail_padding")]
     pub panel_padding: f64,
+    /// The popup's own glass; None wears the dock plate's ("Match dock
+    /// plate"). Its `radius` and `blur_radius` are unused: the popup's corner
+    /// is `corner_radius`, whichever glass it wears.
+    #[serde(default)]
+    pub glass: Option<PlateShapeSettings>,
+    /// The popup's corner radius, its own whether or not it matches the
+    /// plate: a popup this size reads oddly at the plate's radius (user,
+    /// 2026-11-06).
+    #[serde(default = "default_popup_corner_radius")]
+    pub corner_radius: f64,
 }
 
 #[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
@@ -584,6 +594,20 @@ pub struct WindowPreviewSettingsPatch {
     pub tile_gap: Option<f64>,
     #[serde(default)]
     pub panel_padding: Option<f64>,
+    #[serde(default)]
+    pub match_plate: Option<bool>,
+    #[serde(default)]
+    pub glass: Option<PlateShapePatch>,
+    #[serde(default)]
+    pub corner_radius: Option<f64>,
+}
+
+/// What one Window previews group restores (`resetpreviewsettings`); none
+/// restores the whole page, as before there were groups.
+#[derive(Clone, Copy, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PreviewTarget {
+    Appearance,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
@@ -1427,9 +1451,26 @@ impl WindowPreviewSettings {
         self.tile_gap = pixel_metric(self.tile_gap, default_thumbnail_gap(), 0.0, 40.0);
         self.panel_padding =
             pixel_metric(self.panel_padding, default_thumbnail_padding(), 4.0, 32.0);
+        if let Some(glass) = &mut self.glass {
+            glass.normalize();
+        }
+        // The painter's own ceiling (stacks/native tooltippaint.cpp
+        // `Shape::normalized`), so blur and paint agree on the corner.
+        self.corner_radius =
+            finite_or(self.corner_radius, default_popup_corner_radius()).clamp(1.0, 32.0);
     }
 
-    pub fn apply_patch(&mut self, patch: &WindowPreviewSettingsPatch) {
+    /// The glass the popup wears: its own, or the dock plate's. Its corner is
+    /// always `corner_radius`.
+    pub fn popup_glass<'a>(&'a self, plate: &'a PlateShapeSettings) -> &'a PlateShapeSettings {
+        self.glass.as_ref().unwrap_or(plate)
+    }
+
+    /// Sparse update. Leaving "Match dock plate" starts the popup's own glass
+    /// from the plate's current values, so nothing changes until it is
+    /// edited; returning to it drops the copy. Glass fields apply only to an
+    /// own copy (as the Grid's, `StackSettings::apply_patch`).
+    pub fn apply_patch(&mut self, patch: &WindowPreviewSettingsPatch, plate: &PlateShapeSettings) {
         if let Some(value) = patch.thumbnail_width {
             self.thumbnail_width = value;
         }
@@ -1441,6 +1482,28 @@ impl WindowPreviewSettings {
         }
         if let Some(value) = patch.panel_padding {
             self.panel_padding = value;
+        }
+        match patch.match_plate {
+            Some(true) => self.glass = None,
+            Some(false) if self.glass.is_none() => self.glass = Some(plate.clone()),
+            _ => {}
+        }
+        if let (Some(glass), Some(changes)) = (&mut self.glass, &patch.glass) {
+            glass.apply_patch(changes);
+        }
+        if let Some(value) = patch.corner_radius {
+            self.corner_radius = value;
+        }
+        self.normalize();
+    }
+
+    /// Restore one group from the baseline.
+    pub fn reset(&mut self, target: PreviewTarget, baseline: &WindowPreviewSettings) {
+        match target {
+            PreviewTarget::Appearance => {
+                self.glass = baseline.glass.clone();
+                self.corner_radius = baseline.corner_radius;
+            }
         }
         self.normalize();
     }
@@ -1627,6 +1690,8 @@ impl Default for WindowPreviewSettings {
             thumbnail_height: default_thumbnail_height(),
             tile_gap: default_thumbnail_gap(),
             panel_padding: default_thumbnail_padding(),
+            glass: None,
+            corner_radius: default_popup_corner_radius(),
         }
     }
 }
@@ -1891,6 +1956,10 @@ fn default_thumbnail_gap() -> f64 {
 }
 fn default_thumbnail_padding() -> f64 {
     12.0
+}
+/// The radius the popup has always had (popup.qml `panel.radius`).
+fn default_popup_corner_radius() -> f64 {
+    10.0
 }
 
 fn default_settings_width() -> i32 {
@@ -2166,20 +2235,80 @@ mod tests {
             thumbnail_height: 999.0,
             tile_gap: -4.0,
             panel_padding: 17.6,
+            glass: None,
+            corner_radius: f64::NAN,
         };
         previews.normalize();
         assert_eq!(previews.thumbnail_width, 280.0);
         assert_eq!(previews.thumbnail_height, 280.0);
         assert_eq!(previews.tile_gap, 0.0);
         assert_eq!(previews.panel_padding, 18.0);
+        assert_eq!(previews.corner_radius, 10.0);
 
-        previews.apply_patch(&WindowPreviewSettingsPatch {
-            thumbnail_width: Some(333.4),
-            tile_gap: Some(21.6),
-            ..Default::default()
-        });
+        previews.apply_patch(
+            &WindowPreviewSettingsPatch {
+                thumbnail_width: Some(333.4),
+                tile_gap: Some(21.6),
+                corner_radius: Some(90.0),
+                ..Default::default()
+            },
+            &PlateShapeSettings::default(),
+        );
         assert_eq!(previews.thumbnail_width, 333.0);
         assert_eq!(previews.tile_gap, 22.0);
+        assert_eq!(previews.corner_radius, 32.0);
+    }
+
+    #[test]
+    fn popup_glass_matches_the_plate_until_it_has_its_own() {
+        // A config from before the popup had appearance settings.
+        let mut previews: WindowPreviewSettings =
+            serde_json::from_str(r#"{"thumbnail_width":300}"#).unwrap();
+        assert_eq!(previews.glass, None);
+        assert_eq!(previews.corner_radius, 10.0);
+        let mut plate = PlateShapeSettings::default();
+        plate.radius = 32.0;
+        plate.background_opacity = 0.42;
+        assert_eq!(previews.popup_glass(&plate), &plate);
+
+        // Glass fields are ignored while matching; the radius never matches.
+        let patch = |json: &str| -> WindowPreviewSettingsPatch { serde_json::from_str(json).unwrap() };
+        previews.apply_patch(&patch(r#"{"glass":{"background_opacity":0.9},"corner_radius":14}"#), &plate);
+        assert_eq!(previews.glass, None);
+        assert_eq!(previews.corner_radius, 14.0);
+
+        // Leaving Match starts from the plate's current glass, then edits apply.
+        previews.apply_patch(&patch(r#"{"match_plate":false}"#), &plate);
+        assert_eq!(previews.popup_glass(&plate), &plate);
+        previews.apply_patch(&patch(r#"{"glass":{"background_opacity":0.6}}"#), &plate);
+        assert_eq!(previews.popup_glass(&plate).background_opacity, 0.6);
+        plate.background_opacity = 0.2;
+        assert_eq!(previews.popup_glass(&plate).background_opacity, 0.6);
+        // A repeated "off" keeps the copy.
+        previews.apply_patch(&patch(r#"{"match_plate":false}"#), &plate);
+        assert_eq!(previews.popup_glass(&plate).background_opacity, 0.6);
+        assert_eq!(previews.corner_radius, 14.0);
+
+        // Back to Match drops the copy.
+        previews.apply_patch(&patch(r#"{"match_plate":true}"#), &plate);
+        assert_eq!(previews.glass, None);
+        assert_eq!(previews.popup_glass(&plate), &plate);
+        assert_eq!(previews.corner_radius, 14.0);
+    }
+
+    #[test]
+    fn popup_appearance_resets_alone() {
+        let baseline = WindowPreviewSettings::default();
+        let mut previews = WindowPreviewSettings {
+            thumbnail_width: 320.0,
+            glass: Some(PlateShapeSettings::default()),
+            corner_radius: 20.0,
+            ..Default::default()
+        };
+        previews.reset(PreviewTarget::Appearance, &baseline);
+        assert_eq!(previews.glass, None);
+        assert_eq!(previews.corner_radius, 10.0);
+        assert_eq!(previews.thumbnail_width, 320.0);
     }
 
     #[test]

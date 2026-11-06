@@ -14,11 +14,20 @@ find_package(KF6WindowSystem REQUIRED)
 # from the system XML (v6: the `serial` event — node ids are reused, serials are
 # not; consumption prefers PipeWireSourceItem.objectSerial).
 find_package(PlasmaWaylandProtocols REQUIRED)
+# The popup's surface is the Grid panel's: the dock tooltip's cairo painter,
+# compiled in from the stacks' native module rather than copied (or loading
+# that whole KIO-linked module into a helper spawned per hover).
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(Cairo REQUIRED IMPORTED_TARGET cairo)
+set(STACKS_NATIVE ${CMAKE_CURRENT_SOURCE_DIR}/../stacks/native)
 
 add_executable(surfboard-thumbnailer
-  main.cpp screencasting.cpp windowmodel.cpp resources.qrc)
+  main.cpp screencasting.cpp windowmodel.cpp resources.qrc
+  ${STACKS_NATIVE}/tooltippaint.h ${STACKS_NATIVE}/tooltippaint.cpp
+  ${STACKS_NATIVE}/tooltipsurface.h ${STACKS_NATIVE}/tooltipsurface.cpp)
+target_include_directories(surfboard-thumbnailer PRIVATE ${STACKS_NATIVE})
 qt6_generate_wayland_protocol_client_sources(surfboard-thumbnailer
   FILES ${PLASMA_WAYLAND_PROTOCOLS_DIR}/zkde-screencast-unstable-v1.xml)
 target_link_libraries(surfboard-thumbnailer
   PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::WaylandClient
-          LayerShellQt::Interface KF6::WindowSystem)
+          LayerShellQt::Interface KF6::WindowSystem PkgConfig::Cairo)

@@ -10,7 +10,17 @@ export const SELECTION_OPTIONS = [
 // The Grid's own glass rows compare against the baseline's glass: its own
 // copy, or the dock plate it matched.
 export function gridGlassBaseline(baselineStacks, baselinePlate) {
-  const glass = baselineStacks && baselineStacks.grid ? baselineStacks.grid.glass : undefined;
+  return ownGlassBaseline(baselineStacks ? baselineStacks.grid : undefined, baselinePlate);
+}
+
+// The same for the thumbnail popup (Window previews → Popup appearance),
+// whose glass sits in `window_previews`.
+export function popupGlassBaseline(baselinePreviews, baselinePlate) {
+  return ownGlassBaseline(baselinePreviews, baselinePlate);
+}
+
+function ownGlassBaseline(owner, baselinePlate) {
+  const glass = owner ? owner.glass : undefined;
   return glass !== undefined && glass !== null ? glass : baselinePlate;
 }
 

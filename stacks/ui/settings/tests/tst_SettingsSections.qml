@@ -265,5 +265,48 @@ Item {
             compare(spy.count, 1);
             compare(spy.signalArguments[0][0], "behavior");
         }
+
+        function test_popup_appearance() {
+            const plate = { outline_style: "glass", background_color: "#000000", background_opacity: 0.3,
+                radius: 32, blur_radius: 32, k: 0.757, glass_outer_plus_darker: true };
+            const matching = Object.assign({}, canvas.previews, { corner_radius: 10 });
+            const channel = recorder();
+            const section = createTemporaryObject(previewsComponent, canvas, {
+                previews: matching, base: matching, basePlate: plate, channel: channel,
+            });
+            verify(waitForRendering(section));
+            const appearance = group(section, "Popup appearance");
+            verify(!appearance.resettable);
+            // Matching: the popup's own radius and the switch, no glass rows.
+            let labels = shown(section);
+            verify(labels.indexOf("Corner radius") >= 0);
+            verify(labels.indexOf("Match dock plate") >= 0);
+            verify(labels.indexOf("Background opacity") < 0);
+            const toggle = row(section, "Match dock plate");
+            verify(toggle.checked);
+            mouseClick(toggle);
+            compare(JSON.stringify(channel.log[0]), JSON.stringify(["commit", "match_plate", false]));
+            row(section, "Corner radius").sendCommit(14);
+            compare(JSON.stringify(channel.log[1]), JSON.stringify(["commit", "corner_radius", 14]));
+
+            // Its own glass: the plate's rows, one corner radius (the
+            // popup's), no blur radius, edits under "glass".
+            section.previews = Object.assign({}, matching, {
+                glass: Object.assign({}, plate, { background_opacity: 0.6 }),
+            });
+            verify(waitForRendering(section));
+            labels = shown(section);
+            verify(labels.indexOf("Background opacity") >= 0);
+            compare(labels.filter(label => label === "Corner radius").length, 1);
+            verify(labels.indexOf("Blur radius") < 0);
+            verify(!row(section, "Match dock plate").checked);
+            const opacity = row(section, "Background opacity");
+            verify(opacity.changed);
+            opacity.sendCommit(0.5);
+            compare(JSON.stringify(channel.log[2]), JSON.stringify(["commit", "glass", "background_opacity", 0.5]));
+            verify(appearance.resettable);
+            appearance.reset();
+            compare(JSON.stringify(channel.log[3]), JSON.stringify(["reset", { target: "appearance" }]));
+        }
     }
 }

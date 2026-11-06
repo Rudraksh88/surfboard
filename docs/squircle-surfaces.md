@@ -305,9 +305,11 @@ tooltip-local painter in `src/bin/surfboard_tooltip/paint.rs`.
 
 Better Blur receives `PointedTooltipSquircleExponent` alongside the existing
 pointed-mask geometry. The exponent is applied only when the window class is
-`surfboard-tooltip`; thumbnail popups share the pointed-mask shader but remain
-rounded rectangles. This preserves their established body shape while keeping
-the native Glass tooltip and compositor frost on the same corner curve.
+`surfboard-tooltip`. The thumbnail popup paints its own or the plate's glass
+with the stacks' painter since 2026-11-06 and is published over D-Bus instead:
+`alpha-threshold` at its fill, or `pointed` with its own radius and corner
+exponent without the alpha mask; its kwinrc `pointed` row is only the last
+fallback ([thumbnail popup, Appearance](thumbnail-popup.md#appearance-2026-11-06)).
 
 Show/hide fading is intentionally not part of this contract. GTK widget opacity
 changes only client content; neither the KDE blur protocol nor

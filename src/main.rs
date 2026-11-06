@@ -225,6 +225,8 @@ struct SurfaceStatusEvent {
 struct SurfaceSyncRequest {
     settings: config::SurfaceSettings,
     docked: bool,
+    /// The thumbnail popup's corner radius, for its kwinrc `pointed` row.
+    popup_radius: f64,
 }
 
 impl SurfaceSyncRequest {
@@ -232,6 +234,7 @@ impl SurfaceSyncRequest {
         Self {
             settings: config.surfaces.clone(),
             docked: config.dock_mode.is_docked(),
+            popup_radius: config.window_previews.corner_radius,
         }
     }
 }
@@ -663,7 +666,7 @@ fn build_dock(app: &Application) {
                 while let Ok(newer) = surface_sync_rx.try_recv() {
                     request = newer;
                 }
-                let result = sync_better_blur_settings(&request.settings, request.docked).map(|_| {
+                let result = sync_better_blur_settings(&request.settings, request.docked, request.popup_radius).map(|_| {
                     "KConfig matches the canonical surfaces and KWin accepted the effect reconfigure."
                         .into()
                 });
@@ -681,9 +684,12 @@ fn build_dock(app: &Application) {
     // to the loaded effect, not a KConfig write or helper process per update.
     let (surface_preview_tx, surface_preview_rx) =
         async_channel::unbounded::<config::SurfaceSettings>();
+    let plate_blur = plate_blur::PlateBlur::spawn();
+    // The thumbnail popup's blur shape follows its own settings as well as the
+    // plate's, so the main loop publishes it (PopupStyle), not the worker.
+    let popup_blur = plate_blur.clone();
     {
         let surface_status_tx = surface_status_tx.clone();
-        let plate_blur = plate_blur::PlateBlur::spawn();
         std::thread::spawn(move || {
             run_better_blur_preview_worker(surface_preview_rx, surface_status_tx, plate_blur)
         });
@@ -808,6 +814,7 @@ fn build_dock(app: &Application) {
     // child's stdin open (replacement specs) and streams NDJSON events back.
     let thumb_session: ThumbSession = Rc::new(RefCell::new(None));
     let thumb_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    let popup_style = Rc::new(PopupStyle::new(thumb_session.clone(), popup_blur, &config.borrow()));
     let stack_open = Rc::new(Cell::new(false));
     let stacks = {
         let view = webview.clone();
@@ -1003,6 +1010,7 @@ fn build_dock(app: &Application) {
         let dialog_host = dialog_host.clone();
         let preset_store = preset_store.clone();
         let thumb_session = thumb_session.clone();
+        let popup_style = popup_style.clone();
         let thumb_gen = thumb_gen.clone();
         let stacks = stacks.clone();
         let anchor = anchor.clone();
@@ -1274,11 +1282,11 @@ fn build_dock(app: &Application) {
                     // The frontend closes a showing stack before asking, so
                     // a request that still finds one showing is stale.
                     if stacks.showing() { return; }
-                    let spec = thumbs_spec_with_tooltip_geometry(spec, &config.borrow());
+                    let spec = thumbs_spec(spec, &config.borrow());
                     show_thumbs(&webview, visibility_manager.dock_surface(), &spec, &thumb_session, &thumb_gen)
                 }
                 bridge::Command::UpdateThumbs { spec } => {
-                    let spec = thumbs_spec_with_tooltip_geometry(spec, &config.borrow());
+                    let spec = thumbs_spec(spec, &config.borrow());
                     update_thumbs(&thumb_session, &spec);
                 }
                 bridge::Command::ThumbAnchor { offset_x } => {
@@ -1348,6 +1356,7 @@ fn build_dock(app: &Application) {
                         &visibility_manager,
                         &dialog_host,
                         &preset_store,
+                        &popup_style,
                     );
                 }
                 bridge::Command::DockMode { mode } => {
@@ -1779,6 +1788,7 @@ fn build_dock(app: &Application) {
             &visibility_manager,
             &dialog_host,
             &preset_store,
+            &popup_style,
         );
     }
 
@@ -1951,6 +1961,7 @@ fn open_settings(
     visibility_manager: &DockVisibilityManager,
     dialog_host: &DialogHost,
     preset_store: &Rc<RefCell<presets::Store>>,
+    popup_style: &Rc<PopupStyle>,
 ) {
     if let Some(session) = slot.borrow().as_ref() {
         session.webview.present();
@@ -1966,6 +1977,8 @@ fn open_settings(
     let layout_preview_dirty = Rc::new(Cell::new(false));
     let behavior_preview_dirty = Rc::new(Cell::new(false));
     let window_preview_dirty = Rc::new(Cell::new(false));
+    // The popup radius in the kwinrc row, written at startup with the rest.
+    let popup_radius_synced = Rc::new(Cell::new(config.borrow().window_previews.corner_radius));
     let files_menu_dirty = Rc::new(Cell::new(false));
     let stacks_dirty = Rc::new(Cell::new(false));
     let settings_applications = settings_application_catalog(
@@ -1989,6 +2002,8 @@ fn open_settings(
         let layout_preview_dirty = layout_preview_dirty.clone();
         let behavior_preview_dirty = behavior_preview_dirty.clone();
         let window_preview_dirty = window_preview_dirty.clone();
+        let popup_radius_synced = popup_radius_synced.clone();
+        let popup_style = popup_style.clone();
         let files_menu_dirty = files_menu_dirty.clone();
         let stacks_dirty = stacks_dirty.clone();
         let settings_applications = settings_applications.clone();
@@ -2022,6 +2037,7 @@ fn open_settings(
                         &surface_preview_tx,
                         &slot,
                         &revision,
+                        &popup_style,
                     );
                     surface_preview_dirty.set(true);
                 }
@@ -2037,6 +2053,7 @@ fn open_settings(
                         &surface_preview_tx,
                         &slot,
                         &revision,
+                        &popup_style,
                     );
                     persist_surface_settings(&config, &surface_sync_tx, &next);
                     surface_preview_dirty.set(false);
@@ -2064,6 +2081,7 @@ fn open_settings(
                         &surface_preview_tx,
                         &slot,
                         &revision,
+                        &popup_style,
                     );
                     persist_surface_settings(&config, &surface_sync_tx, &next);
                     surface_preview_dirty.set(false);
@@ -2166,15 +2184,29 @@ fn open_settings(
                 }
                 bridge::SettingsCommand::PreviewSettingsPreview { patch } => {
                     let mut next = config.borrow().window_previews.clone();
-                    next.apply_patch(&patch);
-                    apply_window_preview_settings(next, &config, &dock_webview, &slot, &revision);
+                    next.apply_patch(&patch, &config.borrow().surfaces.plate);
+                    apply_window_preview_settings(
+                        next,
+                        &config,
+                        &dock_webview,
+                        &slot,
+                        &revision,
+                        &popup_style,
+                    );
                     window_preview_dirty.set(true);
                 }
                 bridge::SettingsCommand::PreviewSettingsCommit { patch } => {
                     let mut next = config.borrow().window_previews.clone();
-                    next.apply_patch(&patch);
-                    apply_window_preview_settings(next, &config, &dock_webview, &slot, &revision);
-                    persist_window_preview_settings(&config);
+                    next.apply_patch(&patch, &config.borrow().surfaces.plate);
+                    apply_window_preview_settings(
+                        next,
+                        &config,
+                        &dock_webview,
+                        &slot,
+                        &revision,
+                        &popup_style,
+                    );
+                    persist_window_preview_settings(&config, &surface_sync_tx, &popup_radius_synced);
                     window_preview_dirty.set(false);
                 }
                 bridge::SettingsCommand::SetPreviewSingle { enabled } => {
@@ -2183,17 +2215,28 @@ fn open_settings(
                     config::save(&config.borrow());
                     settings_changed(&slot, &revision, &config.borrow());
                 }
-                bridge::SettingsCommand::ResetPreviewSettings => {
+                bridge::SettingsCommand::ResetPreviewSettings { target } => {
                     let baseline = baseline_of(&config, &preset_store);
-                    config.borrow_mut().thumb_single_window = baseline.thumb_single_window;
+                    let next = match target {
+                        Some(target) => {
+                            let mut next = config.borrow().window_previews.clone();
+                            next.reset(target, &baseline.window_previews);
+                            next
+                        }
+                        None => {
+                            config.borrow_mut().thumb_single_window = baseline.thumb_single_window;
+                            baseline.window_previews
+                        }
+                    };
                     apply_window_preview_settings(
-                        baseline.window_previews,
+                        next,
                         &config,
                         &dock_webview,
                         &slot,
                         &revision,
+                        &popup_style,
                     );
-                    persist_window_preview_settings(&config);
+                    persist_window_preview_settings(&config, &surface_sync_tx, &popup_radius_synced);
                     window_preview_dirty.set(false);
                 }
                 bridge::SettingsCommand::FilesMenuPreview { patch } => {
@@ -2299,6 +2342,7 @@ fn open_settings(
                             &slot,
                             &revision,
                             &visibility_manager,
+                            &popup_style,
                         );
                         surface_preview_dirty.set(false);
                         layout_preview_dirty.set(false);
@@ -2468,6 +2512,7 @@ fn open_settings(
                         &slot,
                         &revision,
                         &visibility_manager,
+                        &popup_style,
                     );
                     surface_preview_dirty.set(false);
                     layout_preview_dirty.set(false);
@@ -2529,7 +2574,7 @@ fn open_settings(
                 persist_behavior_settings(&config);
             }
             if window_preview_dirty.replace(false) {
-                persist_window_preview_settings(&config);
+                persist_window_preview_settings(&config, &surface_sync_tx, &popup_radius_synced);
             }
             if files_menu_dirty.replace(false) {
                 persist_files_menu_settings(&config);
@@ -2932,6 +2977,7 @@ fn apply_complete_dock_settings(
     settings_slot: &SettingsSlot,
     revision: &Cell<u64>,
     visibility_manager: &DockVisibilityManager,
+    popup_style: &PopupStyle,
 ) {
     settings.normalize();
     {
@@ -2941,6 +2987,7 @@ fn apply_complete_dock_settings(
     }
 
     let current = config.borrow().clone();
+    popup_style.changed(&current);
     sync_surface_helpers(plate, tooltip, &current.surfaces);
     sync_layout_helper(plate, &current.layout);
     surface_send(plate, &format!("mode {}", current.dock_mode));
@@ -2969,9 +3016,12 @@ fn apply_surface_settings(
     surface_preview_tx: &async_channel::Sender<config::SurfaceSettings>,
     settings_slot: &SettingsSlot,
     revision: &Cell<u64>,
+    popup_style: &PopupStyle,
 ) -> config::SurfaceSettings {
     next.normalize();
     config.borrow_mut().surfaces = next.clone();
+    // A popup matching the plate repaints with it (and its tooltip inset).
+    popup_style.changed(&config.borrow());
     sync_surface_helpers(plate, tooltip, &next);
     let _ = surface_preview_tx.try_send(next.clone());
     push_surface_settings(dock_webview, &next);
@@ -2988,6 +3038,7 @@ fn persist_surface_settings(
     let _ = surface_sync_tx.try_send(SurfaceSyncRequest {
         settings: settings.clone(),
         docked: config.borrow().dock_mode.is_docked(),
+        popup_radius: config.borrow().window_previews.corner_radius,
     });
 }
 
@@ -3038,9 +3089,11 @@ fn apply_window_preview_settings(
     dock_webview: &DockView,
     settings_slot: &SettingsSlot,
     revision: &Cell<u64>,
+    popup_style: &PopupStyle,
 ) -> config::WindowPreviewSettings {
     next.normalize();
     config.borrow_mut().window_previews = next.clone();
+    popup_style.changed(&config.borrow());
     push_thumbs_config(dock_webview, &config.borrow());
     settings_changed(settings_slot, revision, &config.borrow());
     next
@@ -3062,8 +3115,19 @@ fn apply_stack_settings(
     settings_changed(settings_slot, revision, &config.borrow());
 }
 
-fn persist_window_preview_settings(config: &Rc<RefCell<config::Config>>) {
+/// Saves, and rewrites the kwinrc thumbnailer row when the popup's corner
+/// radius moved since it was last written (`synced_radius`); size commits
+/// alone never reconfigure the effect.
+fn persist_window_preview_settings(
+    config: &Rc<RefCell<config::Config>>,
+    surface_sync_tx: &async_channel::Sender<SurfaceSyncRequest>,
+    synced_radius: &Cell<f64>,
+) {
     config::save(&config.borrow());
+    let radius = config.borrow().window_previews.corner_radius;
+    if synced_radius.replace(radius) != radius {
+        let _ = surface_sync_tx.try_send(SurfaceSyncRequest::from_config(&config.borrow()));
+    }
 }
 
 fn apply_files_menu_settings(
@@ -4657,6 +4721,69 @@ fn thumbs_spec_with_tooltip_geometry(
     spec
 }
 
+/// A thumbnail popup's open or replacement spec: the tooltip geometry plus its
+/// paint. (Pointed menus share only the geometry.)
+fn thumbs_spec(spec: &serde_json::Value, config: &config::Config) -> serde_json::Value {
+    let mut spec = thumbs_spec_with_tooltip_geometry(spec, config);
+    if let Some(map) = spec.as_object_mut() {
+        map.insert("surface".to_string(), popup_surface(config));
+    }
+    spec
+}
+
+/// The popup's paint, resolved for its painter (thumbnailer/popup.qml, the
+/// Grid panel's TooltipSurface rules): its own glass or the plate's, its own
+/// corner radius, and the tooltip's inset, whose arrow it already wears.
+fn popup_surface(config: &config::Config) -> serde_json::Value {
+    let previews = &config.window_previews;
+    let mut surface = serde_json::to_value(previews.popup_glass(&config.surfaces.plate))
+        .unwrap_or_else(|_| serde_json::json!({}));
+    if let Some(map) = surface.as_object_mut() {
+        map.insert("radius".into(), serde_json::json!(previews.corner_radius));
+        map.insert("inset".into(), serde_json::json!(config.surfaces.tooltip.inset));
+        map.remove("blur_radius");
+    }
+    surface
+}
+
+fn popup_paint(config: &config::Config) -> plate_blur::PopupPaint {
+    let glass = config.window_previews.popup_glass(&config.surfaces.plate);
+    plate_blur::PopupPaint {
+        fill: glass.background_opacity,
+        radius: config.window_previews.corner_radius,
+        exponent: glass.squircle_exponent(),
+        inset: config.surfaces.tooltip.inset,
+    }
+}
+
+/// The thumbnail popup's appearance: its own Window previews settings, or the
+/// dock plate's glass it matches. Every change restyles an open popup in
+/// place and republishes its blur shape; a new popup reads the spec.
+struct PopupStyle {
+    session: ThumbSession,
+    blur: plate_blur::PlateBlur,
+    /// The paint last applied, so a change to anything else (a tooltip or
+    /// icon-shadow slider) neither restyles nor republishes the popup.
+    last: RefCell<serde_json::Value>,
+}
+
+impl PopupStyle {
+    fn new(session: ThumbSession, blur: plate_blur::PlateBlur, config: &config::Config) -> Self {
+        blur.popup(popup_paint(config));
+        Self { session, blur, last: RefCell::new(popup_surface(config)) }
+    }
+
+    fn changed(&self, config: &config::Config) {
+        let surface = popup_surface(config);
+        if *self.last.borrow() == surface {
+            return;
+        }
+        update_thumbs(&self.session, &serde_json::json!({"op": "style", "surface": &surface}));
+        self.blur.popup(popup_paint(config));
+        *self.last.borrow_mut() = surface;
+    }
+}
+
 /// The host owns the runtime switch. Native menus keep their original anchor;
 /// pointed root menus share the tooltip's shape and screen-edge placement.
 /// Either way the dock's menus learn where the tooltip band ends (`tooltipTop`),
@@ -4884,6 +5011,44 @@ mod tooltip_anchor_tests {
             spec["arrow"]["tipRadius"],
             config.surfaces.tooltip.tip_radius
         );
+        // Pointed menus share the geometry but not the popup's paint.
+        assert!(spec.get("surface").is_none());
+    }
+
+    #[test]
+    fn thumbnail_spec_carries_the_popup_paint_with_its_own_radius() {
+        let mut config = crate::config::Config::default();
+        config.surfaces.plate.radius = 32.0;
+        config.surfaces.plate.outline_style = "glass".into();
+        config.surfaces.plate.background_opacity = 0.3;
+        config.surfaces.tooltip.inset = 1.5;
+        config.window_previews.corner_radius = 12.0;
+
+        let spec = super::thumbs_spec(&serde_json::json!({"bottom": 120, "windows": []}), &config);
+        let surface = &spec["surface"];
+        assert_eq!(surface["outline_style"], "glass");
+        assert_eq!(surface["background_opacity"], 0.3);
+        assert_eq!(surface["k"], config.surfaces.plate.k);
+        assert_eq!(surface["radius"], 12.0);
+        assert_eq!(surface["inset"], 1.5);
+        assert!(surface.get("blur_radius").is_none());
+        assert_eq!(spec["arrow"]["height"], config.surfaces.tooltip.arrow_height);
+
+        // An own glass replaces the plate's paint, never the radius.
+        let mut own = config.surfaces.plate.clone();
+        own.background_opacity = 0.55;
+        own.outline_style = "dual".into();
+        config.window_previews.glass = Some(own);
+        let surface = super::popup_surface(&config);
+        assert_eq!(surface["background_opacity"], 0.55);
+        assert_eq!(surface["outline_style"], "dual");
+        assert_eq!(surface["radius"], 12.0);
+
+        let paint = super::popup_paint(&config);
+        assert_eq!(paint.fill, 0.55);
+        assert_eq!(paint.radius, 12.0);
+        assert_eq!(paint.inset, 1.5);
+        assert_eq!(paint.exponent, config.surfaces.plate.squircle_exponent());
     }
 }
 
@@ -7277,6 +7442,7 @@ fn sync_layout_helper(plate: &SurfaceChild, settings: &config::LayoutSettings) {
 fn sync_better_blur_settings(
     settings: &config::SurfaceSettings,
     docked: bool,
+    popup_radius: f64,
 ) -> Result<(), String> {
     let t = &settings.tooltip;
     let values = [
@@ -7321,7 +7487,8 @@ fn sync_better_blur_settings(
         return Err(format!("kreadconfig6 exited with {}", output.status));
     }
     let current = String::from_utf8_lossy(&output.stdout);
-    let overrides = update_dock_blur_overrides(&current, settings.plate.blur_radius, docked);
+    let overrides =
+        update_dock_blur_overrides(&current, settings.plate.blur_radius, popup_radius, docked);
     run_checked(
         "kwriteconfig6",
         &[
@@ -7438,12 +7605,12 @@ fn run_better_blur_preview_worker(
     }
 }
 
-/// Body radius of the thumbnail popup panel (popup.qml `panel.radius`); its
-/// better-blur-dx override pairs it with the `pointed` mask kind so the blur
-/// follows the popup's tooltip-style arrow.
-const THUMB_POPUP_RADIUS: f64 = 10.0;
-
-fn update_dock_blur_overrides(current: &str, radius: f64, docked: bool) -> String {
+/// `popup_radius` is the thumbnail popup's corner (Settings → Window previews →
+/// Popup appearance); its better-blur-dx row pairs it with the `pointed` mask
+/// kind so the blur follows the popup's tooltip-style arrow. The row is the
+/// last fallback: the host publishes the popup's shape over D-Bus
+/// (`plate_blur`), which wins over it.
+fn update_dock_blur_overrides(current: &str, radius: f64, popup_radius: f64, docked: bool) -> String {
     // Better Blur owns the fractional final-composite boundary. The exact-size
     // docked plate therefore needs a distinct mask whose lower radii are zero.
     let plate_mask = if docked { "squircle-flat" } else { "squircle" };
@@ -7471,7 +7638,7 @@ fn update_dock_blur_overrides(current: &str, radius: f64, docked: bool) -> Strin
                 }
                 Some("surfboard-thumbnailer") => {
                     fields.resize(6, String::new());
-                    fields[1] = THUMB_POPUP_RADIUS.to_string();
+                    fields[1] = popup_radius.to_string();
                     fields[5] = "pointed".to_string();
                     thumbs_found = true;
                 }
@@ -7492,7 +7659,7 @@ fn update_dock_blur_overrides(current: &str, radius: f64, docked: bool) -> Strin
     if !thumbs_found {
         lines.push(format!(
             "surfboard-thumbnailer\t{}\t\t\t\tpointed",
-            THUMB_POPUP_RADIUS
+            popup_radius
         ));
     }
     lines.join("\n")
@@ -7519,7 +7686,7 @@ mod surface_settings_tests {
         let current = "zed-editor\t10\t84\t\t\n\
 surfboard-plate\t32\t\t130\t\tsquircle\n\
 surfboard-tooltip\t\t\t\t\t";
-        let updated = update_dock_blur_overrides(current, 27.5, false);
+        let updated = update_dock_blur_overrides(current, 27.5, 10.0, false);
         assert_eq!(
             updated,
             "zed-editor\t10\t84\t\t\n\
@@ -7534,7 +7701,7 @@ surfboard-thumbnailer\t10\t\t\t\tpointed"
     fn settings_override_is_normalized_without_touching_other_fields() {
         let current = "surfboard-settings-surface\t7\t91\t88\t77\tsquircle\n\
 surfboard-plate\t32\t\t\t\tsquircle";
-        let updated = update_dock_blur_overrides(current, 30.0, false);
+        let updated = update_dock_blur_overrides(current, 30.0, 10.0, false);
         assert_eq!(
             updated,
             "surfboard-settings-surface\t20\t91\t88\t77\t\n\
@@ -7547,11 +7714,15 @@ surfboard-thumbnailer\t10\t\t\t\tpointed"
     fn docked_override_flattens_only_the_plate_mask() {
         let current = "surfboard-plate\t32\t\t\t\tsquircle\n\
 surfboard-thumbnailer\t10\t\t\t\tpointed";
-        let docked = update_dock_blur_overrides(current, 32.0, true);
+        let docked = update_dock_blur_overrides(current, 32.0, 10.0, true);
         assert!(docked.contains("surfboard-plate\t32\t\t\t\tsquircle-flat"));
         assert!(docked.contains("surfboard-thumbnailer\t10\t\t\t\tpointed"));
+        // The popup's row follows its own corner radius.
+        let rounder = update_dock_blur_overrides(&docked, 32.0, 14.5, true);
+        assert!(rounder.contains("surfboard-thumbnailer\t14.5\t\t\t\tpointed"));
+        assert!(rounder.contains("surfboard-plate\t32\t\t\t\tsquircle-flat"));
 
-        let floating = update_dock_blur_overrides(&docked, 32.0, false);
+        let floating = update_dock_blur_overrides(&docked, 32.0, 10.0, false);
         assert!(floating.contains("surfboard-plate\t32\t\t\t\tsquircle\n"));
         assert!(!floating.contains("squircle-flat"));
     }

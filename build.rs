@@ -21,6 +21,10 @@ fn main() {
     println!("cargo:rustc-link-lib=gtk4-layer-shell");
 
     build_helper("menu", "surfboard-menu");
+    // The popup compiles in the stacks' tooltip painter (thumbnailer/CMakeLists.txt).
+    for shared in ["tooltippaint.h", "tooltippaint.cpp", "tooltipsurface.h", "tooltipsurface.cpp"] {
+        println!("cargo:rerun-if-changed=stacks/native/{shared}");
+    }
     build_helper("thumbnailer", "surfboard-thumbnailer");
     build_helper("klauncher", "surfboard-klauncher");
     build_helper("dialog", "surfboard-dialog");

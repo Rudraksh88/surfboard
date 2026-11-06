@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   gridGlassBaseline,
+  popupGlassBaseline,
   matchesPlate,
   SELECTION_OPTIONS,
   formatMegabytes,
@@ -28,6 +29,15 @@ test('the Grid glass baseline is its own copy, else the plate it matched', () =>
   const own = { radius: 40 };
   assert.equal(gridGlassBaseline({ grid: { glass: own } }, plate), own);
   assert.equal(gridGlassBaseline(undefined, plate), plate);
+});
+
+test('the popup glass baseline is its own copy, else the plate it matched', () => {
+  const plate = { radius: 28 };
+  assert.equal(popupGlassBaseline({ glass: null, corner_radius: 10 }, plate), plate);
+  assert.equal(popupGlassBaseline({ corner_radius: 10 }, plate), plate);
+  const own = { background_opacity: 0.6 };
+  assert.equal(popupGlassBaseline({ glass: own }, plate), own);
+  assert.equal(popupGlassBaseline(undefined, plate), plate);
 });
 
 test('Match dock plate follows whether the Grid has its own glass', () => {

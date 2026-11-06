@@ -376,7 +376,8 @@ derived from the reactive geometry contract.
 - single-window preview toggle;
 - thumbnail dimensions and spacing;
 - popup timing (owned by Behavior and linked from this page);
-- future thumbnail surface appearance and SDF integration.
+- popup appearance (2026-11-06): its own corner radius, and Match dock plate
+  or its own glass rows ([thumbnail popup](thumbnail-popup.md#appearance-2026-11-06)).
 
 ### Files and menus
 

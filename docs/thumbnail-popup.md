@@ -112,6 +112,10 @@ Settings Preview studio sends normalized changes through the dock frontend in
 the replacement spec, and the running QML helper rebinds its context values so
 an open popup resizes without a dock or helper restart.
 
+Popup appearance (2026-11-06, see "Appearance" below) is persisted beside it:
+`window_previews.glass` (absent: the dock plate's) and
+`window_previews.corner_radius`.
+
 Tooltip interplay: while the popup is open the native tooltip is suppressed
 (`tooltipVisible = false` path); each thumbnail carries its window title, so
 the name information moves into the popup. On dismiss the tooltip may return
@@ -526,3 +530,79 @@ window uuids, which is fine for chrome/geometry work).
   glass refraction every resize frame; a per-class `WindowOverride` toning it
   down for `surfboard-thumbnailer` could cheapen the resize (untried, kwinrc
   experiment, not app code).
+
+## Appearance (2026-11-06)
+
+The popup drew its own Dual look (QML Shapes, fill black 0.5, a dark and a
+white line) whatever style the dock used, so with the plate and tooltip on
+Glass it was the one surface without it. It now has its own appearance
+settings, on the Grid panel's pattern (docs/stacks-settings.md).
+
+**Settings → Window previews → Popup appearance:**
+
+- **Corner radius** (default 10 px, today's; 1–32): always the popup's own.
+  The plate's radius (32 here) looks odd on a popup this size (user), so
+  matching never borrows it. 32 is the painter's ceiling
+  (`tooltippaint.cpp` `Shape::normalized`), so paint and blur agree.
+- **Match dock plate** (on by default): fill, opacity, outline style, Dual
+  colours or Glass rows and squircle character come from Settings → Dock
+  plate. Turning it off starts the popup's own copy from the plate's current
+  values, so nothing changes until it is edited (as the Grid); turning it back
+  on drops the copy. Its rows are the plate's (`PlateRows.qml`) without Blur
+  radius or Corner radius.
+- The group's reset restores both from the active preset
+  (`resetpreviewsettings` with `target: "appearance"`; without a target the
+  message still restores the whole page).
+
+Config: `window_previews.glass` (absent or null = matching, else a full
+`surfaces.plate`-shaped object whose radius fields are unused) and
+`window_previews.corner_radius`. Configs and presets from before load as
+matching at 10 px.
+
+**Painter.** `popup.qml` paints with the stacks' `TooltipSurface` (the dock
+tooltip's cairo painter and arrow equations), set up exactly as the Grid's
+`PlatePanel`: plate rules, glass light carried into the pointer, the tooltip's
+arrow and inset. The two sources (`stacks/native/tooltippaint.*`,
+`tooltipsurface.*`) are compiled into the helper (thumbnailer/CMakeLists.txt,
+cairo via pkg-config) instead of loading the KIO-linked stacks module into a
+helper spawned per hover; `build.rs` watches them. `arrowDrawnCx`, the blur
+metadata's pointer centre, uses the painter's clamp with the same radius and
+inset. Plate rules mean Dual too takes the squircle K (the old Shapes path
+drew circles), as the Grid does.
+
+**Paint delivery.** The host resolves the paint (src/main.rs `popup_surface`:
+own glass or the plate's, in the plate's keys, plus `radius` and the tooltip's
+`inset`) into every open/replacement spec (`thumbs_spec`; pointed menus share
+only the geometry). `PopupStyle` sends `{op:"style",surface}` to an open popup
+whenever the paint changes: a Window previews edit, a plate edit while
+matching, a preset load. It compares against the last paint, so unrelated
+sliders send nothing.
+
+**Blur.** `plate_blur.rs` publishes `surfboard-thumbnailer` as
+`alpha-threshold` at the popup's fill when the effect reports
+`alpha-threshold-rim` and its alpha mask is on: the blur is the popup's own
+painted pixels at any radius and corner shape, the rule the Grid panel uses
+with the same painter. Otherwise it publishes `pointed` with the popup's
+radius, the superellipse exponent matched to its K, and the inset (the arrow
+stays mined from the popup's two-rect region); an effect without published
+shapes keeps the kwinrc `pointed` row, whose radius now follows the setting
+(rewritten only when the radius changes). Published shapes are re-sent on the
+effect's `surfaceShapesReset`.
+
+**Evidence (headless rig, `~/dev/surfboard-grid-rig/thumbglass/`, run
+`iconglass/runs/thumbs1`).** The real helper fed the user's plate glass as the
+host sends it, one shot per published shape, then live restyles over stdin:
+Glass, the alpha path, the pointed fallback and the kwinrc row all draw the
+popup with the frost inside its outline at the corners and pointer (8×
+zooms); radius 16 and a Dual restyle repaint the open popup in place. The
+helper logs nothing but the expected stream failures for the rig's fake
+window ids. Full repaint cost (`paintbench`, the painter alone, median of 60,
+at 1.5): Glass 1.1 / 2.0 / 3.3 ms for 1 / 2 / 4 windows, Dual 0.3 / 0.5 /
+1.0 ms; it runs at open and on each frame of a width animation (a window
+added or removed while open), where the old Shapes path cost no CPU. Pointer
+moves repaint only the pointer's band.
+
+**Limitations.** Corner exactness was judged by zoomed shots over a photo, not
+the per-pixel coverage solve; the alpha path is the one measured exact on the
+Grid panel (docs/squircle-surfaces.md). The pointed fallback's superellipse
+approximates the cubic corner. Not yet verified live (needs the package).

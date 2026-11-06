@@ -1,8 +1,9 @@
 import QtQuick
 import "../controls"
 
-// The plate's glass rows (PlateRows.svelte): Appearance → Dock plate, and the
-// Grid's own glass under Stacks. The caller gives the channel path.
+// The plate's glass rows (PlateRows.svelte): Appearance → Dock plate, the
+// Grid's own glass under Stacks and the thumbnail popup's under Window
+// previews. The caller gives the channel path.
 Column {
     id: rows
 
@@ -15,6 +16,8 @@ Column {
     property string outlineHint: "Outline drawn around the dock plate"
     property bool outlinePhotos: false
     property bool blurRadius: true
+    // The thumbnail popup keeps its corner radius outside its glass.
+    property bool radiusRow: true
     // a hairline above the first row when rows come before these
     readonly property bool continues: parent && parent.visibleChildren[0] !== rows
 
@@ -61,7 +64,7 @@ Column {
         channel: rows.channel; path: rows.path
         key: "glass_outer_corner_reach"; label: "Corner reach"; hint: "How far the darker sides wrap"
         min: 0; max: 1; step: 0.01 }
-    SliderRow { source: rows.plate; base: rows.base; channel: rows.channel; path: rows.path
+    SliderRow { visible: rows.radiusRow; source: rows.plate; base: rows.base; channel: rows.channel; path: rows.path
         key: "radius"; label: "Corner radius"; hint: "Rounding of the " + rows.subject
         min: 1; max: 64; step: 0.5; unit: "px" }
     SliderRow { visible: rows.blurRadius; source: rows.plate; base: rows.base; channel: rows.channel; path: rows.path

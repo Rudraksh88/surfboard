@@ -722,3 +722,17 @@ of a minimized, maximized window, each sending exactly its pick.
 
 Rig run `nits2-a` (with `nits-top2` before); `thumbglass/profile.py` reads
 luma along a row or column of a shot.
+
+### Order and Unminimize (2026-11-07, release 116)
+
+- **Order.** Close, maximize (restore), minimize (unminimize): QuickLook's,
+  the zoom button second.
+- **Unminimize.** A plain up chevron, as wide as the minimize bar and
+  centred, in the cross's 1.6 unit round-capped stroke. A solid triangle
+  over the bar read as eject, a chevron over the bar as home.
+- **Erase pill.** 8 px proud of the buttons (was 7), feathered over 10 px
+  (was 8).
+
+Rig runs `nits3-a` (minimized, maximized: close, restore, unminimize; the
+three clicks sent close:, maximize:, minimize: in that order), `nits3-b`
+and `nits3-c` (the chevron alone).

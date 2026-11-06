@@ -59,9 +59,10 @@ float glyphDistance(vec2 p)
     if (glyph < 3.5) // restore: pointing in, corners meeting at the centre
         return min(triangle(p, vec2(7.85), vec2(3.4, 7.85), vec2(7.85, 3.4)),
                    triangle(p, vec2(8.15), vec2(12.6, 8.15), vec2(8.15, 12.6)));
-    // unminimize: back up off the minimize bar, a zoom-style triangle over it
-    return min(triangle(p, vec2(8.0, 4.0), vec2(11.6, 8.6), vec2(4.4, 8.6)),
-               segment(p, vec2(4.6, 11.0), vec2(11.4, 11.0), stroke));
+    // unminimize: an up chevron as wide as the minimize bar, centred (a
+    // triangle over the bar read as eject, a chevron over it as home)
+    return min(segment(p, vec2(4.6, 9.7), vec2(8.0, 6.3), stroke),
+               segment(p, vec2(8.0, 6.3), vec2(11.4, 9.7), stroke));
 }
 
 float coverage(float d)

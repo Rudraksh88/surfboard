@@ -459,9 +459,9 @@ Rectangle {
                         layer.effect: ShaderEffect {
                             property size size: Qt.size(titleText.width, titleText.height)
                             // The buttons' pill, proud of them by about a
-                            // character's width less the feather.
-                            property rect pill: Qt.rect(buttons.x - 7, 0, buttons.width + 14, titleText.height)
-                            property real feather: 8
+                            // character's width.
+                            property rect pill: Qt.rect(buttons.x - 8, 0, buttons.width + 16, titleText.height)
+                            property real feather: 10
                             property real erase: buttons.opacity
                             property real contrast: panel.titleContrast
                             property real brightness: panel.titleBrightness
@@ -488,18 +488,19 @@ Rectangle {
                             allowed: tile.closeable
                             onActivated: host.closeWindow(tile.uuid)
                         }
+                        // QuickLook's order: close, zoom, then minimize.
+                        WindowButton {
+                            id: maximizeButton
+                            kind: tile.maximized ? "restore" : "maximize"
+                            allowed: tile.maximizable
+                            onActivated: host.toggleMaximized(tile.uuid)
+                        }
                         // Minimized windows get Unminimize in its place.
                         WindowButton {
                             id: minimizeButton
                             kind: tile.minimized ? "unminimize" : "minimize"
                             allowed: tile.minimized || tile.minimizable
                             onActivated: host.toggleMinimized(tile.uuid)
-                        }
-                        WindowButton {
-                            id: maximizeButton
-                            kind: tile.maximized ? "restore" : "maximize"
-                            allowed: tile.maximizable
-                            onActivated: host.toggleMaximized(tile.uuid)
                         }
                     }
                 }

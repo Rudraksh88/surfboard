@@ -150,6 +150,13 @@ region track `card.x/y`, so they follow the drag.
   `enableBackgroundContrast` with **centroid-inward point rounding**, empty-
   region teardown, region re-derived on every width/height/scale change, and
   the `{0,32,120,350}`ms post-map retry ladder. Needs KF6 KWindowSystem.
+  **Release 111:** since Better Blur DX's global alpha mask (2026-09-19), a
+  window that asks for blur itself gets its region's bounding box carved by
+  its own alpha. The card's soft shadow then filled the corners with frost
+  (square blur corners). The host now publishes kind `region` for
+  `surfboard-dialog` over D-Bus while that mask is on (`src/plate_blur.rs`),
+  so the polygon is the blur shape again. Its 1 px steps fall under the
+  card's dark outline (rig, `iconglass/session-dialog.sh`).
 - Pixel grid: snap card size, shadow margin, and placement margins to grid 4
   (`snapUp`/`snapNear`); anchor Top+Left with explicit margins, centre
   computed manually with the macdialog 16%-of-screen-height upward bias.

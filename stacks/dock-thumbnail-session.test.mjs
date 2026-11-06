@@ -27,8 +27,44 @@ test('window projection includes every live field that changes popup presentatio
     windows: [{ uuid: 'a', title: '', minimized: 1, active: 0 }],
   };
   assert.deepEqual(buildThumbnailWindows(group), [
-    { uuid: 'a', title: 'Fallback', minimized: true, active: false },
+    {
+      uuid: 'a', title: 'Fallback', minimized: true, active: false,
+      maximized: false, closeable: true, minimizable: true, maximizable: true,
+    },
   ]);
+  const locked = {
+    name: 'App',
+    windows: [{ uuid: 'b', title: 'B', maximized: 1, closeable: false, minimizable: false, maximizable: false }],
+  };
+  assert.deepEqual(buildThumbnailWindows(locked), [
+    {
+      uuid: 'b', title: 'B', minimized: false, active: false,
+      maximized: true, closeable: false, minimizable: false, maximizable: false,
+    },
+  ]);
+});
+
+test('window buttons resolve to minimize and a maximize toggle, within capabilities', () => {
+  const session = { token: 't', key: 'tile', g: { app_id: 'app', windows: [{ uuid: 'a' }, { uuid: 'b' }, { uuid: 'c' }] } };
+  const current = {
+    key: 'tile',
+    app_id: 'app',
+    windows: [
+      { uuid: 'a', maximized: false },
+      { uuid: 'b', maximized: true, minimized: true },
+      { uuid: 'c', minimizable: false, maximizable: false },
+    ],
+  };
+  const pick = (id) => resolveThumbnailPick(session, 't', id, [current], keyOf);
+  assert.deepEqual(pick('minimize:a'), { type: 'minimize', uuid: 'a' });
+  assert.deepEqual(pick('maximize:a'), { type: 'windowstate', uuid: 'a', state: 'maximized', on: true });
+  assert.deepEqual(pick('maximize:b'), { type: 'windowstate', uuid: 'b', state: 'maximized', on: false });
+  // Already minimized, or not allowed: nothing is sent.
+  assert.equal(pick('minimize:b'), null);
+  assert.equal(pick('minimize:c'), null);
+  assert.equal(pick('maximize:c'), null);
+  assert.equal(pick('maximize:unknown'), null);
+  assert.equal(resolveThumbnailPick(session, 'stale', 'minimize:a', [current], keyOf), null);
 });
 
 test('complete spec key changes for geometry as well as window state', () => {

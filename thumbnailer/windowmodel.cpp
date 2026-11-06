@@ -27,6 +27,14 @@ QVariant WindowModel::data(const QModelIndex &index, int role) const
         return r.node;
     case FailedRole:
         return r.failed;
+    case MaximizedRole:
+        return r.maximized;
+    case CloseableRole:
+        return r.closeable;
+    case MinimizableRole:
+        return r.minimizable;
+    case MaximizableRole:
+        return r.maximizable;
     }
     return {};
 }
@@ -42,6 +50,10 @@ QHash<int, QByteArray> WindowModel::roleNames() const
         {SerialRole, QByteArrayLiteral("serial")},
         {NodeRole, QByteArrayLiteral("node")},
         {FailedRole, QByteArrayLiteral("failed")},
+        {MaximizedRole, QByteArrayLiteral("maximized")},
+        {CloseableRole, QByteArrayLiteral("closeable")},
+        {MinimizableRole, QByteArrayLiteral("minimizable")},
+        {MaximizableRole, QByteArrayLiteral("maximizable")},
     };
 }
 
@@ -87,13 +99,21 @@ QStringList WindowModel::sync(const QList<WindowRow> &next)
         }
         WindowRow &row = m_rows[target];
         if (row.title != n.title || row.minimized != n.minimized || row.active != n.active
-            || row.appIcon != n.appIcon) {
+            || row.appIcon != n.appIcon || row.maximized != n.maximized
+            || row.closeable != n.closeable || row.minimizable != n.minimizable
+            || row.maximizable != n.maximizable) {
             row.title = n.title;
             row.minimized = n.minimized;
             row.active = n.active;
             row.appIcon = n.appIcon;
+            row.maximized = n.maximized;
+            row.closeable = n.closeable;
+            row.minimizable = n.minimizable;
+            row.maximizable = n.maximizable;
             const QModelIndex idx = index(target);
-            Q_EMIT dataChanged(idx, idx, {TitleRole, MinimizedRole, ActiveRole, AppIconRole});
+            Q_EMIT dataChanged(idx, idx,
+                               {TitleRole, MinimizedRole, ActiveRole, AppIconRole, MaximizedRole,
+                                CloseableRole, MinimizableRole, MaximizableRole});
         }
     }
     return added;

@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick WaylandClient)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick WaylandClient ShaderTools)
 find_package(LayerShellQt REQUIRED)
 find_package(KF6WindowSystem REQUIRED)
 # Provides PLASMA_WAYLAND_PROTOCOLS_DIR; the zkde screencast client is generated
@@ -26,6 +26,10 @@ add_executable(surfboard-thumbnailer
   ${STACKS_NATIVE}/tooltippaint.h ${STACKS_NATIVE}/tooltippaint.cpp
   ${STACKS_NATIVE}/tooltipsurface.h ${STACKS_NATIVE}/tooltipsurface.cpp)
 target_include_directories(surfboard-thumbnailer PRIVATE ${STACKS_NATIVE})
+# Tile frames and captures cut to the popup's concentric squircle (popup.qml).
+qt_add_shaders(surfboard-thumbnailer "thumbnailer-shaders"
+  PREFIX "/"
+  FILES shaders/squircle.frag shaders/frame.frag)
 qt6_generate_wayland_protocol_client_sources(surfboard-thumbnailer
   FILES ${PLASMA_WAYLAND_PROTOCOLS_DIR}/zkde-screencast-unstable-v1.xml)
 target_link_libraries(surfboard-thumbnailer

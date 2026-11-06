@@ -10,9 +10,12 @@
 //   {"event":"hover","inside":bool,"token":t} pointer entered/left the popup
 //   {"event":"pick","id":"activate:<uuid>","token":t}
 //   {"event":"pick","id":"close:<uuid>","token":t}    (popup stays open)
+//   {"event":"pick","id":"minimize:<uuid>","token":t} (popup stays open)
+//   {"event":"pick","id":"maximize:<uuid>","token":t} (toggle; popup stays open)
 //
 // Spec: { token, offsetX, arrowOffsetX, bottom, icon, thumbnailWidth, thumbnailHeight,
-//         tileGap, panelPadding, windows: [{uuid,title,minimized,icon?}] }
+//         tileGap, panelPadding, windows: [{uuid,title,minimized,active,maximized,
+//         closeable,minimizable,maximizable,icon?}] }
 //   offsetX = tile REST-center x relative to screen center (stable popup body);
 //   arrowOffsetX = live VISUAL-center x (moving pointer only); bottom = px from
 //   screen bottom to popup bottom. Later {op:"anchor",arrowOffsetX} lines move
@@ -95,6 +98,20 @@ public:
     {
         emitEvent({{QStringLiteral("event"), QStringLiteral("pick")},
                    {QStringLiteral("id"), QStringLiteral("close:") + uuid},
+                   {QStringLiteral("token"), token}});
+    }
+    Q_INVOKABLE void minimizeWindow(const QString &uuid)
+    {
+        emitEvent({{QStringLiteral("event"), QStringLiteral("pick")},
+                   {QStringLiteral("id"), QStringLiteral("minimize:") + uuid},
+                   {QStringLiteral("token"), token}});
+    }
+    // Maximize, or restore a maximized window: the dock flips the state it
+    // knows, so a stale popup cannot send the wrong direction.
+    Q_INVOKABLE void toggleMaximized(const QString &uuid)
+    {
+        emitEvent({{QStringLiteral("event"), QStringLiteral("pick")},
+                   {QStringLiteral("id"), QStringLiteral("maximize:") + uuid},
                    {QStringLiteral("token"), token}});
     }
     Q_INVOKABLE void hovered(bool inside)
@@ -220,6 +237,10 @@ static Spec parseSpec(const QString &text)
         row.title = w.value(QStringLiteral("title")).toString();
         row.minimized = w.value(QStringLiteral("minimized")).toBool();
         row.active = w.value(QStringLiteral("active")).toBool();
+        row.maximized = w.value(QStringLiteral("maximized")).toBool();
+        row.closeable = w.value(QStringLiteral("closeable")).toBool(true);
+        row.minimizable = w.value(QStringLiteral("minimizable")).toBool(true);
+        row.maximizable = w.value(QStringLiteral("maximizable")).toBool(true);
         row.appIcon = w.value(QStringLiteral("icon")).toString(groupIcon);
         if (!row.uuid.isEmpty())
             s.windows.append(row);

@@ -12,12 +12,18 @@ export function isThumbnailEligible(
   return (group.windows?.length ?? 0) >= (singleWindow ? 1 : 2);
 }
 
+// The popup's window buttons read the same capability bits as the context
+// menu: a missing bit (an older task stream) leaves the button usable.
 export function buildThumbnailWindows(group) {
   return group.windows.map((window) => ({
     uuid: window.uuid,
     title: window.title || group.name,
     minimized: Boolean(window.minimized),
     active: Boolean(window.active),
+    maximized: Boolean(window.maximized),
+    closeable: window.closeable !== false,
+    minimizable: window.minimizable !== false,
+    maximizable: window.maximizable !== false,
   }));
 }
 
@@ -49,6 +55,22 @@ export function resolveThumbnailPick(session, token, id, tiles, keyOf) {
     const uuid = id.slice('close:'.length);
     const window = windows.find((candidate) => candidate.uuid === uuid);
     return window && window.closeable !== false ? { type: 'close', uuid } : null;
+  }
+  // Minimize and maximize keep the popup open, like close. Maximize flips the
+  // state the dock knows now, so a popup a beat behind cannot undo it.
+  if (id.startsWith('minimize:')) {
+    const uuid = id.slice('minimize:'.length);
+    const window = windows.find((candidate) => candidate.uuid === uuid);
+    return window && window.minimizable !== false && !window.minimized
+      ? { type: 'minimize', uuid }
+      : null;
+  }
+  if (id.startsWith('maximize:')) {
+    const uuid = id.slice('maximize:'.length);
+    const window = windows.find((candidate) => candidate.uuid === uuid);
+    return window && window.maximizable !== false
+      ? { type: 'windowstate', uuid, state: 'maximized', on: !window.maximized }
+      : null;
   }
   return null;
 }

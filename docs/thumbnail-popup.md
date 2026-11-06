@@ -605,4 +605,51 @@ moves repaint only the pointer's band.
 **Limitations.** Corner exactness was judged by zoomed shots over a photo, not
 the per-pixel coverage solve; the alpha path is the one measured exact on the
 Grid panel (docs/squircle-surfaces.md). The pointed fallback's superellipse
-approximates the cubic corner. Not yet verified live (needs the package).
+approximates the cubic corner. User-verified live in release 112.
+
+### Tiles (2026-11-06, release 113)
+
+The user's nits after release 112, all in `popup.qml` unless noted:
+
+- **Concentric corners.** A tile's corner is the popup's radius less how far
+  the tile sits inside the popup's painted edge (`pad − inset`), at least
+  4 px, the radius tiles had before: 19 px popup, 12 px padding → 8 px. Its
+  shape is the popup's squircle, a superellipse whose exponent matches the
+  popup's cubic K at the 45° point, the same match the pointed blur mask
+  uses; at these radii the two differ by well under 0.1 device px. The
+  capture is cut to that squircle at its own fitted rect
+  (`shaders/squircle.frag`, a layer effect), the tile's background and ring
+  are one more shader (`shaders/frame.frag`). Color uniforms reach a
+  ShaderEffect premultiplied already.
+- **Centring (measured).** KPipeWire fits and centres the stream in whole
+  logical pixels (`calculatePaintedRect`: `boundingRect().toRect()`,
+  `QSize::scaled`, `QRect::moveCenter`, checked in its 6.8 source), and the
+  tiles themselves sat on half device pixels at 1.5 (333 px → 499.5). Now
+  tile sizes, the row and every capture rect are snapped to the device grid,
+  and the PipeWireSourceItem keeps the stream's own size (so it paints its
+  whole bounds) under a scale onto the fitted rect. Rig, real streams, gaps
+  from capture to tile edge in device px: single window 25 / 25 left-right
+  and 1 / 2 top-bottom before, 22 / 22 and 0 / 0 after; two windows 22 / 22
+  and 156 / 155 (an odd total) with 0 / 0 vertically, capture edges on whole
+  pixels.
+- **Hover / active outline.** A 2 px ring just outside the tile, concentric
+  with it, instead of a border inside the box: the capture used to cover
+  part of it, so it read grey over the capture and light elsewhere, and the
+  capture's square corners showed past the rounded border.
+- **Window buttons.** QuickLook style: close, minimize and maximize (restore
+  while maximized), light discs with the glyph knocked out in dark, at the
+  start of the title row while the tile is hovered; the title keeps their
+  room on both sides so it never re-elides. A button the window does not
+  allow (capability bits from the task stream, `buildThumbnailWindows`) is
+  faded and inert; minimize is off while minimized. Picks `minimize:` and
+  `maximize:` (thumbnailer/main.cpp) resolve in the dock
+  (`thumbnail-session.mjs`) to `minimize` and a `windowstate` maximized
+  toggle from the state the dock knows; the popup stays open. Middle click
+  still closes, a click elsewhere on the tile still activates. Chosen over a
+  pill of buttons on the capture: nothing covers the live image and no extra
+  blur pass is needed.
+
+Rig: `~/dev/surfboard-grid-rig/thumbglass/session-live.sh` (two fixture
+windows or `SINGLE=1`, real streams; `CLICKS=`, `MAXIMIZED=1`) and
+`measure.py`; runs `live-base1`, `live-new2`, `live-single-*`, `live-new3`
+(each button sent exactly its pick), `live-restore`.

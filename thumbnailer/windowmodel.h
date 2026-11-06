@@ -15,6 +15,13 @@ struct WindowRow
     QString appIcon; // icon for the placeholder (data: URI or theme name)
     bool minimized = false;
     bool active = false; // outline tracks the active window during scroll-cycle
+    // Window buttons: the maximize button shows Restore while maximized, and
+    // a button the window does not allow is drawn disabled. Defaults keep a
+    // spec without these fields fully clickable.
+    bool maximized = false;
+    bool closeable = true;
+    bool minimizable = true;
+    bool maximizable = true;
     quint64 serial = 0; // authoritative PipeWire identity from protocol v6
     quint32 node = 0;   // compatibility fallback for compositors below v6
     bool failed = false; // stream_window failed -> permanent placeholder
@@ -33,6 +40,10 @@ public:
         SerialRole,
         NodeRole,
         FailedRole,
+        MaximizedRole,
+        CloseableRole,
+        MinimizableRole,
+        MaximizableRole,
     };
 
     using QAbstractListModel::QAbstractListModel;

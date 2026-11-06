@@ -1,12 +1,14 @@
 // Thumbnail popup scene. Context properties from main.cpp:
-//   windowModel  - WindowModel (uuid/title/appIcon/minimized/active/serial/node/failed)
-//   host         - Host bridge: activate(uuid), closeWindow(uuid), hovered(bool)
+//   windowModel  - WindowModel (uuid/title/appIcon/minimized/active/maximized/
+//                  closeable/minimizable/maximizable/serial/node/failed)
+//   host         - Host bridge: activate(uuid), closeWindow(uuid),
+//                  minimizeWindow(uuid), toggleMaximized(uuid), hovered(bool)
 //   maxRowWidth  - px cap for the tile row (tiles shrink uniformly beyond it)
 //   thumbnailWidth/thumbnailHeight/thumbnailGap/thumbnailPadding - live geometry
-// Thumbnails render into uniform configured tiles (PipeWireSourceItem
-// letterboxes via its own aspect handling), so the popup never reflows when
-// first frames or stream sizes arrive; the app icon placeholder crossfades out
-// per tile.
+// Thumbnails render into uniform configured tiles on the device grid, each
+// capture fitted and centred here (not by PipeWireSourceItem) and cut to the
+// tile's concentric squircle, so the popup never reflows when first frames or
+// stream sizes arrive; the app icon placeholder crossfades out per tile.
 //
 // Size animation note (settled by eye, 2026-07-11): animating the window
 // itself resizes the layer surface per frame — compositor-paced, not a full
@@ -16,6 +18,7 @@
 // reads worse than the slower-but-coherent whole-surface animation.
 
 import QtQuick
+import QtQuick.Shapes
 import org.kde.pipewire as PW
 import QtQuick.Effects
 import Surfboard.Thumbnailer
@@ -45,17 +48,30 @@ Rectangle {
     readonly property real pointerShoulder: arrowShoulder
     readonly property real pointerTipRadius: arrowTipRadius
 
+    // Tiles sit on whole device pixels (1.5 here: a 333 px tile is 499.5 px),
+    // so their frames and captures land crisp and centred; see snap().
+    readonly property real dpr: Window.window ? Window.window.devicePixelRatio : 1
+    function snap(v) { return Math.round(v * dpr) / dpr }
+    function snapDown(v) { return Math.floor(v * dpr + 1e-6) / dpr }
+
     readonly property real baseTileW: thumbnailWidth
     readonly property real baseTileH: thumbnailHeight
-    readonly property real tileGap: thumbnailGap
+    readonly property real tileGap: snap(thumbnailGap)
     readonly property real pad: thumbnailPadding
     readonly property real titleH: 20
     readonly property real titlePad: 14 // left/right inset on the title text
     readonly property int n: repeater.count
     readonly property real naturalRowW: n * baseTileW + Math.max(0, n - 1) * tileGap
     readonly property real shrink: Math.min(1, (maxRowWidth - 2 * pad) / Math.max(1, naturalRowW))
-    readonly property real tileW: baseTileW * shrink
-    readonly property real tileH: baseTileH * shrink
+    readonly property real tileW: snapDown(baseTileW * shrink)
+    readonly property real tileH: snapDown(baseTileH * shrink)
+    // Concentric corners: a tile's corner is the popup's, shrunk by how far
+    // the tile sits inside the popup's painted edge (its padding, less the
+    // painter's inset), and the same squircle (exponent matched to the
+    // popup's cubic K, as its pointed blur mask is). 4 px at least, the
+    // radius tiles had before, so small popups keep soft corners.
+    readonly property real tileRadius: Math.max(4, radius - (pad - inset))
+    readonly property real cornerExponent: -Math.LN2 / Math.log(0.5 + 0.375 * paintValue("k", 0.8))
 
     // Once shown, the popup only ever grows, never shrinks: closing an end tile
     // would otherwise pull the surface out from under the pointer -> hover-exit
@@ -225,9 +241,57 @@ Rectangle {
         }
     }
 
+    // A QuickLook-style window button: a light disc with the glyph knocked
+    // out in dark. Inert (and faded) where the window does not allow it.
+    component WindowButton: Item {
+        id: button
+        property string kind: "close"
+        property bool allowed: true
+        readonly property bool hovered: buttonHover.hovered
+        signal activated()
+        width: 16
+        height: 16
+        Rectangle {
+            anchors.fill: parent
+            radius: width / 2
+            color: Qt.rgba(1, 1, 1, !button.allowed ? 0.2 : buttonHover.hovered ? 0.85 : 0.55)
+            Behavior on color { ColorAnimation { duration: 120 } }
+        }
+        Shape {
+            anchors.fill: parent
+            preferredRendererType: Shape.CurveRenderer
+            // Opaque glyph faded as one layer: the close cross's two strokes
+            // would otherwise double up where they cross.
+            opacity: button.allowed ? 0.62 : 0.3
+            layer.enabled: true
+            layer.smooth: true
+            ShapePath {
+                // close and minimize are strokes, the zoom triangles fills
+                readonly property bool lines: button.kind === "close" || button.kind === "minimize"
+                strokeColor: lines ? "black" : "transparent"
+                strokeWidth: lines ? 1.6 : 0
+                fillColor: lines ? "transparent" : "black"
+                capStyle: ShapePath.RoundCap
+                PathSvg {
+                    path: button.kind === "close" ? "M 5.4 5.4 L 10.6 10.6 M 10.6 5.4 L 5.4 10.6"
+                        : button.kind === "minimize" ? "M 4.6 8 L 11.4 8"
+                        // maximize: two corner triangles pointing out; restore: in
+                        : button.kind === "maximize" ? "M 4.4 4.4 L 9.2 4.4 L 4.4 9.2 Z M 11.6 11.6 L 6.8 11.6 L 11.6 6.8 Z"
+                        : "M 7.6 7.6 L 3.4 7.6 L 7.6 3.4 Z M 8.4 8.4 L 12.6 8.4 L 8.4 12.6 Z"
+                }
+            }
+        }
+        HoverHandler { id: buttonHover }
+        TapHandler {
+            enabled: button.allowed
+            onTapped: button.activated()
+        }
+    }
+
     Row {
         id: row
-        anchors.horizontalCenter: parent.horizontalCenter
+        // On the device grid, like the tiles, so every frame lands crisp.
+        x: panel.snap((panel.width - width) / 2)
         y: panel.pad
         spacing: panel.tileGap
 
@@ -247,6 +311,10 @@ Rectangle {
                 required property var serial
                 required property int node
                 required property bool failed
+                required property bool maximized
+                required property bool closeable
+                required property bool minimizable
+                required property bool maximizable
 
                 // hover/click cover the WHOLE tile (thumbnail + title)
                 HoverHandler { id: tileHover }
@@ -255,8 +323,9 @@ Rectangle {
                     acceptedButtons: Qt.LeftButton | Qt.MiddleButton
                     onTapped: (eventPoint, button) => {
                         // stacked TapHandlers BOTH fire on one release (Qt
-                        // passive grabs): a ✕ click must not also activate
-                        if (closeHover.hovered)
+                        // passive grabs): a window button's click must not
+                        // also activate
+                        if (buttons.hovered)
                             return;
                         if (button === Qt.MiddleButton)
                             host.closeWindow(tile.uuid);
@@ -265,35 +334,81 @@ Rectangle {
                     }
                 }
 
-                Rectangle {
-                    id: thumbBox
+                Item {
+                    id: frame
                     width: panel.tileW
                     height: panel.tileH
-                    radius: 4
-                    clip: true
-                    color: Qt.rgba(1, 1, 1, 0.08)
-                    border.width: 0
-                    // opacity: tile.minimized ? 0.55 : 1.0
-                    opacity: 1
+                    // The hover / active ring's width, drawn just outside the
+                    // frame so it never lies over the capture.
+                    readonly property real ringWidth: 2
 
-                    PW.PipeWireSourceItem {
-                        id: pwSource
-                        anchors.fill: parent
-                        anchors.margins: 1
-                        visible: (tile.serial > 0 || tile.node > 0) && !tile.failed
-                        // v6 serial is stable across aggressive PipeWire node-id
-                        // reuse. Never let the later `created(node)` event replace
-                        // an already-bound serial stream; nodeId is pre-v6 fallback.
-                        objectSerial: tile.serial > 0 ? tile.serial : 0
-                        nodeId: tile.serial > 0 ? 0 : (tile.node > 0 ? tile.node : 0)
-                        opacity: ready ? 1 : 0
+                    ShaderEffect {
+                        x: -frame.ringWidth
+                        y: -frame.ringWidth
+                        width: frame.width + 2 * frame.ringWidth
+                        height: frame.height + 2 * frame.ringWidth
+                        property size size: Qt.size(width * panel.dpr, height * panel.dpr)
+                        property real inset: frame.ringWidth * panel.dpr
+                        property real radius: panel.tileRadius * panel.dpr
+                        property real exponent: panel.cornerExponent
+                        property real ringWidth: frame.ringWidth * panel.dpr
+                        property color fill: Qt.rgba(1, 1, 1, 0.08)
+                        property color ring: tileHover.hovered ? Qt.rgba(1, 1, 1, 0.32)
+                                           : tile.active       ? Qt.rgba(1, 1, 1, 0.22)
+                                                               : Qt.rgba(1, 1, 1, 0)
+                        Behavior on ring { ColorAnimation { duration: 120 } }
+                        fragmentShader: "qrc:/shaders/frame.frag.qsb"
+                    }
+
+                    // The capture, letterboxed here rather than by
+                    // PipeWireSourceItem: KPipeWire fits and centres the stream in
+                    // whole logical pixels (QRect::moveCenter), up to one logical
+                    // pixel off-centre. Its item keeps the stream's own size, so
+                    // it paints its full bounds, and a scale maps it onto this
+                    // rect, centred on the device grid; the rect is then cut to
+                    // the tile's squircle (shaders/squircle.frag).
+                    Item {
+                        id: capture
+                        readonly property size stream: pwSource.streamSize
+                        readonly property bool sized: stream.width > 0 && stream.height > 0
+                        readonly property real fit: sized
+                            ? Math.min(frame.width / stream.width, frame.height / stream.height) : 0
+                        width: panel.snap(stream.width * fit)
+                        height: panel.snap(stream.height * fit)
+                        x: panel.snap((frame.width - width) / 2)
+                        y: panel.snap((frame.height - height) / 2)
+                        opacity: pwSource.ready ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: 160 } }
+                        layer.enabled: sized && pwSource.visible
+                        layer.effect: ShaderEffect {
+                            property size size: Qt.size(capture.width * panel.dpr, capture.height * panel.dpr)
+                            property real radius: panel.tileRadius * panel.dpr
+                            property real exponent: panel.cornerExponent
+                            fragmentShader: "qrc:/shaders/squircle.frag.qsb"
+                        }
+
+                        PW.PipeWireSourceItem {
+                            id: pwSource
+                            width: capture.stream.width
+                            height: capture.stream.height
+                            transform: Scale {
+                                xScale: capture.sized ? capture.width / capture.stream.width : 0
+                                yScale: capture.sized ? capture.height / capture.stream.height : 0
+                            }
+                            visible: (tile.serial > 0 || tile.node > 0) && !tile.failed
+                            // v6 serial is stable across aggressive PipeWire node-id
+                            // reuse. Never let the later `created(node)` event replace
+                            // an already-bound serial stream; nodeId is pre-v6 fallback.
+                            objectSerial: tile.serial > 0 ? tile.serial : 0
+                            nodeId: tile.serial > 0 ? 0 : (tile.node > 0 ? tile.node : 0)
+                        }
                     }
 
                     // app icon placeholder: shown until frames flow
                     // (forever, if the stream failed)
                     Image {
-                        anchors.centerIn: parent
+                        x: panel.snap((frame.width - width) / 2)
+                        y: panel.snap((frame.height - height) / 2)
                         width: Math.min(64, panel.tileH * 0.45)
                         height: width
                         sourceSize: Qt.size(width, height)
@@ -308,77 +423,75 @@ Rectangle {
                         opacity: visible ? 0.8 : 0
                         Behavior on opacity { NumberAnimation { duration: 160 } }
                     }
-
-                    // A Rectangle paints its own border before its children, so
-                    // PipeWireSourceItem would cover the hover/active stroke. Draw
-                    // the stroke as a final overlay instead.
-                    Rectangle {
-                        anchors.fill: parent
-                        color: "transparent"
-                        radius: thumbBox.radius
-                        border.width: tileHover.hovered || tile.active ? 2 : 1
-                        border.color: tileHover.hovered ? Qt.rgba(1, 1, 1, 0.32)
-                                    : tile.active       ? Qt.rgba(1, 1, 1, 0.22)
-                                                        : Qt.rgba(1, 1, 1, 0)
-                        z: 2
-                    }
-
-                    // close button, revealed on tile hover (Windows style)
-                    Rectangle {
-                        anchors.top: parent.top
-                        anchors.right: parent.right
-                        anchors.margins: 5
-                        width: 20
-                        height: 20
-                        radius: 10
-                        color: closeHover.hovered ? Qt.rgba(1, 1, 1, 0.5)
-                                                  : Qt.rgba(1, 1, 1, 0.2)
-                        visible: tileHover.hovered || closeHover.hovered
-                        z: 3
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: "✕"
-                            color: "white"
-                            font.pixelSize: 11
-                        }
-                        HoverHandler { id: closeHover }
-                        TapHandler {
-                            onTapped: host.closeWindow(tile.uuid)
-                        }
-                    }
                 }
 
-                Text {
-                    id: titleText
+                // The title row, QuickLook style: the window's buttons at its
+                // start while the tile is hovered. The title keeps room for
+                // them on both sides, so it stays centred and never re-elides.
+                Item {
                     width: panel.tileW
                     height: panel.titleH
-                    leftPadding: panel.titlePad
-                    rightPadding: panel.titlePad
-                    text: panel.titleOnly(tile.title)
-                    color: "white"
-                    opacity: 0.35
-                    font: Qt.font({
-                        family: "Inter Variable",
-                        weight: 600,
-                        letterSpacing: -0.3,
-                        features: { "cpsp": 1, "ss04": 1, "cv03": 1, "cv04": 1 },
-                        variableAxes: { "wght": 600, "opsz": 19 },
-                        hintingPreference: Font.PreferNoHinting,
-                        pixelSize: 14
-                    })
 
-                    layer.enabled: true
-                    layer.smooth: true
-                    layer.textureSize: Qt.size(Math.ceil(width * 2), Math.ceil(height * 2))
-                    layer.effect: MultiEffect {
-                        brightness: 0.88
-                        contrast: 0.1
-                        saturation: 1.0
+                    Row {
+                        id: buttons
+                        readonly property bool hovered: closeButton.hovered || minimizeButton.hovered
+                            || maximizeButton.hovered
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 6
+                        opacity: tileHover.hovered ? 1 : 0
+                        visible: opacity > 0
+                        Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+
+                        WindowButton {
+                            id: closeButton
+                            kind: "close"
+                            allowed: tile.closeable
+                            onActivated: host.closeWindow(tile.uuid)
+                        }
+                        WindowButton {
+                            id: minimizeButton
+                            kind: "minimize"
+                            allowed: tile.minimizable && !tile.minimized
+                            onActivated: host.minimizeWindow(tile.uuid)
+                        }
+                        WindowButton {
+                            id: maximizeButton
+                            kind: tile.maximized ? "restore" : "maximize"
+                            allowed: tile.maximizable
+                            onActivated: host.toggleMaximized(tile.uuid)
+                        }
                     }
-                    elide: Text.ElideMiddle
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+
+                    Text {
+                        id: titleText
+                        anchors.fill: parent
+                        leftPadding: Math.max(panel.titlePad, buttons.implicitWidth + 8)
+                        rightPadding: leftPadding
+                        text: panel.titleOnly(tile.title)
+                        color: "white"
+                        opacity: 0.35
+                        font: Qt.font({
+                            family: "Inter Variable",
+                            weight: 600,
+                            letterSpacing: -0.3,
+                            features: { "cpsp": 1, "ss04": 1, "cv03": 1, "cv04": 1 },
+                            variableAxes: { "wght": 600, "opsz": 19 },
+                            hintingPreference: Font.PreferNoHinting,
+                            pixelSize: 14
+                        })
+
+                        layer.enabled: true
+                        layer.smooth: true
+                        layer.textureSize: Qt.size(Math.ceil(width * 2), Math.ceil(height * 2))
+                        layer.effect: MultiEffect {
+                            brightness: 0.88
+                            contrast: 0.1
+                            saturation: 1.0
+                        }
+                        elide: Text.ElideMiddle
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
                 }
             }
         }

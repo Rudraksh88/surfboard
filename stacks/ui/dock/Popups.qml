@@ -174,6 +174,8 @@ QtObject {
                 dismiss();
             } else if (action && action.type === "close") {
                 dock.send(action);   // the popup stays; the task stream prunes it
+            } else if (action && (action.type === "minimize" || action.type === "windowstate")) {
+                dock.send(action);   // the popup stays; the task stream repaints the tile
             }
         }
     }

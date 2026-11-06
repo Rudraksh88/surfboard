@@ -653,3 +653,45 @@ Rig: `~/dev/surfboard-grid-rig/thumbglass/session-live.sh` (two fixture
 windows or `SINGLE=1`, real streams; `CLICKS=`, `MAXIMIZED=1`) and
 `measure.py`; runs `live-base1`, `live-new2`, `live-single-*`, `live-new3`
 (each button sent exactly its pick), `live-restore`.
+
+### Title row (2026-11-06, release 114)
+
+The user's next nits, in `popup.qml` and two new shaders:
+
+- **Vibrant buttons, glyphs cut out.** Each window button is one
+  ShaderEffect (`shaders/button.frag`): a disc of the title's light with the
+  glyph subtracted, so the glass shows through the glyph. The light is the
+  title's vibrancy: MultiEffect's contrast 0.1 then brightness 0.88 on white
+  leave premultiplied rgb at 1 + 0.5·0.1 + 0.88 = 1.93 times alpha (its own
+  `.qen` node in QtQuickEffectMaker gives the order), more light than the
+  coverage hides, so the glass behind is brightened rather than covered. Disc
+  levels 0.3, 0.45 hovered, 0.12 when the window does not allow the button
+  (any level above 1 / 1.93 = 0.52 would clip). Glyphs are signed distances
+  in the old 16-unit box, the cross's strokes unioned (no double-up); this
+  also retires the per-button Rectangle, Shape and its layer.
+- **Unminimize.** A minimized window's minimize button becomes Unminimize: a
+  zoom-style triangle lifted off the minimize bar. `minimize:` is now a
+  toggle like `maximize:`: the dock sends `windowstate` minimized off for a
+  window it knows is minimized (the context menu's Minimize toggle, which
+  restores without activating), `minimize` otherwise.
+- **Zoom glyphs.** From the user's macOS reference shots (23 px discs):
+  maximize's corner triangles keep their corners 0.225 of the diameter out
+  from the centre but their hypotenuses come in to 0.107 of it (were 0.15),
+  a 2.4 px gap on the 16 px disc (was 3.4); restore's triangles meet at the
+  centre with legs 0.28 of the diameter.
+- **Buttons over the title.** The title takes the row's full width (14 px
+  padding each side) instead of reserving the buttons' room on both. The
+  buttons overlay its start, and the title's own layer effect
+  (`shaders/title.frag`, in place of MultiEffect: the same two colour steps,
+  rig-identical by eye at 4x, total light within 0.02 %) erases a pill 4 px
+  proud of the buttons, feathered over 8 px, faded with them. One pass on
+  the layer the title already had; no extra texture.
+- **Title on top (trial).** `titleOnTop` puts the title row above the
+  capture; the tile is an Item with both rows placed on the device grid, so
+  `false` restores the old layout exactly (rig: frame region max 2 levels
+  from release 113).
+
+Rig runs `nits-base1` (release 113), `nits-bottom1` (titleOnTop false),
+`nits-top1`–`nits-top5`: long titles (`TITLE=`), `MINIMIZED=1 MAXIMIZED=1`
+glyphs, a hovered button (`BUTTON_HOVER=`), and clicks on all three buttons
+of a minimized, maximized window, each sending exactly its pick.

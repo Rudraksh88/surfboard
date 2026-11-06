@@ -2,7 +2,7 @@
 //   windowModel  - WindowModel (uuid/title/appIcon/minimized/active/maximized/
 //                  closeable/minimizable/maximizable/serial/node/failed)
 //   host         - Host bridge: activate(uuid), closeWindow(uuid),
-//                  minimizeWindow(uuid), toggleMaximized(uuid), hovered(bool)
+//                  toggleMinimized(uuid), toggleMaximized(uuid), hovered(bool)
 //   maxRowWidth  - px cap for the tile row (tiles shrink uniformly beyond it)
 //   thumbnailWidth/thumbnailHeight/thumbnailGap/thumbnailPadding - live geometry
 // Thumbnails render into uniform configured tiles on the device grid, each
@@ -18,9 +18,7 @@
 // reads worse than the slower-but-coherent whole-surface animation.
 
 import QtQuick
-import QtQuick.Shapes
 import org.kde.pipewire as PW
-import QtQuick.Effects
 import Surfboard.Thumbnailer
 
 Rectangle {
@@ -60,6 +58,15 @@ Rectangle {
     readonly property real pad: thumbnailPadding
     readonly property real titleH: 20
     readonly property real titlePad: 14 // left/right inset on the title text
+    // Title row above the capture (false: below it). Trial layout, 2026-11-06.
+    readonly property bool titleOnTop: true
+    readonly property real titleGap: snap(8)
+    // The title's vibrancy (MultiEffect's contrast and brightness on white,
+    // shaders/title.frag): its light is `vibrancyGain` times its alpha, and
+    // the window buttons' discs carry the same light (shaders/button.frag).
+    readonly property real titleContrast: 0.1
+    readonly property real titleBrightness: 0.88
+    readonly property real vibrancyGain: 1 + 0.5 * titleContrast + titleBrightness
     readonly property int n: repeater.count
     readonly property real naturalRowW: n * baseTileW + Math.max(0, n - 1) * tileGap
     readonly property real shrink: Math.min(1, (maxRowWidth - 2 * pad) / Math.max(1, naturalRowW))
@@ -241,45 +248,29 @@ Rectangle {
         }
     }
 
-    // A QuickLook-style window button: a light disc with the glyph knocked
-    // out in dark. Inert (and faded) where the window does not allow it.
+    // A QuickLook-style window button: a disc of the title's vibrant light
+    // with its glyph cut out (shaders/button.frag). Inert, and fainter, where
+    // the window does not allow it.
     component WindowButton: Item {
         id: button
+        // close, minimize, maximize, restore or unminimize
         property string kind: "close"
         property bool allowed: true
         readonly property bool hovered: buttonHover.hovered
         signal activated()
         width: 16
         height: 16
-        Rectangle {
-            anchors.fill: parent
-            radius: width / 2
-            color: Qt.rgba(1, 1, 1, !button.allowed ? 0.2 : buttonHover.hovered ? 0.85 : 0.55)
-            Behavior on color { ColorAnimation { duration: 120 } }
-        }
-        Shape {
-            anchors.fill: parent
-            preferredRendererType: Shape.CurveRenderer
-            // Opaque glyph faded as one layer: the close cross's two strokes
-            // would otherwise double up where they cross.
-            opacity: button.allowed ? 0.62 : 0.3
-            layer.enabled: true
-            layer.smooth: true
-            ShapePath {
-                // close and minimize are strokes, the zoom triangles fills
-                readonly property bool lines: button.kind === "close" || button.kind === "minimize"
-                strokeColor: lines ? "black" : "transparent"
-                strokeWidth: lines ? 1.6 : 0
-                fillColor: lines ? "transparent" : "black"
-                capStyle: ShapePath.RoundCap
-                PathSvg {
-                    path: button.kind === "close" ? "M 5.4 5.4 L 10.6 10.6 M 10.6 5.4 L 5.4 10.6"
-                        : button.kind === "minimize" ? "M 4.6 8 L 11.4 8"
-                        // maximize: two corner triangles pointing out; restore: in
-                        : button.kind === "maximize" ? "M 4.4 4.4 L 9.2 4.4 L 4.4 9.2 Z M 11.6 11.6 L 6.8 11.6 L 11.6 6.8 Z"
-                        : "M 7.6 7.6 L 3.4 7.6 L 7.6 3.4 Z M 8.4 8.4 L 12.6 8.4 L 8.4 12.6 Z"
-                }
-            }
+        ShaderEffect {
+            // one unit proud of the disc, for its antialiased edge
+            x: -1
+            y: -1
+            width: 18
+            height: 18
+            property real glyph: ["close", "minimize", "maximize", "restore", "unminimize"].indexOf(button.kind)
+            property real level: !button.allowed ? 0.12 : buttonHover.hovered ? 0.45 : 0.3
+            property real gain: panel.vibrancyGain
+            Behavior on level { NumberAnimation { duration: 120 } }
+            fragmentShader: "qrc:/shaders/button.frag.qsb"
         }
         HoverHandler { id: buttonHover }
         TapHandler {
@@ -299,9 +290,10 @@ Rectangle {
             id: repeater
             model: windowModel
 
-            delegate: Column {
+            delegate: Item {
                 id: tile
-                spacing: 8
+                width: panel.tileW
+                height: panel.tileH + panel.titleGap + panel.titleH
 
                 required property string uuid
                 required property string title
@@ -336,6 +328,7 @@ Rectangle {
 
                 Item {
                     id: frame
+                    y: panel.titleOnTop ? panel.titleH + panel.titleGap : 0
                     width: panel.tileW
                     height: panel.tileH
                     // The hover / active ring's width, drawn just outside the
@@ -425,12 +418,51 @@ Rectangle {
                     }
                 }
 
-                // The title row, QuickLook style: the window's buttons at its
-                // start while the tile is hovered. The title keeps room for
-                // them on both sides, so it stays centred and never re-elides.
+                // The title row, QuickLook style: the window's buttons over the
+                // start of the title while the tile is hovered. The title keeps
+                // the row's full width; under the buttons it is erased in a
+                // feathered pill (shaders/title.frag) as they fade in.
                 Item {
+                    id: titleRow
+                    y: panel.titleOnTop ? 0 : panel.tileH + panel.titleGap
                     width: panel.tileW
                     height: panel.titleH
+
+                    Text {
+                        id: titleText
+                        anchors.fill: parent
+                        leftPadding: panel.titlePad
+                        rightPadding: panel.titlePad
+                        text: panel.titleOnly(tile.title)
+                        color: "white"
+                        opacity: 0.35
+                        font: Qt.font({
+                            family: "Inter Variable",
+                            weight: 600,
+                            letterSpacing: -0.3,
+                            features: { "cpsp": 1, "ss04": 1, "cv03": 1, "cv04": 1 },
+                            variableAxes: { "wght": 600, "opsz": 19 },
+                            hintingPreference: Font.PreferNoHinting,
+                            pixelSize: 14
+                        })
+
+                        layer.enabled: true
+                        layer.smooth: true
+                        layer.textureSize: Qt.size(Math.ceil(width * 2), Math.ceil(height * 2))
+                        layer.effect: ShaderEffect {
+                            property size size: Qt.size(titleText.width, titleText.height)
+                            // The buttons' pill, a little proud of them.
+                            property rect pill: Qt.rect(buttons.x - 4, 0, buttons.width + 8, titleRow.height)
+                            property real feather: 8
+                            property real erase: buttons.opacity
+                            property real contrast: panel.titleContrast
+                            property real brightness: panel.titleBrightness
+                            fragmentShader: "qrc:/shaders/title.frag.qsb"
+                        }
+                        elide: Text.ElideMiddle
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
 
                     Row {
                         id: buttons
@@ -448,11 +480,12 @@ Rectangle {
                             allowed: tile.closeable
                             onActivated: host.closeWindow(tile.uuid)
                         }
+                        // Minimized windows get Unminimize in its place.
                         WindowButton {
                             id: minimizeButton
-                            kind: "minimize"
-                            allowed: tile.minimizable && !tile.minimized
-                            onActivated: host.minimizeWindow(tile.uuid)
+                            kind: tile.minimized ? "unminimize" : "minimize"
+                            allowed: tile.minimized || tile.minimizable
+                            onActivated: host.toggleMinimized(tile.uuid)
                         }
                         WindowButton {
                             id: maximizeButton
@@ -460,37 +493,6 @@ Rectangle {
                             allowed: tile.maximizable
                             onActivated: host.toggleMaximized(tile.uuid)
                         }
-                    }
-
-                    Text {
-                        id: titleText
-                        anchors.fill: parent
-                        leftPadding: Math.max(panel.titlePad, buttons.implicitWidth + 8)
-                        rightPadding: leftPadding
-                        text: panel.titleOnly(tile.title)
-                        color: "white"
-                        opacity: 0.35
-                        font: Qt.font({
-                            family: "Inter Variable",
-                            weight: 600,
-                            letterSpacing: -0.3,
-                            features: { "cpsp": 1, "ss04": 1, "cv03": 1, "cv04": 1 },
-                            variableAxes: { "wght": 600, "opsz": 19 },
-                            hintingPreference: Font.PreferNoHinting,
-                            pixelSize: 14
-                        })
-
-                        layer.enabled: true
-                        layer.smooth: true
-                        layer.textureSize: Qt.size(Math.ceil(width * 2), Math.ceil(height * 2))
-                        layer.effect: MultiEffect {
-                            brightness: 0.88
-                            contrast: 0.1
-                            saturation: 1.0
-                        }
-                        elide: Text.ElideMiddle
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
                     }
                 }
             }

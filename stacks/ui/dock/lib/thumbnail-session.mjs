@@ -56,14 +56,17 @@ export function resolveThumbnailPick(session, token, id, tiles, keyOf) {
     const window = windows.find((candidate) => candidate.uuid === uuid);
     return window && window.closeable !== false ? { type: 'close', uuid } : null;
   }
-  // Minimize and maximize keep the popup open, like close. Maximize flips the
-  // state the dock knows now, so a popup a beat behind cannot undo it.
+  // Minimize and maximize keep the popup open, like close. Both flip the state
+  // the dock knows now, so a popup a beat behind cannot undo it: a minimized
+  // window's button unminimizes it (without activating it, as the menu's
+  // Minimize toggle does).
   if (id.startsWith('minimize:')) {
     const uuid = id.slice('minimize:'.length);
     const window = windows.find((candidate) => candidate.uuid === uuid);
-    return window && window.minimizable !== false && !window.minimized
-      ? { type: 'minimize', uuid }
-      : null;
+    if (window && window.minimized) {
+      return { type: 'windowstate', uuid, state: 'minimized', on: false };
+    }
+    return window && window.minimizable !== false ? { type: 'minimize', uuid } : null;
   }
   if (id.startsWith('maximize:')) {
     const uuid = id.slice('maximize:'.length);

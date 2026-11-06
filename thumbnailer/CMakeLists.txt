@@ -26,10 +26,11 @@ add_executable(surfboard-thumbnailer
   ${STACKS_NATIVE}/tooltippaint.h ${STACKS_NATIVE}/tooltippaint.cpp
   ${STACKS_NATIVE}/tooltipsurface.h ${STACKS_NATIVE}/tooltipsurface.cpp)
 target_include_directories(surfboard-thumbnailer PRIVATE ${STACKS_NATIVE})
-# Tile frames and captures cut to the popup's concentric squircle (popup.qml).
+# Tile frames and captures cut to the popup's concentric squircle, the
+# title's vibrancy and the window buttons (popup.qml).
 qt_add_shaders(surfboard-thumbnailer "thumbnailer-shaders"
   PREFIX "/"
-  FILES shaders/squircle.frag shaders/frame.frag)
+  FILES shaders/squircle.frag shaders/frame.frag shaders/title.frag shaders/button.frag)
 qt6_generate_wayland_protocol_client_sources(surfboard-thumbnailer
   FILES ${PLASMA_WAYLAND_PROTOCOLS_DIR}/zkde-screencast-unstable-v1.xml)
 target_link_libraries(surfboard-thumbnailer

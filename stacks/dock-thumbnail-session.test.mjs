@@ -44,7 +44,7 @@ test('window projection includes every live field that changes popup presentatio
   ]);
 });
 
-test('window buttons resolve to minimize and a maximize toggle, within capabilities', () => {
+test('window buttons resolve to minimize and maximize toggles, within capabilities', () => {
   const session = { token: 't', key: 'tile', g: { app_id: 'app', windows: [{ uuid: 'a' }, { uuid: 'b' }, { uuid: 'c' }] } };
   const current = {
     key: 'tile',
@@ -59,8 +59,9 @@ test('window buttons resolve to minimize and a maximize toggle, within capabilit
   assert.deepEqual(pick('minimize:a'), { type: 'minimize', uuid: 'a' });
   assert.deepEqual(pick('maximize:a'), { type: 'windowstate', uuid: 'a', state: 'maximized', on: true });
   assert.deepEqual(pick('maximize:b'), { type: 'windowstate', uuid: 'b', state: 'maximized', on: false });
-  // Already minimized, or not allowed: nothing is sent.
-  assert.equal(pick('minimize:b'), null);
+  // A minimized window's button unminimizes it.
+  assert.deepEqual(pick('minimize:b'), { type: 'windowstate', uuid: 'b', state: 'minimized', on: false });
+  // Not allowed: nothing is sent.
   assert.equal(pick('minimize:c'), null);
   assert.equal(pick('maximize:c'), null);
   assert.equal(pick('maximize:unknown'), null);

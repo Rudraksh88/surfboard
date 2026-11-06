@@ -10,7 +10,7 @@
 //   {"event":"hover","inside":bool,"token":t} pointer entered/left the popup
 //   {"event":"pick","id":"activate:<uuid>","token":t}
 //   {"event":"pick","id":"close:<uuid>","token":t}    (popup stays open)
-//   {"event":"pick","id":"minimize:<uuid>","token":t} (popup stays open)
+//   {"event":"pick","id":"minimize:<uuid>","token":t} (toggle; popup stays open)
 //   {"event":"pick","id":"maximize:<uuid>","token":t} (toggle; popup stays open)
 //
 // Spec: { token, offsetX, arrowOffsetX, bottom, icon, thumbnailWidth, thumbnailHeight,
@@ -100,14 +100,15 @@ public:
                    {QStringLiteral("id"), QStringLiteral("close:") + uuid},
                    {QStringLiteral("token"), token}});
     }
-    Q_INVOKABLE void minimizeWindow(const QString &uuid)
+    // Minimize, or unminimize a minimized window; maximize, or restore a
+    // maximized one. The dock flips the state it knows, so a stale popup
+    // cannot send the wrong direction.
+    Q_INVOKABLE void toggleMinimized(const QString &uuid)
     {
         emitEvent({{QStringLiteral("event"), QStringLiteral("pick")},
                    {QStringLiteral("id"), QStringLiteral("minimize:") + uuid},
                    {QStringLiteral("token"), token}});
     }
-    // Maximize, or restore a maximized window: the dock flips the state it
-    // knows, so a stale popup cannot send the wrong direction.
     Q_INVOKABLE void toggleMaximized(const QString &uuid)
     {
         emitEvent({{QStringLiteral("event"), QStringLiteral("pick")},

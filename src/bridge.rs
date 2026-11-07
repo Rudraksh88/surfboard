@@ -49,6 +49,15 @@ pub enum Command {
     HideFinished {
         generation: u64,
     },
+    /// The dock's startup or reveal was stuck and the dock rescued it: its
+    /// watchdog, its stuck check, or the host's `startupRescue` (`reason`);
+    /// `gate` is the startup gate's state before the rescue.
+    StartupRescued {
+        #[serde(default)]
+        reason: String,
+        #[serde(default)]
+        gate: String,
+    },
     /// Launch an app by desktop id (used for pinned, not-running apps).
     Launch {
         app_id: String,
@@ -583,6 +592,14 @@ mod tests {
         assert!(matches!(
             parse(r#"{"type":"startuprevealdone"}"#),
             Some(Command::StartupRevealDone)
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"startuprescued","reason":"stuck","gate":"step=init"}"#),
+            Some(Command::StartupRescued { reason, gate }) if reason == "stuck" && gate == "step=init"
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"startuprescued"}"#),
+            Some(Command::StartupRescued { reason, gate }) if reason.is_empty() && gate.is_empty()
         ));
         assert!(matches!(
             parse(r#"{"type":"revealready","generation":42}"#),

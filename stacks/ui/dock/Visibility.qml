@@ -156,6 +156,20 @@ Item {
         return true;
     }
 
+    // The startup rescue (Startup.qml): the plate is up without this
+    // surface's slide. Land the row on screen, ending a running ramp only
+    // with `cutRamp` (a ramp that went quiet); true if the row was not at
+    // rest on screen.
+    function landShown(cutRamp) {
+        if (!hidden && progress === 1 && !ramp.running) return false;
+        if (!hidden && ramp.running && !cutRamp) return false;
+        landSlide(true);
+        hidden = false;
+        inputGated = false;
+        revealGeneration = 0;
+        return true;
+    }
+
     // --- the ramp ---------------------------------------------------------------
     function landSlide(shown) {
         cancelRamp();

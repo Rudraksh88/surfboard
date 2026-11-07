@@ -1029,6 +1029,7 @@ fn build_dock(app: &Application) {
         let visibility_manager = visibility_manager.clone();
         let icons_stacked = icons_stacked.clone();
         let dock_surface = webview.clone();
+        let startup_rescue_noted = Rc::new(Cell::new(false));
         let on_dock_message: Rc<dyn Fn(&str)> = Rc::new(move |raw: &str| {
             let raw = raw.to_string();
             let Some(cmd) = bridge::parse(&raw) else {
@@ -1059,6 +1060,21 @@ fn build_dock(app: &Application) {
                 }
                 bridge::Command::HideFinished { generation } => {
                     visibility_manager.finish_visibility_hide(*generation);
+                }
+                bridge::Command::StartupRescued { reason, gate } => {
+                    // Failure only (docs/qml-dock-port.md, "Startup rescue"):
+                    // the journal gets the gate, the user one toast a run.
+                    eprintln!("[startup] warning: the dock's icons were stuck ({reason}) and were rescued; {gate}");
+                    if !startup_rescue_noted.replace(true) {
+                        notify::background_error(
+                            "The Dock recovered from a stall",
+                            &format!(
+                                "Its icons did not appear ({}), so Surfboard brought them back. \
+                                 Details: journalctl --user -u surfboard",
+                                startup_rescue_reason(reason)
+                            ),
+                        );
+                    }
                 }
                 bridge::Command::Ready => {
                     // A frontend reload cannot preserve an in-progress pointer
@@ -4669,6 +4685,17 @@ fn tooltip_zone(
 /// The Qt thumbnail is exclusive-zone -1 and starts at the screen edge; folding
 /// in the invariant floating-margin displacement plus the same clearance makes
 /// both arrow tips land at the identical screen Y.
+/// The startup rescue's reason for the user's toast (`StartupRescued`).
+fn startup_rescue_reason(reason: &str) -> &'static str {
+    match reason {
+        "watchdog" => "the startup reveal never began",
+        "stuck" => "its startup stopped making progress",
+        "reveal-forced" => "the dock did not answer a reveal",
+        "reveal-quiet" => "the dock's slide stopped",
+        _ => "its startup stalled",
+    }
+}
+
 fn tooltip_screen_bottom(
     frontend_bottom: f64,
     floating_margin: f64,
@@ -6268,9 +6295,22 @@ impl DockVisibilityManager {
         if self.hidden() || !phase_matches {
             return;
         }
+        eprintln!(
+            "[vis] warning: the dock did not answer reveal {generation} within 1.5 s; raising the plate without it"
+        );
         let args = self.frontend_reveal_start_args(generation);
         self.0.webview.call("startVisibilityReveal", &args);
         self.start_plate_reveal(generation, false);
+        self.request_dock_rescue("reveal-forced");
+    }
+
+    /// The plate went up without the dock's slide: ask the dock to bring
+    /// its row (and, if startup has not run, its icons) with it. The dock
+    /// reports what it did as `startuprescued`.
+    fn request_dock_rescue(&self, reason: &str) {
+        self.0
+            .webview
+            .call("startupRescue", &serde_json::to_string(reason).unwrap_or_default());
     }
 
     fn frontend_reveal_start_args(&self, generation: u64) -> String {
@@ -6350,7 +6390,19 @@ impl DockVisibilityManager {
                         );
                     }
                     _ if retracting => manager.finish_visibility_hide(generation),
-                    _ => manager.finish_visibility_reveal(generation),
+                    _ => {
+                        // The dock acks a reveal one frame after its slide;
+                        // finishing it from here means the dock went quiet.
+                        let sliding = manager.0.reveal_phase.get() == RevealPhase::Sliding(generation);
+                        manager.finish_visibility_reveal(generation);
+                        if sliding {
+                            eprintln!(
+                                "[vis] warning: the dock's reveal {generation} went quiet ({}); finished it without the dock",
+                                quiet.map_or_else(|| "no slide frames at all".to_string(), |ms| format!("no frame for {ms} ms"))
+                            );
+                            manager.request_dock_rescue("reveal-quiet");
+                        }
+                    }
                 }
             },
         ));
@@ -7132,6 +7184,9 @@ impl DockVisibilityManager {
         // webview load rather than racing a normal startup.
         let manager = self.clone();
         glib::timeout_add_local_once(std::time::Duration::from_secs(6), move || {
+            if !manager.0.startup_settled.get() {
+                eprintln!("[vis] warning: no startupdone from the dock within 6 s; treating its startup as settled");
+            }
             manager.set_startup_settled();
         });
     }

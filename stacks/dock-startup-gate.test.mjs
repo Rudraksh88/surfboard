@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { gateLine, watchdogEligible, WATCHDOG_MS } from './ui/dock/lib/startup-gate.mjs';
+import { gateLine, stuckEligible, STUCK_MS, watchdogEligible, WATCHDOG_MS } from './ui/dock/lib/startup-gate.mjs';
 
 const onScreen = {
   done: false, reveal: false, ready: true, tiles: 12,
@@ -46,4 +46,22 @@ test('the gate line lists every key in order, unknown ones as ?', () => {
   assert.equal(line,
     'step=schedule:already-pending attempt=? evaluations=? mounted=? pending=true decoded=? decoding=? waiters=? '
     + 'layoutSignaled=? plateShown=? ready=? tiles=3 slideReady=? stacked=? stackWaiting=? hidden=false sliding=? frameQueue=0');
+});
+
+test('the stuck check covers what the watchdog waits for, never a hidden or revealing dock', () => {
+  assert.equal(STUCK_MS, 3000);
+  assert.ok(STUCK_MS > WATCHDOG_MS);
+  // Whatever the watchdog watches, the stuck check watches too.
+  assert.equal(stuckEligible(onScreen), true);
+  // A stuck slide, an unsettled row or an endless stacking wait: the
+  // watchdog never arms, the stuck check does.
+  for (const stuck of [{ sliding: true }, { slideReady: false }, { ready: false }, { stackWaiting: true }]) {
+    const state = Object.assign({}, onScreen, stuck);
+    assert.equal(watchdogEligible(state), false);
+    assert.equal(stuckEligible(state), true);
+  }
+  assert.equal(stuckEligible(Object.assign({}, onScreen, { hidden: true })), false);
+  assert.equal(stuckEligible(Object.assign({}, onScreen, { reveal: true })), false);
+  assert.equal(stuckEligible(Object.assign({}, onScreen, { done: true })), false);
+  assert.equal(stuckEligible(Object.assign({}, onScreen, { tiles: 0 })), false);
 });

@@ -292,6 +292,7 @@ Scope {
         setVisibilityState: (hidden, generation) => visibility.setState(hidden, generation),
         startVisibilityReveal: (generation, x, y) => visibility.startReveal(generation, x, y),
         setRevealDebug: on => { visibility.revealDebug = Boolean(on); startup.revealDebug = Boolean(on); },
+        startupRescue: reason => startup.hostRescue(String(reason || "")),
         setSlideStall: ms => { visibility.stallMs = Math.max(0, Math.trunc(Number(ms) || 0)); },
         setSystemFont: font => { dock.systemFont = (font && font.family) || ""; },
         setDockAssets: assets => { dock.assets = assets || {}; },

@@ -68,6 +68,16 @@ Item {
                 property bool hidden: false
                 property bool sliding: false
                 property real scheduledAt: 0
+                property var landed: []
+                // Visibility.qml landShown: the row on screen, a running
+                // slide ended only when cut.
+                function landShown(cutRamp) {
+                    if (!hidden && !(sliding && cutRamp)) return false;
+                    landed.push(Boolean(cutRamp));
+                    hidden = false;
+                    sliding = false;
+                    return true;
+                }
             }
             Dock.Startup {
                 id: startup
@@ -176,6 +186,83 @@ Item {
             frames(f);
             verify(f.startup.reveal);
             compare(count(f, "startuprevealstarted"), 1);
+        }
+
+        function rescues(f) { return f.dock.messages.filter(message => message.type === "startuprescued"); }
+
+        function test_stuckSlideIsRescued() {
+            // 2026-11-08: a slide that never gets its frames keeps `sliding`
+            // set, so the watchdog never arms; the stuck check does.
+            const f = fixture();
+            f.dock.slideReady = true;
+            f.dock.iconsStacked = true;
+            f.visibility.sliding = true;
+            verify(!f.startup.watchdogEligible);
+            verify(f.startup.stuckEligible);
+            wait(1500);
+            verify(!f.startup.reveal);
+            tryVerify(() => f.startup.reveal, 2500);
+            compare(f.visibility.landed, [true]);
+            compare(rescues(f).length, 1);
+            compare(rescues(f)[0].reason, "stuck");
+            verify(rescues(f)[0].gate.indexOf("sliding=true") >= 0);
+            compare(count(f, "startuprevealstarted"), 1);
+        }
+
+        function test_gateProgressDefersTheStuckCheck() {
+            const f = fixture();
+            f.dock.iconsStacked = true;
+            f.visibility.sliding = true;
+            // slideReady false: evaluate waits, and each evaluation is progress.
+            for (let i = 0; i < 4; i++) {
+                wait(1000);
+                f.startup.evaluate();
+            }
+            verify(!f.startup.reveal);
+            compare(rescues(f).length, 0);
+        }
+
+        function test_hostRescueOfAHiddenRow() {
+            // The host raised the plate on its own; this surface still thinks
+            // it is hidden, so neither the watchdog nor the stuck check sees it.
+            const f = fixture();
+            f.dock.slideReady = true;
+            f.dock.iconsStacked = true;
+            f.visibility.hidden = true;
+            f.startup.evaluate();
+            verify(!f.startup.watchdogEligible && !f.startup.stuckEligible);
+            f.startup.hostRescue("reveal-forced");
+            compare(f.visibility.landed, [false]);
+            tryVerify(() => f.startup.reveal, 500);
+            compare(rescues(f).length, 1);
+            compare(rescues(f)[0].reason, "reveal-forced");
+            verify(rescues(f)[0].gate.indexOf("hidden=true") >= 0);
+            compare(count(f, "startuprevealstarted"), 1);
+        }
+
+        function test_hostRescueOfAHealthyDockDoesNothing() {
+            const f = fixture();
+            f.dock.slideReady = true;
+            f.dock.iconsStacked = true;
+            f.startup.done = true;
+            f.startup.hostRescue("reveal-forced");
+            f.startup.hostRescue("reveal-quiet");
+            compare(f.visibility.landed, []);
+            compare(rescues(f).length, 0);
+        }
+
+        function test_hostRescueLeavesAForcedSlideRunning() {
+            // A forced start the surface accepted: its slide runs, the icons
+            // still come.
+            const f = fixture();
+            f.dock.slideReady = true;
+            f.dock.iconsStacked = true;
+            f.visibility.sliding = true;
+            f.startup.hostRescue("reveal-forced");
+            compare(f.visibility.landed, []);
+            verify(f.visibility.sliding);
+            tryVerify(() => f.startup.reveal, 500);
+            compare(rescues(f).length, 1);
         }
 
         function test_activeStackingWaitKeepsItsDeadline() {

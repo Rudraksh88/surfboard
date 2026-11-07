@@ -2450,6 +2450,127 @@ nine hover sweeps was unchanged (p50 16.66 ms both, p95 17.40 against
 opening (warmed Grid 100 → 91.5 ms, warm Grid 121.5 → 118.5 ms, Fan within
 1 ms). The rig runs at 60 Hz: 120 Hz is checked live.
 
+## Startup rescue — 2026-11-08 (package release 125)
+
+**The stall again.** After installing release 124, three host starts in a
+row (the install's restart at 02:58:59, one by hand at 02:59:08, the
+reinstall's at 02:59:18) stalled as after 101: the dock was hidden behind a
+window and its icon window mapped, yet on reveal the plate came up without
+icons. The stacks helper never started (it waits for `startup.done`), and
+no log said anything. The dock was byte-identical to release 123's, which
+had started normally. Every stall so far followed an install, and the
+installs' pacman hooks ran in the same second (systemd's user manager
+re-exec, `gtk-update-icon-cache`, `update-desktop-database`). A restart
+afterwards with `SURFBOARD_REVEAL_DEBUG=1`, still hidden, ran the gate
+normally: `evaluate:hidden`, then on reveal `schedule`, `begin`, 24 icons.
+
+**Not reproduced.** The rig ran 36 hidden cold starts (`hostcoldhidden`)
+without a stall: the user's live config (`RIG_LIVE_CONFIG=1`, a read-only
+copy), no gap between the old host's exit and the new spawn
+(`RIG_HCH_GAP=0`, as `systemctl restart`), the edge reached after the
+tiles, at the spawn, or 0.5 or 1.5 s after it, and the QML disk cache off.
+
+**What the stall's state says.** The watchdog never fired, so one of its
+conditions was stuck itself (the dock believing it was hidden or still
+sliding, or its row never settling). The host, meanwhile, has three silent
+failure-only fallbacks that raise or settle without the dock: it forces the
+plate's reveal when the dock does not answer `revealready` within 1.5 s; it
+finishes a reveal whose slide stream went quiet (deadline: the slide plus
+250 ms); and it treats the startup as settled after 6 s without
+`startupdone`. Any of them shows a plate with no icons and leaves no trace.
+
+**User decision (2026-11-08): diagnostics and a rescue, in one release.**
+The install is the reproduction and the user installs every release, so
+the next install exercises both:
+
+- Host (`src/main.rs`), always on, one line each, only on those paths:
+  `[vis] warning: the dock did not answer reveal N within 1.5 s ...`,
+  `[vis] warning: the dock's reveal N went quiet (...) ...` and
+  `[vis] warning: no startupdone from the dock within 6 s ...`. The first
+  two also ask the dock for a rescue (`startupRescue`, with
+  `reveal-forced` or `reveal-quiet`). The hide deadline stays silent: it
+  fires on every normal hidden cold start, before the dock is up.
+- Dock (`Startup.qml`, `Visibility.qml`):
+  - `hostRescue(reason)`: the host raised the plate without this surface.
+    The row lands on screen (`Visibility.landShown`; a slide still running
+    after a forced start is left to land, a quiet one is cut), and if the
+    startup reveal has not run, it runs (`forceRescue`, the watchdog's
+    rescue without its conditions). A healthy dock does nothing.
+  - A stuck check behind the watchdog (`lib/startup-gate.mjs`
+    `stuckEligible`, `STUCK_MS` 3 s): on screen with tiles, the startup
+    reveal neither begun nor finished, and no gate step for 3 s (every
+    `trace`, the rescue and a stacking wait count as progress). It lands
+    the row and runs the reveal whatever else the gate waits for: a slide
+    that never got its frames, a row that never settled.
+  - Every rescue (watchdog, stuck, host) sends `startuprescued` with its
+    reason and the gate as it stood. The host logs
+    `[startup] warning: the dock's icons were stuck (...) and were rescued;
+    <gate>` and posts one notification per host start ("The Dock recovered
+    from a stall", kept in the history; `notify::background_error`).
+
+**Checks.** `cargo test` (the bridge parses `startuprescued`); Node 275
+(`stuckEligible`: it covers each state the watchdog skips, never a hidden
+or revealing dock); the `dockstartup` suite with five new cases (a stuck
+slide rescued by the stuck check; gate progress deferring it; the host's
+rescue of a row left hidden; a healthy dock ignoring it; a forced slide
+left running). The first version of the stuck check fired during the
+watchdog rescue's own two-second stacking wait and restarted it
+(`test_missedVisibleEvaluation`, "no stacking wait"): the rescue and the
+wait now count as progress.
+
+Rig, headless KWin, live config:
+
+- `stall-fp1`: eight hidden cold starts and the run's visible start, no
+  warning and no rescue anywhere.
+- `stall-scaffold1` (`SURFBOARD_STARTUP_STALL=1`): the watchdog rescues
+  both starts; the host logs one warning each with the gate
+  (`step=schedule:stall-test ... pending=true`).
+- `stall-slide2` against `stall-slide-old` (`SURFBOARD_SLIDE_STALL_MS=1500`:
+  the dock blocks for 1.5 s as its slide starts): the host forces the
+  plate, finishes the quiet slide and asks for rescues, each logged;
+  2.5 s after the edge both builds still show a bare plate, 3 s later both
+  show every icon. The scaffold delays, it does not strand, so it exercises
+  the failure paths but is not the live stall.
+
+**Still open:** the root cause. With the release installed, the next stall
+names its path in the journal (`journalctl --user -u surfboard`) even
+without `SURFBOARD_REVEAL_DEBUG`, and it should heal itself with one toast.
+Release 125 installed (2026-11-08): no stall that time.
+
+**When it stalls again** (toast "The Dock recovered from a stall", or a
+plate without icons):
+
+1. `journalctl --user -u surfboard --since -15min | grep -E 'warning|rescued'`.
+   The host's `[vis] warning` lines say which fallback raised the plate;
+   the `[startup] warning: ... were rescued (<reason>); <gate>` line gives
+   the reason and the gate as it stood:
+   - `reveal-forced`: the dock never answered `revealready`: its two-frame
+     prepare got no frames, or the host's `setVisibilityState` arrived
+     before the dock was `ready` (calls before `ready` are dropped,
+     `dock_qml.rs`).
+   - `reveal-quiet`: the dock's slide stream stopped mid-reveal: its frames
+     stopped.
+   - `stuck`: the gate made no progress for 3 s on screen; the gate line's
+     `slideReady`, `ready`, `sliding`, `stackWaiting` and `step` say where.
+   - `watchdog`: a chain was lost with everything else in place.
+   - `no startupdone ... within 6 s` alone: the hidden warm-up's
+     `startupdone` (sent one frame after `evaluate:hidden`) never went out,
+     so the dock got no frame while hidden.
+2. With `SURFBOARD_REVEAL_DEBUG=1` in the user manager's environment
+   (`systemctl --user set-environment SURFBOARD_REVEAL_DEBUG=1`, then a
+   restart), the dock's log (`/run/user/1000/quickshell/by-pid/<pid of
+   surfboard-dock>/log.log`) has every `[startup]` gate step and `[slide]`
+   line, and the host's journal its `[vis]` debug lines.
+3. If the plate shows without icons and there is no toast: the host
+   believes the reveal went normally and the dock is stuck where neither
+   check looks (a hidden `visibility.hidden` with no host fallback). The
+   window list (a read-only KWin script printing `workspace.stackingOrder`,
+   as `drive.py`'s `stacking_order`) shows whether the icon window is
+   mapped and where the plate rests.
+4. Rig: `iconglass/drive.py` step `hostcoldhidden` with `RIG_LIVE_CONFIG=1`,
+   `RIG_HCH_GAP`, `RIG_HCH_EARLY`, `RIG_HCH_LATE`; scaffolds
+   `SURFBOARD_STARTUP_STALL=1` and `SURFBOARD_SLIDE_STALL_MS`.
+
 ## Risks and open questions
 
 - **SVG rasterizer differences** (resvg vs WebKit's Skia). The 512 px → 100–180 px

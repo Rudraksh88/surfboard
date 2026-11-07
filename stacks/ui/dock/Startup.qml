@@ -5,7 +5,11 @@
 // the row's transitions wait for `done`. A dock the host keeps hidden at
 // startup gets its resting plate and decodes now and dances after the reveal.
 // A watchdog (lib/startup-gate.mjs) runs the reveal itself, and logs the gate,
-// if the dock sits on screen without it.
+// if the dock sits on screen without it; a stuck check behind it covers a
+// gate that stops making progress at all, and the host can ask for the same
+// rescue when it had to raise the plate without this surface. Every rescue is
+// reported to the host (`startuprescued`), which logs it and posts a toast.
+
 import QtQuick
 import Quickshell
 import "lib/startup-gate.mjs" as Gate
@@ -66,7 +70,14 @@ QtObject {
     }
     function trace(name) {
         step = name;
+        // Progress: the stuck check waits afresh.
+        if (stuckTimer.running) stuckTimer.restart();
         if (revealDebug && !done) console.log(`[startup] ${Gate.gateLine(gateState())}`);
+    }
+    // A rescue, with the gate as it stood before it, for the host's journal
+    // line and toast.
+    function report(reason, gate) {
+        dock.send({ type: "startuprescued", reason: reason, gate: gate });
     }
 
     // On screen at rest, everything in place, and no reveal: normally a few
@@ -83,9 +94,15 @@ QtObject {
     }
     function rescue() {
         if (!watchdogEligible) return;
-        console.warn(`[startup] watchdog: on screen ${Gate.WATCHDOG_MS} ms without the startup reveal; running it now. `
-            + Gate.gateLine(gateState()));
+        const gate = Gate.gateLine(gateState());
+        console.warn(`[startup] watchdog: on screen ${Gate.WATCHDOG_MS} ms without the startup reveal; running it now. ${gate}`);
+        report("watchdog", gate);
+        forceRescue();
+    }
+    // The reveal itself, whatever the gate waits for.
+    function forceRescue() {
         const token = startAttempt();
+        trace("rescue");
         mounted = true;
         signalLayout();
         // The plate first, then the icons once the window maps above it.
@@ -94,6 +111,42 @@ QtObject {
         whenStacked(() => {
             if (!abandoned(token, "rescue:stacked")) begin();
         });
+    }
+
+    readonly property bool stuckEligible: Gate.stuckEligible({
+        done: done, reveal: reveal, hidden: visibility.hidden, tiles: tileSet.display.length
+    })
+    onStuckEligibleChanged: stuckEligible ? stuckTimer.restart() : stuckTimer.stop()
+    readonly property Timer stuckTimer: Timer {
+        interval: Gate.STUCK_MS
+        onTriggered: startup.unstick()
+    }
+    function unstick() {
+        if (!stuckEligible) return;
+        const gate = Gate.gateLine(gateState());
+        console.warn(`[startup] stuck: on screen ${Gate.STUCK_MS} ms without the startup reveal or any progress; running it now. ${gate}`);
+        report("stuck", gate);
+        // A slide that never got its frames would hold the row off screen.
+        visibility.landShown(true);
+        forceRescue();
+    }
+
+    // The host raised the plate without this surface: it did not answer the
+    // reveal in time (`reveal-forced`; it may have refused the start, its
+    // generation unknown) or its slide's stream went quiet (`reveal-quiet`).
+    // Bring the row on screen with the plate (a slide still running after a
+    // forced start is left to land), and the icons if the startup reveal has
+    // not run.
+    function hostRescue(reason) {
+        const gate = Gate.gateLine(gateState());
+        const landed = visibility.landShown(reason !== "reveal-forced");
+        const starting = !done && !reveal && tileSet.display.length > 0;
+        if (!landed && !starting) return;
+        console.warn(`[startup] host rescue (${reason}): `
+            + (landed ? "the row was off screen" : "the row was on screen")
+            + (starting ? ", running the startup reveal. " : ". ") + gate);
+        report(reason, gate);
+        if (starting) forceRescue();
     }
 
     // The page's startup effect: re-run on the row, slideReady and the hidden
@@ -207,6 +260,7 @@ QtObject {
         }
         stackCallback = then;
         stackDeadline.start();
+        trace("stack:wait");
     }
 
     function stopped() { return done || reveal || visibility.hidden; }

@@ -1247,6 +1247,18 @@ release 43. Since 2026-09-30 files the adapter cannot decode (HEIC, PDF, SVG,
 fonts) show the thumbnails Dolphin made, read-only, and the preview cache is
 private (same file).
 
+### Fan rows built once per opening — 2026-11-08
+
+Package release 126, rig-verified. The Fan's rows are a Repeater over a
+count, which rebuilds every row whenever the count changes, and a selection
+arrives one `append` at a time with `matches` (the overflow row) set first.
+A helper not yet shown counts as visible, so its first opening built
+1 + 2 + … + 9 = 45 rows for nine; helpers are replaced 10 s after each use,
+so most openings were a first one. The rows now wait for the whole
+selection (`source.selected`). Rig, two openings of Downloads on a fresh
+helper: 54 rows built, the first opening's over 31 ms (`rows-before1`),
+against 9 per opening in one 13 ms pass (`rows-after1`); hosted tests pass.
+
 ### Alt+F4 on an open stack — 2026-11-08
 
 Package release 124, rig-verified (`drive.py` step `altf4`). KWin's close

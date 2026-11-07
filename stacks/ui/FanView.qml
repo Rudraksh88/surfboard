@@ -117,7 +117,11 @@ Item {
 
     Repeater {
         id: rows
-        model: root.visible ? root.count : 0
+        // A count model rebuilds every row whenever it changes, and a
+        // selection arrives one append at a time (its overflow row first): on
+        // a helper not yet shown (visible) that built 1 + 2 + ... + 9 = 45
+        // rows for nine. The rows wait for the whole selection.
+        model: root.visible && root.source.selected ? root.count : 0
         delegate: Item {
             id: pair
             readonly property real labelWidth: label.width

@@ -129,12 +129,14 @@ Item {
             BackdropTone {
                 id: labelTone
                 probe: backdropProbe
+                fresh: root.progress <= 0
                 first: pair.probeRun ? pair.probeRun.label[0] + pair.labelPoints[0] : 0
                 count: pair.labelPoints[1]
             }
             BackdropTone {
                 id: glyphTone
                 probe: backdropProbe
+                fresh: root.progress <= 0
                 first: pair.probeRun ? pair.probeRun.glyph[0] : 0
                 count: pair.probeRun ? pair.probeRun.glyph[1] : 0
             }
@@ -243,6 +245,7 @@ Item {
     BackdropTone {
         id: messageTone
         probe: backdropProbe
+        fresh: root.progress <= 0
         first: root.probeRuns.message[0]
         count: root.probeRuns.message[1]
     }

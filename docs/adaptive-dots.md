@@ -183,6 +183,15 @@ What the tooltip did not need:
   A reopened Fan with the same rows keeps the last reading and has the
   right text from its first frame; before that frame a label's colour
   switches at once (`animateText`), afterwards it fades.
+- **Fresh until shown** (release 124). Until the Fan shows, a label decides
+  with no gap (dark only from 0.62, whatever it was): a label learns its
+  width only as the window maps, and release 123 first decided on its
+  rightmost point alone, a guess the gap then kept. On a reopen, with a
+  reading held, labels straddling a light and a dark backdrop came out
+  black where the first opening had them white (user report; rig
+  `fanhyst2`, a wallpaper split behind the labels). Now every opening
+  decides on the whole label the same way (`fanhyst3`, three openings
+  alike).
 - **Cost.** As for the dots: a reading changes a label's `dark` only on a
   flip (`BackdropTone`), so a reading that flips nothing redraws nothing.
 
@@ -251,6 +260,14 @@ an empty pin (`RIG_EMPTY_PIN=1`), `drive.py` step `fan`:
   the rows rise, it shows the colour it will have there.
 - The Fan's labels decide on the dock tooltip's fill (`TooltipStyle`), not
   their lighter hover fill.
+- The gap keeps a state: a backdrop between the two thresholds leaves a
+  mark as it was, so the same backdrop can end dark or light depending on
+  what came before (the last tooltip, the dots' earlier backdrop, a change
+  behind an open Fan). A settle timer (decide afresh once readings stop)
+  would remove that; the user kept it out (2026-11-08) as not worth the
+  extra work.
+- A label straddling light and dark decides on its average (user,
+  2026-11-08).
 - A tooltip that shows over a backdrop unlike the last one's can fade in
   with the last text colour for its first frames, then cross to the right
   one within the fade-in.

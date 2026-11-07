@@ -16,6 +16,8 @@ mod wayland_mask;
 mod paint;
 #[path = "surfboard_tooltip/fade.rs"]
 mod fade;
+#[path = "surfboard_tooltip/backdrop.rs"]
+mod backdrop;
 
 const APP_ID: &str = "org.surfboard.tooltip";
 const DEFAULT_PADDING_X: f64 = 15.0;
@@ -264,6 +266,8 @@ enum Msg {
     Shape(TooltipShape),
     Style(TooltipFill),
     Outline(TooltipOutline),
+    /// The backdrop probe's luma behind the tooltip (backdrop.rs).
+    Backdrop(f64),
     Tooltip {
         visible: bool,
         cx: i32,
@@ -292,11 +296,13 @@ fn build(app: &Application) {
          decoration { background: transparent; border: none; box-shadow: none; }\n\
          .tooltip-label { \
          color: rgba(255, 255, 255, 0.85); \
+         transition: color 150ms ease-in-out; \
          font-family: system-ui, sans-serif; \
          font-variation-settings: 'opsz' 19; \
          font-size: 14px; \
          letter-spacing: 0px; \
-         font-weight: 550; }",
+         font-weight: 550; }\n\
+         .tooltip-label.dark { color: rgb(0, 0, 0); }",
     );
     if let Some(display) = gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(
@@ -542,6 +548,9 @@ fn build(app: &Application) {
     }
 
     let (tx, rx) = async_channel::unbounded::<Msg>();
+    // Dark text over light backdrops: the effect's backdrop probe on this
+    // window's text band (backdrop.rs). None without a session bus.
+    let probe = backdrop::Probe::spawn(DEFAULT_PADDING_Y, tx.clone(), Msg::Backdrop);
     std::thread::spawn(move || {
         let stdin = std::io::stdin();
         for line in stdin.lock().lines() {
@@ -732,12 +741,33 @@ fn build(app: &Application) {
     glib::spawn_future_local(async move {
         let mut current_zone = 60;
         let mut current_tooltip: Option<(i32, i32)> = None;
+        // The last probed backdrop and whether the text is dark over it.
+        let mut backdrop_luma: Option<f64> = None;
+        let mut dark_text = false;
+        let retone = |backdrop_luma: Option<f64>, dark_text: &mut bool| {
+            let Some(luma) = backdrop_luma else { return };
+            let fill = *tooltip_fill.borrow();
+            let next = backdrop::next_dark(*dark_text, backdrop::under_text(luma, fill.rgb, fill.opacity));
+            if next != *dark_text {
+                *dark_text = next;
+                if next {
+                    label.add_css_class("dark");
+                } else {
+                    label.remove_css_class("dark");
+                }
+            }
+        };
         while let Ok(msg) = rx.recv().await {
             match msg {
                 Msg::Zone(zone) => current_zone = zone,
                 Msg::Style(next_fill) => {
                     *tooltip_fill.borrow_mut() = next_fill;
+                    retone(backdrop_luma, &mut dark_text);
                     bubble.queue_draw();
+                }
+                Msg::Backdrop(luma) => {
+                    backdrop_luma = Some(luma);
+                    retone(backdrop_luma, &mut dark_text);
                 }
                 Msg::Outline(next_outline) => {
                     *tooltip_outline.borrow_mut() = next_outline;
@@ -758,6 +788,9 @@ fn build(app: &Application) {
                 }
                 Msg::Shape(next_shape) => {
                     *tooltip_shape.borrow_mut() = next_shape;
+                    if let Some(probe) = probe.as_ref() {
+                        probe.set_padding_y(next_shape.padding_y);
+                    }
                     label.set_margin_start(next_shape.padding_x_px());
                     label.set_margin_end(next_shape.padding_x_px());
                     label.set_margin_top(next_shape.padding_y_px());

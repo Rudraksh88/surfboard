@@ -104,6 +104,44 @@ Headless KWin on the dev machine's GPU (AMD Radeon 880M, radeonsi, GLES
   blur's smoothing, white window edges in the right bins, and the strip
   is the right way up.
 
+## Tooltip text (releases 121–122)
+
+The dock icon tooltip's label (`surfboard-tooltip`, plain white at 0.85)
+turns opaque black over light backdrops, with a 150 ms colour transition.
+User decision: the tooltip's own probe, not the dots' reading at its x. The
+dots' guess fails in "always visible" mode, where maximized windows end at
+the plate: the dots see wallpaper while the tooltip sits over the window.
+
+- The tooltip helper registers a probe on its own class
+  (`src/bin/surfboard_tooltip/backdrop.rs`): a strip one text line tall
+  from the top padding, 2048 px wide in 16 px bins (bins past the window
+  read -1; the mean of the rest is the reading), again after an effect
+  reset and when the padding changes. It needs no host relay: the helper
+  has its own geometry and fill.
+- The tooltip stacks below the plate and the dock window (same Top layer,
+  mapped first), so its blurred backdrop is only what is behind it; a
+  strip on the dock window's band would have read the tooltip itself.
+- The text sits on the tooltip's fill over that backdrop
+  (`under_text`: backdrop · (1 − a) + fill · a); dark from 0.62, light
+  again below 0.50, a little later than the dots' 0.56 / 0.44 (user,
+  release 122: at the dots' thresholds it turned black over light-grey
+  UI). With the default fill (#323232 at 0.32) that is a backdrop of about
+  0.82 to go dark (was 0.73) and 0.64 to go light again (was 0.55). Black
+  went from 0.85 to opaque (user): partial alpha only lets the backdrop
+  through the glyphs.
+- Cost: nothing while no tooltip shows (an invisible tooltip is not
+  blurred). While hovering, captures ride the tooltip's own re-blurs: rig,
+  16 hovered icons, 288 captures (about 18 a second, under the 30 cap) at
+  the dots' ~29 µs each and 24 signals. A change reaches the signal in
+  8–77 ms (the 50 ms signal limit included), so a flip lands inside the
+  220 ms fade-in.
+- Rig: over the light wallpaper the tooltip body reads 0.713 and the text
+  went from at most 0.957 (white) to 0.106, then 0.000 opaque
+  (`tip-light2`); over a #c8c8c8 wallpaper (body 0.596) it now stays white
+  (`tip-mid2`); over Falls the tooltip and dock are pixel-identical to the
+  effect without the probe (`tip-light-old`, `tip-light1`,
+  `tip-falls-old`, `tip-falls1`).
+
 ## Limits
 
 - The separator reads the dot row's strip at its own x, not its own
@@ -116,4 +154,7 @@ Headless KWin on the dev machine's GPU (AMD Radeon 880M, radeonsi, GLES
   or wide-gamut output the effect's offscreen format may differ (the probe
   logs the format once; RGBA8 on the dev machine).
 - Needs the fork with `surface-probe` (and `surface-key-dock`); without it
-  the dots stay as they were.
+  the dots and the tooltip text stay as they were.
+- A tooltip that shows over a backdrop unlike the last one's can fade in
+  with the last text colour for its first frames, then cross to the right
+  one within the fade-in.

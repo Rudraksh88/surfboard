@@ -283,6 +283,7 @@ Scope {
                 app.gridSized = true;
             }
             if (!panel.visible) {
+                if (!app.grid) fan.layoutProbe();
                 panel.visible = true;
                 motion.restart();
                 app.focusView();
@@ -292,7 +293,10 @@ Scope {
             if (app.warming) { if (error) app.warming = false; return; }
             // An unavailable Grid opens one row tall around its explanation.
             if (error && !app.gridSized) { app.gridRows = 1; app.gridSized = true; }
-            if (error && !panel.visible) { panel.visible = true; motion.restart(); app.focusView(); }
+            if (error && !panel.visible) {
+                if (!app.grid) fan.layoutProbe();
+                panel.visible = true; motion.restart(); app.focusView();
+            }
         }
         Component.onCompleted: { if (!app.hosted) refresh(); }
     }
@@ -327,13 +331,19 @@ Scope {
         // keyboard interaction without normal-window outlines/close effects.
         WlrLayershell.namespace: "utility"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
-        implicitWidth: app.grid ? Math.min(gridView.implicitWidth, screen.width-16) : Math.min(FanLayout.windowWidth(FanStyle.bend), screen.width-16)
+        // The Fan's message (empty, unavailable) is a dock tooltip: the
+        // window is the label, centred on the folder tile.
+        readonly property bool fanMessage: !app.grid && fan.showsMessage
+        implicitWidth: app.grid ? Math.min(gridView.implicitWidth, screen.width-16)
+            : fanMessage ? Math.min(fan.message.implicitWidth, screen.width-16)
+            : Math.min(FanLayout.windowWidth(FanStyle.bend), screen.width-16)
         implicitHeight: app.grid ? Math.min(gridView.implicitHeight, screen.height-app.bottomMargin-24)
+            : fanMessage ? fan.message.implicitHeight
             : Math.min(FanLayout.heightForSlots(source.selected
                 ? Math.max(1, source.model.count + (source.matches > source.model.count ? 1 : 0))
                 : source.limit+1, FanStyle.bend), screen.height-app.bottomMargin-24)
         readonly property real pinX: app.requestedX < 0 ? screen.width*0.75 : app.requestedX
-        readonly property real originX: app.grid ? width/2 : FanLayout.originX(width, FanStyle.bend)
+        readonly property real originX: app.grid || fanMessage ? width/2 : FanLayout.originX(width, FanStyle.bend)
         margins.bottom: app.bottomMargin
         margins.left: Math.round(Math.max(8, Math.min(screen.width-width-8, pinX-originX)))
         // Fan gaps remain local dismissal targets. Outside input reaches its
@@ -362,6 +372,7 @@ Scope {
             // Grid's body is the plate fill, lighter than the pills; below
             // the threshold it would get partial blur (coverage = alpha / T).
             BlurShape {
+                id: stackBlurShape
                 objectName: "stackBlurShape"
                 threshold: app.grid ? PlateStyle.fillColor.a : TooltipStyle.fillColor.a
                 enabled: panel.visible
@@ -423,6 +434,11 @@ Scope {
                 fileManager: app.fileManager
                 progress: app.progress
                 nativeFade: surfaceFade.available
+                probeAppId: stackBlurShape.appId ? stackBlurShape.appId + "@utility" : ""
+                probing: !app.grid
+                restWidth: panel.implicitWidth
+                restHeight: panel.implicitHeight
+                messageArrowX: panel.pinX - panel.margins.left
                 onActivated: uri => app.activate(uri)
                 onMenuRequested: (anchor, uri, position) => fileActions.showMenu(anchor, uri, position)
                 onDragRequested: (uri, icon, preview) => fileActions.startDrag(uri, icon, preview)
@@ -459,14 +475,6 @@ Scope {
                     source.query = query;
                     filterDelay.restart();
                 }
-            }
-            // Fan's error and empty state; the Grid shows its own (GridMessage).
-            TooltipLabel {
-                anchors.centerIn: parent
-                visible: !app.grid && (!!source.error || (source.selected && source.model.count === 0))
-                text: source.error || (source.query ? "No matching files" : "This folder is empty")
-                maximumWidth: parent.width-20
-                opacity: surfaceFade.available ? 1 : app.progress
             }
         }
     }

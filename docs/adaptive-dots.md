@@ -142,6 +142,94 @@ the plate: the dots see wallpaper while the tooltip sits over the window.
   effect without the probe (`tip-light-old`, `tip-light1`,
   `tip-falls-old`, `tip-falls1`).
 
+## Fan labels (release 123)
+
+The Fan's filename pills are the dock tooltip without its arrow
+(`TooltipLabel`), and their text now turns opaque black over light
+backdrops as the tooltip's does: the same decision (`under_text`, dark from
+0.62, light again below 0.50; `stacks/ui/surfaces/BackdropText.js`, kept in
+step with `src/bin/surfboard_tooltip/backdrop.rs`), the same 150 ms colour
+change. The overflow row's folder glyph and the empty Fan's message follow
+the same rule.
+
+What the tooltip did not need:
+
+- **Points, not a strip.** The labels sit along a curve, each tilted, so no
+  horizontal strip lies under them. The fork gained point probes
+  (`setSurfaceProbePoints`, capability `surface-probe-points`; contract in
+  its `docs/surfboard-integration.md`): one value per point, read with the
+  same single blit and readback as a strip. Each row registers points
+  every 16 px along its centre line at rest across the whole label room
+  (`FanLayout.rowSamples`, `labelRun`), turned with the row; a label
+  averages the ones under its own text (`labelPoints`), the glyph three
+  across its circle, the message a line through its text.
+- **Its own key.** The stacks run as `quickshell`, like the dock, and a
+  plain `quickshell` probe would also catch the dock window whenever the
+  dock registers none (icon glass off). The stack window is utility-type
+  (its layer-shell namespace), so the Fan registers
+  `quickshell@utility` (capability `surface-key-utility`), which never
+  matches the dock.
+- **Stacking.** The stack window sits above the dock window, the plate and
+  the tooltip (rig, `drive.py` step `fan`), so its blurred backdrop
+  includes the dock where they overlap: the bottom row reads a magnified
+  icon behind it, which is what its text is drawn over.
+- **Timing.** Nothing is registered per frame: the points follow the
+  resting layout (row count, the window's intended size, the curve), not
+  the animation or the delegates, and `shell.qml` registers them as the
+  selection arrives, before the window maps (capabilities asked once per
+  effect, the call sent at once). The first capture comes with the Fan's
+  first blurred frame, 40–50 ms into the 300 ms opening (the blur begins
+  with the fade), and its reading reaches the helper about 10 ms later.
+  A reopened Fan with the same rows keeps the last reading and has the
+  right text from its first frame; before that frame a label's colour
+  switches at once (`animateText`), afterwards it fades.
+- **Cost.** As for the dots: a reading changes a label's `dark` only on a
+  flip (`BackdropTone`), so a reading that flips nothing redraws nothing.
+
+### The empty Fan
+
+An empty folder ("This folder is empty"), a failed one and "No matching
+files" showed their message centred in the Fan's window, which kept the
+room of a row: off the folder tile and up. The message is now a dock
+tooltip: the window is the label (`TooltipLabel` with the tooltip's arrow),
+centred on the tile and clamped to the screen like the Fan, its arrow tip at
+the window's bottom, which the host already sets to the tooltip's arrow
+tip (`tooltip_screen_bottom`); the arrow aims at the tile when the window
+is clamped. Its zone (`zone()`) is the label, so the dock hides only the
+tooltip under it.
+
+### Measured (rig, 2026-11-07)
+
+Headless KWin on the dev GPU, the fork build with points
+(`iconglass/plugins-points`), the real dock with `RIG_STACK_VIEW=fan` and
+an empty pin (`RIG_EMPTY_PIN=1`), `drive.py` step `fan`:
+
+- Light wallpaper: every label, the glyph and the empty message black
+  (`fanpills1`); over a wallpaper light above y = 650 and dark below, the
+  labels above black, below white, and the probe read 0.952 and 0.125, the
+  wallpaper's lumas, with the one tilted label across the edge ramping
+  0.365 → 0.130 along its length (`fanpills2`).
+- Falls wallpaper: the screen is pixel-identical to the fork without
+  points, Fan and empty message alike (`fanfinal2-falls` against
+  `fanfinal2-falls-old`); swapped to light while open the labels turn
+  black, and back over Falls white again, again identical to the old
+  effect.
+- One signal per opening over a still scene. A wallpaper swap arrives as
+  the compositor's map fade, about six readings, and each label flips once.
+  One registration per layout (138 points for Downloads, 9 for the empty
+  message); a reopen with the same rows registers nothing.
+- Cost in KWin, the Fan's probe (Falls with two swaps and two openings):
+  134 captures in 35 s, at most 15 a second; capture 7 µs CPU (median; p90
+  11), fence 1 µs, readback 9 µs (p90 13); 23 signals.
+- Helper frames (`QSG_RENDER_TIMING`): a dark-to-dark swap while the Fan
+  is open renders nothing (`fanframes-dark`); a swap that flips the labels
+  12–14 frames over 0.17–0.29 s, their 150 ms fades spread over the map
+  fade's readings (`fanframes-light`; none with the old effect).
+- Icon glass off (`SURFBOARD_DOCK_ICON_GLASS=0`, no dock probe): the Fan
+  still reads, and only its own window is captured (`fanfinal-noglass`).
+  A Grid registers no probe (`fanfinal-grid`).
+- The hosted Wayland tests pass in the rig, on one and two outputs.
+
 ## Limits
 
 - The separator reads the dot row's strip at its own x, not its own
@@ -154,7 +242,15 @@ the plate: the dots see wallpaper while the tooltip sits over the window.
   or wide-gamut output the effect's offscreen format may differ (the probe
   logs the format once; RGBA8 on the dev machine).
 - Needs the fork with `surface-probe` (and `surface-key-dock`); without it
-  the dots and the tooltip text stay as they were.
+  the dots and the tooltip text stay as they were. The Fan's labels need
+  `surface-probe-points` and `surface-key-utility` too, else they stay
+  white.
+- A Fan whose rows differ from its last opening's, over a light backdrop,
+  shows white text for its first 50–60 ms (at about half its fade-in) and
+  then fades to black over 150 ms. A label reads its row at rest: while
+  the rows rise, it shows the colour it will have there.
+- The Fan's labels decide on the dock tooltip's fill (`TooltipStyle`), not
+  their lighter hover fill.
 - A tooltip that shows over a backdrop unlike the last one's can fade in
   with the last text colour for its first frames, then cross to the right
   one within the fade-in.

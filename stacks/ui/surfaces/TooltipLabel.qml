@@ -15,6 +15,12 @@ TooltipBubble {
     // text layer runs at textSupersample / supersample of the 2x text).
     property real textSupersample: 3.2
     property alias textItem: title
+    // Opaque black over light backdrops, as the dock tooltip's text
+    // (BackdropTone, docs/adaptive-dots.md "Fan labels").
+    property bool darkText: false
+    // The 150 ms change of colour, as the dock tooltip's text; off, at once.
+    property bool animateText: true
+    readonly property color shownTextColor: darkText ? "black" : TooltipStyle.textColor
 
     // Sizes land on the device pixel grid so the surface texture maps 1:1.
     // The window's ratio, not the output's integer one (1.5, not 2, on a
@@ -58,7 +64,8 @@ TooltipBubble {
         width: Math.max(0, root.width - root.paddingX * 2) * root.supersample
         height: Math.max(0, root.height - root.paddingY * 2 - root.arrowHeight) * root.supersample
         text: root.text
-        color: TooltipStyle.textColor
+        color: root.shownTextColor
+        Behavior on color { enabled: root.animateText; ColorAnimation { duration: 150 } }
         font.family: TooltipStyle.fontFamily
         font.pixelSize: TooltipStyle.fontPixelSize * root.supersample
         font.weight: TooltipStyle.fontWeight

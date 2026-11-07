@@ -1247,6 +1247,16 @@ release 43. Since 2026-09-30 files the adapter cannot decode (HEIC, PDF, SVG,
 fonts) show the thumbnails Dolphin made, read-only, and the preview cache is
 private (same file).
 
+### Fan labels over light backdrops, the empty Fan — 2026-11-07
+
+Package release 123, rig-verified: the Fan's filename pills, its overflow
+glyph and its message turn their text black over light backdrops, as the
+dock tooltip's, from Better Blur DX point probes on the stack window's own
+`quickshell@utility` key; an empty or unavailable Fan shows its message as
+a dock tooltip over the folder tile instead of in a row-sized window.
+Details, measurements and limits: [adaptive-dots.md](adaptive-dots.md),
+"Fan labels".
+
 ### Fan pill styling — 2026-09-22
 
 User direction: Fan labels are the dock icon tooltip with arrow height zero,

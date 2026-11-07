@@ -63,3 +63,53 @@ function angle(index, count, bend) {
     const t = index / span(count);
     return Math.atan(2 * bendOr(bend) * t / (span(count) * step)) * 180 / Math.PI;
 }
+
+// The backdrop probe's points for one row (docs/adaptive-dots.md, "Fan
+// labels"): along the row's centre line at rest, from `from` to `to` px
+// along the row from the icon's centre (negative: left, where the label
+// hangs), probeSpacing apart, at least two (one for no span) and at most
+// `most`, in window coordinates. The row turns about its icon's centre as
+// the pair item does (clockwise, y down).
+var probeSpacing = 16;
+// The effect takes at most this many points per probe.
+var probePoints = 512;
+
+function rowSamples(index, count, bend, originXValue, height, from, to, most) {
+    const cx = originXValue + offset(index, count, bend);
+    const cy = height - bottomPadding - iconSize / 2 - index * step;
+    const theta = angle(index, count, bend) * Math.PI / 180;
+    return runAlong(from, to, most).map(along => [cx + along * Math.cos(theta), cy + along * Math.sin(theta)]);
+}
+
+// The same along a horizontal line at y (the empty Fan's message).
+function lineSamples(left, right, y, most) {
+    return runAlong(left, right, most).map(x => [x, y]);
+}
+
+function runAlong(from, to, most) {
+    const span = Math.max(0, to - from);
+    const n = span > 0 ? Math.min(Math.max(1, most), Math.max(2, Math.ceil(span / probeSpacing) + 1)) : 1;
+    const positions = [];
+    for (let k = 0; k < n; k++) positions.push(n > 1 ? from + span * k / (n - 1) : (from + to) / 2);
+    return positions;
+}
+
+// Of a row's points along its label room (runAlong over labelRun(room)),
+// the ones under a label `labelWidth` wide: [skip, count]. The two runs end
+// together, so the label's are the last ones, at least one.
+function labelPoints(labelWidth, room, paddingX, most) {
+    const full = labelRun(room, paddingX);
+    const own = labelRun(Math.min(labelWidth, room), paddingX);
+    const positions = runAlong(full[0], full[1], most);
+    let skip = 0;
+    while (skip < positions.length - 1 && positions[skip] < own[0] - 1e-6) skip++;
+    return [skip, positions.length - skip];
+}
+
+// Where a label's text runs along its row: inside the pill's padding, the
+// pill ending labelGap left of the icon.
+function labelRun(labelWidth, paddingX) {
+    const right = -(iconSize / 2 + labelGap);
+    const from = right - Math.max(0, labelWidth) + paddingX;
+    return [Math.min(from, right - paddingX), right - paddingX];
+}

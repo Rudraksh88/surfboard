@@ -162,7 +162,11 @@ commit when you do.
   Better Blur DX fork reads the dock's blurred backdrop along the dot row
   when it re-blurs anyway (`surface-probe`) and signals only on change
   ([adaptive-dots.md](docs/adaptive-dots.md)). The dock icon tooltip's
-  text turns dark too, from its own probe (release 121).
+  text turns dark too, from its own probe (release 121), and so do the
+  Fan's filename pills, each from points along its own label (release 123,
+  rig-verified; fork capabilities `surface-probe-points`,
+  `surface-key-utility`). An empty or unavailable Fan shows its message
+  as a dock tooltip over the folder tile.
 
 ## Active — bounded folder stacks (2026-09-21)
 

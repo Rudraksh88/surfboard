@@ -467,8 +467,11 @@ Item {
         y: tile.height - tile.geometry.indicatorBottom - size
         property real lift: Vibrancy.vibrantLift(tile.active ? 1 : 0.45)
         // Over a light backdrop: the active dot solid black, the others
-        // plus-darker (lib/vibrancy.mjs darkDotAlpha).
-        property real darkAlpha: Vibrancy.darkDotAlpha(tile.active, dotMark.backdrop)
+        // plus-darker (lib/vibrancy.mjs darkDotAlpha). Only the active switch
+        // eases the alpha (as it does the lift); a new backdrop reading sets
+        // it in one frame.
+        property real activeness: tile.active ? 1 : 0
+        readonly property real darkAlpha: activeness + (1 - activeness) * Vibrancy.darkDotAlpha(false, dotMark.backdrop)
         VibrantRect {
             rectWidth: dot.width
             rectHeight: dot.height
@@ -501,6 +504,6 @@ Item {
             }
         }
         Behavior on lift { enabled: tile.startupDone; NumberAnimation { duration: 220; easing.type: Easing.Bezier; easing.bezierCurve: [0.25, 0.1, 0.25, 1, 1, 1] } }
-        Behavior on darkAlpha { enabled: tile.startupDone; NumberAnimation { duration: 220; easing.type: Easing.Bezier; easing.bezierCurve: [0.25, 0.1, 0.25, 1, 1, 1] } }
+        Behavior on activeness { enabled: tile.startupDone; NumberAnimation { duration: 220; easing.type: Easing.Bezier; easing.bezierCurve: [0.25, 0.1, 0.25, 1, 1, 1] } }
     }
 }

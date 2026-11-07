@@ -42,7 +42,13 @@ blurred, every time it re-blurs the dock window, so the fork gained a
 
 On the dock side nothing runs per frame either: `BackdropMark` (one per dot
 and per separator) reads `lumaAt` its own centre x only when a reading
-arrives or the mark appears, and crossfades over 200 ms when it flips.
+arrives or the mark appears, and crossfades over 200 ms when it flips. It
+keeps the backdrop (the dark look's alpha) only while the mark is dark and
+only when it moves by more than 0.005 (`nextBackdrop`; under one 8-bit
+level of the dark dots down to 0.44), and only the active switch eases the
+dark dot's alpha. So a reading redraws nothing unless a mark flips, or a
+dark mark's backdrop moves visibly: light marks, most of the time, cost
+the dock nothing.
 
 ## Light or dark
 
@@ -87,6 +93,12 @@ Headless KWin on the dev machine's GPU (AMD Radeon 880M, radeonsi, GLES
   it. Nothing when nothing behind the dock changes. The first version made
   its fence inside the frame: Mesa then flushed KWin's command stream
   early, 143 µs a capture; moving the fence after the frame removed it.
+- Dock redraws (Quickshell `QSG_RENDER_TIMING`, frames per burst, release
+  120): a dark-to-dark wallpaper swap (no flips) 0 frames, as without the
+  probe (the first version: 23–24 frames over 0.4 s a swap, every reading
+  restarting a 220 ms alpha animation on every dot, light ones included);
+  a light/dark flip 15–16 frames over 0.23–0.31 s, the crossfade (was ~30
+  over 0.55 s); a hover's zoom 36 frames, 35 without the probe (was 55).
 - Probe accuracy against the screenshot with nothing on top (thumbnail
   popup rig, `probe1`/`probe2`): bins match the shot's luma within the
   blur's smoothing, white window edges in the right bins, and the strip

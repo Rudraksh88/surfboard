@@ -56,3 +56,16 @@ export const DARK_INACTIVE = 0.26;
 export function darkDotAlpha(active, backdrop) {
   return active ? 1 : plusDarkerAlpha(DARK_INACTIVE, backdrop);
 }
+
+// The backdrop a mark keeps for its dark look (plusDarkerAlpha). It only
+// shapes a dark mark, so it is taken only while the mark is dark, and only
+// when it moves by more than BACKDROP_STEP: a light mark never redraws for a
+// reading, a dark one not for an invisible change (a step moves the dark
+// dots by under 1/255 down to the lightest dark backdrop, LIGHT_BELOW).
+export const BACKDROP_STEP = 0.005;
+
+export function nextBackdrop(dark, current, reading) {
+  const b = Number(reading);
+  if (!dark || !Number.isFinite(b) || b < 0) return current;
+  return !(current >= 0) || Math.abs(b - current) > BACKDROP_STEP ? b : current;
+}

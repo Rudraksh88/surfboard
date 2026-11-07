@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  DARK_FROM, DARK_INACTIVE, LIGHT_BELOW, LIGHT_PER_ALPHA, REFERENCE_BACKDROP, darkDotAlpha, nextDark,
+  BACKDROP_STEP, DARK_FROM, DARK_INACTIVE, LIGHT_BELOW, LIGHT_PER_ALPHA, REFERENCE_BACKDROP, darkDotAlpha,
+  nextBackdrop, nextDark,
   plusDarkerAlpha, vibrantLift,
 } from './ui/dock/lib/vibrancy.mjs';
 
@@ -62,5 +63,19 @@ test('the dark active dot is solid black, the others lighter than their light li
     const inactive = darkDotAlpha(false, b);
     assert.ok(inactive > 0 && inactive < plusDarkerAlpha(vibrantLift(0.45), b));
     assert.ok(Math.abs(b * (1 - inactive) - (b - DARK_INACTIVE)) < 1e-12);
+  }
+});
+
+test('a mark keeps its backdrop unless it is dark and the reading moved visibly', () => {
+  assert.equal(nextBackdrop(false, -1, 0.3), -1);        // light: never taken
+  assert.equal(nextBackdrop(false, 0.7, 0.3), 0.7);
+  assert.equal(nextBackdrop(true, -1, 0.7), 0.7);        // first dark reading
+  assert.equal(nextBackdrop(true, 0.7, 0.703), 0.7);     // under a step
+  assert.equal(nextBackdrop(true, 0.7, 0.72), 0.72);
+  assert.equal(nextBackdrop(true, 0.7, -1), 0.7);        // no reading
+  // A step moves the dark dots by under one 8-bit level.
+  for (const b of [LIGHT_BELOW, 0.56, 0.7, 0.95]) {
+    const moved = (b + BACKDROP_STEP) * (1 - darkDotAlpha(false, b)) - (b + BACKDROP_STEP - DARK_INACTIVE);
+    assert.ok(Math.abs(moved) < 1 / 255);
   }
 });

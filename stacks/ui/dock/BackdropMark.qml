@@ -5,7 +5,9 @@ import "lib/vibrancy.mjs" as Vibrancy
 // plus-darker (docs/adaptive-dots.md): the backdrop probe's luma at the
 // parent's centre x, with a gap against flicker (lib/vibrancy.mjs). Read only
 // when a reading arrives or the mark appears; nothing runs per frame. No
-// probe, or no reading yet: light, as before.
+// probe, or no reading yet: light, as before. The backdrop it keeps (for the
+// dark look's alpha) changes only while dark and by a visible step, so a
+// light mark never redraws for a reading.
 Item {
     id: mark
     property var probe: null
@@ -22,7 +24,7 @@ Item {
         }
         const b = probe.lumaAt(parent.mapToItem(null, parent.width / 2, 0).x);
         dark = Vibrancy.nextDark(dark, b);
-        if (b >= 0) backdrop = b;
+        backdrop = Vibrancy.nextBackdrop(dark, backdrop, b);
     }
 
     Connections {

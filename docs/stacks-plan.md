@@ -1247,6 +1247,23 @@ release 43. Since 2026-09-30 files the adapter cannot decode (HEIC, PDF, SVG,
 fonts) show the thumbnails Dolphin made, read-only, and the preview cache is
 private (same file).
 
+### Alt+F4 on an open stack — 2026-11-08
+
+Package release 124, rig-verified (`drive.py` step `altf4`). KWin's close
+(Alt+F4) on the focused stack window sends the layer surface `closed` and
+waits for the client; Quickshell then closed the window behind the shell's
+back. The host never heard a close: the folder tile kept its close arrow
+and a dodged dock stayed revealed; clicking the tile closed the orphan
+through the hidden-window path, which left `progress` at 1, so the next
+opening (Fan or Grid) appeared without its animation. Now the shell
+refuses that window close and closes as Escape does, animated (rig: 15
+frames over 0.29 s, as a normal close; the next opening animates, 22 frames
+over 0.35 s). A window that goes anyway without a close from the shell
+(`surfaceClosed`) settles as a finished close (reported closing and
+closed, `progress` 0), as does any close of an already hidden window.
+Rig, Fan and Grid; the fallback with the refusal disabled; the hosted tests
+on one and two outputs.
+
 ### Fan labels over light backdrops, the empty Fan — 2026-11-07
 
 Package release 123, rig-verified: the Fan's filename pills, its overflow

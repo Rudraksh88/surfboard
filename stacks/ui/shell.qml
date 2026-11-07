@@ -218,7 +218,7 @@ Scope {
             motion.stop();
             finalFrame.cancel();
             app.progress = 0;
-            panel.visible = false;
+            app.hideSurface();
             app.hidden();
         }
     }
@@ -235,6 +235,28 @@ Scope {
     // A close requested while a file is being dragged (host close, focus
     // loss) waits for the native source to be released; see dragFinished.
     property bool closeAfterDrag: false
+    // Set while this shell hides its own window, so a window that goes away
+    // otherwise (surfaceClosed) is told apart.
+    property bool hidingSurface: false
+    function hideSurface() {
+        hidingSurface = true;
+        panel.visible = false;
+        hidingSurface = false;
+    }
+    // The window went without a close from here: the compositor closed the
+    // layer surface and Quickshell closed the window (a refused close comes
+    // back as an animated close, `onClosing` below, so this is the case that
+    // could not be refused). No frame is left to animate: settle as a
+    // finished close, so the host restores the folder tile and the dock, and
+    // the next opening animates from nothing.
+    function surfaceClosed() {
+        console.log("Stack window closed by the compositor");
+        motion.stop();
+        finalFrame.cancel();
+        progress = 0;
+        if (closing) hidden();
+        else close();
+    }
     function close() {
         if (closing) return;
         if (fileActions.dragging) { closeAfterDrag = true; return; }
@@ -244,7 +266,7 @@ Scope {
         filterDelay.stop();
         captureDelay.stop();
         source.cancel();
-        if (!panel.visible) { hidden(); return; }
+        if (!panel.visible) { motion.stop(); progress = 0; hidden(); return; }
         motion.to = 0;
         motion.restart();
     }
@@ -325,6 +347,7 @@ Scope {
         color: "transparent"
         anchors { bottom: true; left: true }
         exclusionMode: ExclusionMode.Ignore
+        onVisibleChanged: if (!visible && !app.hidingSurface) app.surfaceClosed()
         // KWin maps layer-shell namespaces to window types. An arbitrary app
         // name becomes Normal, allowing effects to decorate the transparent
         // window rectangle independently of our surface alpha. Utility keeps
@@ -403,6 +426,18 @@ Scope {
                     if (!interacting && app.hostGone) app.close();
                 }
             }
+            // Alt+F4 (KWin's close): the compositor sends the layer surface
+            // `closed` and waits for the client, and Quickshell closes the
+            // window. Refused here, it closes as Escape does, animated; the
+            // surface goes when the close is done.
+            Connections {
+                target: content.Window.window
+                function onClosing(close) {
+                    close.accepted = false;
+                    console.log("Stack window close requested; closing");
+                    app.close();
+                }
+            }
             FocusDismissal {
                 enabled: panel.visible && !app.closing
                 active: content.Window.active
@@ -422,7 +457,7 @@ Scope {
                 onSubmitted: {
                     if (!app.closing) return;
                     console.log("Stack terminal frame submitted; dismissing");
-                    panel.visible = false;
+                    app.hideSurface();
                     app.hidden();
                 }
             }

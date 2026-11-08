@@ -1,3 +1,4 @@
+#include <QJSValue>
 #include <QPointingDevice>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -29,6 +30,33 @@ class GridScrollTest : public QObject {
         QWindowSystemInterface::flushWindowSystemEvents();
     }
     qreal contentY() const { return scroll->property("contentY").toReal(); }
+    QJSValue motion() const { return qvariant_cast<QJSValue>(scroll->property("motion")); }
+    // The motion's speed (px/s of content, positive downwards), and the speed
+    // momentum left the fingers at.
+    qreal speed() const { return motion().property("v").toNumber(); }
+    qreal thrown() const { return motion().property("cv").toNumber(); }
+    QString mode() const { return motion().property("mode").toString(); }
+    // A flick as Qt Wayland delivers one: ScrollBegin twice, `count` deltas of
+    // `pixel` 8 ms apart (125 Hz), ScrollEnd twice 8 ms after the last. All
+    // flushed at once, as a busy GUI thread handles them: only the events' own
+    // times tell their spacing.
+    void flick(int pixel, int count) {
+        auto send = [&](QPoint delta, Qt::ScrollPhase phase, Qt::MouseEventSource source) {
+            QWindowSystemInterface::handleWheelEvent(view, time, touchpad, QPointF(200, 200),
+                                                     view->mapToGlobal(QPointF(200, 200)), delta, delta * 12,
+                                                     Qt::NoModifier, phase, source, false);
+        };
+        send(QPoint(), Qt::ScrollBegin, Qt::MouseEventNotSynthesized);
+        send(QPoint(), Qt::ScrollBegin, Qt::MouseEventNotSynthesized);
+        for (int i = 0; i < count; ++i) {
+            time += 8;
+            send(QPoint(0, pixel), Qt::ScrollUpdate, Qt::MouseEventSynthesizedBySystem);
+        }
+        time += 8;
+        send(QPoint(), Qt::ScrollEnd, Qt::MouseEventSynthesizedBySystem);
+        send(QPoint(), Qt::ScrollEnd, Qt::MouseEventSynthesizedBySystem);
+        QWindowSystemInterface::flushWindowSystemEvents();
+    }
 
 private slots:
     void initTestCase() {
@@ -63,17 +91,50 @@ private slots:
         QVERIFY(!scroll->property("moving").toBool());
     }
 
+    // Frames draw the fingers' path, accelerated: three 30 px movements move
+    // the content further than 90 px. Released quickly, momentum carries on
+    // and comes to rest.
     void touchpadMovesWithTheFingers() {
         const qreal from = contentY();
         wheel(QPoint(), QPoint(), Qt::ScrollBegin, Qt::MouseEventNotSynthesized);
         for (int i = 0; i < 3; ++i)
             wheel(QPoint(0, -30), QPoint(0, -360), Qt::ScrollUpdate, Qt::MouseEventSynthesizedBySystem);
-        QCOMPARE(contentY(), from + 90);
-        // Released while moving: momentum carries on and comes to rest.
         wheel(QPoint(), QPoint(), Qt::ScrollEnd, Qt::MouseEventSynthesizedBySystem);
         QVERIFY(scroll->property("moving").toBool());
         QTRY_VERIFY_WITH_TIMEOUT(!scroll->property("moving").toBool(), 5000);
-        QVERIFY(contentY() > from + 90);
+        QVERIFY2(contentY() > from + 200, qPrintable(QString::number(contentY() - from)));
+    }
+
+    // Speeds come from the events' times, not when they were handled: 40 px
+    // every 8 ms is 5000 px/s, which the gain takes to about 10,400 (handling
+    // times, all but equal in a burst, would make it the 16,000 limit).
+    void flickSpeedFromEventTimes() {
+        scroll->setProperty("rowsHeight", 200000);
+        QMetaObject::invokeMethod(scroll, "scrollTo", Q_ARG(QVariant, 1000));
+        // An on-time event sets the clock; the flick then arrives 60 ms
+        // after it was made, all at once.
+        time += 100000;
+        wheel(QPoint(), QPoint(), Qt::ScrollEnd, Qt::MouseEventSynthesizedBySystem);
+        QTest::qWait(60);
+        flick(-40, 5);
+        QVERIFY(scroll->property("moving").toBool());
+        QTRY_COMPARE_WITH_TIMEOUT(mode(), QStringLiteral("coast"), 2000);
+        QVERIFY2(thrown() > 9500 && thrown() < 11000, qPrintable(QString::number(thrown())));
+    }
+
+    // A flick while momentum runs leaves faster than it would alone.
+    void flicksAddUp() {
+        const qreal alone = thrown();
+        QTest::qWait(150);
+        const qreal running = speed();
+        QVERIFY2(running > 1000 && running < alone, qPrintable(QString::number(running)));
+        time += 150;
+        flick(-40, 5);
+        QTRY_COMPARE_WITH_TIMEOUT(mode(), QStringLiteral("coast"), 2000);
+        QVERIFY2(thrown() > alone + 0.5 * running,
+                 qPrintable(QStringLiteral("%1 after running at %2").arg(thrown()).arg(running)));
+        QMetaObject::invokeMethod(scroll, "scrollTo", Q_ARG(QVariant, 0));
+        QVERIFY(!scroll->property("moving").toBool());
     }
 
     void cleanupTestCase() { delete view; }

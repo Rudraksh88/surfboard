@@ -581,6 +581,34 @@ Item {
             tryVerify(() => pane.flickable.contentY > 0, 2000);
         }
 
+        // The Grid's scrolling (MomentumFlickable): a notch eases the Grid's
+        // step and lands exactly; notches past the top stretch a rubber band
+        // that springs back to the top.
+        function test_wheelScrollsAsTheGridDoes() {
+            const step = Qt.styleHints.wheelScrollLines * 24;
+            verify(pane.maxScroll > step);
+            mouseWheel(pane, 300, 300, 0, -120);
+            verify(pane.flickable.moving);
+            tryVerify(() => !pane.flickable.moving, 2000);
+            compare(pane.flickable.contentY, step);
+            let lowest = 0;
+            const watch = () => { lowest = Math.min(lowest, pane.flickable.contentY); };
+            pane.flickable.contentYChanged.connect(watch);
+            for (let i = 0; i < 3; ++i) mouseWheel(pane, 300, 300, 0, 120);
+            tryVerify(() => !pane.flickable.moving, 3000);
+            pane.flickable.contentYChanged.disconnect(watch);
+            verify(lowest < -5, "the band stretched to " + lowest);
+            compare(pane.flickable.contentY, 0);
+        }
+
+        // Ctrl+wheel stays inert, as before.
+        function test_controlWheelDoesNotScroll() {
+            mouseWheel(pane, 300, 300, 0, -120, Qt.NoButton, Qt.ControlModifier);
+            wait(100);
+            compare(pane.flickable.contentY, 0);
+            verify(!pane.flickable.moving);
+        }
+
         function test_aDisabledStopHandsTabOn() {
             canvas.layoutBase = Object.assign({}, canvas.layout, { icon_size: 48 });
             keyClick(Qt.Key_Tab);

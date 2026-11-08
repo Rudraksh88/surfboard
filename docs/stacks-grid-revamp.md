@@ -795,3 +795,125 @@ tests and the package's `check()`. Rig captures of Downloads scrolled 160
 and 330 px, pill closed and search open, with and without the backdrop
 (`bd-*` runs). Not filmed: the split frame by frame with rows under it (the
 silhouette and the glass share their shape bindings).
+
+### Touchpad scrolling after macOS, and Settings scrolls as the Grid — 2026-11-08 (package releases 127–129)
+
+The user, live: "repeated flicks should add to the existing momentum, but
+currently it interrupts or almost stalls the ongoing scroll. And fast flicks
+don't scroll fast either. The scroll has a constant speed. Mouse was all
+good." And of Settings: about 6–7 flicks to reach the end of Appearance, no
+overscroll; "I need identical scrolling in Dock Settings just like Grid."
+
+**Measured first.** A throwaway PySide6 window on the live desktop logged
+every wheel event Qt Wayland delivered (event time, phase, deltas) while the
+user flicked and dragged, in steps: three runs (`~/dev/surfboard-grid-rig/flicklog`,
+README). Qt Wayland sends ScrollBegin and ScrollEnd twice per gesture,
+updates every 7–8 ms (about 128 Hz), and the lift 6–65 ms after the last
+movement. Flicks are short (2–17 events) and the fingers speed up until they
+lift: over the last 40 ms about 3,500–4,700 px/s for gentle and normal
+flicks, 5,400–7,400 for hard ones. libinput does not accelerate touchpad
+scrolling, so that is the whole range. Resting fingers send nothing, and the
+deltas are uneven event to event (27, 49, 31 px at one speed). The panel runs
+at 120 Hz: content moved per event got two events in 8 % of frames and none
+in 1 %.
+
+**Release 127** (tried live) kept per-event tracking and fixed the release:
+the fingers' speed at the lift with a gain, momentum carried under the
+fingers. The user: mostly good, but medium flicks felt off, a drag with the
+fingers down felt throttled and did not go far enough, and quick alternating
+flicks were crooked. Replayed against the logs (120 Hz frames, events handled
+2 ms late), 127 still stalled at most lifts (the content held still until the
+lift was reported, then jumped to the throw speed), changed speed at the lift
+(the gain's 0.7 below 2,500 px/s braked medium flicks visibly), and killed
+momentum in one event on a reversal: 24 stalled frames across 29 alternating
+flicks, speed jumps up to 8,000 px/s in a frame.
+
+**Release 128: rebuilt** (`stacks/native/ScrollMotion.js`, constants at the
+top; events and frames separate, so recorded gestures play through it):
+
+- Frames draw the fingers' path between their events' own times, 12 ms in
+  the past (a little more than one event interval), so the content moves
+  evenly whatever the touchpad's and the display's rates. `WheelClock` gives
+  each event's time and the current time on the same clock.
+- Tracking is accelerated, as macOS does it: content speed = fingers' speed
+  × (1 + (speed / 4,500)^0.8), at most 3, never past 16,000 px/s. Slow drags
+  stay near 1:1; a normal drag moves about 1.3 times as far, a flick about
+  2.2 times while touching. An 8 ms first-order lag (computed exactly per
+  frame) evens out the uneven deltas the gain would magnify.
+- After the last movement the content carries straight on, decaying with a
+  0.28 s time constant: momentum starts at the content's own speed, with no
+  hitch while the touchpad has yet to report the lift. No lift within 70 ms
+  (20 ms when the fingers were slowing down) means resting fingers: the motion
+  brakes (35 ms). After the lift, momentum is the closed-form continuation of
+  the same path through the same lag, so it does not depend on which frame
+  sees the lift.
+- Momentum running when fingers land keeps going under them and adds to the
+  throw (flicks add up, to the limit). Fingers moving against it brake it in
+  15 ms (a turn of about 50 ms, no stop or leap); fingers still, or much
+  slower than it after 60 ms, brake it in 35 ms.
+- Events handled later than the render delay keep their spacing: the
+  gesture's times shift later as a block (found by the native test: squeezed
+  together, a late flick left at the 16,000 limit).
+- Rubber bands, the bounce and the whole wheel path are unchanged.
+
+Replayed against the same logs, 127 → 128: stalled frames 5 → 0 (normal
+flicks), 14 → 0 (back-and-forth swipes), 24 → 2 (alternating flicks; the two
+are the speed crossing zero as it turns); the largest frame-to-frame speed
+change at a lift 4,830 → 410 px/s (normal), 8,010 → 1,401 (alternating).
+Normal flicks travel about 1.4 times as far as 127's, hard ones further;
+drags move 1.3 times as far.
+
+**Release 129.** The user, on 128: "Just phenomenal! Its perfect now!", with
+one nit: a two-finger drag (no flick) should scroll further; it took a couple
+of drags to get anywhere. The recorded drags spread over all finger speeds (a
+third of their distance under 500 px/s, a third at 2,000–4,000), where the
+gain was 1.1–1.8. A drag term now adds 1.4 × (1 − e^(−s / 300)) ×
+e^(−(s / 2,000)²): the gain is about 1.9 at 250 px/s, 2.35 at 1,000, 2.0 at
+2,000, and gone by flick speeds (unchanged from 4,500 px/s up); the content's
+speed still rises with the fingers' at every speed (tested). Replayed: drags
+move 2.1 times as far as the fingers (1.3–1.4 before), normal flicks 3–5 %
+further, hard flicks and rapid repeats unchanged. Fingers that were slowing
+down now count as resting after 12 ms and brake in 20 ms (were 20 and 35), so
+the stronger drag still slides under 10 px once they stop.
+
+**Shared with Settings.** `MomentumFlickable.qml` (a non-interactive
+Flickable with the WheelHandler, the frame clock and the motion), the motion
+and `WheelClock` live in the native module, since Settings is its own
+Quickshell shell (relative imports outside it resolve to `qrc:/qs-blackhole`).
+`GridScroll` and Settings' `SectionPane` both build on it. Writing contentY
+directly (keys, the scrollbar drag, Flickable's fixups) stops any motion
+there; `scrollTo()` jumps, `glideTo()` eases like a notch, `stop()` halts in
+range. At rest the content lands on the device grid except exactly at an end.
+For Settings that means: the touchpad as above and rubber bands at both ends;
+a wheel notch moves the Grid's 72 px (WebKit's 40 before); keys and the
+focus reveal glide with the wheel's spring (the 16 %-a-frame lerp is gone);
+a pointer-opened menu stops any scroll in place, a keyboard-opened one
+finishes it; Ctrl+wheel stays inert; past an end the overlay scrollbar's
+thumb shortens against that end of its track, down to 10 px.
+
+Validation (129): `scroll-motion.test.cjs` 23/23, rewritten for the
+frame-driven model (even frames between events, drag and flick gain with the
+content's speed rising monotonically, no hitch through the lift
+whatever its gap, resting fingers braking, flicks adding up to the limit,
+reversals turning without a jump, late events keeping their spacing, rubber
+band and bounce, frame-rate independence, doubled phases, a recorded flick,
+and the wheel's notch, band and bump unchanged); node 285/285. CTest 13/13:
+`gridscroll` drives the real GridScroll with device-typed touchpad events,
+including a flick handled 60 ms late in one burst that leaves at about
+10,400 px/s from its events' times (handling times instead give 16,000:
+checked); the Settings suites (125) include a notch landing on 72 px, notches
+past the top stretching and settling at 0, and Ctrl+wheel staying inert.
+`InteractionTest.qml` in the headless KWin, both variants, passes (offscreen
+it fails the backdrop check, at HEAD too: blank grabs). Rig `settingskeys`
+(`momentum-set2`): drive rc 0, the Settings instance log clean. The rig's
+`settingsshots` axis counts assume 60 px per fake event (now 108).
+
+Limitations: a touch-down without movement is invisible to the app (libinput
+sends no scroll events, and Qt 6.12 does not bind Wayland's hold gestures), so
+momentum keeps going until the fingers move; resting fingers brake it only
+after they have moved. libinput itself drops some flicks (too short for its
+two-finger threshold, or within disable-while-typing after a key). Tracking
+lags the fingers by about 20 ms (render delay and smoothing). The constants
+come from one touchpad and three logs; the feel is the user's to judge.
+`QT_LOGGING_RULES=surfboard.scroll.info=true` logs each release (fingers'
+speed, lift gap, carried momentum, throw) in the stacks or Settings log.

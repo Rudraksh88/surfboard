@@ -2571,6 +2571,15 @@ plate without icons):
    `RIG_HCH_GAP`, `RIG_HCH_EARLY`, `RIG_HCH_LATE`; scaffolds
    `SURFBOARD_STARTUP_STALL=1` and `SURFBOARD_SLIDE_STALL_MS`.
 
+## Settings scrolls as the Grid — 2026-11-08 (package releases 127–129)
+
+The section column moved from its WebKit-parity wheel lerp to the Grid's
+scrolling (`MomentumFlickable`, native module): accelerated touchpad tracking
+drawn between the events' times, momentum, eased 72 px notches, rubber bands
+at both ends, keys gliding on the wheel's spring. Log, measurements and
+limits in [stacks-grid-revamp.md](stacks-grid-revamp.md) ("Touchpad
+scrolling after macOS, and Settings scrolls as the Grid").
+
 ## Risks and open questions
 
 - **SVG rasterizer differences** (resvg vs WebKit's Skia). The 512 px → 100–180 px

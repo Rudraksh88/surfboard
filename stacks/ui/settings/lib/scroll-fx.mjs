@@ -1,12 +1,9 @@
 // Scroll dressing for the section column (frontend settings/scroll-fx.js and
 // OverlayScrollbar.svelte): edge fades fed continuously by the scroll
-// position, lerped wheel scrolling stepped once per frame, and the overlay
-// scrollbar's geometry.
+// position, and the overlay scrollbar's geometry. The scrolling itself is the
+// Grid's (MomentumFlickable in the native module).
 
 export const FADE_RANGE = 44;
-export const LERP = 0.16;
-// Px per wheel notch as WebKit scrolls a page (Qt reports 120 per notch).
-const NOTCH_PX = 40;
 
 // 0..1 strength of the top and bottom fades.
 export function fades(scrollTop, scrollHeight, clientHeight) {
@@ -17,30 +14,25 @@ export function fades(scrollTop, scrollHeight, clientHeight) {
   };
 }
 
-// One wheel event's new target; `pixels` is the device's pixel delta (a
-// touchpad), else `angle` in eighths of a degree (a wheel).
-export function wheelTarget(target, pixels, angle, max) {
-  const delta = pixels !== 0 ? -pixels : -angle / 120 * NOTCH_PX;
-  return Math.max(0, Math.min(max, target + delta));
-}
-
-// One frame of the lerp towards `target`; done when within half a px.
-export function lerpStep(current, target) {
-  const next = current + (target - current) * LERP;
-  if (Math.abs(target - next) < 0.5) return { value: target, done: true };
-  return { value: next, done: false };
-}
-
 // The overlay scrollbar's thumb inside a track inset 2 px from the scroller.
+// Past either end (a rubber band) the thumb shortens by as much, down to
+// MIN_SQUEEZED, against that end of the track, as macOS's does.
+const MIN_THUMB = 28;
+const MIN_SQUEEZED = 10;
 export function scrollbar(scrollTop, scrollHeight, clientHeight) {
   const track = clientHeight - 4;
-  const height = Math.max(28, (clientHeight / scrollHeight) * track);
+  const full = Math.max(MIN_THUMB, (clientHeight / scrollHeight) * track);
   const range = scrollHeight - clientHeight;
+  const over = Math.max(0, -scrollTop, scrollTop - Math.max(0, range));
+  const height = Math.max(Math.min(full, MIN_SQUEEZED), full - over);
+  const within = Math.max(0, Math.min(range, scrollTop));
+  const top = range > 0 ? ((track - full) * within) / range : 0;
   return {
     scrollable: scrollHeight > clientHeight + 1,
     track: track,
     thumb: height,
-    thumbTop: range > 0 ? ((track - height) * scrollTop) / range : 0,
+    // squeezed from the far side: its end stays put
+    thumbTop: scrollTop > range && range > 0 ? top + full - height : top,
   };
 }
 

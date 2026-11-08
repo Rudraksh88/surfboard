@@ -1,13 +1,15 @@
 import QtQuick
+import Surfboard.Stacks.Native
 import "controls"
 import "lib/scroll-fx.mjs" as Fx
 import "lib/keyboard.mjs" as Kb
 
 // The content side (SettingsApp.svelte .content): the section title, the
-// section's scroll column with its edge fades and lerped wheel (scroll-fx.js),
-// and the overlay scrollbar. `section` is the current section's component.
-// Keys scroll the column through the same lerp (keyboard.mjs), and a control
-// that takes keyboard focus is scrolled clear of the fades.
+// section's scroll column with its edge fades, and the overlay scrollbar.
+// `section` is the current section's component. The column scrolls as the
+// Grid does (MomentumFlickable: touchpad momentum, eased wheel notches, rubber
+// bands at both ends); keys glide it (keyboard.mjs), and a control that takes
+// keyboard focus is glided clear of the fades.
 Item {
     id: pane
 
@@ -23,20 +25,17 @@ Item {
     readonly property real columnX: 28 + (inner - columnWidth) / 2
 
     function resetScroll() {
-        lerp.running = false;
-        scroller.contentY = 0;
+        scroller.scrollTo(0);
     }
     function scrollTo(target) {
-        lerp.goal = target;
-        lerp.running = true;
+        scroller.glideTo(target);
     }
-    readonly property real maxScroll: Math.max(0, scroller.contentHeight - scroller.height)
+    readonly property real maxScroll: scroller.bounds.hi
     // Up/Down, Page Up/Down, Home/End and Space that the focused control left
     // alone; none while a menu or the picker is open, which scrolling closes
     function scrollKey(event) {
         if (!connected || Overlays.open) return;
-        const target = Kb.scrollTarget(KeyFocus.action(event), lerp.running ? lerp.goal : scroller.contentY,
-                                       scroller.height, maxScroll);
+        const target = Kb.scrollTarget(KeyFocus.action(event), scroller.goal(), scroller.height, maxScroll);
         if (target === null) return;
         event.accepted = true;
         scrollTo(target);
@@ -45,7 +44,7 @@ Item {
     function reveal(item) {
         if (!loader.item || !KeyFocus.within(item, loader.item)) return;
         const r = item.mapToItem(scroller.contentItem, 0, 0, item.width, item.height);
-        const target = Kb.revealTarget(r.y - 4, r.y + r.height + 4, lerp.running ? lerp.goal : scroller.contentY,
+        const target = Kb.revealTarget(r.y - 4, r.y + r.height + 4, scroller.goal(),
                                        scroller.height, maxScroll, Fx.FADE_RANGE);
         if (target !== null) scrollTo(target);
     }
@@ -56,11 +55,11 @@ Item {
     Connections {
         target: Overlays
         function onOpening(anchor, keyboard) {
-            if (!loader.item || !KeyFocus.within(anchor, loader.item) || !lerp.running) return;
+            if (!loader.item || !KeyFocus.within(anchor, loader.item) || !scroller.moving) return;
             // Keyboard opens finish the reveal before placement. A pointer
-            // open stops a wheel glide in place, keeping the anchor under it.
-            lerp.running = false;
-            if (keyboard) scroller.contentY = Math.max(0, Math.min(pane.maxScroll, lerp.goal));
+            // open stops the scroll in place, keeping the anchor under it.
+            if (keyboard) scroller.scrollTo(Math.max(0, Math.min(pane.maxScroll, scroller.goal())));
+            else scroller.stop();
         }
     }
 
@@ -122,12 +121,12 @@ Item {
             fragmentShader: "qrc:/surfboard/stacks/clipfade.frag.qsb"
         }
 
-        Flickable {
+        MomentumFlickable {
             id: scroller
             anchors.fill: parent
-            interactive: false
             clip: true
-            boundsBehavior: Flickable.StopAtBounds
+            // Ctrl+wheel stays inert, as it was for WebKit's zoom.
+            controlScrolls: false
             contentWidth: width
             // padding 0 14 20 2
             contentHeight: loader.height + 20
@@ -142,29 +141,6 @@ Item {
             }
 
             onContentYChanged: Overlays.dismiss()
-        }
-
-        // lerped wheel (scroll-fx.js): each event moves a target, every frame
-        // closes 16 % of the gap
-        WheelHandler {
-            target: null
-            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-            onWheel: event => {
-                if (event.modifiers & Qt.ControlModifier) return;
-                const max = Math.max(0, scroller.contentHeight - scroller.height);
-                if (!lerp.running) lerp.goal = scroller.contentY;
-                lerp.goal = Fx.wheelTarget(lerp.goal, event.pixelDelta.y, event.angleDelta.y, max);
-                lerp.running = true;
-            }
-        }
-        FrameAnimation {
-            id: lerp
-            property real goal: 0
-            onTriggered: {
-                const next = Fx.lerpStep(scroller.contentY, goal);
-                scroller.contentY = next.value;
-                if (next.done) running = false;
-            }
         }
     }
 

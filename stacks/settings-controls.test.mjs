@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { bounded, collapsed, fill, format, precision, shown, valueAt } from './ui/settings/lib/slider-value.mjs';
 import { menuPlacement, pickerPlacement, tooltipPlacement, PICKER_HEIGHT } from './ui/settings/lib/overlay-place.mjs';
-import { dragScroll, fades, lerpStep, scrollbar, wheelTarget } from './ui/settings/lib/scroll-fx.mjs';
+import { dragScroll, fades, scrollbar } from './ui/settings/lib/scroll-fx.mjs';
 import { BOTTOM, LEFT, RIGHT, TOP, dragHandle, resizeEdges } from './ui/settings/lib/window-frame.mjs';
 
 test('the value field shows the step decimals and clamps typed values', () => {
@@ -69,16 +69,13 @@ test('tooltips centre on their target and flip at the window edges', () => {
   assert.deepEqual(tooltipPlacement({ x: 2, y: 100, width: 6, height: 6 }, bubble, view, false).x, 6);
 });
 
-test('edge fades and the lerped wheel follow the page', () => {
+test('edge fades follow the page and leave a rubber band alone', () => {
   assert.deepEqual(fades(0, 1000, 600), { top: 0, bottom: 1 });
   assert.deepEqual(fades(22, 1000, 600), { top: 0.5, bottom: 1 });
   assert.deepEqual(fades(400, 1000, 600), { top: 1, bottom: 0 });
-  // a wheel notch (120) scrolls 40 px down; a touchpad moves by its pixels
-  assert.equal(wheelTarget(100, 0, -120, 400), 140);
-  assert.equal(wheelTarget(100, 12, 0, 400), 88);
-  assert.equal(wheelTarget(390, 0, -120, 400), 400);
-  assert.deepEqual(lerpStep(0, 100), { value: 16, done: false });
-  assert.deepEqual(lerpStep(99.6, 100), { value: 100, done: true });
+  // stretched past either end, that end has no fade
+  assert.deepEqual(fades(-30, 1000, 600), { top: 0, bottom: 1 });
+  assert.deepEqual(fades(430, 1000, 600), { top: 1, bottom: 0 });
 });
 
 test('the overlay scrollbar keeps a 28 px thumb and maps drags back', () => {
@@ -90,6 +87,18 @@ test('the overlay scrollbar keeps a 28 px thumb and maps drags back', () => {
   assert.equal(scrollbar(0, 100000, 500).thumb, 28);
   assert.equal(scrollbar(0, 500, 500).scrollable, false);
   assert.equal(dragScroll(0, 372, 2000, 500, 496, 124), 1500);
+});
+
+test('past either end the scrollbar thumb shortens against that end of its track', () => {
+  // 30 px past the top: 30 px shorter, still at the top
+  assert.deepEqual(scrollbar(-30, 2000, 500), { scrollable: true, track: 496, thumb: 94, thumbTop: 0 });
+  // 40 px past the bottom: 40 px shorter, still at the bottom
+  const below = scrollbar(1540, 2000, 500);
+  assert.equal(below.thumb, 84);
+  assert.equal(below.thumbTop + below.thumb, 496);
+  // it squeezes down to 10 px and no further
+  assert.equal(scrollbar(-500, 2000, 500).thumb, 10);
+  assert.equal(scrollbar(-500, 100000, 500).thumb, 10);
 });
 
 test('frame presses resize at the edges and move from the header', () => {

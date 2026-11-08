@@ -23,8 +23,8 @@ qt_add_qml_module(stacks-native
         itemlookup.h itemlookup.cpp dragpixmap.h dragpixmap.cpp
         tooltippaint.h tooltippaint.cpp tooltipsurface.h tooltipsurface.cpp
         mimeicons.h mimeicons.cpp appicons.h appicons.cpp hostchannel.h hostchannel.cpp blurshape.h blurshape.cpp backdropprobe.h backdropprobe.cpp
-        processenv.h processenv.cpp
-    QML_FILES VibrantRect.qml)
+        processenv.h processenv.cpp wheelclock.h wheelclock.cpp
+    QML_FILES VibrantRect.qml MomentumFlickable.qml ScrollMotion.js)
 qt_add_shaders(stacks-native thumbnail-shaders
     PREFIX "/surfboard/stacks"
     FILES thumbnail.frag vibrant.frag glassblob.frag edgeblur.frag backdropblur.frag dockdim.frag dockblur.frag

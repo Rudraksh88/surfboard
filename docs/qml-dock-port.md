@@ -2580,6 +2580,58 @@ at both ends, keys gliding on the wheel's spring. Log, measurements and
 limits in [stacks-grid-revamp.md](stacks-grid-revamp.md) ("Touchpad
 scrolling after macOS, and Settings scrolls as the Grid").
 
+## Settings maximized chrome and close edges — 2026-11-09 (package release 130)
+
+**Square when maximized.** Round-Corners excludes every `surfboard*` class,
+so Settings draws its own chrome and kept it when KWin maximized it.
+`SettingsWindow.squared` (Quickshell's `maximized || fullscreen`, KWin's
+xdg state however it was set) now takes the radius to 0. That covers the
+shell fill, the sidebar and pane corners, and the input mask (a full rect;
+its corner ellipses are empty). It also hides the double outline and turns
+off `WindowFrame`'s resize edges. The zoom (vertical maximize) and quick
+tiles stay rounded (user, 2026-11-09). Better Blur's radius override
+already squares itself for `MaximizedState::Complete` and fullscreen; no
+fork change. The zoom script now restores a fully maximized window on both
+axes. Before, it toggled only the vertical axis and left Settings full width
+at its old height.
+
+Rig (`iconglass/drive.py` step `settingsmax`, runs `settingsmax-1`/`-2`):
+KWin's own slots (maximize, vertical maximize, quick tile left, fullscreen)
+and the green light. Corner crops show square fill with blur into the
+corners for maximize (`maximizeMode` 3) and fullscreen. They show the
+rounded double outline for normal, vertical (1) and left tile. The green
+light on a maximized window restores 898×988 (mode 0), and a second press
+zooms (mode 1). Live check still open: Meta+PgUp, Alt+F3 and a drag to the
+top edge on the real desktop, with the real dock's strut.
+
+**Close edges were KWin's repaint rect.** In the user's recording
+(2026-11-08 23-45-53, 120 fps), the 6–7 device px at the window's left and
+right edges stayed pixel-identical for the whole 125 ms close, while the top
+rows repainted. Per-frame change extents stop at those columns. The cause is
+KWin 6.8.2 `AnimationEffect::updateLayerRepaints()` (the same code in
+6.3.0). For a Scale animation it multiplies the repaint rect's width by
+`max(from, to)`. For a scalar (one-dimensional) scale with no anchor it
+leaves the height alone, while `paintWindow` scales both axes. kinetic_scale
+closes from 0.99, so each frame repaints a rect 0.99 × as wide. The 0.5 % per
+side the full-size window drew last is never damaged again until the deleted
+window goes: 0.005 × 904 × 1.5 = 6.8 device px. Decorated windows hide it in
+their shadow margin; Settings has no margin and an outline at its edge. That
+it happens "sometimes" is unverified: likely when nothing else (the window
+underneath, the dock) damages that area during the close.
+
+Fix (user's choice), outside this repo: `kinetic_scale`'s `slotWindowClosed`
+(`~/.local/share/kwin/effects/kinetic_scale/contents/code/main.js`, backup
+`main.js.bak-surfboard-close-repaint`) repaints the window's expanded
+geometry once after `animate()`. It calls
+`effects.addRepaint(x, y, w, h)`; `EffectWindow.addRepaintFull()` is not
+scriptable. The look is unchanged (0.99 → 0.925) and every window that
+closes through it is fixed. A rig probe (`settingsmax-3`) showed the call
+running for Settings and the fixture windows without errors. Rig screenshots
+cannot show the bug: KWin 6.8 ScreenShot2 renders a fresh scene with full
+damage. Only a recording of the real output shows it. Upstream bug worth
+filing: the scale-down repaint rect should never be smaller than the area
+the window last painted.
+
 ## Risks and open questions
 
 - **SVG rasterizer differences** (resvg vs WebKit's Skia). The 512 px → 100–180 px

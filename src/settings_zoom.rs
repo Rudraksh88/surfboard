@@ -1,5 +1,6 @@
 //! macOS-style zoom for the Settings toplevel: ask KWin to toggle vertical
-//! maximize while retaining the normal geometry it already owns. Wayland
+//! maximize while retaining the normal geometry it already owns (a fully
+//! maximized window restores instead). Wayland
 //! clients cannot move themselves, so the compositor is the only reliable
 //! place to implement this operation. The Settings window (its own Quickshell
 //! process) asks, and the host does it by that process's pid.
@@ -12,7 +13,10 @@ for (const w of workspace.windowList()) {
         w.caption !== "Surfboard Settings") continue;
     const verticallyMaximized = (w.maximizeMode & 1) !== 0;
     const horizontallyMaximized = (w.maximizeMode & 2) !== 0;
-    w.setMaximize(!verticallyMaximized, horizontallyMaximized);
+    // Fully maximized (Meta+PgUp, Alt+F3, the top edge): the zoom restores,
+    // as macOS's green light restores a filled window.
+    if (verticallyMaximized && horizontallyMaximized) w.setMaximize(false, false);
+    else w.setMaximize(!verticallyMaximized, horizontallyMaximized);
     break;
 }
 "#;

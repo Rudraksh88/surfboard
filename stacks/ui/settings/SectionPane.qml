@@ -16,6 +16,8 @@ Item {
     property string title
     property Component section
     property bool connected: false
+    // the window's corner radius (0 while maximized)
+    property real radius: Style.windowRadius
     readonly property alias flickable: scroller
     readonly property Item page: loader.item
 
@@ -65,8 +67,8 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        topRightRadius: Style.windowRadius
-        bottomRightRadius: Style.windowRadius
+        topRightRadius: pane.radius
+        bottomRightRadius: pane.radius
         color: Qt.rgba(0, 0, 0, 0.5)
     }
 

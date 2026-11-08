@@ -13,6 +13,8 @@ Item {
     // section id → whether it differs from the baseline
     property var changes: ({})
     property bool connected: false
+    // the window's corner radius (0 while maximized)
+    property real radius: Style.windowRadius
     // The first snapshot puts its dots up at once, as the page drew them
     // with the window; changes after it fade.
     property bool settled: false
@@ -40,8 +42,8 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        topLeftRadius: Style.windowRadius
-        bottomLeftRadius: Style.windowRadius
+        topLeftRadius: sidebar.radius
+        bottomLeftRadius: sidebar.radius
         color: Qt.rgba(0, 0, 0, 0.2)
     }
     Rectangle {

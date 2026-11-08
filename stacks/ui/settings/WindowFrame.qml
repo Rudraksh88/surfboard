@@ -9,6 +9,8 @@ Item {
     id: frame
 
     property var window
+    // false while maximized: no resize edges
+    property bool resizable: true
     signal resizeStarted()
     signal zoom()
 
@@ -63,6 +65,7 @@ Item {
             required property var modelData
             readonly property int edges: modelData.edges
             readonly property bool corner: (edges & (Frame.TOP | Frame.BOTTOM)) && (edges & (Frame.LEFT | Frame.RIGHT))
+            visible: frame.resizable
             // the page's .resize-handles: 7 px strips inset 12 px, 13 px corners
             x: (edges & Frame.RIGHT) ? frame.width - width : 0
             y: (edges & Frame.BOTTOM) ? frame.height - height : 0

@@ -55,17 +55,23 @@ FloatingWindow {
     implicitHeight: opening.height
     minimumSize: Qt.size(minWidth, minHeight)
 
-    // the rounded input mask (radius 20): corners click through
+    // Fully maximized or fullscreen, however KWin got there (its xdg state):
+    // square, no outline, no resize frame, as Better Blur's radius override
+    // already is. The zoom (vertical maximize) and tiles stay rounded.
+    readonly property bool squared: maximized || fullscreen
+    readonly property real cornerRadius: squared ? 0 : Style.windowRadius
+
+    // the rounded input mask: corners click through (a full rect when square)
     mask: Region {
-        Region { x: Style.windowRadius; width: window.width - 2 * Style.windowRadius; height: window.height }
-        Region { y: Style.windowRadius; width: window.width; height: window.height - 2 * Style.windowRadius }
-        Region { shape: RegionShape.Ellipse; width: 2 * Style.windowRadius; height: 2 * Style.windowRadius }
-        Region { shape: RegionShape.Ellipse; x: window.width - 2 * Style.windowRadius
-            width: 2 * Style.windowRadius; height: 2 * Style.windowRadius }
-        Region { shape: RegionShape.Ellipse; y: window.height - 2 * Style.windowRadius
-            width: 2 * Style.windowRadius; height: 2 * Style.windowRadius }
-        Region { shape: RegionShape.Ellipse; x: window.width - 2 * Style.windowRadius
-            y: window.height - 2 * Style.windowRadius; width: 2 * Style.windowRadius; height: 2 * Style.windowRadius }
+        Region { x: window.cornerRadius; width: window.width - 2 * window.cornerRadius; height: window.height }
+        Region { y: window.cornerRadius; width: window.width; height: window.height - 2 * window.cornerRadius }
+        Region { shape: RegionShape.Ellipse; width: 2 * window.cornerRadius; height: 2 * window.cornerRadius }
+        Region { shape: RegionShape.Ellipse; x: window.width - 2 * window.cornerRadius
+            width: 2 * window.cornerRadius; height: 2 * window.cornerRadius }
+        Region { shape: RegionShape.Ellipse; y: window.height - 2 * window.cornerRadius
+            width: 2 * window.cornerRadius; height: 2 * window.cornerRadius }
+        Region { shape: RegionShape.Ellipse; x: window.width - 2 * window.cornerRadius
+            y: window.height - 2 * window.cornerRadius; width: 2 * window.cornerRadius; height: 2 * window.cornerRadius }
     }
 
     // user resizes: kept, and sent 300 ms after the last change
@@ -165,7 +171,7 @@ FloatingWindow {
 
         Rectangle {
             anchors.fill: parent
-            radius: Style.windowRadius
+            radius: window.cornerRadius
             color: Style.shellFill
         }
 
@@ -173,6 +179,7 @@ FloatingWindow {
             id: sidebar
             width: Style.sidebarWidth
             height: parent.height
+            radius: window.cornerRadius
             selected: window.section
             changes: window.changes
             connected: window.host.snapshot !== null
@@ -187,6 +194,7 @@ FloatingWindow {
             x: Style.sidebarWidth
             width: parent.width - x
             height: parent.height
+            radius: window.cornerRadius
             title: window.titles[window.section] || "Settings"
             connected: window.connected
             section: ({ appearance: appearance, layout: layoutPage, behavior: behaviorPage,
@@ -196,6 +204,7 @@ FloatingWindow {
 
         // the double outline: a dark outer ring over a light inner hairline
         Rectangle {
+            visible: !window.squared
             anchors.fill: parent
             radius: Style.windowRadius
             color: "transparent"
@@ -203,6 +212,7 @@ FloatingWindow {
             border.color: Qt.rgba(1, 1, 1, 0.14)
         }
         Rectangle {
+            visible: !window.squared
             anchors.fill: parent
             radius: Style.windowRadius
             color: "transparent"
@@ -213,6 +223,7 @@ FloatingWindow {
         WindowFrame {
             anchors.fill: parent
             window: window
+            resizable: !window.squared
             titleX: pane.x + pane.columnX
             titleWidth: pane.columnWidth
             onResizeStarted: window.userResize = true

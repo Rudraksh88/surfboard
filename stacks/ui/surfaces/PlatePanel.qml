@@ -11,6 +11,8 @@ import Surfboard.Stacks.Native
 TooltipSurface {
     continuousArrowLight: true
     plateRules: true
+    // Rex-style (2026-11-09): bell light, side rim, dithered glow.
+    bellRim: true
     radius: PlateStyle.radius
     cornerRatio: PlateStyle.cornerRatio
     arrowHeight: TooltipStyle.arrowHeight

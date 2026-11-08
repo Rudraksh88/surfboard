@@ -60,6 +60,13 @@ struct Paint {
     // clamps at 0.005 of the width (the tooltip's 0.05 swallows corner reach
     // on a wide panel).
     bool plateRules = false;
+    // Grid panel only for now (with continuousArrowLight): the light as
+    // Rex's glass measures (2026-11-09). The top and bottom light swells to the
+    // middle of the edge in a cosine bell (0.70 at the ends), the rim runs down
+    // the sides fading out at mid-height, and the glow falls off exponentially.
+    // Built at device resolution in fine steps and added to the panel dithered,
+    // so the faint glow has no contour bands.
+    bool bellRim = false;
     Paint normalized() const;
     double cubicK(const Shape &shape) const;
 };

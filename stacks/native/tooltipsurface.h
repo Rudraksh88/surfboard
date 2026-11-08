@@ -42,6 +42,9 @@ class TooltipSurface : public QQuickItem {
     // Paint by the dock plate's rules where they differ from the tooltip's
     // (tooltip::Paint::plateRules): the Grid panel wears the plate's glass.
     Q_PROPERTY(bool plateRules READ plateRules WRITE setPlateRules NOTIFY styleChanged)
+    // Grid panel only for now: Rex-style bell light, side rim and a
+    // dithered glow (tooltip::Paint::bellRim). Needs continuousArrowLight.
+    Q_PROPERTY(bool bellRim READ bellRim WRITE setBellRim NOTIFY styleChanged)
     // Render at this multiple of the device pixel ratio with mipmaps, for
     // surfaces that are rotated or captured into a higher-resolution layer.
     Q_PROPERTY(qreal supersample READ supersample WRITE setSupersample NOTIFY styleChanged)
@@ -72,6 +75,7 @@ public:
     qreal supersample() const { return m_supersample; }
     bool continuousArrowLight() const { return m_paint.continuousArrowLight; }
     bool plateRules() const { return m_paint.plateRules; }
+    bool bellRim() const { return m_paint.bellRim; }
 
     void setRadius(qreal v) { assign(m_shape.radius, v); }
     void setCornerRatio(qreal v) { assign(m_shape.k, v); }
@@ -96,6 +100,7 @@ public:
     void setGlassOuterCornerReach(qreal v) { assign(m_paint.glass.outerCornerReach, v); }
     void setContinuousArrowLight(bool v) { assign(m_paint.continuousArrowLight, v); }
     void setPlateRules(bool v) { assign(m_paint.plateRules, v); }
+    void setBellRim(bool v) { assign(m_paint.bellRim, v); }
     void setSupersample(qreal v) { assign(m_supersample, std::clamp<qreal>(v, 1.0, 4.0)); }
 
     // Exposed for tests: the exact image the scene graph receives.

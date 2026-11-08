@@ -6,6 +6,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <vector>
 
 namespace tooltip {
 namespace {
@@ -351,15 +352,210 @@ void paintContinuousArrowLight(cairo_t *cr, double width, double height, double 
     cairo_surface_destroy(light);
 }
 
+// Paint::bellRim (the Grid panel for now). Rex's glass, measured from a
+// screenshot (2026-11-09): the top and bottom light is strongest mid-edge and
+// falls to 0.70 of that at the ends on a cosine, at any panel width; a thin rim
+// runs down each side, strongest at the corners and gone at mid-height; the
+// glow under the rim falls off fast, then slowly.
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kBellEnds = 0.70;
+constexpr double kSideRim = 0.35;
+constexpr double kGlowFalloff = 2.5;
+
+double bell(double t) {
+    return (1.0 + kBellEnds) / 2.0 + (1.0 - kBellEnds) / 2.0 * std::cos(2.0 * kPi * (std::clamp(t, 0.0, 1.0) - 0.5));
+}
+
+// exp(-k u), shifted and rescaled so it starts at 1 and ends at 0 without a kink
+double glowFalloff(double u) {
+    const double end = std::exp(-kGlowFalloff);
+    return (std::exp(-kGlowFalloff * u) - end) / (1.0 - end);
+}
+
+// The helper's top/bottom fade (its linear gradient over the body's height):
+// 1 at either edge, 0 from `fade` in.
+double edgeFade(double t, double fade) {
+    if (t <= 0.0 || t >= 1.0) return 1.0;
+    if (fade <= 1e-9) return 0.0;
+    if (t < fade) return 1.0 - t / fade;
+    if (t > 1.0 - fade) return (t - (1.0 - fade)) / fade;
+    return 0.0;
+}
+
+// Triangular dither in (-1, 1) code values, fixed per device pixel so a band
+// redrawn alone matches the body around it.
+double dither(int x, int y) {
+    auto mix = [](std::uint32_t v) {
+        v ^= v >> 16; v *= 0x7feb'352du; v ^= v >> 15; v *= 0x846c'a68bu; v ^= v >> 16;
+        return v;
+    };
+    const std::uint32_t hash = mix(static_cast<std::uint32_t>(x) * 0x9e37'79b1u ^ mix(static_cast<std::uint32_t>(y) + 0x85eb'ca77u));
+    return (hash & 0xffffu) / 65536.0 + (hash >> 16) / 65536.0 - 1.0;
+}
+
+// Contour bands added (not composited over each other), each at `scale` times
+// its shape's value at its depth fraction. Adjacent bands overlap by half a
+// pixel, so the light builds to (step + 0.5) / step times a band's alpha;
+// callers pass the inverse of that as `scale` and multiply it back out.
+void addBands(cairo_t *c, const PathFn &path, double innerEdge, double step, std::size_t steps, double scale,
+              double (*shape)(double)) {
+    cairo_set_operator(c, CAIRO_OPERATOR_ADD);
+    for (std::size_t i = 0; i < steps; ++i) {
+        path(c, innerEdge + static_cast<double>(i) * step);
+        cairo_set_source_rgba(c, 1.0, 1.0, 1.0, scale * shape(static_cast<double>(i) / static_cast<double>(steps)));
+        cairo_set_line_width(c, step + 0.5);
+        cairo_stroke(c);
+    }
+}
+
+double linearFalloff(double u) { return 1.0 - u; }
+
+// The bellRim light, written straight into the panel's pixels: the glow and
+// the rim as A8 maps at full strength (fine steps however faint the setting),
+// at device resolution, then shaped per pixel by the fades, the bell and the
+// side rim, and added to the colour channels with dither. Alpha is left alone,
+// as addLightMap leaves it (plus-lighter). False when the target is not a
+// plain ARGB32 image (the caller then paints the ordinary light).
+bool paintBellLight(cairo_t *cr, double width, double bodyRadius, const GlassGeometry &geometry,
+                    double innerEdge, double glowLine, const std::pair<double, double> (&pairs)[2],
+                    const PathFn &appendPath, const PathFn &appendBodyPath, const PathFn &appendRimPath) {
+    cairo_surface_t *target = cairo_get_target(cr);
+    if (cairo_surface_get_type(target) != CAIRO_SURFACE_TYPE_IMAGE
+        || cairo_image_surface_get_format(target) != CAIRO_FORMAT_ARGB32)
+        return false;
+    cairo_matrix_t m;
+    cairo_get_matrix(cr, &m);
+    if (m.xy != 0.0 || m.yx != 0.0 || m.xx <= 0.0 || m.yy <= 0.0) return false;
+    const int w = cairo_image_surface_get_width(target), h = cairo_image_surface_get_height(target);
+    if (w <= 0 || h <= 0) return true;
+
+    // Rows the caller's clip (a band of the surface) allows.
+    double cx1, cy1, cx2, cy2;
+    cairo_clip_extents(cr, &cx1, &cy1, &cx2, &cy2);
+    const int r0 = std::clamp(static_cast<int>(std::floor(cy1 * m.yy + m.y0)), 0, h);
+    const int r1 = std::clamp(static_cast<int>(std::ceil(cy2 * m.yy + m.y0)), r0, h);
+    if (r1 <= r0) return true;
+
+    struct Map {
+        cairo_surface_t *surface;
+        unsigned char *data = nullptr;
+        int stride = 0;
+        unsigned char at(int x, int y) const { return data[static_cast<std::ptrdiff_t>(y) * stride + x]; }
+    };
+    auto make = [&]() { return Map{cairo_image_surface_create(CAIRO_FORMAT_A8, w, h)}; };
+    auto begin = [&](Map &map) {
+        cairo_t *c = cairo_create(map.surface);
+        cairo_set_matrix(c, &m);
+        return c;
+    };
+    auto finish = [](Map &map) {
+        cairo_surface_flush(map.surface);
+        map.data = cairo_image_surface_get_data(map.surface);
+        map.stride = cairo_image_surface_get_stride(map.surface);
+    };
+    Map glow = make(), rim = make(), inner = make(), pointer = make();
+    const bool ready = cairo_surface_status(glow.surface) == CAIRO_STATUS_SUCCESS
+        && cairo_surface_status(rim.surface) == CAIRO_STATUS_SUCCESS
+        && cairo_surface_status(inner.surface) == CAIRO_STATUS_SUCCESS
+        && cairo_surface_status(pointer.surface) == CAIRO_STATUS_SUCCESS;
+    double gains[2] = {0.0, 0.0};
+    if (ready) {
+        // Light stays inside the outline's inner edge.
+        cairo_t *icr = begin(inner);
+        appendPath(icr, innerEdge);
+        cairo_fill(icr);
+        cairo_destroy(icr);
+        finish(inner);
+
+        // Coverage of the pointer below the glow's outermost band.
+        cairo_t *pcr = begin(pointer);
+        cairo_rectangle(pcr, 0.0, glowLine, width, (h - m.y0) / m.yy - glowLine + 1.0);
+        cairo_clip(pcr);
+        appendPath(pcr, innerEdge);
+        cairo_fill(pcr);
+        cairo_destroy(pcr);
+        finish(pointer);
+
+        Map *maps[2] = {&glow, &rim};
+        for (std::size_t index = 0; index < 2; ++index) {
+            const auto [depth, amount] = pairs[index];
+            cairo_t *c = begin(*maps[index]);
+            if (depth > 0.0 && amount > 0.0) {
+                const auto steps = static_cast<std::size_t>(std::max(std::ceil(depth), 1.0));
+                const double step = depth / static_cast<double>(steps);
+                const double scale = step / (step + 0.5);
+                addBands(c, index == 0 ? appendBodyPath : appendRimPath, innerEdge, step, steps, scale,
+                         index == 0 ? glowFalloff : linearFalloff);
+                gains[index] = amount / scale;
+            }
+            cairo_destroy(c);
+            finish(*maps[index]);
+        }
+
+        // As paintContinuousArrowLight: each column of the pointer continues
+        // the glow's brightest value just above the mouth.
+        const int line = static_cast<int>(std::floor(glowLine * m.yy + m.y0));
+        if (gains[0] > 0.0 && line >= 0 && line < h) {
+            for (int x = 0; x < w; ++x) {
+                unsigned char edge = 0;
+                for (int y = std::max(line - 2, 0); y <= line; ++y) edge = std::max(edge, glow.at(x, y));
+                for (int y = line; y < h; ++y) {
+                    const unsigned value = (unsigned(edge) * pointer.at(x, y) + 127) / 255;
+                    unsigned char &pixel = glow.data[static_cast<std::ptrdiff_t>(y) * glow.stride + x];
+                    if (value > pixel) pixel = static_cast<unsigned char>(value);
+                }
+            }
+        }
+
+        const double bodyHeight = std::max(geometry.bodyBottom, 1.0);
+        auto fadeFor = [&](double depth) {
+            return std::clamp((innerEdge + bodyRadius * 0.5 + depth) / bodyHeight, 0.0, 0.5);
+        };
+        const double glowFade = fadeFor(pairs[0].first), rimFade = fadeFor(pairs[1].first);
+        std::vector<double> across(static_cast<std::size_t>(w));
+        for (int x = 0; x < w; ++x) across[static_cast<std::size_t>(x)] = bell(((x + 0.5 - m.x0) / m.xx) / width);
+        const int firstDeviceRow = static_cast<int>(std::lround(-m.y0));
+
+        cairo_surface_flush(target);
+        unsigned char *pixels = cairo_image_surface_get_data(target);
+        const int stride = cairo_image_surface_get_stride(target);
+        for (int y = r0; y < r1; ++y) {
+            const double t = ((y + 0.5 - m.y0) / m.yy) / bodyHeight;
+            const double glowRow = gains[0] * edgeFade(t, glowFade) / 255.0;
+            const double side = kSideRim * std::abs(2.0 * std::clamp(t, 0.0, 1.0) - 1.0);
+            const double rimRow = gains[1] * std::max(edgeFade(t, rimFade), side) / 255.0;
+            auto *row = reinterpret_cast<std::uint32_t *>(pixels + static_cast<std::ptrdiff_t>(y) * stride);
+            for (int x = 0; x < w; ++x) {
+                const unsigned char g = glow.at(x, y), r = rim.at(x, y), clip = inner.at(x, y);
+                if ((g == 0 && r == 0) || clip == 0) continue;
+                const double light = (glowRow * g + rimRow * r) * across[static_cast<std::size_t>(x)] * (clip / 255.0);
+                const int add = static_cast<int>(std::floor(light * 255.0 + dither(x, firstDeviceRow + y) + 0.5));
+                if (add <= 0) continue;
+                const std::uint32_t p = row[x];
+                const auto channelAdd = [&](int shift) {
+                    return static_cast<std::uint32_t>(std::min<int>(((p >> shift) & 0xff) + add, 255)) << shift;
+                };
+                row[x] = (p & 0xff00'0000u) | channelAdd(16) | channelAdd(8) | channelAdd(0);
+            }
+        }
+        cairo_surface_mark_dirty(target);
+    }
+    for (Map *map : {&glow, &rim, &inner, &pointer}) cairo_surface_destroy(map->surface);
+    return true;
+}
+
 void drawGlassOutline(cairo_t *cr, double width, double height, double bodyRadius,
                       const GlassGeometry &geometry, const GlassPaint &glass, double minSideStop,
                       const PathFn &appendPath,
                       const PathFn &appendBodyPath, const PathFn *appendRimPath, double glowLine,
-                      int rowTop, int rowCount) {
+                      int rowTop, int rowCount, bool bell) {
     const double innerEdge = glassInnerEffectEdge(glass.outerWidth);
     const std::pair<double, double> pairs[2] = {{glass.deepDepth, glass.deepLight},
                                                 {glass.rimDepth, glass.rimLight}};
-    if (appendRimPath)
+    if (appendRimPath && bell
+        && paintBellLight(cr, width, bodyRadius, geometry, innerEdge, glowLine, pairs, appendPath,
+                          appendBodyPath, *appendRimPath)) {
+    } else if (appendRimPath)
         paintContinuousArrowLight(cr, width, height, bodyRadius, geometry, innerEdge, glowLine, pairs,
                                   appendPath, appendBodyPath, *appendRimPath, rowTop, rowCount);
     else
@@ -559,7 +755,7 @@ void paint(cairo_t *cr, double width, double height, const Shape &rawShape, cons
         [&](cairo_t *c, double inset) {
             appendBodyPath(c, width, height, std::max(inset, shape.inset), shape, cubicK);
         },
-        continuous ? &rimPath : nullptr, glowLine, rowTop, rowCount);
+        continuous ? &rimPath : nullptr, glowLine, rowTop, rowCount, style.bellRim);
 }
 
 void render(QImage &image, double width, double height, double scale, const Shape &shape,

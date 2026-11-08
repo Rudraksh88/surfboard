@@ -917,3 +917,42 @@ lags the fingers by about 20 ms (render delay and smoothing). The constants
 come from one touchpad and three logs; the feel is the user's to judge.
 `QT_LOGGING_RULES=surfboard.scroll.info=true` logs each release (fingers'
 speed, lift gap, carried momentum, throw) in the stacks or Settings log.
+
+## Bell rim (2026-11-09, package release 131, user-verified)
+
+The look aimed at is Rex's glass, measured from a screenshot. The top and
+bottom light is strongest mid-edge and falls to 0.70 of that at the ends, as
+`0.85 + 0.15·cos(2π(t − 0.5))` at any panel width. A thin rim runs down each
+side, strongest at the corners and gone at mid-height. The glow under the rim
+falls off fast, then slowly. Rex's rim is also a gain on the colour under it
+(about 1.9× plus a white floor); that needs the backdrop and is left out.
+
+`tooltip::Paint::bellRim` (set by `PlatePanel`, so the Grid only) replaces
+`paintContinuousArrowLight` with `paintBellLight` in
+`stacks/native/tooltippaint.cpp`:
+
+- The glow and the rim become A8 maps at device resolution, their contour
+  bands added at full strength.
+- The fades, the bell and the side rim (0.35 × the rim, times
+  `|2t − 1|` down the body) are applied per pixel.
+- The sum goes into the panel's colour channels with triangular dither,
+  alpha untouched (plus-lighter as before).
+- The glow's ramp is `exp(−2.5u)`, rescaled to end at 0. It replaces the
+  linear ramp, whose stop at full depth drew a line.
+
+The old glow banded because the Grid's 0.026 glow is about 7 code values at
+its edge. Built in 8 bits at that strength, those values made contour lines
+2 to 6 device px apart, and an 8-bit fade mask then multiplied them.
+
+Harness (scratchpad, live `stacks.grid.glass` values, 640 × 480 at 1.5):
+- Old glow at mid-width: runs of 3 to 7 equal rows.
+- Bell glow: dithered with no runs.
+- Rim row across: 80 at the ends, 100 mid-edge.
+- Side line: +11 near the corners, +6 at a quarter of the height, 0 at the
+  middle.
+- At the same settings the glow is dimmer than the linear one (about 0.6 of
+  its integral) and the rim is crisper (device resolution, not 1× upscaled).
+  Soft glow intensity tunes it.
+
+Rig `gridbell-1` (iconglass, step `stack`, `RIG_STACK_VIEW=grid`): the Grid
+renders, with the pointer intact.

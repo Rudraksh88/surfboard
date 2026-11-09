@@ -1011,3 +1011,26 @@ Full repaint cost (scale 1.5, median of 30):
 
 `CAIRO_ANTIALIAS_FAST` on the glow saved only 0.03 ms more and moved four
 corner pixels by 5, so it is not used.
+
+### The header pill (package release 133)
+
+The Grid header's folder/search pill (`GlassBlob`, `glassblob.frag`) takes the
+same light behind the shader's `bellRim` uniform. `HeaderActions` sets it; the
+coverage-only silhouette and every other GlassBlob leave it off.
+
+- The shader evaluates the contour bands per fragment, added as
+  `paintBellLight` adds them: the glow on 1× rows read bilinearly with the
+  exponential falloff, the rim over the device pixel's footprint.
+- The side rim follows `|2t − 1|`.
+- Each capsule has its own bell, shared by the weight across the bridge as
+  the dark ring's gradient is.
+- Triangular dither from a float-only hash (the shader also bakes for GLSL
+  without unsigned integers), fixed per screen pixel.
+- The pill wears the tooltip's glass values, so its glow is short and faint
+  and the bell and side rim are what show.
+
+Rig `pillbell-3` (scratch scene, the user's tooltip glass at 1.5):
+- The rest pill's rim row across went from 101–104 flat to 94 → 107 at the
+  centre → 96.
+- `GlassBlobTest` passes with the bell off (capsule mean 0.694, max 12; pair
+  mean 0.676, max 12), so the at-rest match with the Fan pills holds.

@@ -52,6 +52,7 @@ layout(std140, binding = 0) uniform buf {
     vec4 outerColor;    // Dual rings, premultiplied (inner at 20% alpha)
     vec4 innerColor;
     float coverageOnly; // 1: the fill's coverage alone, as a mask
+    float bellRim;      // 1: the Grid panel's bell light (tooltippaint.cpp paintBellLight)
 };
 
 float capsuleDistance(vec2 p, vec4 rect) {
@@ -104,6 +105,71 @@ float light(float depth, float bandDepth, float amount) {
     float f = depth - 0.5;
     float row = floor(f);
     return mix(bandRow(row, bandDepth, amount), bandRow(row + 1.0, bandDepth, amount), f - row);
+}
+
+// bellRim: the light as paintBellLight builds it (tooltippaint.cpp), after
+// Rex's glass. Top and bottom light swelling to mid-capsule in a cosine bell
+// (0.70 at the ends), a rim down the sides fading out at mid-height, a glow
+// falling off exponentially; contour bands added rather than composited (the
+// glow at the helper's 1x rows, read bilinearly; the rim per device pixel),
+// and the sum dithered, so a faint glow has no contour bands.
+const float kBellEnds = 0.70;
+const float kSideRim = 0.35;
+const float kGlowFalloff = 2.5;
+
+float bell(float t) {
+    return (1.0 + kBellEnds) * 0.5 + (1.0 - kBellEnds) * 0.5 * cos(6.28318530718 * (clamp(t, 0.0, 1.0) - 0.5));
+}
+
+float glowFalloff(float u) {
+    float end = exp(-kGlowFalloff);
+    return (exp(-kGlowFalloff * u) - end) / (1.0 - end);
+}
+
+// The bands' added light over depths lo .. hi, per unit of depth: each band a
+// stroke of width step + 0.5 on its contour, at its shape's value.
+float bandsAdded(float lo, float hi, float depth, bool exponential) {
+    if (depth <= 0.0) return 0.0;
+    float steps = max(ceil(depth), 1.0);
+    float step = depth / steps;
+    float halfWidth = (step + 0.5) * 0.5;
+    float sum = 0.0;
+    for (int i = 0; i < 64; ++i) {
+        if (float(i) >= steps) break;
+        float centre = max(innerEdge + float(i) * step, inset);
+        float u = float(i) / steps;
+        float shape = exponential ? glowFalloff(u) : 1.0 - u;
+        sum += shape * clamp(min(hi, centre + halfWidth) - max(lo, centre - halfWidth), 0.0, hi - lo);
+    }
+    return sum / (hi - lo);
+}
+
+// The glow at `depth`: its 1x rows, bilinearly.
+float bellGlow(float depth) {
+    if (deepLight <= 0.0) return 0.0;
+    float f = depth - 0.5;
+    float row = floor(f);
+    float a = row < 0.0 ? 0.0 : bandsAdded(row, row + 1.0, deepDepth, true);
+    float b = row + 1.0 < 0.0 ? 0.0 : bandsAdded(row + 1.0, row + 2.0, deepDepth, true);
+    return deepLight * mix(a, b, f - row);
+}
+
+// The rim over this device pixel's footprint (`unit` logical px deep).
+float bellRimLight(float depth, float unit) {
+    if (rimLight <= 0.0) return 0.0;
+    return rimLight * bandsAdded(depth - 0.5 * unit, depth + 0.5 * unit, rimDepth, false);
+}
+
+// Triangular dither in (-1, 1) code values, fixed per screen pixel. Floats
+// only (Dave Hoskins' hash12): the shader also bakes for GLSL without uints.
+float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float dither(vec2 pixel) {
+    return hash12(pixel) + hash12(pixel + vec2(17.0, 59.0)) - 1.0;
 }
 
 // The painter's vertical mask: 1 at the top, 0 from `fade` to 1 - fade of the
@@ -206,9 +272,24 @@ void main() {
         fragColor = colour * qt_Opacity;
         return;
     }
-    float added = light(depth, deepDepth, deepLight) * verticalMask(y, bodyBottom, deepDepth)
-        + light(depth, rimDepth, rimLight) * verticalMask(y, bodyBottom, rimDepth);
-    colour.rgb = min(colour.rgb + added * coverage(d + innerEdge), vec3(1.0));
+    if (bellRim > 0.5) {
+        float unit = length(vec2(dFdx(p.x), dFdy(p.x)));
+        float t = clamp(y / max(bodyBottom, 1.0), 0.0, 1.0);
+        float rimRow = max(verticalMask(y, bodyBottom, rimDepth), kSideRim * abs(2.0 * t - 1.0));
+        // Each capsule's own bell, shared by the weight across the bridge.
+        float across = mix(bell((p.x - second.x) / max(second.z, 1.0)),
+                           bell((p.x - first.x) / max(first.z, 1.0)), weight);
+        float lit = (bellGlow(depth) * verticalMask(y, bodyBottom, deepDepth)
+                     + bellRimLight(depth, unit) * rimRow) * across * coverage(d + innerEdge);
+        if (lit > 0.0) {
+            float code = floor(lit * 255.0 + dither(gl_FragCoord.xy) + 0.5);
+            colour.rgb = min(colour.rgb + max(code, 0.0) / 255.0, vec3(1.0));
+        }
+    } else {
+        float added = light(depth, deepDepth, deepLight) * verticalMask(y, bodyBottom, deepDepth)
+            + light(depth, rimDepth, rimLight) * verticalMask(y, bodyBottom, rimDepth);
+        colour.rgb = min(colour.rgb + added * coverage(d + innerEdge), vec3(1.0));
+    }
 
     float ringInset = max(outerWidth, inset);
     // The ring's side-to-centre gradient: each capsule's own, shared by the

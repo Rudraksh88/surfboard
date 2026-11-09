@@ -51,5 +51,8 @@ ShaderEffect {
     // 1: draw only the fill's coverage, in white, as a mask for the blur
     // behind the glass (HeaderBackdrop.qml).
     property real coverageOnly: 0
+    // 1: the Grid panel's bell light (light swelling to mid-capsule, a side
+    // rim, a dithered exponential glow). Off: the tooltip's, as the pills.
+    property real bellRim: 0
     fragmentShader: "qrc:/surfboard/stacks/glassblob.frag.qsb"
 }

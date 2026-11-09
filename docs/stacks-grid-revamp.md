@@ -972,3 +972,42 @@ Full repaint cost (scale 1.5, median of 30):
 The dock plate, tooltip and Fan pills keep their own light by choice (user,
 2026-11-09: they match macOS). The rim's colour gain is the next step, in
 Better Blur DX (ROADMAP backlog 0).
+
+### Faster bell light (package release 133)
+
+The release-132 bell light cost about 0.5 ms more than the old light at
+popup size. A stage profile (scratchpad `prof.sh`, 420 × 260, plate glass)
+put 1.26 ms in the band strokes (26 glow contour rings and 2 rim rings at
+device resolution) and 0.55 ms in the per-pixel pass. The strokes split
+about evenly into tessellation and raster; the raster grows with scale².
+
+Now:
+- The glow map is built at logical resolution, one contour band per pixel as
+  the helper builds its light, only in the top and bottom rows its fade lets
+  show, with a curve tolerance of 0.5. The final pass reads it bilinearly.
+- The rim stays at device resolution, so it is as crisp as before.
+- Rows the glow does not reach across are visited only in the side columns:
+  the reach plus the corner radius, because contour corners curve in by up
+  to the radius.
+- The dither hashes once per pixel, with a seed per row.
+
+That also removed a ripple. At device resolution the glow rings sat 1.5 px
+apart on a 1 px grid, a 3-row beat the dither could not hide (visible above
+the pointer at plate glass strength). At logical resolution every row gets
+the same coverage.
+
+Against the release-132 render (harness `abdiff.sh`, HEAD vs working copy):
+- Grid size: max 3, dither noise.
+- Popup size: the ripple gone, and up to 8 code values on the pointer's rim,
+  where the glow carried into the pointer is now built at logical
+  resolution, as the pre-bell light built it.
+
+Full repaint cost (scale 1.5, median of 30):
+
+| Size | Old light | Bell, release 132 | Bell, release 133 |
+|---|---|---|---|
+| 640 × 480 | 4.17 ms | 4.47 ms | 2.80 ms |
+| 420 × 260 | 1.84 ms | 2.38 ms | 1.79 ms |
+
+`CAIRO_ANTIALIAS_FAST` on the glow saved only 0.03 ms more and moved four
+corner pixels by 5, so it is not used.

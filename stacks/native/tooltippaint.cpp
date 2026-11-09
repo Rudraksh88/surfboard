@@ -383,13 +383,15 @@ double edgeFade(double t, double fade) {
 }
 
 // Triangular dither in (-1, 1) code values, fixed per device pixel so a band
-// redrawn alone matches the body around it.
-double dither(int x, int y) {
-    auto mix = [](std::uint32_t v) {
-        v ^= v >> 16; v *= 0x7feb'352du; v ^= v >> 15; v *= 0x846c'a68bu; v ^= v >> 16;
-        return v;
-    };
-    const std::uint32_t hash = mix(static_cast<std::uint32_t>(x) * 0x9e37'79b1u ^ mix(static_cast<std::uint32_t>(y) + 0x85eb'ca77u));
+// redrawn alone matches the body around it: ditherRow once per absolute device
+// row, then dither per column.
+std::uint32_t mixBits(std::uint32_t v) {
+    v ^= v >> 16; v *= 0x7feb'352du; v ^= v >> 15; v *= 0x846c'a68bu; v ^= v >> 16;
+    return v;
+}
+std::uint32_t ditherRow(int y) { return mixBits(static_cast<std::uint32_t>(y) + 0x85eb'ca77u); }
+double dither(int x, std::uint32_t row) {
+    const std::uint32_t hash = mixBits(static_cast<std::uint32_t>(x) * 0x9e37'79b1u ^ row);
     return (hash & 0xffffu) / 65536.0 + (hash >> 16) / 65536.0 - 1.0;
 }
 
@@ -410,11 +412,15 @@ void addBands(cairo_t *c, const PathFn &path, double innerEdge, double step, std
 
 double linearFalloff(double u) { return 1.0 - u; }
 
-// The bellRim light, written straight into the panel's pixels: the glow and
-// the rim as A8 maps at full strength (fine steps however faint the setting),
-// at device resolution, then shaped per pixel by the fades, the bell and the
-// side rim, and added to the colour channels with dither. Alpha is left alone,
-// as addLightMap leaves it (plus-lighter). False when the target is not a
+// The bellRim light, written straight into the panel's pixels. The rim, crisp,
+// is an A8 map at device resolution. The glow, soft, is an A8 map at logical
+// resolution (one contour band per pixel, as the helper builds its light),
+// drawn only in the top and bottom bands where its fade lets it show, and read
+// back bilinearly. Both hold their bands at full strength (fine steps however
+// faint the setting); the fades, the bell and the side rim shape them per
+// pixel, and the sum goes into the colour channels with dither. Alpha is left
+// alone, as addLightMap leaves it (plus-lighter). Rows the glow does not reach
+// are visited only where the side rim can be. False when the target is not a
 // plain ARGB32 image (the caller then paints the ordinary light).
 bool paintBellLight(cairo_t *cr, double width, double bodyRadius, const GlassGeometry &geometry,
                     double innerEdge, double glowLine, const std::pair<double, double> (&pairs)[2],
@@ -436,16 +442,37 @@ bool paintBellLight(cairo_t *cr, double width, double bodyRadius, const GlassGeo
     const int r1 = std::clamp(static_cast<int>(std::ceil(cy2 * m.yy + m.y0)), r0, h);
     if (r1 <= r0) return true;
 
+    const auto [glowDepth, glowAmount] = pairs[0];
+    const auto [rimDepth, rimAmount] = pairs[1];
+    const bool glowOn = glowDepth > 0.0 && glowAmount > 0.0;
+    const bool rimOn = rimDepth > 0.0 && rimAmount > 0.0;
+    if (!glowOn && !rimOn) return true;
+    const double bodyHeight = std::max(geometry.bodyBottom, 1.0);
+    auto fadeFor = [&](double depth) {
+        return std::clamp((innerEdge + bodyRadius * 0.5 + depth) / bodyHeight, 0.0, 0.5);
+    };
+    const double glowFade = fadeFor(glowDepth), rimFade = fadeFor(rimDepth);
+
+    // The glow map covers the target's logical rows, with a row of margin
+    // either side for the bilinear reads.
+    const int glowTop = static_cast<int>(std::floor(-m.y0 / m.yy)) - 1;
+    const int gw = static_cast<int>(std::ceil(width)) + 1;
+    const int gh = static_cast<int>(std::ceil((h - m.y0) / m.yy)) + 1 - glowTop;
+    const double glowBottom = static_cast<double>(glowTop + gh);
+    cairo_matrix_t glowMatrix;
+    cairo_matrix_init_translate(&glowMatrix, 0.0, -glowTop);
+
     struct Map {
         cairo_surface_t *surface;
         unsigned char *data = nullptr;
         int stride = 0;
-        unsigned char at(int x, int y) const { return data[static_cast<std::ptrdiff_t>(y) * stride + x]; }
+        const unsigned char *row(int y) const { return data + static_cast<std::ptrdiff_t>(y) * stride; }
+        unsigned char at(int x, int y) const { return row(y)[x]; }
     };
-    auto make = [&]() { return Map{cairo_image_surface_create(CAIRO_FORMAT_A8, w, h)}; };
-    auto begin = [&](Map &map) {
+    auto make = [](int mw, int mh) { return Map{cairo_image_surface_create(CAIRO_FORMAT_A8, mw, mh)}; };
+    auto begin = [](Map &map, const cairo_matrix_t &matrix) {
         cairo_t *c = cairo_create(map.surface);
-        cairo_set_matrix(c, &m);
+        cairo_set_matrix(c, &matrix);
         return c;
     };
     auto finish = [](Map &map) {
@@ -453,53 +480,73 @@ bool paintBellLight(cairo_t *cr, double width, double bodyRadius, const GlassGeo
         map.data = cairo_image_surface_get_data(map.surface);
         map.stride = cairo_image_surface_get_stride(map.surface);
     };
-    Map glow = make(), rim = make(), inner = make(), pointer = make();
-    const bool ready = cairo_surface_status(glow.surface) == CAIRO_STATUS_SUCCESS
-        && cairo_surface_status(rim.surface) == CAIRO_STATUS_SUCCESS
+    Map rim = make(w, h), inner = make(w, h), glow = make(gw, gh), pointer = make(gw, gh);
+    const bool ready = cairo_surface_status(rim.surface) == CAIRO_STATUS_SUCCESS
         && cairo_surface_status(inner.surface) == CAIRO_STATUS_SUCCESS
+        && cairo_surface_status(glow.surface) == CAIRO_STATUS_SUCCESS
         && cairo_surface_status(pointer.surface) == CAIRO_STATUS_SUCCESS;
-    double gains[2] = {0.0, 0.0};
     if (ready) {
         // Light stays inside the outline's inner edge.
-        cairo_t *icr = begin(inner);
+        cairo_t *icr = begin(inner, m);
         appendPath(icr, innerEdge);
         cairo_fill(icr);
         cairo_destroy(icr);
         finish(inner);
 
-        // Coverage of the pointer below the glow's outermost band.
-        cairo_t *pcr = begin(pointer);
-        cairo_rectangle(pcr, 0.0, glowLine, width, (h - m.y0) / m.yy - glowLine + 1.0);
-        cairo_clip(pcr);
-        appendPath(pcr, innerEdge);
-        cairo_fill(pcr);
-        cairo_destroy(pcr);
-        finish(pointer);
-
-        Map *maps[2] = {&glow, &rim};
-        for (std::size_t index = 0; index < 2; ++index) {
-            const auto [depth, amount] = pairs[index];
-            cairo_t *c = begin(*maps[index]);
-            if (depth > 0.0 && amount > 0.0) {
-                const auto steps = static_cast<std::size_t>(std::max(std::ceil(depth), 1.0));
-                const double step = depth / static_cast<double>(steps);
-                const double scale = step / (step + 0.5);
-                addBands(c, index == 0 ? appendBodyPath : appendRimPath, innerEdge, step, steps, scale,
-                         index == 0 ? glowFalloff : linearFalloff);
-                gains[index] = amount / scale;
-            }
+        auto bands = [&](double depth, double &gain, auto &&draw) {
+            const auto steps = static_cast<std::size_t>(std::max(std::ceil(depth), 1.0));
+            const double step = depth / static_cast<double>(steps);
+            const double scale = step / (step + 0.5);
+            draw(step, steps, scale);
+            gain = scale;
+        };
+        double rimGain = 0.0, glowGain = 0.0;
+        if (rimOn) {
+            cairo_t *c = begin(rim, m);
+            bands(rimDepth, rimGain, [&](double step, std::size_t steps, double scale) {
+                addBands(c, appendRimPath, innerEdge, step, steps, scale, linearFalloff);
+            });
+            rimGain = rimAmount / rimGain;
             cairo_destroy(c);
-            finish(*maps[index]);
         }
+        finish(rim);
+
+        if (glowOn) {
+            cairo_t *c = begin(glow, glowMatrix);
+            // Soft and read back bilinearly: coarser curve flattening costs
+            // nothing visible here.
+            cairo_set_tolerance(c, 0.5);
+            // Only where the fade lets the glow show: the top band, and the
+            // bottom band with the pointer below it.
+            cairo_rectangle(c, 0.0, -1.0, gw, glowFade * bodyHeight + 2.0);
+            cairo_rectangle(c, 0.0, (1.0 - glowFade) * bodyHeight - 1.0, gw,
+                            glowBottom - (1.0 - glowFade) * bodyHeight + 2.0);
+            cairo_clip(c);
+            bands(glowDepth, glowGain, [&](double step, std::size_t steps, double scale) {
+                addBands(c, appendBodyPath, innerEdge, step, steps, scale, glowFalloff);
+            });
+            glowGain = glowAmount / glowGain;
+            cairo_destroy(c);
+
+            // Coverage of the pointer below the glow's outermost band.
+            cairo_t *pcr = begin(pointer, glowMatrix);
+            cairo_rectangle(pcr, 0.0, glowLine, width, glowBottom - glowLine + 1.0);
+            cairo_clip(pcr);
+            appendPath(pcr, innerEdge);
+            cairo_fill(pcr);
+            cairo_destroy(pcr);
+        }
+        finish(glow);
+        finish(pointer);
 
         // As paintContinuousArrowLight: each column of the pointer continues
         // the glow's brightest value just above the mouth.
-        const int line = static_cast<int>(std::floor(glowLine * m.yy + m.y0));
-        if (gains[0] > 0.0 && line >= 0 && line < h) {
-            for (int x = 0; x < w; ++x) {
+        const int line = static_cast<int>(std::floor(glowLine)) - glowTop;
+        if (glowOn && line >= 0 && line < gh) {
+            for (int x = 0; x < gw; ++x) {
                 unsigned char edge = 0;
                 for (int y = std::max(line - 2, 0); y <= line; ++y) edge = std::max(edge, glow.at(x, y));
-                for (int y = line; y < h; ++y) {
+                for (int y = line; y < gh; ++y) {
                     const unsigned value = (unsigned(edge) * pointer.at(x, y) + 127) / 255;
                     unsigned char &pixel = glow.data[static_cast<std::ptrdiff_t>(y) * glow.stride + x];
                     if (value > pixel) pixel = static_cast<unsigned char>(value);
@@ -507,40 +554,84 @@ bool paintBellLight(cairo_t *cr, double width, double bodyRadius, const GlassGeo
             }
         }
 
-        const double bodyHeight = std::max(geometry.bodyBottom, 1.0);
-        auto fadeFor = [&](double depth) {
-            return std::clamp((innerEdge + bodyRadius * 0.5 + depth) / bodyHeight, 0.0, 0.5);
+        // Per column: the bell, and where it reads the glow map.
+        std::vector<double> across(static_cast<std::size_t>(w)), fx(static_cast<std::size_t>(w));
+        std::vector<int> gx(static_cast<std::size_t>(w));
+        for (int x = 0; x < w; ++x) {
+            const double lx = (x + 0.5 - m.x0) / m.xx;
+            const auto i = static_cast<std::size_t>(x);
+            across[i] = bell(lx / width);
+            gx[i] = std::clamp(static_cast<int>(std::floor(lx - 0.5)), 0, gw - 2);
+            fx[i] = std::clamp(lx - 0.5 - gx[i], 0.0, 1.0);
+        }
+        // How far in from the outline each light reaches (its bands with a
+        // pixel to spare). Rows deeper than the glow reaches from the top and
+        // bottom edges hold light only near the sides: the side rim, the
+        // glow's contours down the sides, and both their corner arcs, which
+        // curve in by up to the corner radius.
+        const double rimReach = innerEdge + rimDepth + 2.0, glowReach = innerEdge + glowDepth + 2.0;
+        auto sideColumns = [&](double reach) {
+            const int left = std::clamp(static_cast<int>(std::ceil(reach * m.xx + m.x0)), 0, w);
+            const int right = std::clamp(static_cast<int>(std::floor((width - reach) * m.xx + m.x0)), left, w);
+            return std::pair{left, right};
         };
-        const double glowFade = fadeFor(pairs[0].first), rimFade = fadeFor(pairs[1].first);
-        std::vector<double> across(static_cast<std::size_t>(w));
-        for (int x = 0; x < w; ++x) across[static_cast<std::size_t>(x)] = bell(((x + 0.5 - m.x0) / m.xx) / width);
+        const auto rimSides = sideColumns(rimReach + bodyRadius);
+        const auto glowSides = sideColumns(std::max(glowReach, rimReach) + bodyRadius);
         const int firstDeviceRow = static_cast<int>(std::lround(-m.y0));
 
         cairo_surface_flush(target);
         unsigned char *pixels = cairo_image_surface_get_data(target);
         const int stride = cairo_image_surface_get_stride(target);
         for (int y = r0; y < r1; ++y) {
-            const double t = ((y + 0.5 - m.y0) / m.yy) / bodyHeight;
-            const double glowRow = gains[0] * edgeFade(t, glowFade) / 255.0;
-            const double side = kSideRim * std::abs(2.0 * std::clamp(t, 0.0, 1.0) - 1.0);
-            const double rimRow = gains[1] * std::max(edgeFade(t, rimFade), side) / 255.0;
+            const double ly = (y + 0.5 - m.y0) / m.yy;
+            const double t = ly / bodyHeight;
+            const double glowRow = glowOn ? glowGain * edgeFade(t, glowFade) / 255.0 : 0.0;
+            const double rimEdge = rimOn ? edgeFade(t, rimFade) : 0.0;
+            const double side = rimOn ? kSideRim * std::abs(2.0 * std::clamp(t, 0.0, 1.0) - 1.0) : 0.0;
+            const double rimRow = rimGain * std::max(rimEdge, side) / 255.0;
+            if (glowRow <= 0.0 && rimRow <= 0.0) continue;
+            const int gy = std::clamp(static_cast<int>(std::floor(ly - 0.5)) - glowTop, 0, gh - 2);
+            const double fy = std::clamp(ly - 0.5 - glowTop - gy, 0.0, 1.0);
+            const unsigned char *g0 = glow.row(gy), *g1 = glow.row(gy + 1);
+            const unsigned char *rimRowData = rim.row(y), *clipRow = inner.row(y);
             auto *row = reinterpret_cast<std::uint32_t *>(pixels + static_cast<std::ptrdiff_t>(y) * stride);
-            for (int x = 0; x < w; ++x) {
-                const unsigned char g = glow.at(x, y), r = rim.at(x, y), clip = inner.at(x, y);
-                if ((g == 0 && r == 0) || clip == 0) continue;
-                const double light = (glowRow * g + rimRow * r) * across[static_cast<std::size_t>(x)] * (clip / 255.0);
-                const int add = static_cast<int>(std::floor(light * 255.0 + dither(x, firstDeviceRow + y) + 0.5));
-                if (add <= 0) continue;
+            const std::uint32_t seed = ditherRow(firstDeviceRow + y);
+            auto light = [&](int x) {
+                const unsigned char clip = clipRow[x];
+                if (clip == 0) return;
+                const auto i = static_cast<std::size_t>(x);
+                double g = 0.0;
+                if (glowRow > 0.0) {
+                    const int c = gx[i];
+                    const unsigned a = g0[c], b = g0[c + 1], d = g1[c], e = g1[c + 1];
+                    if (a | b | d | e) {
+                        const double top = a + (b - double(a)) * fx[i], bottom = d + (e - double(d)) * fx[i];
+                        g = top + (bottom - top) * fy;
+                    }
+                }
+                const unsigned char r = rimRowData[x];
+                if (r == 0 && g <= 0.0) return;
+                const double value = (glowRow * g + rimRow * r) * across[i] * (clip / 255.0);
+                const int add = static_cast<int>(std::floor(value * 255.0 + dither(x, seed) + 0.5));
+                if (add <= 0) return;
                 const std::uint32_t p = row[x];
                 const auto channelAdd = [&](int shift) {
                     return static_cast<std::uint32_t>(std::min<int>(((p >> shift) & 0xff) + add, 255)) << shift;
                 };
                 row[x] = (p & 0xff00'0000u) | channelAdd(16) | channelAdd(8) | channelAdd(0);
+            };
+            const bool glowAcross = glowRow > 0.0 && (ly < glowReach || ly > geometry.bodyBottom - glowReach);
+            if (rimEdge > 0.0 || glowAcross) {
+                for (int x = 0; x < w; ++x) light(x);
+            } else {
+                const auto [leftEnd, rightStart] = glowRow > 0.0 ? glowSides : rimSides;
+                for (int x = 0; x < leftEnd; ++x) light(x);
+                for (int x = rightStart; x < w; ++x) light(x);
             }
         }
         cairo_surface_mark_dirty(target);
     }
-    for (Map *map : {&glow, &rim, &inner, &pointer}) cairo_surface_destroy(map->surface);
+    for (Map *map : {&rim, &inner, &glow, &pointer}) cairo_surface_destroy(map->surface);
     return true;
 }
 

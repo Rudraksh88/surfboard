@@ -39,7 +39,22 @@ Window {
     readonly property real shadowOffsetY: 16
     readonly property real shadowSpread: 1.1
     readonly property bool rimAdditive: true
-    readonly property real rimIntensity: 1.0
+    // The glass edge's light, as a multiple of the values below: the rim knob.
+    // Those are the Grid's glass values, tuned on its lighter panel; on this
+    // card's dark fill they read brighter, so the card takes 0.75 of them.
+    readonly property real rimIntensity: 0.75
+    // The Grid panel's bell light (SquircleSurface, shaders/bellrim.frag) in
+    // place of the flat 1 px rim, at the Grid's glass values
+    // (stacks.grid.glass: rim and glow depth and strength).
+    readonly property bool bellRim: true
+    readonly property real rimDepth: 1.0
+    readonly property real rimLight: 0.328
+    readonly property real glowDepth: 30.7
+    readonly property real glowLight: 0.04
+    // The outline's dark ring (SquircleSurface): full at the sides, this
+    // share of it across the top and bottom. 1 is the flat outline.
+    readonly property real outlineCenterStrength: 0.45
+    readonly property real outlineCornerReach: 0.3
 
     function snapUp(value) {
         return Math.ceil(value / pixelGrid) * pixelGrid
@@ -701,6 +716,13 @@ Window {
             shadowSpread: root.shadowSpread
             rimAdditive: root.rimAdditive
             rimIntensity: root.rimIntensity
+            bellRim: root.bellRim
+            rimDepth: root.rimDepth
+            rimLight: root.rimLight
+            glowDepth: root.glowDepth
+            glowLight: root.glowLight
+            outlineCenterStrength: root.outlineCenterStrength
+            outlineCornerReach: root.outlineCornerReach
         }
 
         ColumnLayout {

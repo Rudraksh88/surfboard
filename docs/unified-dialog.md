@@ -145,6 +145,27 @@ region track `card.x/y`, so they follow the drag.
   outer stroke is a separate un-layered `Shape` (never resampled by the
   shadow texture). Inner highlight rim through `additive.frag` (zero-alpha
   additive trick), `rimAdditive` default on.
+- Glass edge (2026-11-09): with `bellRim` (default on) a `ShaderEffect`
+  (`qml/shaders/bellrim.frag`) replaces that flat rim with the Grid panel's
+  bell light (docs/stacks-grid-revamp.md "Bell rim"), evaluated per fragment
+  as `paintBellLight` paints it: the top and bottom light swells to mid-edge
+  in a cosine bell (0.70 at the ends), a rim runs down the sides fading out at
+  mid-height, and a glow under it falls off exponentially, all dithered and
+  added plus-lighter inside the outline's inner edge (0.5 px in). The
+  painter's contours keep the corner radius and move the corner inwards, so
+  the shader solves each point's depth on the card's own cubic (exact to
+  1e-4 px against those contours) rather than using a distance function.
+  Values are the user's Grid glass (`stacks.grid.glass`): rim 1.0 px at
+  0.328, glow 30.7 px at 0.04, `rimIntensity` scaling both. That
+  multiplier is the rim knob (`Dialog.qml`): 0.75, since the Grid's values
+  were tuned on its lighter panel and read too bright on this dark fill.
+  `~/dev/macdialog` carries the same shader; keep the two in step.
+- Dark ring: the 1px outline (still centred on the edge, over the blur
+  region's staircase) takes the Grid panel's ring gradient through
+  `ShapePath.strokeGradient` (Qt 6.12): 50% black at the sides, easing to
+  `outlineCenterStrength` 0.45 of that across the top and bottom, full within
+  radius × `outlineCornerReach` 0.3 + 1 px of each side (plate rules' 0.005
+  to 0.25 clamp). A centre strength of 1 is the flat outline.
 - Blur: port `SurfaceEffects::setBlurPolygon` (macdialog
   `src/surface.cpp:87-139`) — `setMask` + `enableBlurBehind` +
   `enableBackgroundContrast` with **centroid-inward point rounding**, empty-

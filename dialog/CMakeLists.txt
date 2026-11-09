@@ -40,7 +40,9 @@ qt_add_resources(surfboard-dialog "surfboard_dialog_qml"
 qt_add_shaders(surfboard-dialog "surfboard_dialog_shaders"
     PREFIX "/qml/shaders"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/qml/shaders"
-    FILES qml/shaders/additive.frag
+    FILES
+        qml/shaders/additive.frag
+        qml/shaders/bellrim.frag
 )
 
 # KWin derives a layer-shell surface's resourceClass from the real executable

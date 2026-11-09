@@ -568,7 +568,10 @@ cairo via pkg-config) instead of loading the KIO-linked stacks module into a
 helper spawned per hover; `build.rs` watches them. `arrowDrawnCx`, the blur
 metadata's pointer centre, uses the painter's clamp with the same radius and
 inset. Plate rules mean Dual too takes the squircle K (the old Shapes path
-drew circles), as the Grid does.
+drew circles), as the Grid does. Since package release 132 it also takes the
+Grid's bell light (`bellRim`: light swelling to mid-edge, a side rim, a
+dithered glow; docs/stacks-grid-revamp.md, "Bell rim"). That adds about 0.5 ms
+to a full repaint at 420 × 260 (1.9 to 2.4 ms).
 
 **Paint delivery.** The host resolves the paint (src/main.rs `popup_surface`:
 own glass or the plate's, in the plate's keys, plus `radius` and the tooltip's

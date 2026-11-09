@@ -231,6 +231,8 @@ Rectangle {
         anchors.fill: parent
         continuousArrowLight: true
         plateRules: true
+        // As the Grid's PlatePanel: bell light, side rim, dithered glow.
+        bellRim: true
         radius: panel.radius
         cornerRatio: panel.paintValue("k", 0.8)
         arrowHeight: panel.pointerHeight

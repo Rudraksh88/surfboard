@@ -956,3 +956,19 @@ Harness (scratchpad, live `stacks.grid.glass` values, 640 × 480 at 1.5):
 
 Rig `gridbell-1` (iconglass, step `stack`, `RIG_STACK_VIEW=grid`): the Grid
 renders, with the pointer intact.
+
+Package release 132 gives the window-preview popup the same light
+(`thumbnailer/popup.qml`, `bellRim: true`; docs/thumbnail-popup.md). Its rig
+run (`popupbell-1`, thumbglass `session-live.sh`) renders the bell light and
+the pointer cleanly.
+
+Full repaint cost (scale 1.5, median of 30):
+
+| Size | Old light | Bell light |
+|---|---|---|
+| 640 × 480 | 4.30 ms | 4.47 ms |
+| 420 × 260 | 1.89 ms | 2.38 ms |
+
+The dock plate, tooltip and Fan pills keep their own light by choice (user,
+2026-11-09: they match macOS). The rim's colour gain is the next step, in
+Better Blur DX (ROADMAP backlog 0).

@@ -19,6 +19,14 @@ commit when you do.
 
 ## Backlog
 
+0. **Glass rim colour gain in Better Blur DX** _(meaty, next session; noted 2026-11-09)_
+   The Grid's and the popup's bell rim (docs/stacks-grid-revamp.md, "Bell
+   rim") adds white light only; Rex's rim is also a ~1.9× gain on the colour
+   under it. Plan: the fork multiplies the blurred backdrop inside the rim and
+   glow band, from a per-surface spec relative to the surface's own outline,
+   published once per style. Handoff:
+   `~/dev/surfboard-grid-rig/HANDOFF-glass-color-gain.md`.
+
 1. **[NIT/BUG] Tooltip background visibly updates while scrubbing**
    _(moderate; parked by the user 2026-10-25)_
    Scrubbing icons, the tooltip's background sometimes visibly updates, mostly

@@ -289,6 +289,7 @@ Scope {
         launchEnded: appId => tileSet.launchEnded(appId),
         setMode: mode => dock.applyDockMode(mode),
         setIconsStacked: () => { dock.iconsStacked = true; },
+        restackIcons: () => iconRestack.remap(),
         setVisibilityState: (hidden, generation) => visibility.setState(hidden, generation),
         startVisibilityReveal: (generation, x, y) => visibility.startReveal(generation, x, y),
         setRevealDebug: on => { visibility.revealDebug = Boolean(on); startup.revealDebug = Boolean(on); },
@@ -518,6 +519,14 @@ Scope {
         drag: drag
         tiles: content
     }
+    // A lost window (output gone) and re-maps over the plate (IconRestack.qml).
+    IconRestack {
+        id: iconRestack
+        dock: dock
+        window: panel
+        magnifier: magnifier
+        interaction: interaction
+    }
 
     onDisplayTilesChanged: Qt.callLater(structureChanged)
     onSurfaceWidthChanged: Qt.callLater(publish)
@@ -547,8 +556,10 @@ Scope {
         implicitHeight: dock.windowHeight
         color: "transparent"
         // Mapped once the plate is (setIconsStacked): same-layer surfaces stack
-        // by map order, so the icons land above the plate.
-        visible: dock.iconsStacked
+        // by map order, so the icons land above the plate. A re-map passes
+        // through hidden (restackIcons).
+        visible: dock.iconsStacked && !iconRestack.remapping
+        onVisibleChanged: iconRestack.visibleChanged()
         onWidthChanged: Qt.callLater(dock.publish)
 
         // The input rect the host reads as the dock's silhouette: centred on

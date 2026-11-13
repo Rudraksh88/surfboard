@@ -25,6 +25,16 @@ fn vis_debug(msg: &str) {
     }
 }
 
+/// One line of the stacking handshake on stdout (main.rs reads them):
+/// `PLATE_MAPPED` once a map of this surface has painted, `PLATE_UNMAPPED`
+/// when gtk-layer-shell takes it down again.
+fn announce(line: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{line}");
+    let _ = out.flush();
+}
+
 use gtk4::prelude::*;
 use gtk4::{gdk, glib, Application, ApplicationWindow};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
@@ -1113,6 +1123,72 @@ fn build(app: &Application) {
         let _ = tx.send_blocking(Msg::Quit); // parent closed the pipe
     });
 
+    // Re-maps (2026-11-13). When an output goes away (a VT switch, a monitor
+    // unplugged or disabled) KWin destroys the layer surfaces on it, and
+    // gtk-layer-shell maps this window again by itself. KWin stacks same-layer
+    // surfaces by map order, so the re-mapped plate covers the dock surface's
+    // icons, and a dock surface that lost its own surface waits for the plate.
+    // Every re-map is announced as the first map is (PLATE_MAPPED once the new
+    // surface has painted) and the host re-maps the icons above it. The first
+    // map is announced from Msg::Size below, which also creates the mask.
+    {
+        let maps = Rc::new(Cell::new(0u32));
+        {
+            let maps = maps.clone();
+            window.connect_unmap(move |_| {
+                if maps.get() > 0 {
+                    eprintln!("[plate] surface unmapped");
+                    announce("PLATE_UNMAPPED");
+                }
+            });
+        }
+        let plate_canvas = plate_canvas.clone();
+        let plate_mask = plate_mask.clone();
+        let plate_painted = plate_painted.clone();
+        let plate_shape = plate_shape.clone();
+        let size = size.clone();
+        window.connect_map(move |window| {
+            let n = maps.get() + 1;
+            maps.set(n);
+            if n == 1 {
+                return;
+            }
+            eprintln!("[plate] surface re-mapped ({n})");
+            plate_painted.set(false);
+            plate_canvas.queue_draw();
+            let plate_mask = plate_mask.clone();
+            let plate_painted = plate_painted.clone();
+            let plate_shape = plate_shape.clone();
+            let size = size.clone();
+            let first_tick = Cell::new(true);
+            window.add_tick_callback(move |window, _| {
+                if first_tick.replace(false) {
+                    // The mask's input region and effect objects belong to
+                    // the surface that was mapped before; build them again on
+                    // this one, as the first map does.
+                    let current = window.surface();
+                    let same = plate_mask
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|mask| current.as_ref() == Some(&mask.gdk_surface));
+                    eprintln!("[plate] mask rebuilt (same GdkSurface: {same})");
+                    plate_mask.borrow_mut().take();
+                    *plate_mask.borrow_mut() = PlateMask::new(window);
+                    if let Some(mask) = plate_mask.borrow().as_ref() {
+                        let applied = size.borrow().applied;
+                        mask.apply(applied.0 + EDGE_BLEED * 2, applied.1, &plate_shape.borrow());
+                        window.queue_draw();
+                    }
+                }
+                if !plate_painted.get() {
+                    return glib::ControlFlow::Continue;
+                }
+                announce("PLATE_MAPPED");
+                glib::ControlFlow::Break
+            });
+        });
+    }
+
     let app = app.clone();
     glib::spawn_future_local(async move {
         let mut current_zone = 60;
@@ -1193,10 +1269,7 @@ fn build(app: &Application) {
                             if !plate_painted.get() {
                                 return glib::ControlFlow::Continue;
                             }
-                            use std::io::Write;
-                            let mut out = std::io::stdout().lock();
-                            let _ = writeln!(out, "PLATE_MAPPED");
-                            let _ = out.flush();
+                            announce("PLATE_MAPPED");
                             glib::ControlFlow::Break
                         });
                     } else {

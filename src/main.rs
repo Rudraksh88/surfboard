@@ -6,6 +6,7 @@ mod dock_icons;
 mod dock_qml;
 mod dock_view;
 mod folder_icon;
+mod icon_stacking;
 mod launcher;
 mod launch_watch;
 mod mpris;
@@ -859,10 +860,12 @@ fn build_dock(app: &Application) {
     // the edge strip's hole and the hover silhouette are computed from them.
     let icon_size: Rc<Cell<(i32, i32)>> = Rc::new(Cell::new((0, 0)));
     let last_input: Rc<Cell<(i32, i32)>> = Rc::new(Cell::new((0, 0)));
-    // Set once the plate has mapped (or there is no plate to wait for). The
+    // Stacked once the plate has mapped (or there is no plate to wait for). The
     // surface maps its window only then, so map order puts it above the plate
     // on the shared Top layer (ZPR-25), and it holds its startup reveal until.
-    let icons_stacked = Rc::new(Cell::new(false));
+    // Later re-maps of either surface (an output gone) map the icons again
+    // (src/icon_stacking.rs).
+    let icon_stacking = Rc::new(RefCell::new(icon_stacking::IconStacking::default()));
     // The Settings process while Settings is open (src/settings_view.rs).
     let settings_session: SettingsSlot = Rc::new(RefCell::new(None));
     // The preset store scans its directory lazily and only the Settings window
@@ -1027,7 +1030,7 @@ fn build_dock(app: &Application) {
         let last_places_json = last_places_json.clone();
         let recent_request_tx = recent_request_tx.clone();
         let visibility_manager = visibility_manager.clone();
-        let icons_stacked = icons_stacked.clone();
+        let icon_stacking = icon_stacking.clone();
         let dock_surface = webview.clone();
         let startup_rescue_noted = Rc::new(Cell::new(false));
         let on_dock_message: Rc<dyn Fn(&str)> = Rc::new(move |raw: &str| {
@@ -1110,7 +1113,9 @@ fn build_dock(app: &Application) {
                     push_system_font(&webview);
                     push_layout_settings(&webview, &config.borrow().layout);
                     push_behavior_settings(&webview, &config.borrow().behavior);
-                    if icons_stacked.get() {
+                    // A new surface maps its own window on setIconsStacked.
+                    icon_stacking.borrow_mut().dock_restarted();
+                    if icon_stacking.borrow().stacked() {
                         push_icons_stacked(&webview);
                     }
                     visibility_manager.sync_frontend();
@@ -1231,6 +1236,16 @@ fn build_dock(app: &Application) {
                 }
                 bridge::Command::ReorderDrag { on } => {
                     visibility_manager.set_reorder_drag_active(*on);
+                }
+                bridge::Command::SurfaceLost => {
+                    // Failure only: an output went away under the dock.
+                    eprintln!(
+                        "[dock] warning: the icon window lost its surface (its output went away?); \
+                         it maps again above the plate"
+                    );
+                    visibility_manager.icon_surface_lost();
+                    let action = icon_stacking.borrow_mut().icons_lost();
+                    apply_icon_stacking(&webview, &icon_stacking, action);
                 }
                 bridge::Command::SurfacePointer { inside, x, y } => {
                     visibility_manager.surface_pointer(*inside, *x, *y);
@@ -1812,29 +1827,40 @@ fn build_dock(app: &Application) {
     // same-layer surfaces by map order, and the plate maps last (it waits for the
     // surface's first size). The surface maps its own window on setIconsStacked,
     // so sending it once the plate has mapped puts the icons above the plate.
+    // The plate announces its later re-maps too (an output gone): the icons
+    // then map again above it (src/icon_stacking.rs).
     if let Some(stdout) = plate_stdout {
-        let (mtx, mrx) = async_channel::bounded::<()>(1);
+        let (mtx, mrx) = async_channel::unbounded::<icon_stacking::PlateLine>();
         std::thread::spawn(move || {
             use std::io::BufRead;
-            let mut sent = false;
+            // Drain stdout to its end so the pipe can't fill.
             for line in std::io::BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
-                if !sent && line.trim() == "PLATE_MAPPED" {
-                    let _ = mtx.send_blocking(());
-                    sent = true; // keep draining stdout so the pipe can't fill
+                if let Some(event) = icon_stacking::parse_plate_line(&line) {
+                    let _ = mtx.send_blocking(event);
                 }
             }
         });
-        let icons_stacked = icons_stacked.clone();
+        let icon_stacking = icon_stacking.clone();
         let webview = webview.clone();
         glib::spawn_future_local(async move {
-            // Mapped, or the plate exited without mapping: nothing to wait for.
-            let _ = mrx.recv().await;
-            icons_stacked.set(true);
-            push_icons_stacked(&webview);
+            while let Ok(event) = mrx.recv().await {
+                let action = {
+                    let mut stacking = icon_stacking.borrow_mut();
+                    match event {
+                        icon_stacking::PlateLine::Mapped => stacking.plate_mapped(),
+                        icon_stacking::PlateLine::Unmapped => stacking.plate_unmapped(),
+                    }
+                };
+                apply_icon_stacking(&webview, &icon_stacking, action);
+            }
+            // The plate exited: nothing to wait for.
+            let action = icon_stacking.borrow_mut().plate_gone();
+            apply_icon_stacking(&webview, &icon_stacking, action);
         });
     } else {
-        icons_stacked.set(true);
+        // No plate: the surface maps on Ready.
+        icon_stacking.borrow_mut().plate_gone();
     }
 }
 
@@ -1954,6 +1980,30 @@ fn push_system_font(webview: &DockView) {
 /// The plate has mapped: the surface may map above it and reveal its icons.
 fn push_icons_stacked(webview: &DockView) {
     webview.call("setIconsStacked", "");
+}
+
+/// Carry out an [`icon_stacking`] decision on the dock surface.
+fn apply_icon_stacking(
+    webview: &DockView,
+    stacking: &Rc<RefCell<icon_stacking::IconStacking>>,
+    action: icon_stacking::Action,
+) {
+    match action {
+        icon_stacking::Action::None => {}
+        icon_stacking::Action::Stack => push_icons_stacked(webview),
+        icon_stacking::Action::Restack => {
+            eprintln!("[dock] the icons map again above the plate");
+            webview.call("restackIcons", "");
+        }
+        icon_stacking::Action::RestackAfter(wait) => {
+            let webview = webview.clone();
+            let stacking = stacking.clone();
+            glib::timeout_add_local_once(wait, move || {
+                let action = stacking.borrow_mut().restack_due();
+                apply_icon_stacking(&webview, &stacking, action);
+            });
+        }
+    }
 }
 
 fn push_behavior_settings(webview: &DockView, settings: &config::BehaviorSettings) {
@@ -6793,6 +6843,18 @@ impl DockVisibilityManager {
                 },
             ));
         }
+    }
+
+    /// The icon window lost its surface: no crossing will come from it, so the
+    /// pointer is off the dock (zoom and tooltip retract, the hide policy runs)
+    /// until the window, mapped again, reports it.
+    fn icon_surface_lost(&self) {
+        hover_debug("icon surface lost");
+        self.0.surface_pointer_inside.set(false);
+        self.cancel_edge_handoff();
+        self.0.pointer_inside.set(false);
+        self.send_pointer_left();
+        self.reconcile();
     }
 
     /// The QML surface's pointer, mapped onto the motion controller's calls:

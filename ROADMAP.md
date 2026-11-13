@@ -147,7 +147,10 @@ commit when you do.
   that raises the plate without the dock, rescues the row and icons from
   there and from a stuck gate, and posts one notification per rescue
   ([qml-dock-port.md](docs/qml-dock-port.md), "Startup rescue"; root cause
-  still open).
+  still open). Release 136 (2026-11-13, user-verified) brings the icons
+  back when an output goes away: a VT switch had destroyed the icon window
+  for good, and gtk-layer-shell's re-map put the plate over the icons
+  ([qml-dock-port.md](docs/qml-dock-port.md), "Output loss").
   Release 104 (2026-11-04, user-verified pixel for pixel) recovers from
   the GTK 4.24 / KWin 6.8 system upgrade. GTK now owns each surface's
   background-effect object, and a second one is a fatal protocol error, so

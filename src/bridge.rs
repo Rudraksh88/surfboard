@@ -80,6 +80,10 @@ pub enum Command {
     ReorderDrag {
         on: bool,
     },
+    /// The dock surface's icon window lost its Wayland surface (KWin destroys
+    /// layer surfaces whose output goes away; Quickshell only closes the
+    /// window). It shows again on `restackIcons` (src/icon_stacking.rs).
+    SurfaceLost,
     /// The dock surface's pointer: `inside` false is a leave; otherwise enter
     /// (first) or motion, in surface coordinates.
     SurfacePointer {
@@ -601,6 +605,7 @@ mod tests {
             parse(r#"{"type":"startuprescued"}"#),
             Some(Command::StartupRescued { reason, gate }) if reason.is_empty() && gate.is_empty()
         ));
+        assert!(matches!(parse(r#"{"type":"surfacelost"}"#), Some(Command::SurfaceLost)));
         assert!(matches!(
             parse(r#"{"type":"revealready","generation":42}"#),
             Some(Command::RevealReady { generation: 42 })

@@ -473,26 +473,16 @@ fn build(app: &Application) {
     }
     window.present();
 
-    let start_fade: Rc<dyn Fn(bool)> = {
+    let fade = Rc::new(RefCell::new(fade::Fade::default()));
+    let ticking = Rc::new(Cell::new(false));
+    // Run the fade on the frame clock until it settles (one tick at a time).
+    let arm_fade: Rc<dyn Fn()> = {
         let window = window.clone();
         let bubble = bubble.clone();
         let effect = effect.clone();
-        let fade = Rc::new(RefCell::new(fade::Fade::default()));
-        let ticking = Rc::new(Cell::new(false));
-        Rc::new(move |visible| {
-            if !effect
-                .borrow()
-                .as_ref()
-                .is_some_and(|effect| effect.has_opacity())
-            {
-                // Older compositors retain the immediate show/hide behavior;
-                // a widget-only fade would leave compositor blur behind.
-                if !visible {
-                    window.set_margin(Edge::Left, monitor_width(&window) + 64);
-                }
-                return;
-            }
-            fade.borrow_mut().retarget(visible, glib::monotonic_time());
+        let fade = fade.clone();
+        let ticking = ticking.clone();
+        Rc::new(move || {
             if ticking.replace(true) {
                 return;
             }
@@ -525,14 +515,37 @@ fn build(app: &Application) {
         })
     };
 
-    // Apply the mask to the allocation that is actually being painted. A
-    // requested size can precede its Wayland configure by a frame.
-    {
+    let start_fade: Rc<dyn Fn(bool)> = {
+        let window = window.clone();
+        let effect = effect.clone();
+        let fade = fade.clone();
+        let arm_fade = arm_fade.clone();
+        Rc::new(move |visible| {
+            if !effect
+                .borrow()
+                .as_ref()
+                .is_some_and(|effect| effect.has_opacity())
+            {
+                // Older compositors retain the immediate show/hide behavior;
+                // a widget-only fade would leave compositor blur behind.
+                if !visible {
+                    window.set_margin(Edge::Left, monitor_width(&window) + 64);
+                }
+                return;
+            }
+            fade.borrow_mut().retarget(visible, glib::monotonic_time());
+            arm_fade();
+        })
+    };
+
+    // The mask for the bubble's allocation: its blur region (the alpha
+    // multiplier is the fade's).
+    let apply_region: Rc<dyn Fn(i32, i32)> = {
         let effect = effect.clone();
         let tooltip_shape = tooltip_shape.clone();
         let tooltip_outline = tooltip_outline.clone();
         let arrow_offset = arrow_offset.clone();
-        bubble.connect_resize(move |_, w, h| {
+        Rc::new(move |w, h| {
             if let Some(effect) = effect.borrow().as_ref() {
                 let shape = *tooltip_shape.borrow();
                 effect.apply(&tooltip_region_spans(
@@ -544,7 +557,49 @@ fn build(app: &Application) {
                 ));
                 effect.damage();
             }
+        })
+    };
+
+    // Re-maps (2026-11-13, docs/qml-dock-port.md "Output loss"): when an
+    // output goes away, gtk-layer-shell maps this window again on a new
+    // GdkSurface. The empty input region and the fade's alpha object belonged
+    // to the old one (the alpha object is dropped on unrealize, above): build
+    // both again before the new surface maps, at the fade's current opacity,
+    // with its mask, and let an unfinished fade run on.
+    {
+        let effect = effect.clone();
+        let fade = fade.clone();
+        let ticking = ticking.clone();
+        let arm_fade = arm_fade.clone();
+        let apply_region = apply_region.clone();
+        let bubble = bubble.clone();
+        window.connect_realize(move |window| {
+            if let Some(surface) = window.surface() {
+                surface.set_input_region(&gtk4::cairo::Region::create());
+            }
+            let now = glib::monotonic_time();
+            let opacity = fade.borrow().value(now);
+            let rebuilt = wayland_mask::SurfaceEffect::with_opacity(window, opacity);
+            eprintln!(
+                "[tooltip] surface made anew: input region and fade rebuilt \
+                 (opacity {opacity:.2}, alpha {})",
+                rebuilt.as_ref().is_some_and(|effect| effect.has_opacity())
+            );
+            *effect.borrow_mut() = rebuilt;
+            apply_region(bubble.width(), bubble.height());
+            // A tick installed before the unrealize may not survive it.
+            if !fade.borrow().finished(now) {
+                ticking.set(false);
+                arm_fade();
+            }
         });
+    }
+
+    // Apply the mask to the allocation that is actually being painted. A
+    // requested size can precede its Wayland configure by a frame.
+    {
+        let apply_region = apply_region.clone();
+        bubble.connect_resize(move |_, w, h| apply_region(w, h));
     }
 
     let (tx, rx) = async_channel::unbounded::<Msg>();

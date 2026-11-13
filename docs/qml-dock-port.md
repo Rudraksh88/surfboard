@@ -2566,7 +2566,8 @@ plate without icons):
    check looks (a hidden `visibility.hidden` with no host fallback). The
    window list (a read-only KWin script printing `workspace.stackingOrder`,
    as `drive.py`'s `stacking_order`) shows whether the icon window is
-   mapped and where the plate rests.
+   mapped and where the plate rests. A dock that ran fine before and an
+   output that went away (a VT switch, a monitor) is "Output loss" below.
 4. Rig: `iconglass/drive.py` step `hostcoldhidden` with `RIG_LIVE_CONFIG=1`,
    `RIG_HCH_GAP`, `RIG_HCH_EARLY`, `RIG_HCH_LATE`; scaffolds
    `SURFBOARD_STARTUP_STALL=1` and `SURFBOARD_SLIDE_STALL_MS`.
@@ -2631,6 +2632,121 @@ cannot show the bug: KWin 6.8 ScreenShot2 renders a fresh scene with full
 damage. Only a recording of the real output shows it. Upstream bug worth
 filing: the scale-down repaint rect should never be smaller than the area
 the window last painted.
+
+## Output loss — 2026-11-13 (package release 136)
+
+**The stall.** Release 133, the dock up since Nov 10. At 15:31 the screen
+locked, three wrong passwords locked the account (pam_faillock), and the
+user switched to tty3 three times (15:33:16, 15:33:54, 15:34:12). Every VT
+switch removes all outputs: each Qt client logged `There are no outputs -
+creating placeholder screen`, and KWin closed and destroyed every layer
+surface (its lock-screen trace listed the plate, the tooltip, the host's
+edge strip and the dock's `quickshell` window). After the unlock the plate
+stood revealed and zoomed, the tooltip up, and no icons: a KWin window list
+had no window of the dock's process at all. Hover stayed on Visual Studio
+Code. Not a startup stall (no rescue applies: the startup was long done).
+
+**Why.**
+
+- Quickshell answers a layer surface's `closed` by closing the QWindow (as
+  for Alt+F4 on a stack), and the icon window's only map trigger was
+  `visible: dock.iconsStacked`, still true: nothing showed it again.
+- gtk-layer-shell (1.3) maps its windows again by itself on any change to
+  the output list, even when the output removed is another one: an unmap,
+  then a map with a new GdkSurface. The plate maps last, so KWin stacks it
+  above the icons (same Top layer, map order: ZPR-25), and its mask (input
+  region and effect objects) stayed with the old GdkSurface.
+- The host's plate handshake was one-shot (`PLATE_MAPPED` once).
+- Hover: after the unlock the host's edge strip seeded the pointer
+  (`seedPointer`) and the row zoomed. The leave comes from the icon
+  window's `HoverHandler`, which no longer existed.
+
+**Rig.** `iconglass/drive.py` step `outputloss`, with
+`RIG_KWIN_ARGS="--output-count 2"`: KWin refuses to disable its last output
+("Disabling all outputs through configuration changes is not allowed"), so
+one of two goes away. Three cycles (`RIG_OL_CYCLES`) of disable, wait
+(`RIG_OL_GONE`, 3 s), enable; then reveal, hover a tile, leave. Options:
+`RIG_OL_HIDDEN=1` hides the dock behind a maximized window first (the live
+state), `RIG_OL_OUTPUT` picks the output (default: the dock's),
+`RIG_OL_HOVER=1` holds the pointer on a tile as the output goes. On release
+133 (`RIG_DOCK=/usr/bin/surfboard`):
+
+- The dock's output (`ol-pkg133-own`): the icon window never came back.
+  The plate, tooltip and strip did, on the remaining output.
+- The other output (`ol-pkg133-two`): the icon window survived under the
+  re-mapped plate (icons behind the plate), and the row stayed zoomed after
+  the pointer left.
+
+**Fix.**
+
+- Plate (`surfboard-plate.rs`): every map after the first is announced as
+  the first is (`PLATE_MAPPED` once the new surface has painted), every
+  unmap as `PLATE_UNMAPPED`, one stderr line each. The mask is built again
+  on the new surface.
+- Host (`src/icon_stacking.rs`, unit-tested): the first map sends
+  `setIconsStacked` as before, every later one `restackIcons`. The dock's
+  `surfacelost` logs a warning, retracts the host's pointer state
+  (`icon_surface_lost`: a leave, then the hide policy) and waits for the
+  plate's next map. With the plate up (its unmap may still be in its pipe)
+  it restacks after 0.5 s, doubling to 8 s while losses repeat before the
+  plate maps again.
+- Dock (`IconRestack.qml`; `tst_IconRestack.qml` in the `dockstartup`
+  suite): a window hidden behind the shell's back reports `surfacelost`
+  once and drops its hover; `restackIcons` passes the window's `visible`
+  binding through false for one turn, so Quickshell makes a new surface,
+  above the plate.
+- Tooltip (`surfboard-tooltip.rs`, user decision the same day): it is
+  re-mapped as the plate is, on a new GdkSurface. Its empty input region was
+  set once on the first surface and its alpha object is dropped on
+  unrealize, so after any re-map it lost its fade (immediate show and hide),
+  its blur region stopped following the bubble, and a shown tooltip took
+  clicks. On every later realize it now clears the input region again and
+  builds the alpha object at the fade's current opacity, with the bubble's
+  mask; an unfinished fade is armed again (a tick from before the unrealize
+  may not survive it). One stderr line each.
+
+**Checks.** `cargo test` (`icon_stacking`, the bridge's `surfacelost`), Node
+285, `stacks-run.sh --check`, ctest 13/13 (six new `dockstartup` cases). Rig
+on the new build:
+
+- `ol-fix1-own`: one `surfacelost`; after every cycle the icons are back
+  above the plate (six restacks: gtk-layer-shell re-maps on the removal and
+  again on the return); hover zooms with its tooltip, and the row rests
+  after the pointer leaves.
+- `ol-fix1-other`: six restacks, the icons above the plate; leaving hides
+  the dodged dock again.
+- `ol-fix1-hover`: one loss with the pointer on a tile, released on the next
+  motion. A dock carried under a still pointer (the other output shifting to
+  the origin) keeps its zoom until the pointer moves: KWin sends no crossing
+  without motion.
+- `ol-fix1-regress` (rest, dodge, coldhidden, restart, four hidden cold
+  starts): no restack, no warning, the startup stacking unchanged.
+- Tooltip (`RIG_OL_FADE=1` times the tooltip's park after the pointer
+  leaves, from KWin's geometry changes): 222 ms with no output change
+  (`ol-fade-base2`), 262 ms after three cycles (`ol-fade-fix2`), so the
+  fade runs; each re-map logs `alpha true` (`ol-fix2-own`: six). On release
+  133 (`ol-fade-pkg133`) the tooltip never parked: the stuck zoom above held
+  it up. `ol-fix2-sweep`: a hover sweep after three cycles runs clean.
+
+**Live: user-verified 2026-11-13 (release 136), "works flawlessly."** VT
+switches with the dock revealed and hidden. The journal shows each switch's
+two phases. Going to the console the icon window is lost, but
+gtk-layer-shell keeps the plate mapped while the outputs are gone, so the
+host restacks after its wait (0.5 s, 1 s for a second loss) onto no real
+output. Coming back the plate unmaps and re-maps (`same GdkSurface: false`),
+KWin takes that interim window again (a second `lost`), and the restack after
+the plate's map puts the icons on top. The interim map is wasted but harmless
+and bounded by the backoff. A tooltip shown during a re-map comes back at
+`opacity 1.00`.
+
+**Not covered.** With several monitors, which output the dock comes back on
+stays the compositor's choice (open: output pinning).
+
+**When it happens again:** `journalctl --user -u surfboard | grep -E
+'\[plate\]|\[dock\]|\[tooltip\]'` has each plate unmap and re-map, `the
+icons map again above the plate` for each restack, `warning: the icon window
+lost its surface` for each loss and `surface made anew` for each tooltip
+re-map; the dock's log has the `[surface]` lines.
 
 ## Risks and open questions
 

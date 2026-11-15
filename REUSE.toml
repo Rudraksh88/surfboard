@@ -1,0 +1,64 @@
+# Licensing of every file in the repository (REUSE 3.3, https://reuse.software).
+# Check with `reuse lint`. When several annotations match a path, the last
+# one wins, so the specific entries follow the catch-all.
+version = 1
+SPDX-PackageName = "Surfboard"
+SPDX-PackageDownloadLocation = "https://github.com/Rudraksh88/surfboard"
+
+# Everything not listed below. "aggregate" keeps the SPDX headers a few files
+# carry themselves.
+[[annotations]]
+path = "**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Rudraksh Tripathi"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# Compositor patches against Better Blur DX, under its sources' license
+# (GPL-2.0-or-later, from KWin's blur effect); the context lines are theirs.
+[[annotations]]
+path = ["patches/*.patch", "integrations/better-blur-dx/*.patch"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2026 Rudraksh Tripathi", "Better Blur DX and KWin contributors"]
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+# Lucide icons, recoloured white for Settings
+# (https://github.com/lucide-icons/lucide).
+[[annotations]]
+path = [
+  "stacks/ui/settings/assets/icons/bookmark.svg",
+  "stacks/ui/settings/assets/icons/copy.svg",
+  "stacks/ui/settings/assets/icons/gallery-horizontal-end.svg",
+  "stacks/ui/settings/assets/icons/menu.svg",
+  "stacks/ui/settings/assets/icons/palette.svg",
+  "stacks/ui/settings/assets/icons/panels-top-left.svg",
+  "stacks/ui/settings/assets/icons/refresh-cw.svg",
+  "stacks/ui/settings/assets/icons/rocket.svg",
+  "stacks/ui/settings/assets/icons/rotate-ccw.svg",
+  "stacks/ui/settings/assets/icons/wrench.svg",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "Lucide Icons and Contributors"
+SPDX-License-Identifier = "ISC"
+
+# Lucide icons that Lucide lists as derived from Feather, which is MIT.
+[[annotations]]
+path = [
+  "stacks/ui/settings/assets/icons/arrow-down-left.svg",
+  "stacks/ui/settings/assets/icons/arrow-up-right.svg",
+  "stacks/ui/settings/assets/icons/check.svg",
+  "stacks/ui/settings/assets/icons/check-active.svg",
+  "stacks/ui/settings/assets/icons/check-copied.svg",
+  "stacks/ui/settings/assets/icons/check-match.svg",
+  "stacks/ui/settings/assets/icons/trash.svg",
+  "stacks/ui/settings/assets/icons/trash-danger.svg",
+]
+precedence = "override"
+SPDX-FileCopyrightText = ["Lucide Icons and Contributors", "2013-present Cole Bemis"]
+SPDX-License-Identifier = "ISC AND MIT"
+
+# triangle() is Inigo Quilez's sdTriangle; his algorithm code is MIT.
+[[annotations]]
+path = "thumbnailer/shaders/button.frag"
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2026 Rudraksh Tripathi", "Inigo Quilez"]
+SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"

@@ -186,7 +186,7 @@ Column {
         }
         ActionRow {
             label: "Source code"
-            hint: "github.com/Rudraksh88/rock"
+            hint: "github.com/Rudraksh88/surfboard"
             RowButton {
                 anchors.verticalCenter: parent.verticalCenter
                 text: "Open"

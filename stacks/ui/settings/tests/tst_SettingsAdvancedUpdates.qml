@@ -230,8 +230,8 @@ Item {
             mouseClick(opens[1]);
             compare(JSON.stringify(sent), JSON.stringify([
                 { type: "openurl", url: "https://github.com/Rudraksh88" },
-                { type: "openurl", url: "https://github.com/Rudraksh88/rock" },
-                { type: "openurl", url: "https://github.com/Rudraksh88/rock/issues/new" },
+                { type: "openurl", url: "https://github.com/Rudraksh88/surfboard" },
+                { type: "openurl", url: "https://github.com/Rudraksh88/surfboard/issues/new" },
             ]));
         }
     }

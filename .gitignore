@@ -14,3 +14,5 @@ backups
 .frugal-fable/
 # scripts/dialog-preview.sh cmake tree (helper built on its own, no cargo)
 /build/
+# local design references (screenshots, borrowed snippets); never published
+/reference/

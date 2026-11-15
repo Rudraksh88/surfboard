@@ -6,11 +6,13 @@
 # git source array when publishing to the AUR.
 pkgname=surfboard
 pkgver=0.1.0
-pkgrel=137
+pkgrel=138
 pkgdesc="Dock for KDE Plasma (Wayland): Rust + GTK4 layer-shell host, QML UI, KIO launching"
 arch=(x86_64)
-url="https://example.invalid/surfboard" # TODO: repository URL when published
-license=(custom) # TODO: add a LICENSE file and set this properly
+url="https://github.com/Rudraksh88/surfboard"
+# GPL for the dock; ISC and MIT for bundled Lucide icons and a shader
+# snippet (REUSE.toml). Those two carry copyright lines, so their texts ship.
+license=('GPL-3.0-or-later' 'ISC' 'MIT')
 depends=(gtk4 gtk4-layer-shell qt6-base qt6-declarative
          qt6-wayland qt6-svg kio kservice kiconthemes karchive kwindowsystem layer-shell-qt kpipewire
          'quickshell>=0.3.0' cairo wayland dav1d libjpeg-turbo)
@@ -65,6 +67,9 @@ package() {
     "$pkgdir/usr/share/applications/dock.surfboard.app.desktop"
   install -Dm644 packaging/surfboard-thumbnailer.desktop \
     "$pkgdir/usr/share/applications/surfboard-thumbnailer.desktop"
+
+  install -Dm644 LICENSES/ISC.txt LICENSES/MIT.txt \
+    -t "$pkgdir/usr/share/licenses/$pkgname/"
 
   # Dolphin "Add to Dock" service menu + user-session unit + icon.
   install -Dm755 packaging/surfboard-add.desktop \

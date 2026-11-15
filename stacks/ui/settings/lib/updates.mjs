@@ -3,7 +3,7 @@
 // Ported from UpdatesSection.svelte.
 import { stamp } from './dates.mjs';
 
-export const REPO_URL = 'https://github.com/Rudraksh88/rock';
+export const REPO_URL = 'https://github.com/Rudraksh88/surfboard';
 export const DEV_URL = 'https://github.com/Rudraksh88';
 export const ISSUES_URL = `${REPO_URL}/issues/new`;
 

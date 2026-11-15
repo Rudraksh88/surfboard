@@ -30,7 +30,8 @@ float segment(vec2 p, vec2 a, vec2 b, float halfWidth)
     return length(pa - ba * h) - halfWidth;
 }
 
-// Signed distance to a triangle (Inigo Quilez's sdTriangle).
+// Signed distance to a triangle: Inigo Quilez's sdTriangle, MIT
+// (iquilezles.org, 2D distance functions; see REUSE.toml).
 float triangle(vec2 p, vec2 p0, vec2 p1, vec2 p2)
 {
     vec2 e0 = p1 - p0, e1 = p2 - p1, e2 = p0 - p2;

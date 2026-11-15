@@ -52,7 +52,7 @@ fn post(summary: &str, body: &str, transient: bool) {
 /// file names, an app's output); Plasma reads them as markup, so they are
 /// escaped.
 fn parameters(summary: &str, body: &str, transient: bool) -> glib::Variant {
-    let mut hints = HashMap::from([("desktop-entry".to_string(), "surfboard".to_variant())]);
+    let mut hints = HashMap::from([("desktop-entry".to_string(), "dock.surfboard.app".to_variant())]);
     if transient {
         hints.insert("transient".to_string(), true.to_variant());
     }
@@ -94,7 +94,7 @@ mod tests {
         let action = hints(&action);
         assert_eq!(
             action["desktop-entry"].get::<String>(),
-            Some("surfboard".to_string())
+            Some("dock.surfboard.app".to_string())
         );
         assert_eq!(action["transient"].get::<bool>(), Some(true));
         let background = hints(&parameters("Summary", "Body", false));

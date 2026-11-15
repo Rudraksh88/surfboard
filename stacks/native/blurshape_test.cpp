@@ -8,7 +8,7 @@
 // handshake runs for real without touching the desktop's shapes.
 class FakeEffect : public QObject {
     Q_OBJECT
-    Q_CLASSINFO("D-Bus Interface", "org.surfboard.test.BlurEffect")
+    Q_CLASSINFO("D-Bus Interface", "dock.surfboard.test.BlurEffect")
 public:
     QStringList caps;
     QStringList shapes;
@@ -25,9 +25,9 @@ public slots:
 // check (see docs/stacks-plan.md); this must never touch the desktop's shapes.
 class BlurShapeTest : public QObject {
     Q_OBJECT
-    QString m_service = QStringLiteral("org.surfboard.test.BlurEffect%1").arg(QCoreApplication::applicationPid());
-    QString m_path = QStringLiteral("/org/surfboard/test/BlurEffect");
-    QString m_interface = QStringLiteral("org.surfboard.test.BlurEffect");
+    QString m_service = QStringLiteral("dock.surfboard.test.BlurEffect%1").arg(QCoreApplication::applicationPid());
+    QString m_path = QStringLiteral("/dock/surfboard/test/BlurEffect");
+    QString m_interface = QStringLiteral("dock.surfboard.test.BlurEffect");
 
     std::unique_ptr<FakeEffect> handshake(const QStringList &caps, BlurShape &shape) {
         auto fake = std::make_unique<FakeEffect>();
@@ -60,8 +60,8 @@ private slots:
     }
     void missingServiceRetriesWithBackoffThenStops() {
         BlurShape shape;
-        shape.setService(QStringLiteral("org.surfboard.test.NoSuchEffect"), QStringLiteral("/org/surfboard/Test"),
-                         QStringLiteral("org.surfboard.Test"));
+        shape.setService(QStringLiteral("dock.surfboard.test.NoSuchEffect"), QStringLiteral("/dock/surfboard/Test"),
+                         QStringLiteral("dock.surfboard.Test"));
         shape.setThreshold(0.32);
         QSignalSpy state(&shape, &BlurShape::stateChanged);
         shape.setEnabled(true);

@@ -44,7 +44,7 @@ mod shape;
 #[path = "surfboard_plate/wayland_mask.rs"]
 mod wayland_mask;
 
-const APP_ID: &str = "org.surfboard.plate";
+const APP_ID: &str = "dock.surfboard.plate";
 const EDGE_BLEED: i32 = 0;
 const DEFAULT_WINDOW_MARGIN_BOTTOM: i32 = 8;
 const UNMAPPED_SIZE: i32 = 1;

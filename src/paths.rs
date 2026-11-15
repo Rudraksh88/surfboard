@@ -57,8 +57,8 @@ mod tests {
                 panic!("{name} and {other} both run {program}");
             }
         }
-        assert_eq!(seen.get("/usr/bin/surfboard").map(String::as_str), Some("surfboard.desktop"));
-        let dock = std::fs::read_to_string(packaging.join("surfboard.desktop")).unwrap();
+        assert_eq!(seen.get("/usr/bin/surfboard").map(String::as_str), Some("dock.surfboard.app.desktop"));
+        let dock = std::fs::read_to_string(packaging.join("dock.surfboard.app.desktop")).unwrap();
         assert!(dock.contains("X-KDE-Wayland-Interfaces=org_kde_plasma_window_management"));
     }
 }

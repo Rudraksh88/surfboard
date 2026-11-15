@@ -6,7 +6,7 @@
 # git source array when publishing to the AUR.
 pkgname=surfboard
 pkgver=0.1.0
-pkgrel=136
+pkgrel=137
 pkgdesc="Dock for KDE Plasma (Wayland): Rust + GTK4 layer-shell host, QML UI, KIO launching"
 arch=(x86_64)
 url="https://example.invalid/surfboard" # TODO: repository URL when published
@@ -61,8 +61,8 @@ package() {
 
   # KWin restricted-protocol grants: Exec paths here MUST match the installed
   # binary paths above (KWin compares against /proc/PID/exe).
-  install -Dm644 packaging/surfboard.desktop \
-    "$pkgdir/usr/share/applications/surfboard.desktop"
+  install -Dm644 packaging/dock.surfboard.app.desktop \
+    "$pkgdir/usr/share/applications/dock.surfboard.app.desktop"
   install -Dm644 packaging/surfboard-thumbnailer.desktop \
     "$pkgdir/usr/share/applications/surfboard-thumbnailer.desktop"
 

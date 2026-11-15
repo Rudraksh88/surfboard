@@ -33,7 +33,7 @@ echo "== grant sanity"
 # ~/.local/share/applications SHADOW packaged ones in /usr/share/applications;
 # after installing the package, remove the dev grants (install-desktop.sh
 # writes them) or the packaged dock loses window management silently.
-for entry in "${XDG_DATA_HOME:-$HOME/.local/share}"/applications/surfboard*.desktop; do
+for entry in "${XDG_DATA_HOME:-$HOME/.local/share}"/applications/{dock.surfboard.app,surfboard*}.desktop; do
   [[ -e "$entry" ]] || continue
   echo "  local dev grant present: $entry -> $(grep -m1 '^Exec=' "$entry")"
 done

@@ -10,7 +10,7 @@
 // real without touching the desktop's effect.
 class FakeProbeEffect : public QObject {
     Q_OBJECT
-    Q_CLASSINFO("D-Bus Interface", "org.surfboard.test.ProbeEffect")
+    Q_CLASSINFO("D-Bus Interface", "dock.surfboard.test.ProbeEffect")
 public:
     QStringList caps;
     QStringList probes;
@@ -38,9 +38,9 @@ signals:
 
 class BackdropProbeTest : public QObject {
     Q_OBJECT
-    QString m_service = QStringLiteral("org.surfboard.test.ProbeEffect%1").arg(QCoreApplication::applicationPid());
-    QString m_path = QStringLiteral("/org/surfboard/test/ProbeEffect");
-    QString m_interface = QStringLiteral("org.surfboard.test.ProbeEffect");
+    QString m_service = QStringLiteral("dock.surfboard.test.ProbeEffect%1").arg(QCoreApplication::applicationPid());
+    QString m_path = QStringLiteral("/dock/surfboard/test/ProbeEffect");
+    QString m_interface = QStringLiteral("dock.surfboard.test.ProbeEffect");
 
     std::unique_ptr<FakeProbeEffect> start(const QStringList &caps, BackdropProbe &probe) {
         auto fake = std::make_unique<FakeProbeEffect>();

@@ -43,10 +43,10 @@ Quickshell (`QS_APP_ID`); it does not grant restricted protocols, and its `Exec`
 is `true`. KWin takes `X-KDE-Wayland-Interfaces` from the first application
 entry whose `Exec` resolves to a client's executable
 (`fetchProcessServiceField`, KWin 6.7), so a second entry on `/usr/bin/surfboard`
-shadows `surfboard.desktop`: package release 41 pointed this entry at
-`/usr/bin/surfboard --stacks` and the dock lost window management
-(`surfboard --check-wm`: "the requested global was not found in the
-registry"). A test (`paths::tests`) keeps packaged application entries on
+shadows `dock.surfboard.app.desktop` (then `surfboard.desktop`): package
+release 41 pointed this entry at `/usr/bin/surfboard --stacks` and the dock
+lost window management (`surfboard --check-wm`: "the requested global was not
+found in the registry"). A test (`paths::tests`) keeps packaged application entries on
 distinct executables.
 
 ## Dependencies and rebuilds

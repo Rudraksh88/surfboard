@@ -68,9 +68,9 @@ pub const SETTINGS_APP_ID: &str = "surfboard-settings-surface";
 const IGNORED_APP_IDS: &[&str] = &[
     "org.kde.plasmashell",
     "plasmashell",
-    "org.surfboard",
-    "org.surfboard.plate",
-    "org.surfboard.tooltip",
+    "dock.surfboard.app",
+    "dock.surfboard.plate",
+    "dock.surfboard.tooltip",
     "surfboard",
     "surfboard-dialog",
     "surfboard-menu",
@@ -84,7 +84,7 @@ fn is_ignored_app_id(app_id: &str) -> bool {
         return false;
     }
     IGNORED_APP_IDS.contains(&app_id)
-        || app_id.starts_with("org.surfboard")
+        || app_id.starts_with("dock.surfboard")
         || app_id.contains("surfboard")
         || app_id.contains("surfboard")
 }
@@ -818,7 +818,7 @@ mod tests {
         assert!(!is_ignored_app_id(SETTINGS_APP_ID));
         assert!(is_ignored_app_id("surfboard-plate"));
         assert!(is_ignored_app_id("surfboard-tooltip"));
-        assert!(is_ignored_app_id("org.surfboard.thumbnail"));
+        assert!(is_ignored_app_id("dock.surfboard.thumbnail"));
         assert!(is_ignored_app_id("org.kde.plasmashell"));
         assert!(!is_ignored_app_id("org.example.Application"));
     }

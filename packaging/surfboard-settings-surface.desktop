@@ -4,7 +4,7 @@
 # "Surfboard Settings" instead of the executable, Quickshell. Never launched.
 # KWin grants restricted Wayland protocols from the FIRST application entry
 # whose Exec resolves to a client's executable, so this Exec must not be
-# /usr/bin/surfboard (it would shadow surfboard.desktop's window-management
+# /usr/bin/surfboard (it would shadow dock.surfboard.app.desktop's window-management
 # grant) nor /usr/bin/quickshell.
 Type=Application
 Name=Surfboard Settings

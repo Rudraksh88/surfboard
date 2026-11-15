@@ -52,8 +52,8 @@ running dock checks that each input is a local folder or a parseable, installed
 desktop launcher, pins those that are (deduplicated, in order) and refuses the
 rest: `--pin` prints each refusal with its reason and exits non-zero, and the
 dock names them in a notification, as for a drop. Direct clients can call, on
-`org.surfboard.Control`, object `/org/surfboard/Control`, interface
-`org.surfboard.Control`:
+`dock.surfboard.Control`, object `/dock/surfboard/Control`, interface
+`dock.surfboard.Control`:
 
 - `PinAvailable(as) -> (as, as, a(ss))`: newly pinned and already-pinned IDs
   (application IDs or folder paths), and each refused target with its reason

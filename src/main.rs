@@ -50,7 +50,7 @@ use settings_view::SettingsView;
 
 use pins::{Pin, PinDto};
 
-const APP_ID: &str = "org.surfboard";
+const APP_ID: &str = "dock.surfboard.app";
 
 /// How long the frontend's slide stream may go quiet before the host stops
 /// waiting and completes the slide itself. See `arm_slide_deadline`.

@@ -19,7 +19,7 @@ mod fade;
 #[path = "surfboard_tooltip/backdrop.rs"]
 mod backdrop;
 
-const APP_ID: &str = "org.surfboard.tooltip";
+const APP_ID: &str = "dock.surfboard.tooltip";
 const DEFAULT_PADDING_X: f64 = 15.0;
 const DEFAULT_PADDING_Y: f64 = 6.0;
 const DEFAULT_RADIUS: f64 = 5.0;

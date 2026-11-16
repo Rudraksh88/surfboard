@@ -59,14 +59,14 @@ rectangle in the bottom arrow band, like the thumbnail popup's metadata. Its
 half-pixel centre tracks the clamped painted arrow; the region bounds cover the
 whole surface, including a one-pixel marker band when arrow height is zero.
 
-The companion [Better Blur DX patch](../integrations/better-blur-dx/menu-arrows.patch)
+The compositor effect, [Better Blur RX](https://github.com/Rudraksh88/better-blur-rx) (since its commit `05cc789`),
 recognises that geometry only on non-popup `surfboard-menu` root surfaces.
 It expands the coarse region and applies the existing antialiased pointed
 mask, using the menu radius and the frame's fixed 1px inset. The body radius
-uses Better Blur DX's **Menu radius**, as native menus do; it should match the
+uses the effect's **Menu radius**, as native menus do; it should match the
 Kvantum theme. Arrow dimensions come from the shared tooltip settings. Native
 submenus and root menus with arrows off cannot match the metadata contract.
-No application-class-wide pointed override is installed. The compositor update
+No application-class-wide pointed override is installed. Better Blur RX
 is required for smooth pointed blur; ordinary builds of KWin cannot represent
 antialiased edges through the integer Wayland blur region alone.
 
@@ -510,7 +510,7 @@ joined `sameDisplayTile` so a late meta arrival can't strand a stale tile.
   (`dolphin`, `gwenview`). Exact ids currently contain enough rows for both
   apps, but the short-name population proves a fallback is still useful. Also
   seen: `mpv`, `code`, `dev.zed.Zed`, `/usr/bin/plasmashell` (path-style).
-- `targettedResource` mixes absolute PATHS (`/home/rtx/dev`) and URIs
+- `targettedResource` mixes absolute PATHS (`/home/user/dev`) and URIs
   (`trash:/`) — paths must be converted to `file://` URIs before launch.
   `ResourceInfo.mimetype` is present but sometimes empty.
 - `usedActivity` holds the activity UUID (single activity here). Current

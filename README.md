@@ -80,7 +80,7 @@ Enable **Show menu arrows** in **Settings → Files and menus → Context menus*
 to add a tooltip-style pointer to root icon and dock menus. The setting
 defaults off, is included in presets, and applies on the next menu opening
 without restarting. Submenus keep their native frames. Smooth pointed blur
-uses the companion Better Blur DX update described in the
+needs the [Better Blur RX](https://github.com/Rudraksh88/better-blur-rx) compositor effect; see the
 [context-menu notes](docs/context-menu.md#optional-root-menu-arrows).
 
 ## Roadmap

@@ -1633,4 +1633,4 @@ now uses the registered `surfboard-stacks` desktop ID.
 References: [pin model](pin-model.md), [tooltip geometry/fade](tooltip-fade-blur.md),
 [Quickshell blur](https://quickshell.org/docs/v0.3.1/types/Quickshell.Wayland/BackgroundEffect/),
 [Quickshell process API](https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/Process/).
-Effect contract: `/home/rtx/Desktop/kwin-effects-better-blur-dx-2.2.0/docs/surfboard-integration.md`.
+Effect contract: [Better Blur RX's docs/surfboard-integration.md](https://github.com/Rudraksh88/better-blur-rx/blob/master/docs/surfboard-integration.md).

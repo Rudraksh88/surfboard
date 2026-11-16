@@ -48,22 +48,13 @@ span as it does for thumbnail popups. Width is capped to the output's available
 space, with the label's existing ellipsis handling any overflow. Centered
 tooltips keep their usual placement.
 
-## Companion effect update
+## Companion effect
 
-`patches/better-blur-dx-tooltip-opacity.patch` applies to the local Better Blur DX
-checkout at revision `56e1b87`:
-
-```sh
-git -C /home/rtx/Desktop/kwin-effects-better-blur-dx-2.2.0 apply --check \
-  /home/rtx/dev/svelte-dock/patches/better-blur-dx-tooltip-opacity.patch
-git -C /home/rtx/Desktop/kwin-effects-better-blur-dx-2.2.0 apply \
-  /home/rtx/dev/svelte-dock/patches/better-blur-dx-tooltip-opacity.patch
-```
-
-Build and install the updated `better_blur_dx.so` together with the tooltip helper.
-Use a backup/rename when replacing an installed effect that KWin still maps. On
-this desktop the new effect requires a user-initiated KWin restart, which closes
-the session's windows. Installing the library does not update the running effect.
+The effect side (blur opacity synchronised with the tooltip's fade, cached
+backgrounds refreshed) is part of [Better Blur RX](https://github.com/Rudraksh88/better-blur-rx) since its commit
+`c3f95d4`; it began as a patch kept in this repository. Installing an updated
+effect does not update the running one: KWin loads it on its next start (log
+out and back in).
 
 ## Validation
 

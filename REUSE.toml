@@ -13,14 +13,6 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Rudraksh Tripathi"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
-# Compositor patches against Better Blur DX, under its sources' license
-# (GPL-2.0-or-later, from KWin's blur effect); the context lines are theirs.
-[[annotations]]
-path = ["patches/*.patch", "integrations/better-blur-dx/*.patch"]
-precedence = "aggregate"
-SPDX-FileCopyrightText = ["2026 Rudraksh Tripathi", "Better Blur DX and KWin contributors"]
-SPDX-License-Identifier = "GPL-2.0-or-later"
-
 # Lucide icons, recoloured white for Settings
 # (https://github.com/lucide-icons/lucide).
 [[annotations]]

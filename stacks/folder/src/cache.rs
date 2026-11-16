@@ -478,8 +478,8 @@ mod tests {
         let source = PathBuf::from(OsStr::from_bytes(b"/tmp/f/caf\xe9.jpg"));
         assert_eq!(cache.key(&source, (1, 2, 3, 4), Kind::Image), "af33cf890e6cfb6af964207757bc46b0bd62e88a455a1645c4f4347e15239e9c");
         assert_eq!(
-            cache.key(Path::new("/home/rtx/Downloads/a b.png"), (2049, 1234567, 1790000000123456789, 4242), Kind::Video),
-            "1e8ac249a9197757e40306e50748580bc1a3c73a871daf7f3a1752aad60637fe"
+            cache.key(Path::new("/home/user/Downloads/a b.png"), (2049, 1234567, 1790000000123456789, 4242), Kind::Video),
+            "9c19a5e5ac5679fe696760ee45ee7ae50f771cf2555d77e7a1b1d423f6bed49d"
         );
     }
 

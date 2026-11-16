@@ -14,9 +14,15 @@ pkg_check_modules(Cairo REQUIRED IMPORTED_TARGET cairo)
 pkg_get_variable(WaylandProtocols wayland-protocols pkgdatadir)
 qt_standard_project_setup(REQUIRES 6.5)
 qt_add_library(stacks-native SHARED)
+# NO_CACHEGEN: the QML files ship as source and Qt compiles (and disk-caches)
+# them at run time. qmlcachegen's output imports private Qt symbols, which
+# hold only for the Qt it was built with; without it the module runs on any
+# newer Qt (check_qt in src/stack_runtime.rs, the private-qt-symbols test).
+# Measured on 2026-11-16: no difference in load time.
 qt_add_qml_module(stacks-native
     URI Surfboard.Stacks.Native
     VERSION 1.0
+    NO_CACHEGEN
     OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/Surfboard/Stacks/Native"
     SOURCES framecompletion.h framecompletion.cpp surfacefade.h surfacefade.cpp
         fileactions.h fileactions.cpp actionlifetime.h actionlifetime.cpp
@@ -132,4 +138,6 @@ if(BUILD_TESTING)
     add_test(NAME dockstartup COMMAND dock-startup-test)
     set_tests_properties(dockstartup PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 45)
+    add_test(NAME private-qt-symbols COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/check_private_qt.sh"
+        $<TARGET_FILE:stacks-native> $<TARGET_FILE:stacks-nativeplugin>)
 endif()

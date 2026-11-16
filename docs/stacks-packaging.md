@@ -12,7 +12,8 @@ when ready to switch builds. This remains a local-tree package, not an AUR relea
 
 - production `ui/` QML/JavaScript and its singleton `qmldir`;
 - `qml/Surfboard/Stacks/Native/`: module metadata, native library and plugin;
-- `qt-versions.json`, the Qt versions the native module was compiled against.
+- `qt-versions.json`, the Qt versions the native module was compiled against
+  (the oldest it runs on).
 
 The folder adapter, `surfboard-stack-folder` (Rust, `stacks/folder/`), sits
 with the other helpers in `/usr/lib/surfboard/`. There is no Python in the
@@ -70,17 +71,33 @@ sudo pacman -U --asdeps https://archive.archlinux.org/packages/q/quickshell/quic
 
 The next full `pacman -Syu` then upgrades Qt and Quickshell together.
 
-The Surfboard native module also uses private Qt APIs, which hold only for the Qt
-it was built with. The Qt dependencies stay unversioned, so a Qt update never
-blocks `pacman -Syu`. Instead the package records the upstream versions of
-Qt6Core, Qt6Quick and Qt6WaylandClient in `qt-versions.json`. Before starting
-Quickshell, the dock compares them with the installed libraries (the version
-suffix of each `lib<name>.so.6` under `LD_LIBRARY_PATH`, then `/usr/lib`). On a
-mismatch it does not start, and the dock shows "Folder stacks need a rebuild:
-surfboard was built with Qt X, and Qt Y is now installed." The dock itself keeps
-working; rebuild and reinstall the package to restore stacks. Qt package-release
-rebuilds keep the same upstream version and pass. A library it cannot find or
-read a version from is not reported.
+The Surfboard native module imports no private Qt symbols, so it keeps
+working on every Qt newer than the one it was built with; a Qt update needs no
+rebuild. Its QML files are not compiled ahead of time (`NO_CACHEGEN` in
+`stacks/native/CMakeLists.txt`): qmlcachegen's output imports private
+`QQmlPrivate` symbols (`AOTCompiledContext::mark`,
+`AOTLookupValidation::validateLookupSignature`), which hold only for the Qt it
+was built with. Qt compiles the files on first load and caches them on disk; on
+2026-11-16 loading the module took the same time either way (about 51 ms for a
+whole `qml` process, median of 25). The `private-qt-symbols` test
+(`stacks/native/check_private_qt.sh`) fails the build if any private Qt symbol
+comes back. Through package release 138 the module imported those symbols, and
+the dock refused any Qt other than the build's: every Qt update stopped the dock
+surface, Settings and stacks until the package was rebuilt.
+
+The Qt dependencies stay unversioned, so a Qt update never blocks
+`pacman -Syu`. The package still records the upstream versions of Qt6Core,
+Qt6Quick and Qt6WaylandClient in `qt-versions.json`, because the module's Qt
+symbols are versioned per minor release and need at least the build's Qt.
+Before starting Quickshell (for the dock surface, Settings and stacks), the dock
+compares them, as numbers, with the installed libraries (the version suffix of
+each `lib<name>.so.6` under `LD_LIBRARY_PATH`, then `/usr/lib`). Only an older
+installed Qt, after a partial upgrade or a downgrade, stops it: "Surfboard was
+built with Qt X, and the installed Qt Y is older: update Qt or rebuild
+surfboard." When that stops the dock surface, the dock posts it once as a
+notification ("The dock couldn't start") and keeps trying, so it comes back by
+itself once Qt is updated. A library it cannot find or read a version from is
+not reported.
 
 ## Development
 

@@ -42,6 +42,8 @@ struct Inner {
     backoff: Cell<Duration>,
     on_message: RefCell<Option<Rc<dyn Fn(&str)>>>,
     icons: crate::dock_icons::DockIcons,
+    /// The last start failure the user was told about, until a start works.
+    start_error: RefCell<Option<String>>,
 }
 
 impl QmlDock {
@@ -56,6 +58,7 @@ impl QmlDock {
             backoff: Cell::new(RESTART_MIN),
             on_message: RefCell::new(None),
             icons: crate::dock_icons::DockIcons::new(),
+            start_error: RefCell::new(None),
         }))
     }
 
@@ -121,10 +124,23 @@ impl QmlDock {
             Ok(child) => child,
             Err(error) => {
                 eprintln!("[dock-qml] could not start the surface: {error}");
+                // Without the surface there is no dock to show anything, and
+                // the retries below run every few seconds: tell the user once
+                // per distinct failure.
+                let told = self.0.start_error.borrow().as_deref() == Some(error.as_str());
+                if !told {
+                    let stop = if error.ends_with('.') { "" } else { "." };
+                    crate::notify::background_error(
+                        "The dock couldn't start",
+                        &format!("{error}{stop} It starts by itself once this is fixed."),
+                    );
+                    *self.0.start_error.borrow_mut() = Some(error);
+                }
                 self.restart_later(generation, std::time::Instant::now());
                 return;
             }
         };
+        *self.0.start_error.borrow_mut() = None;
         let mut child = child;
         let stdout = child.stdout.take();
         *self.0.stdin.borrow_mut() = child.stdin.take();

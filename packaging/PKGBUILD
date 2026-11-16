@@ -6,7 +6,7 @@
 # git source array when publishing to the AUR.
 pkgname=surfboard
 pkgver=0.1.0
-pkgrel=138
+pkgrel=139
 pkgdesc="Dock for KDE Plasma (Wayland): Rust + GTK4 layer-shell host, QML UI, KIO launching"
 arch=(x86_64)
 url="https://github.com/Rudraksh88/surfboard"
@@ -49,9 +49,9 @@ package() {
 
   # Stacks runtime files; Quickshell itself is the system package.
   DESTDIR="$pkgdir" cmake --install "$srcdir/stacks-native-build"
-  # The native module uses private Qt APIs. Qt deps stay unversioned so upgrades
-  # never block; the dock compares this record with the installed Qt and asks
-  # for a rebuild.
+  # The build's Qt: the native module needs at least this one (it imports no
+  # private Qt symbols, so any newer Qt works). Qt deps stay unversioned so
+  # upgrades never block; the dock refuses only an older installed Qt.
   printf '{"Qt6Core": "%s", "Qt6Quick": "%s", "Qt6WaylandClient": "%s"}\n' \
     "$(pkg-config --modversion Qt6Core)" "$(pkg-config --modversion Qt6Quick)" \
     "$(pkg-config --modversion Qt6WaylandClient)" \

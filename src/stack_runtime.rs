@@ -123,8 +123,12 @@ pub fn resolve(executable_path: &Path, env: &dyn Fn(&str) -> Option<OsString>) -
     Ok(runtime)
 }
 
-/// The native module uses private Qt APIs, which only hold for the Qt it was
-/// built with; the package records those versions in `qt-versions.json`.
+/// The native module needs at least the Qt it was built with, which the
+/// package records in `qt-versions.json`. Its Qt symbols are public and
+/// versioned per minor release, and Qt keeps them working in every later Qt 6;
+/// it imports no private ones (the private-qt-symbols ctest), so a newer Qt
+/// passes. An older one, after a partial upgrade or a downgrade, would not load
+/// it.
 pub fn check_qt(manifest: &Path, library_dirs: &[PathBuf]) -> Result<(), String> {
     let Ok(text) = std::fs::read_to_string(manifest) else {
         return Ok(());
@@ -138,14 +142,24 @@ pub fn check_qt(manifest: &Path, library_dirs: &[PathBuf]) -> Result<(), String>
             other => other.to_string(),
         };
         if let Some(found) = installed_qt(&library, library_dirs) {
-            if found != version {
+            if older(&found, &version) {
                 return Err(format!(
-                    "Folder stacks need a rebuild: surfboard was built with Qt {version}, and Qt {found} is now installed."
+                    "Surfboard was built with Qt {version}, and the installed Qt {found} is older: update Qt or rebuild surfboard."
                 ));
             }
         }
     }
     Ok(())
+}
+
+/// Whether dotted version `a` is older than `b`, by number ("6.9.0" is older
+/// than "6.11.1"); false when either does not parse.
+fn older(a: &str, b: &str) -> bool {
+    let parse = |v: &str| v.split('.').map(|n| n.parse::<u64>().ok()).collect::<Option<Vec<_>>>();
+    match (parse(a), parse(b)) {
+        (Some(a), Some(b)) => a < b,
+        _ => false,
+    }
 }
 
 /// The version suffix of the file the loader would pick for `library`, e.g.
@@ -599,13 +613,22 @@ mod tests {
     }
 
     #[test]
-    fn qt_update_since_the_build_asks_for_a_rebuild() {
+    fn a_newer_qt_than_the_build_passes_and_an_older_one_refuses() {
         let fixture = Fixture::new("qt update");
-        let (executable, libraries) = fixture.qt("6.11.1", "6.11.1");
-        fixture.resolve(&executable, &[("LD_LIBRARY_PATH", libraries.clone())]).unwrap();
-        let (executable, libraries) = fixture.qt("6.11.2", "6.11.1");
-        let error = fixture.resolve(&executable, &[("LD_LIBRARY_PATH", libraries.clone())]).unwrap_err();
-        assert_eq!(error, "Folder stacks need a rebuild: surfboard was built with Qt 6.11.1, and Qt 6.11.2 is now installed.");
+        for installed in ["6.11.1", "6.11.2", "6.12.0", "7.0.0"] {
+            let (executable, libraries) = fixture.qt(installed, "6.11.1");
+            fixture.resolve(&executable, &[("LD_LIBRARY_PATH", libraries)]).unwrap();
+        }
+        // By number, not text: "6.9.0" sorts after "6.11.1" as a string.
+        for (installed, built) in [("6.11.0", "6.11.1"), ("6.10.3", "6.11.1"), ("6.9.0", "6.11.1")] {
+            let (executable, libraries) = fixture.qt(installed, built);
+            let error = fixture.resolve(&executable, &[("LD_LIBRARY_PATH", libraries)]).unwrap_err();
+            assert_eq!(
+                error,
+                format!("Surfboard was built with Qt {built}, and the installed Qt {installed} is older: update Qt or rebuild surfboard.")
+            );
+        }
+        let (executable, libraries) = fixture.qt("6.11.0", "6.11.1");
         let manifest = fixture.root.join("usr/lib/surfboard/stacks/qt-versions.json");
         fs::write(&manifest, "[").unwrap();
         let error = fixture.resolve(&executable, &[("LD_LIBRARY_PATH", libraries.clone())]).unwrap_err();

@@ -68,7 +68,7 @@ impl SettingsView {
         let mut command = match qml_command(width, height) {
             Ok(command) => command,
             Err(error) => {
-                eprintln!("[settings] could not start the Settings window: {error}");
+                report_start_failure(&error);
                 return None;
             }
         };
@@ -80,7 +80,7 @@ impl SettingsView {
         let mut child = match spawned {
             Ok(child) => child,
             Err(error) => {
-                eprintln!("[settings] could not start the Settings window: {error}");
+                report_start_failure(&error);
                 return None;
             }
         };
@@ -196,6 +196,13 @@ impl SettingsView {
         let handler = self.0.handler.clone();
         handler(self, event);
     }
+}
+
+/// Settings opens from a click, so a failure to start it is a notification,
+/// not only a log line: otherwise the click seems to do nothing.
+fn report_start_failure(error: &str) {
+    eprintln!("[settings] could not start the Settings window: {error}");
+    crate::notify::action_error("Couldn't open Settings", error);
 }
 
 /// Quickshell on the QML Settings shell, opening at `width` x `height`.

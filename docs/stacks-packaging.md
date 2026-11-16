@@ -96,8 +96,9 @@ installed Qt, after a partial upgrade or a downgrade, stops it: "Surfboard was
 built with Qt X, and the installed Qt Y is older: update Qt or rebuild
 surfboard." When that stops the dock surface, the dock posts it once as a
 notification ("The dock couldn't start") and keeps trying, so it comes back by
-itself once Qt is updated. A library it cannot find or read a version from is
-not reported.
+itself once Qt is updated. Settings reports it as "Couldn't open Settings" and
+a stack as "Folder stack failed", each on the click that fails. A library it
+cannot find or read a version from is not reported.
 
 ## Development
 

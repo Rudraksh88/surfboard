@@ -788,7 +788,7 @@ Scope {
                     rig.pointerEvent("pointerup", mouse.x, mouse.y);
                     interaction.released(mouse.x, mouse.y);
                 }
-                onClicked: mouse => interaction.clicked(mouse.x, mouse.y, mouse.button)
+                onClicked: mouse => interaction.clicked(mouse.x, mouse.y, mouse.button, mouse.modifiers)
                 onCanceled: interaction.left()
                 // In the page's deltaY units, with Qt's sign reversed. A wheel
                 // notch is 120 in Qt and 40 in WebKitGTK (one line step); a

@@ -20,6 +20,7 @@ import {
   appMenuItems,
   desktopActionUsesLaunchFeedback,
   dockMenuItems,
+  newWindowCommand,
   playerForTile,
 } from './ui/dock/lib/menu-spec.mjs';
 
@@ -160,6 +161,22 @@ test('desktop action labelled New Window replaces the built-in', () => {
   );
   assert.ok(!ids(items).includes('newwindow'));
   assert.ok(ids(items).includes('desktopaction:new-window'));
+});
+
+test('Shift+click runs the New Window verb the menu offers', () => {
+  assert.deepEqual(newWindowCommand(group()), { type: 'launch', app_id: 'org.example.App' });
+  assert.deepEqual(
+    newWindowCommand(group({ desktop_actions: [
+      { id: 'private', label: 'New Private Window' },
+      { id: 'new-window', label: ' new window ' },
+    ] })),
+    { type: 'launchaction', app_id: 'org.example.App', action: 'new-window' },
+  );
+  // No launch verbs, no command: Settings, window-scoped tiles, folders.
+  assert.equal(newWindowCommand(group({ app_id: 'surfboard-settings-surface' })), null);
+  assert.equal(newWindowCommand(group({ window_scoped: true })), null);
+  assert.equal(newWindowCommand({ kind: 'folder', id: 'downloads', windows: [] }), null);
+  assert.equal(newWindowCommand(null), null);
 });
 
 test('other desktop actions append after the built-in New Window', () => {

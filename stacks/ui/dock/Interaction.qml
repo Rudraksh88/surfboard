@@ -1,10 +1,12 @@
 // Pointer input on the dock surface, as App.svelte handles it
 // (docs/qml-dock-parity.md section 21b): left click (launch, activate or
-// minimize, the thumbnail popup, a folder's stack), middle click, right click
+// minimize, the thumbnail popup, a folder's stack), Shift+click and middle
+// click (a new window, as the menu's New Window verb), right click
 // (icon and dock menus), the wheel cycling a group's windows, press darkening,
 // and the edge strip below the icons (ZPR-10) routing all of these to the icon
 // column above. Hover and magnification stay with Magnifier.
 import QtQuick
+import "lib/menu-spec.mjs" as MenuSpec
 
 QtObject {
     id: input
@@ -54,14 +56,20 @@ QtObject {
         popups.dismiss();
     }
 
-    // Middle click: a new window, or the folder in the file manager.
-    function auxclick(g) {
+    // Shift+click and middle click: the menu's New Window verb, or the folder
+    // in the file manager. false for tiles without one (Settings,
+    // window-scoped), which Shift+click gives the plain click.
+    function newWindow(g) {
         if (g.kind === "folder") {
             dock.send({ type: "openfolder", id: g.id });
-            return;
+            return true;
         }
-        if (g.app_id && g.app_id !== "surfboard-settings-surface" && !g.window_scoped)
-            dock.send({ type: "launch", app_id: g.app_id });
+        const command = MenuSpec.newWindowCommand(g);
+        if (!command) return false;
+        if (!tileSet.isRunning(g)) tileSet.markLaunching(g);
+        dock.send(command);
+        popups.dismiss();
+        return true;
     }
 
     // Scroll over a grouped icon: one step per WHEEL_STEP of delta.
@@ -160,7 +168,7 @@ QtObject {
         drag.release(x, y);
     }
 
-    function clicked(x, y, button) {
+    function clicked(x, y, button, modifiers) {
         const press = pressTarget;
         pressTarget = null;
         // The click that trails a drag is not one.
@@ -175,9 +183,11 @@ QtObject {
         if (button === Qt.LeftButton) {
             if (tileSet.isSeparator(g)) return;
             menus.dismissNative();
-            if (!g.exiting) primary(g);
+            if (g.exiting) return;
+            const shifted = modifiers & Qt.ShiftModifier;
+            if (!shifted || !newWindow(g)) primary(g);
         } else if (button === Qt.MiddleButton && !press.strip && !tileSet.isSeparator(g)) {
-            auxclick(g);
+            newWindow(g);
         }
     }
 

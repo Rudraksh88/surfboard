@@ -131,16 +131,28 @@ function mediaSection(g, ctx) {
   return items;
 }
 
+const opensWindows = (g) => !!g.app_id && g.app_id !== SETTINGS_APP_ID && !g.window_scoped;
+const declaredNewWindow = (g) =>
+  (g.desktop_actions ?? []).find((action) => normalizedMenuLabel(action.label) === 'new window');
+
+// The command behind the tile's New Window menu verb (Shift+click runs it
+// too): the .desktop action labelled New Window when the app declares one,
+// else a plain launch. null when the tile offers no launch verbs.
+export function newWindowCommand(g) {
+  if (!g || !opensWindows(g)) return null;
+  const action = declaredNewWindow(g);
+  return action
+    ? { type: 'launchaction', app_id: g.app_id, action: action.id }
+    : { type: 'launch', app_id: g.app_id };
+}
+
 // Launch verbs: New Window + .desktop Actions. An action whose label IS
 // "New Window" replaces the built-in (launches what the app declares).
 function launchSection(g) {
-  if (!g.app_id || g.app_id === SETTINGS_APP_ID || g.window_scoped) return [];
+  if (!opensWindows(g)) return [];
   const items = [];
   const desktopActions = g.desktop_actions ?? [];
-  const hasDesktopNewWindow = desktopActions.some(
-    (action) => normalizedMenuLabel(action.label) === 'new window',
-  );
-  if (!hasDesktopNewWindow) {
+  if (!declaredNewWindow(g)) {
     // SingleMainWindow=true entries have one main window and won't open
     // another; launching again focuses/raises it, so the verb is "Open".
     items.push({ id: 'newwindow', label: g.single_main_window ? 'Open' : 'New Window' });

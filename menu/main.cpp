@@ -72,6 +72,7 @@
 #include <utility>
 #include <iostream>
 #include <limits>
+#include <vector>
 #include <string>
 
 // Test hook: SURFBOARD_MENU_NO_FOCUS_DISMISS=1 keeps the menu up when it loses focus (so a
@@ -208,6 +209,52 @@ static QImage detailGlyphImage(const QFont &font, const QString &detail, qreal d
     return img;
 }
 
+// Kvantum's shadow blur (Kvantum/style/rendering.cpp, blurAlpha): three box
+// passes, each a third of the radius, approximating a Gaussian that never
+// spreads further than the radius -- so the root's shadow is a menu's.
+static void boxBlurPass(const quint8 *src, quint8 *dst, int len, int count, int r, int step, int lineStep)
+{
+    const int d = 2 * r + 1;
+    for (int i = 0; i < count; ++i) {
+        const quint8 *s = src + i * lineStep;
+        quint8 *t = dst + i * lineStep;
+        int sum = 0;
+        for (int j = -r; j <= r; ++j)
+            sum += s[std::clamp(j, 0, len - 1) * step];
+        for (int j = 0; j < len; ++j) {
+            t[j * step] = static_cast<quint8>(sum / d);
+            sum += s[std::clamp(j + r + 1, 0, len - 1) * step] - s[std::clamp(j - r, 0, len - 1) * step];
+        }
+    }
+}
+
+static void blurAlpha(QImage &img, int radius)
+{
+    const int w = img.width(), h = img.height();
+    if (radius < 1 || w < 1 || h < 1)
+        return;
+    int r = radius / 3, passes = 3;
+    if (r == 0) {
+        r = radius;
+        passes = 1;
+    }
+    std::vector<quint8> a(static_cast<size_t>(w) * h), b(a.size());
+    for (int y = 0; y < h; ++y) {
+        const QRgb *line = reinterpret_cast<const QRgb *>(img.constScanLine(y));
+        for (int x = 0; x < w; ++x)
+            a[static_cast<size_t>(y) * w + x] = static_cast<quint8>(qAlpha(line[x]));
+    }
+    for (int i = 0; i < passes; ++i) {
+        boxBlurPass(a.data(), b.data(), w, h, r, 1, w);
+        boxBlurPass(b.data(), a.data(), h, w, r, w, 1);
+    }
+    for (int y = 0; y < h; ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(img.scanLine(y));
+        for (int x = 0; x < w; ++x)
+            line[x] = qRgba(0, 0, 0, a[static_cast<size_t>(y) * w + x]);
+    }
+}
+
 // Keep ordinary QActions (native hover, keyboard navigation, icons, checks),
 // then paint optional secondary text ourselves. Kvantum's shortcut-column
 // painter does not reliably clip to a max-width menu, so using it for paths can
@@ -229,8 +276,8 @@ protected:
             return;
 
         // Kvantum's Show filter has already supplied Qt's Wayland popup anchor.
-        // It compensates for both menus' shadows, but our pointed parent has
-        // no shadow padding. Remove only that parent's compensation, keeping
+        // It compensates for both menus' shadows, but our pointed parent may
+        // have less shadow padding. Remove only what that parent lacks, keeping
         // the theme's overlap, child shadow, vertical alignment and constraints.
         const QList<int> shadow = proxy->baseStyle()->property("menu_shadow").value<QList<int>>();
         const QRect anchor = windowHandle()->property(kSubmenuAnchorProperty).toRect();
@@ -239,7 +286,12 @@ protected:
         const bool right = gravity.testFlag(Qt::RightEdge);
         if (shadow.size() != 4 || !anchor.isValid() || left == right)
             return; // Other styles / Qt paths retain their own positioning.
-        const int margin = shadow[left ? 0 : 2];
+        // The root reserves Kvantum's shadow margin too when the theme casts
+        // a rendered shadow (Frame::shadowDepth); only what it lacks is
+        // taken back, which is nothing then.
+        const auto *pointedStyle = dynamic_cast<const PointedMenu::Style *>(proxy);
+        const int rootMargin = pointedStyle ? pointedStyle->frame.shadowDepth : 0;
+        const int margin = shadow[left ? 0 : 2] - rootMargin;
         if (margin <= 0)
             return;
 
@@ -468,9 +520,10 @@ static QWidgetAction *createHeaderAction(QMenu *menu, const QString &label, cons
 // on: a PM_SubMenuOverlap QProxyStyle override, a relative move on
 // QEvent::Show (xdg_popup already placed), and a pre-show move on the first
 // hidden-geometry pass (positioner still wins). Details in
-// docs/context-menu.md. The optional pointed root removes its shadow padding;
-// Its submenus correct Kvantum's parent-shadow anchor compensation in
-// DetailMenu::showEvent, preserving the configured visible overlap.
+// docs/context-menu.md. The optional pointed root reserves the theme's
+// rendered-shadow margin as Kvantum does (DockMenu::shadowMargin); where it has
+// less, its submenus take back the difference from Kvantum's parent-shadow
+// anchor compensation in DetailMenu::showEvent, preserving the visible overlap.
 
 // A QMenu that dismisses itself when its window loses activation (i.e. the user
 // clicked/focused something else). We only act after it has been activated once,
@@ -530,7 +583,9 @@ public:
         // slides included, so their offset from the root carries over.
         const QPoint origin(screenLeft, screenTop);
         QList<QRect> bodies{QRect(origin, size()).marginsRemoved(
-            PointedMenu::Style::pointed(this) ? QMargins() : MenuZone::shadow(this))};
+            PointedMenu::Style::pointed(this)
+                ? QMargins(shadowMargin(), shadowMargin(), shadowMargin(), shadowMargin())
+                : MenuZone::shadow(this))};
         for (const QMenu *sub : findChildren<QMenu *>()) {
             if (sub->isVisible()) {
                 const QPoint offset = sub->geometry().topLeft() - geometry().topLeft();
@@ -549,84 +604,166 @@ public:
         hoverDebug(QStringLiteral("zone %1").arg(QString::fromUtf8(line)));
     }
 
-    // The glass body (Frame::glass) as tooltippaint renders it: the Grid
-    // panel's painter with its pointer, fed the Kvantum theme's glass keys, so
-    // the root wears the glass Kvantum draws on its submenus. Its light is
-    // added past the fill's alpha, so it is copied onto the cleared surface
-    // rather than composited. Cached until the size, scale or arrow move:
-    // every hover repaints the frame.
-    QImage m_glass;
-    QSize m_glassSize;
-    qreal m_glassScale = 0;
-    qreal m_glassArrow = std::numeric_limits<qreal>::quiet_NaN();
+    const PointedMenu::Frame &frame() const
+    {
+        return static_cast<const PointedMenu::Style *>(style())->frame;
+    }
 
-    void paintGlassFrame(QPainter &painter, const PointedMenu::Frame &frame)
+    // The margin round the body that holds its shadow (Frame::shadowDepth):
+    // the root reserves it inside its surface as Kvantum does inside every
+    // menu, so the two cast the same shadow and Kvantum's submenu placement
+    // holds as it is.
+    int shadowMargin() const
+    {
+        return PointedMenu::Style::pointed(this) ? frame().shadowDepth : 0;
+    }
+
+    QSize bodyBox() const
+    {
+        const int m = shadowMargin();
+        return size().shrunkBy(QMargins(m, m, m, m));
+    }
+
+    // The body and pointer's outline on the surface, inside the shadow margin.
+    PointedMenu::Outline bodyOutline(qreal inset = PointedMenu::bodyInset) const
+    {
+        const int m = shadowMargin();
+        auto shape = PointedMenu::outline(bodyBox(), arrow, frame().radius, arrowCenter - m, inset, frame().k);
+        shape.path.translate(m, m);
+        shape.center += m;
+        return shape;
+    }
+
+    // The body (Frame::glass) as tooltippaint renders it -- the Grid panel's
+    // painter with its pointer, fed the Kvantum theme's glass keys -- and the
+    // shadow round it, as Kvantum renders a menu's (Frame::shadow*). The
+    // light is added past the fill's alpha, so nothing is composited under
+    // it: the shadow is copied onto the cleared surface with the body cut out
+    // of it, and the body drawn into that hole. Cached until the size, scale
+    // or arrow move: every hover repaints the frame.
+    QImage m_glass, m_shadow;
+    QSize m_frameSize;
+    qreal m_frameScale = 0;
+    qreal m_frameArrow = std::numeric_limits<qreal>::quiet_NaN();
+
+    void refreshFrameImages()
     {
         const qreal scale = devicePixelRatioF();
-        if (m_glass.isNull() || m_glassSize != size() || m_glassScale != scale || m_glassArrow != arrowCenter) {
-            tooltip::Shape shape;
-            shape.radius = frame.radius;
-            shape.k = frame.k;
-            shape.arrowHeight = arrow.height;
-            shape.arrowHalf = arrow.half;
-            shape.shoulder = arrow.shoulder;
-            shape.tipRadius = arrow.tipRadius;
-            shape.inset = PointedMenu::bodyInset;
-            tooltip::Paint paint;
-            paint.outline = tooltip::OutlineStyle::Glass;
-            paint.fillRgb[0] = frame.fill.redF();
-            paint.fillRgb[1] = frame.fill.greenF();
-            paint.fillRgb[2] = frame.fill.blueF();
-            paint.fillOpacity = frame.fill.alphaF();
-            paint.glass.deepDepth = frame.glowDepth;
-            paint.glass.deepLight = frame.glowLight;
-            paint.glass.rimDepth = frame.rimDepth;
-            paint.glass.rimLight = frame.rimLight;
-            paint.glass.outerWidth = frame.outerWidth;
-            paint.glass.outerOpacity = frame.outerWidth > 0 ? frame.outer.alphaF() : 0.0;
-            paint.glass.outerPlusDarker = true;
-            paint.glass.outerCenterStrength = frame.outerCenterStrength;
-            paint.glass.outerCornerReach = frame.outerCornerReach;
-            // The Grid panel's rules: light through the pointer, the plate's
-            // corners and ring, Rex's bell light.
-            paint.continuousArrowLight = true;
-            paint.plateRules = true;
-            paint.bellRim = true;
-            paint.bellEnds = frame.bellEnds;
-            paint.sideRim = frame.sideRim;
-            paint.sideRimMiddle = frame.sideRimMiddle;
-            paint.sideRimCurve = frame.sideRimCurve;
-            paint.glowFalloff = frame.glowFalloff;
-            paint.lightRgba[0] = frame.light.redF();
-            paint.lightRgba[1] = frame.light.greenF();
-            paint.lightRgba[2] = frame.light.blueF();
-            paint.lightRgba[3] = frame.light.alphaF();
-            tooltip::render(m_glass, width(), height(), scale, shape, paint, arrowCenter - width() / 2.0);
-            m_glass.setDevicePixelRatio(scale);
-            m_glassSize = size();
-            m_glassScale = scale;
-            m_glassArrow = arrowCenter;
+        if (m_frameSize == size() && m_frameScale == scale && m_frameArrow == arrowCenter)
+            return;
+        m_frameSize = size();
+        m_frameScale = scale;
+        m_frameArrow = arrowCenter;
+        const PointedMenu::Frame &f = frame();
+        m_shadow = f.shadowDepth > 0 ? renderShadow(f, scale) : QImage();
+        m_glass = f.glass ? renderGlass(f, scale) : QImage();
+    }
+
+    QImage renderShadow(const PointedMenu::Frame &f, qreal scale) const
+    {
+        const QSize device = (QSizeF(size()) * scale).toSize();
+        QImage shape(device, QImage::Format_ARGB32_Premultiplied);
+        shape.fill(Qt::transparent);
+        {
+            QPainter p(&shape);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.scale(scale, scale);
+            p.fillPath(bodyOutline().path, Qt::black);
         }
-        painter.save();
-        painter.setCompositionMode(QPainter::CompositionMode_Source);
-        painter.drawImage(QPointF(0, 0), m_glass);
-        painter.restore();
+        QImage img(device, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::transparent);
+        {
+            QPainter p(&img);
+            p.drawImage(QPoint(qRound(f.shadowX * scale), qRound(f.shadowY * scale)), shape);
+        }
+        blurAlpha(img, std::max(1, qRound(f.shadowRadius * scale)));
+        {
+            QPainter p(&img);
+            p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            p.fillRect(img.rect(), f.shadowColor);
+            // Cut the body out, so a translucent body isn't darkened by it.
+            p.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+            p.drawImage(QPoint(0, 0), shape);
+        }
+        img.setDevicePixelRatio(scale);
+        return img;
+    }
+
+    QImage renderGlass(const PointedMenu::Frame &f, qreal scale) const
+    {
+        const QSize box = bodyBox();
+        tooltip::Shape shape;
+        shape.radius = f.radius;
+        shape.k = f.k;
+        shape.arrowHeight = arrow.height;
+        shape.arrowHalf = arrow.half;
+        shape.shoulder = arrow.shoulder;
+        shape.tipRadius = arrow.tipRadius;
+        shape.inset = PointedMenu::bodyInset;
+        tooltip::Paint paint;
+        paint.outline = tooltip::OutlineStyle::Glass;
+        paint.fillRgb[0] = f.fill.redF();
+        paint.fillRgb[1] = f.fill.greenF();
+        paint.fillRgb[2] = f.fill.blueF();
+        paint.fillOpacity = f.fill.alphaF();
+        paint.glass.deepDepth = f.glowDepth;
+        paint.glass.deepLight = f.glowLight;
+        paint.glass.rimDepth = f.rimDepth;
+        paint.glass.rimLight = f.rimLight;
+        paint.glass.outerWidth = f.outerWidth;
+        paint.glass.outerOpacity = f.outerWidth > 0 ? f.outer.alphaF() : 0.0;
+        paint.glass.outerPlusDarker = true;
+        paint.glass.outerCenterStrength = f.outerCenterStrength;
+        paint.glass.outerCornerReach = f.outerCornerReach;
+        // The Grid panel's rules (light through the pointer, the plate's
+        // corners and ring, Rex's bell light), with the ring inside the edge
+        // as Kvantum draws a menu's, and the glow bending into the pointer.
+        paint.continuousArrowLight = true;
+        paint.plateRules = true;
+        paint.bellRim = true;
+        paint.ringInside = true;
+        paint.pointerGlowFollowsOutline = true;
+        paint.bellEnds = f.bellEnds;
+        paint.sideRim = f.sideRim;
+        paint.sideRimMiddle = f.sideRimMiddle;
+        paint.sideRimCurve = f.sideRimCurve;
+        paint.glowFalloff = f.glowFalloff;
+        paint.lightRgba[0] = f.light.redF();
+        paint.lightRgba[1] = f.light.greenF();
+        paint.lightRgba[2] = f.light.blueF();
+        paint.lightRgba[3] = f.light.alphaF();
+        QImage img;
+        tooltip::render(img, box.width(), box.height(), scale, shape, paint,
+                        arrowCenter - shadowMargin() - box.width() / 2.0);
+        img.setDevicePixelRatio(scale);
+        return img;
     }
 
     void paintPointedFrame()
     {
         if (!PointedMenu::Style::pointed(this))
             return;
-        const auto *pointedStyle = static_cast<const PointedMenu::Style *>(style());
-        const auto &frame = pointedStyle->frame;
-        const auto outer = PointedMenu::outline(size(), arrow, frame.radius, arrowCenter,
-                                                PointedMenu::bodyInset, frame.k);
+        const auto &frame = this->frame();
+        const int m = shadowMargin();
+        const auto outer = bodyOutline();
+        refreshFrameImages();
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        if (frame.glass) {
-            paintGlassFrame(painter, frame);
-        } else {
-            const auto inner = PointedMenu::outline(size(), arrow, frame.radius, arrowCenter, 2, frame.k);
+        painter.save();
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        if (!m_shadow.isNull())
+            painter.drawImage(QPointF(0, 0), m_shadow);
+        if (!m_glass.isNull()) {
+            // Into the shadow's hole, which is clear but for its antialiased
+            // rim: Source would wipe that rim, and the shadow is black, so
+            // the light can't overflow a channel over it.
+            if (!m_shadow.isNull())
+                painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+            painter.drawImage(QPointF(m, m), m_glass);
+        }
+        painter.restore();
+        if (!frame.glass) {
+            const auto inner = bodyOutline(2);
             painter.setBrush(frame.fill);
             painter.setPen(frame.outerWidth > 0 ? QPen(frame.outer, frame.outerWidth) : QPen(Qt::NoPen));
             painter.drawPath(outer.path);
@@ -638,8 +775,12 @@ public:
         }
         if (windowHandle()) {
             windowHandle()->setMask(QRegion(outer.path.toFillPolygon().toPolygon()));
-            KWindowEffects::enableBlurBehind(
-                windowHandle(), true, PointedMenu::blurMetadata(size(), arrow, outer));
+            // The effect recognises the root by this full-surface region
+            // (Window::updateBlurRegion) and mines the pointer's centre from
+            // it; the published inset (publishSurfaceShape) shrinks its mask
+            // onto the body inside the shadow margin.
+            KWindowEffects::enableBlurBehind(windowHandle(), true,
+                                             PointedMenu::blurMetadata(size(), arrow, outer));
         }
     }
 
@@ -887,20 +1028,27 @@ static void reportAndDestroy(MenuSession *s)
     delete s;
 }
 
-// Hand the blur effect the exponent of the theme's corners for this helper's
-// class, so it masks the pointed root -- and the submenus, with its
-// MenuSquircle -- with the curve they are painted with. Kind "inherit" keeps
-// the class's mask kinds: the submenus share the class and must not become
-// pointed. Sent on every pointed show, without waiting, so a restarted effect
-// (which forgets published shapes) is caught up by the next menu.
-static void publishCornerExponent(qreal k)
+// Hand the blur effect the shape the theme paints: the corners' superellipse
+// exponent for this helper's class -- the pointed root and, with the effect's
+// MenuSquircle, the submenus -- and, for the root alone, the inset of its body
+// in its surface, its shadow margin included: the pointed mask is measured
+// from the whole surface. The root is a "dock" layer surface, so the typed
+// "@dock" key reaches it and not the submenus, which share the class and
+// must keep their own mask: kind "inherit" leaves every mask kind alone.
+// Sent on every pointed show, without waiting, so a restarted effect (which
+// forgets published shapes) is caught up by the next menu.
+static void publishSurfaceShape(const PointedMenu::Frame &frame)
 {
-    QDBusMessage call = QDBusMessage::createMethodCall(
-        QStringLiteral("org.kde.KWin"), QStringLiteral("/org/kde/KWin/Effects/BetterBlurDX"),
-        QStringLiteral("org.kde.KWin.Effects.BetterBlurDX"), QStringLiteral("setSurfaceShape"));
-    call << QStringLiteral("surfboard-menu") << QStringLiteral("inherit") << -1.0
-         << double(PointedMenu::squircleExponent(k)) << -1.0 << -1.0;
-    QDBusConnection::sessionBus().send(call);
+    const double exponent = PointedMenu::squircleExponent(frame.k);
+    const auto publish = [exponent](const QString &key, double inset) {
+        QDBusMessage call = QDBusMessage::createMethodCall(
+            QStringLiteral("org.kde.KWin"), QStringLiteral("/org/kde/KWin/Effects/BetterBlurDX"),
+            QStringLiteral("org.kde.KWin.Effects.BetterBlurDX"), QStringLiteral("setSurfaceShape"));
+        call << key << QStringLiteral("inherit") << -1.0 << exponent << -1.0 << inset;
+        QDBusConnection::sessionBus().send(call);
+    };
+    publish(QStringLiteral("surfboard-menu"), -1.0);
+    publish(QStringLiteral("surfboard-menu@dock"), double(frame.shadowDepth + PointedMenu::bodyInset));
 }
 
 static void showMenu(const QJsonObject &spec)
@@ -921,8 +1069,10 @@ static void showMenu(const QJsonObject &spec)
         qApp->setStyle(new PointedMenu::Style(qApp->style(), frame));
         g_pointedStyleInstalled = true;
     }
-    if (pointed)
-        publishCornerExponent(static_cast<const PointedMenu::Style *>(qApp->style())->frame.k);
+    const PointedMenu::Frame *frame =
+        pointed ? &static_cast<const PointedMenu::Style *>(qApp->style())->frame : nullptr;
+    if (frame)
+        publishSurfaceShape(*frame);
 
     auto *s = new MenuSession;
     g_session = s;
@@ -959,13 +1109,19 @@ static void showMenu(const QJsonObject &spec)
     menu.ensurePolished();
     menu.adjustSize();
     const QSize sz = menu.size();
+    // A root with a shadow margin (Frame::shadowDepth) places its body, not
+    // its surface: the surface reaches the margin further out on every side,
+    // so the pointer's tip still lands `bottom` above the screen edge and the
+    // body keeps its 4px from the sides (its shadow may run off them).
+    const int shadowMargin = frame ? frame->shadowDepth : 0;
+    const int edge = std::max(0, 4 - shadowMargin);
     int left = sr.width() / 2 + static_cast<int>(offsetX) - sz.width() / 2;
-    left = std::clamp(left, 4, std::max(4, sr.width() - sz.width() - 4));
+    left = std::clamp(left, edge, std::max(edge, sr.width() - sz.width() - edge));
     // Keep the clamp valid even if a future contributor makes the root taller
     // than the screen. Window activations are paginated before they reach us,
     // but std::clamp with hi < lo is undefined regardless of the source.
-    int bottomMargin = std::clamp(static_cast<int>(bottom), 4,
-                                  std::max(4, sr.height() - sz.height() - 4));
+    int bottomMargin = std::clamp(static_cast<int>(bottom) - shadowMargin, edge,
+                                  std::max(edge, sr.height() - sz.height() - edge));
 
     menu.screenLeft = left;
     menu.screenTop = sr.height() - bottomMargin - sz.height();

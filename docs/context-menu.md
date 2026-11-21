@@ -43,13 +43,20 @@ still constrain menus that would otherwise extend off screen.
 The optional frame uses one continuous rounded body/arrow path, with the
 thumbnail's fill and dual outlines as defaults. When the active Kvantum theme
 provides custom menu background, outline, radius and top-inset values (as
-Rancho does), the frame reads those values. It uses the popup's shadow-free
-surface geometry rather than Kvantum's rectangular shadow padding. Item
+Rancho does), the frame reads those values. A theme with
+`menu_outline_style=glass` gets a glass body painted with the Grid panel's
+painter (`stacks/native/tooltippaint.cpp`) from its `menu_glass_*` keys, with
+the ring inside the edge and the glow bending into the pointer, so the root
+matches the Kvantum submenus; `menu_squircle_k` shapes the corners. A theme
+with a rendered menu shadow (`menu_shadow_radius` > 0) makes the root reserve
+Kvantum's shadow margin round its body and cast the same shadow into it;
+without one the surface is the body, as before. Item
 painting, keyboard navigation, checks, headers and submenu behavior continue
 through the native style. Vertical item padding is measured inside the body's
-1px outline inset, with the arrow's height reserved separately below it.
-Side padding uses Kvantum's native shadow-free horizontal margin plus that
-same outline inset, independently of the theme's top padding.
+1px outline inset (and the shadow margin), with the arrow's height reserved
+separately below it. Side padding uses Kvantum's native shadow-free horizontal
+margin plus that same outline inset and shadow margin, independently of the
+theme's top padding.
 Custom frame values are read when the resident helper first creates a pointed
 menu; restart the dock after editing them. Both vertical margins use
 `menu_top_inset` (clamped to 4–32px), rather than a separate bottom-inset value.
@@ -62,7 +69,11 @@ whole surface, including a one-pixel marker band when arrow height is zero.
 The compositor effect, [Better Blur RX](https://github.com/Rudraksh88/better-blur-rx) (since its commit `05cc789`),
 recognises that geometry only on non-popup `surfboard-menu` root surfaces.
 It expands the coarse region and applies the existing antialiased pointed
-mask, using the menu radius and the frame's fixed 1px inset. The body radius
+mask, using the menu radius and an inset the helper publishes on every
+pointed show (`setSurfaceShape` on the `surfboard-menu@dock` key, which only
+the layer-shell root carries): the frame's 1px plus the shadow margin. It
+publishes the corners' superellipse exponent too, for the root and (on the
+bare class key, kind `inherit`) its submenus. The body radius
 uses the effect's **Menu radius**, as native menus do; it should match the
 Kvantum theme. Arrow dimensions come from the shared tooltip settings. Native
 submenus and root menus with arrows off cannot match the metadata contract.
@@ -84,8 +95,10 @@ removes the native shadow inset from row painting: Kvantum restores outlines
 over separators and hovered rows, and using its old inset there would draw
 stray vertical edges inside the pointed body. Submenus retain their native
 popup geometry and shadows. For a submenu of a pointed root, the helper removes
-Kvantum's obsolete parent-shadow compensation from the Wayland popup anchor,
-using the style's reported shadow margin for the opening side. This preserves
+whatever of Kvantum's parent-shadow compensation the root's own shadow margin
+doesn't cover from the Wayland popup anchor, using the style's reported shadow
+margin for the opening side (nothing, when the root casts the theme's
+rendered shadow). This preserves
 the theme's configured overlap without pulling the submenu too far inward.
 Vertical alignment, popup direction and compositor screen constraints remain
 as supplied by Kvantum. The original anchor is restored on hide so reopening

@@ -46,7 +46,12 @@ static void checkSubmenuAnchors()
             child.windowHandle()->setProperty("_q_waylandPopupAnchorRect", original);
             child.windowHandle()->setProperty("_q_waylandPopupGravity", QVariant::fromValue(gravity));
             child.windowHandle()->setProperty("_q_waylandPopupConstraintAdjustment", 3u);
-            const QRect expected = original.translated(pointed ? (left ? -7 : 11) : 0, 0);
+            // A root with a shadow margin of its own takes back only what
+            // it lacks of the opening side's shadow.
+            const int rootMargin =
+                dynamic_cast<const PointedMenu::Style *>(qApp->style())->frame.shadowDepth;
+            const int lack = std::max(0, (left ? 7 : 11) - rootMargin);
+            const QRect expected = original.translated(pointed ? (left ? -lack : lack) : 0, 0);
             for (int opening = 0; opening < 2; ++opening) {
                 child.show();
                 check(child.windowHandle()->property("_q_waylandPopupAnchorRect").toRect() == expected,
@@ -183,11 +188,15 @@ int main(int argc, char **argv)
     const QSize stableSize = root.size();
     const QRect firstRow = root.actionGeometry(root.actions().first());
     const QRect lastRow = root.actionGeometry(root.actions().last());
-    const qreal bodyBottom = root.height() - root.arrow.height - PointedMenu::bodyInset;
-    check(firstRow.top() - PointedMenu::bodyInset == frame.padding
+    // A theme with a rendered menu shadow puts its margin round the body.
+    const int m = frame.shadowDepth;
+    check(root.shadowMargin() == m && root.bodyBox() == root.size().shrunkBy(QMargins(m, m, m, m)),
+          "The root must reserve the theme's shadow margin round its body");
+    const qreal bodyBottom = root.height() - m - root.arrow.height - PointedMenu::bodyInset;
+    check(firstRow.top() - PointedMenu::bodyInset - m == frame.padding
               && bodyBottom - (lastRow.y() + lastRow.height()) == frame.padding,
           "First and last rows must retain the theme padding inside the painted body");
-    const int sideMargin = kvantum ? nativeSideMargin + PointedMenu::bodyInset : frame.padding;
+    const int sideMargin = (kvantum ? nativeSideMargin + PointedMenu::bodyInset : frame.padding) + m;
     check(firstRow.left() == sideMargin
               && root.width() - (lastRow.x() + lastRow.width()) == sideMargin,
           "Side clearance must match Kvantum's native margin inside the painted body");
@@ -205,20 +214,25 @@ int main(int argc, char **argv)
     check(root.arrowCenter == 160, "Current anchor must move the pointer");
     check(root.size() == stableSize && root.actionGeometry(root.actions().last()) == lastRow,
           "Moving the arrow must not resize the menu or move its actions");
-    const auto outer = PointedMenu::outline(root.size(), root.arrow, frame.radius, root.arrowCenter);
+    const auto outer = root.bodyOutline();
+    check(std::abs(outer.center - root.arrowCenter) < 0.001, "The pointer must sit at the anchor on the surface");
+    // The effect only takes the full-surface shape as a pointed root's,
+    // shadow margin or not; its published inset finds the body.
     const QRegion metadata = PointedMenu::blurMetadata(root.size(), root.arrow, outer);
     check(metadata.rectCount() == 2 && metadata.boundingRect() == root.rect(),
           "Blur metadata must distinguish the full-width body from its arrow band");
-    const qreal apex = root.height() - 1
+    const qreal apex = root.height() - m - 1
         - (std::hypot(6.3, 8.0) - 6.3) / 8.0 * 1.6;
     check(std::abs(outer.path.boundingRect().bottom() - apex) < 0.001,
           "Rounded apex must match the tooltip's tip inset");
     QImage rendered(root.size(), QImage::Format_ARGB32_Premultiplied);
     rendered.fill(Qt::transparent);
     root.render(&rendered);
-    check(qAlpha(rendered.pixel(160, root.height() - 4)) > 0, "Arrow must be painted");
-    check(qAlpha(rendered.pixel(30, root.height() - 4)) == 0,
-          "Space beside the arrow must stay transparent");
+    const int arrowAlpha = qAlpha(rendered.pixel(160, root.height() - m - 4));
+    check(arrowAlpha > 0, "Arrow must be painted");
+    const int besideAlpha = qAlpha(rendered.pixel(30, root.height() - m - 4));
+    check(m == 0 ? besideAlpha == 0 : besideAlpha < arrowAlpha,
+          "Space beside the arrow must hold no more than the shadow");
     if (argc > 1)
         check(rendered.save(QString::fromLocal8Bit(argv[1])), "Could not save render");
     for (qreal height : {0.0, 0.1, 8.0, 32.0}) {

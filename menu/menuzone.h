@@ -34,7 +34,8 @@ inline QJsonArray spans(const QList<QRect> &bodies, QSize screen, double bandTop
 
 // Kvantum paints a menu's shadow inside its surface and publishes the widths
 // (left, top, right, bottom) as the style's `menu_shadow` property. The
-// pointed root draws no shadow; other styles publish nothing.
+// pointed root reserves its own (DockMenu::shadowMargin); other styles
+// publish nothing.
 inline QMargins shadow(const QWidget *menu)
 {
     const QStyle *style = menu->style();

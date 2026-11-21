@@ -147,6 +147,14 @@ struct Frame {
     qreal bellEnds = 0.7;
     qreal outerCenterStrength = 0.45, outerCornerReach = 0.3;
     QColor light = Qt::white;
+    // Kvantum's rendered menu shadow ("menu_shadow_*"), with its clamps: the
+    // root reserves the same margin round its body that Kvantum reserves
+    // inside every menu surface, and casts the same shadow into it. Zero
+    // when the theme has no rendered shadow (SVG shadows, shadowless popups).
+    int shadowDepth = 0;
+    int shadowRadius = 0;
+    int shadowX = 0, shadowY = 0;
+    QColor shadowColor = QColor(0, 0, 0, 128);
 
     // Rancho's custom menu frame uses CSS #RRGGBBAA colors. Reuse its active
     // Kvantum theme values; themes without these extensions use popup defaults.
@@ -205,6 +213,20 @@ struct Frame {
         frame.outerCenterStrength = metric("menu_glass_outer_center_strength", frame.outerCenterStrength, 1);
         frame.outerCornerReach = metric("menu_glass_outer_corner_reach", frame.outerCornerReach, 1);
         frame.light = color("menu_glass_color", frame.light);
+        // As ThemeConfig::getCompositeSpec(): the radius within the depth,
+        // the offsets within what the radius leaves of it.
+        const bool composite = settings.value(QStringLiteral("composite")).toBool();
+        const bool shadowless = settings.value(QStringLiteral("shadowless_popup")).toBool();
+        const int depth = std::max(0, settings.value(QStringLiteral("menu_shadow_depth")).toInt());
+        const int radius = std::clamp(settings.value(QStringLiteral("menu_shadow_radius")).toInt(), 0, depth);
+        if (composite && !shadowless && radius > 0) {
+            const int room = depth - radius;
+            frame.shadowDepth = depth;
+            frame.shadowRadius = radius;
+            frame.shadowX = std::clamp(settings.value(QStringLiteral("menu_shadow_x_offset")).toInt(), -room, room);
+            frame.shadowY = std::clamp(settings.value(QStringLiteral("menu_shadow_y_offset")).toInt(), -room, room);
+            frame.shadowColor = color("menu_shadow_color", frame.shadowColor);
+        }
         return frame;
     }
 };
@@ -244,15 +266,15 @@ public:
                 // Kvantum's side margin is independent of its top inset.
                 // polish() selects its shadow-free geometry; measure that
                 // margin inside our body's inset, as for vertical clearance.
-                return m_kvantum
+                return (m_kvantum
                     ? QProxyStyle::pixelMetric(metric, option, widget) + bodyInset
-                    : frame.padding;
+                    : frame.padding) + frame.shadowDepth;
             }
             // Qt measures margins from the surface edge; our body's outline
             // sits inside it. Keep the theme's vertical clearance inside that
             // outline, in addition to the space reserved for the arrow.
             if (metric == PM_MenuVMargin)
-                return frame.padding + bodyInset;
+                return frame.padding + bodyInset + frame.shadowDepth;
         }
         return QProxyStyle::pixelMetric(metric, option, widget);
     }

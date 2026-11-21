@@ -67,6 +67,19 @@ struct Paint {
     // Built at device resolution in fine steps and added to the panel dithered,
     // so the faint glow has no contour bands.
     bool bellRim = false;
+    // bellRim's shape, defaulting to Rex's measured constants. The dock's
+    // menu helper sets them from the Kvantum theme's "menu_glass_*" keys, so
+    // its pointed root menu wears the glass that Kvantum draws on submenus:
+    // the bell's share at the ends of an edge, the side rim's share next to
+    // the corners and at mid-height (0 fades it out, as the Grid does) with
+    // the curve between them (1 linear), the glow's exponential falloff, and
+    // the light's colour (white; alpha scales it).
+    double bellEnds = 0.70;
+    double sideRim = 0.35;
+    double sideRimMiddle = 0.0;
+    double sideRimCurve = 1.0;
+    double glowFalloff = 2.5;
+    double lightRgba[4] = {1.0, 1.0, 1.0, 1.0};
     Paint normalized() const;
     double cubicK(const Shape &shape) const;
 };

@@ -80,6 +80,18 @@ struct Paint {
     double sideRimCurve = 1.0;
     double glowFalloff = 2.5;
     double lightRgba[4] = {1.0, 1.0, 1.0, 1.0};
+    // The menu helper's, off by default so every dock surface stays as it is.
+    // ringInside: the dark ring is a band inside the body's edge, from it to
+    // its width in, with the light starting where it ends -- as Kvantum draws
+    // a menu's outer outline -- instead of a stroke astride the edge, whose
+    // outer half falls outside the fill and reads fainter.
+    // pointerGlowFollowsOutline (with bellRim and continuousArrowLight): the
+    // glow is built from the rim's contours, whose pointer shrinks with depth,
+    // so it bends into the pointer and fades there as it fades from any edge.
+    // Without it the glow runs straight across the pointer's mouth and fills
+    // the pointer at its peak, which on a menu reads as a lighter triangle.
+    bool ringInside = false;
+    bool pointerGlowFollowsOutline = false;
     Paint normalized() const;
     double cubicK(const Shape &shape) const;
 };

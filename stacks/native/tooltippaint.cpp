@@ -67,7 +67,7 @@ struct GlassGeometry {
 using PathFn = std::function<void(cairo_t *, double)>;
 
 void paintPlusDarkerOuterRing(cairo_t *cr, double width, double bodyRadius, const GlassPaint &glass,
-                              double minSideStop, const PathFn &appendPath) {
+                              double minSideStop, const PathFn &appendPath, double ringInset) {
     if (width <= 0.0 || glass.outerOpacity <= 0.0) return;
     const double sideStop =
         std::clamp((bodyRadius * glass.outerCornerReach + glass.outerWidth) / width, minSideStop, 0.25);
@@ -80,7 +80,7 @@ void paintPlusDarkerOuterRing(cairo_t *cr, double width, double bodyRadius, cons
 
     cairo_save(cr);
     cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-    appendPath(cr, glass.outerWidth);
+    appendPath(cr, ringInset);
     cairo_set_source(cr, darken);
     cairo_set_line_width(cr, glass.outerWidth);
     cairo_stroke(cr);
@@ -88,10 +88,10 @@ void paintPlusDarkerOuterRing(cairo_t *cr, double width, double bodyRadius, cons
     cairo_pattern_destroy(darken);
 }
 
-void paintLegacyOuterRing(cairo_t *cr, const GlassPaint &glass, const PathFn &appendPath) {
+void paintLegacyOuterRing(cairo_t *cr, const GlassPaint &glass, const PathFn &appendPath, double ringInset) {
     cairo_save(cr);
     cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-    appendPath(cr, glass.outerWidth);
+    appendPath(cr, ringInset);
     cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, glass.outerOpacity);
     cairo_set_line_width(cr, glass.outerWidth);
     cairo_stroke(cr);
@@ -431,6 +431,7 @@ double linearFalloff(double u) { return 1.0 - u; }
 struct BellShape {
     double ends = kBellEnds, side = kSideRim, sideMiddle = 0.0, sideCurve = 1.0, falloff = kGlowFalloff;
     double rgb[3] = {1.0, 1.0, 1.0};
+    bool glowFollowsOutline = false; // Paint::pointerGlowFollowsOutline
 };
 
 bool paintBellLight(cairo_t *cr, double width, double bodyRadius, const GlassGeometry &geometry,
@@ -536,7 +537,8 @@ bool paintBellLight(cairo_t *cr, double width, double bodyRadius, const GlassGeo
                             glowBottom - (1.0 - glowFade) * bodyHeight + 2.0);
             cairo_clip(c);
             bands(glowDepth, glowGain, [&](double step, std::size_t steps, double scale) {
-                addBands(c, appendBodyPath, innerEdge, step, steps, scale, glowFalloff);
+                addBands(c, shape.glowFollowsOutline ? appendRimPath : appendBodyPath, innerEdge, step, steps,
+                         scale, glowFalloff);
             });
             glowGain = glowAmount / glowGain;
             cairo_destroy(c);
@@ -555,7 +557,7 @@ bool paintBellLight(cairo_t *cr, double width, double bodyRadius, const GlassGeo
         // As paintContinuousArrowLight: each column of the pointer continues
         // the glow's brightest value just above the mouth.
         const int line = static_cast<int>(std::floor(glowLine)) - glowTop;
-        if (glowOn && line >= 0 && line < gh) {
+        if (glowOn && !shape.glowFollowsOutline && line >= 0 && line < gh) {
             for (int x = 0; x < gw; ++x) {
                 unsigned char edge = 0;
                 for (int y = std::max(line - 2, 0); y <= line; ++y) edge = std::max(edge, glow.at(x, y));
@@ -666,8 +668,8 @@ void drawGlassOutline(cairo_t *cr, double width, double height, double bodyRadiu
                       const GlassGeometry &geometry, const GlassPaint &glass, double minSideStop,
                       const PathFn &appendPath,
                       const PathFn &appendBodyPath, const PathFn *appendRimPath, double glowLine,
-                      int rowTop, int rowCount, bool bell, const BellShape &bellShape) {
-    const double innerEdge = glassInnerEffectEdge(glass.outerWidth);
+                      int rowTop, int rowCount, bool bell, const BellShape &bellShape, double innerEdge,
+                      double ringInset) {
     const std::pair<double, double> pairs[2] = {{glass.deepDepth, glass.deepLight},
                                                 {glass.rimDepth, glass.rimLight}};
     if (appendRimPath && bell
@@ -679,8 +681,10 @@ void drawGlassOutline(cairo_t *cr, double width, double height, double bodyRadiu
     else
         paintPlusLighterPairs(cr, width, height, bodyRadius, geometry, innerEdge, pairs, appendPath,
                               appendBodyPath);
-    if (glass.outerPlusDarker) paintPlusDarkerOuterRing(cr, width, bodyRadius, glass, minSideStop, appendPath);
-    else paintLegacyOuterRing(cr, glass, appendPath);
+    if (glass.outerPlusDarker)
+        paintPlusDarkerOuterRing(cr, width, bodyRadius, glass, minSideStop, appendPath, ringInset);
+    else
+        paintLegacyOuterRing(cr, glass, appendPath, ringInset);
 }
 
 } // namespace
@@ -866,7 +870,12 @@ void paint(cairo_t *cr, double width, double height, const Shape &rawShape, cons
                    arrowOffset);
     };
     const bool continuous = style.continuousArrowLight && arrow;
-    const double innerEdge = glassInnerEffectEdge(style.glass.outerWidth);
+    // The ring's path, stroked at its width, and where the light begins: astride
+    // the edge with the light half a ring in from it, or (ringInside) a band in
+    // from the edge with the light starting where it ends.
+    const double ringInset = style.ringInside ? shape.inset + style.glass.outerWidth / 2.0 : style.glass.outerWidth;
+    const double innerEdge = style.ringInside ? shape.inset + style.glass.outerWidth
+                                              : glassInnerEffectEdge(style.glass.outerWidth);
     // The glow's outermost band sits on the body line at the inner edge.
     const double glowLine = height - shape.arrowHeight - std::max(innerEdge, shape.inset);
     // The helper passes the requested radius (not the clamped body radius) to
@@ -882,7 +891,9 @@ void paint(cairo_t *cr, double width, double height, const Shape &rawShape, cons
         continuous ? &rimPath : nullptr, glowLine, rowTop, rowCount, style.bellRim,
         BellShape{style.bellEnds, style.sideRim, style.sideRimMiddle, style.sideRimCurve, style.glowFalloff,
                   {style.lightRgba[0] * style.lightRgba[3], style.lightRgba[1] * style.lightRgba[3],
-                   style.lightRgba[2] * style.lightRgba[3]}});
+                   style.lightRgba[2] * style.lightRgba[3]},
+                  style.pointerGlowFollowsOutline},
+        innerEdge, ringInset);
 }
 
 void render(QImage &image, double width, double height, double scale, const Shape &shape,

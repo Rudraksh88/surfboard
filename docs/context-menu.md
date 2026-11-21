@@ -93,8 +93,13 @@ The marked root uses Kvantum's detached-menu geometry via
 `WA_X11NetWmWindowTypeMenu`, while keeping its Wayland layer surface. This also
 removes the native shadow inset from row painting: Kvantum restores outlines
 over separators and hovered rows, and using its old inset there would draw
-stray vertical edges inside the pointed body. Submenus retain their native
-popup geometry and shadows. For a submenu of a pointed root, the helper removes
+stray vertical edges inside the pointed body. That geometry is the whole
+surface, so the root also publishes its body (inside the shadow margin,
+`bodyInset` and the pointer) as the `_kv_menu_body` property, a `QRect` in its
+own coordinates. Kvantum reads it only to place and round a highlight
+(`drawMenuHighlight`), so that `menu_highlight_concentric` nests the
+highlight's corners in the body's; its outline restoration is unaffected.
+Submenus retain their native popup geometry and shadows. For a submenu of a pointed root, the helper removes
 whatever of Kvantum's parent-shadow compensation the root's own shadow margin
 doesn't cover from the Wayland popup anchor, using the style's reported shadow
 margin for the opening side (nothing, when the root casts the theme's

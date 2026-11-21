@@ -739,6 +739,22 @@ public:
         return img;
     }
 
+    // Where the body is, for Kvantum, which shapes a highlight after the menu
+    // it sits in (its "menu_highlight_concentric" nests the highlight's
+    // corners in the menu's) and can't tell the body from the surface, which
+    // also holds the shadow margin and the pointer. Its body is the rounded
+    // rectangle of bodyOutline(), without the pointer below it.
+    void publishBodyRect()
+    {
+        const int m = shadowMargin();
+        const qreal inset = PointedMenu::bodyInset;
+        const QRect body(QPoint(qRound(m + inset), qRound(m + inset)),
+                         QPoint(qRound(width() - m - inset) - 1,
+                                qRound(height() - m - arrow.height - inset) - 1));
+        if (property("_kv_menu_body").toRect() != body)
+            setProperty("_kv_menu_body", body);
+    }
+
     void paintPointedFrame()
     {
         if (!PointedMenu::Style::pointed(this))
@@ -746,6 +762,7 @@ public:
         const auto &frame = this->frame();
         const int m = shadowMargin();
         const auto outer = bodyOutline();
+        publishBodyRect();
         refreshFrameImages();
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);

@@ -53,6 +53,9 @@
 
 #include "menuzone.h"
 #include "pointedmenu.h"
+#include "tooltippaint.h"
+#include <QDBusConnection>
+#include <QDBusMessage>
 #include <KWindowEffects>
 #include <QWindow>
 
@@ -546,23 +549,92 @@ public:
         hoverDebug(QStringLiteral("zone %1").arg(QString::fromUtf8(line)));
     }
 
+    // The glass body (Frame::glass) as tooltippaint renders it: the Grid
+    // panel's painter with its pointer, fed the Kvantum theme's glass keys, so
+    // the root wears the glass Kvantum draws on its submenus. Its light is
+    // added past the fill's alpha, so it is copied onto the cleared surface
+    // rather than composited. Cached until the size, scale or arrow move:
+    // every hover repaints the frame.
+    QImage m_glass;
+    QSize m_glassSize;
+    qreal m_glassScale = 0;
+    qreal m_glassArrow = std::numeric_limits<qreal>::quiet_NaN();
+
+    void paintGlassFrame(QPainter &painter, const PointedMenu::Frame &frame)
+    {
+        const qreal scale = devicePixelRatioF();
+        if (m_glass.isNull() || m_glassSize != size() || m_glassScale != scale || m_glassArrow != arrowCenter) {
+            tooltip::Shape shape;
+            shape.radius = frame.radius;
+            shape.k = frame.k;
+            shape.arrowHeight = arrow.height;
+            shape.arrowHalf = arrow.half;
+            shape.shoulder = arrow.shoulder;
+            shape.tipRadius = arrow.tipRadius;
+            shape.inset = PointedMenu::bodyInset;
+            tooltip::Paint paint;
+            paint.outline = tooltip::OutlineStyle::Glass;
+            paint.fillRgb[0] = frame.fill.redF();
+            paint.fillRgb[1] = frame.fill.greenF();
+            paint.fillRgb[2] = frame.fill.blueF();
+            paint.fillOpacity = frame.fill.alphaF();
+            paint.glass.deepDepth = frame.glowDepth;
+            paint.glass.deepLight = frame.glowLight;
+            paint.glass.rimDepth = frame.rimDepth;
+            paint.glass.rimLight = frame.rimLight;
+            paint.glass.outerWidth = frame.outerWidth;
+            paint.glass.outerOpacity = frame.outerWidth > 0 ? frame.outer.alphaF() : 0.0;
+            paint.glass.outerPlusDarker = true;
+            paint.glass.outerCenterStrength = frame.outerCenterStrength;
+            paint.glass.outerCornerReach = frame.outerCornerReach;
+            // The Grid panel's rules: light through the pointer, the plate's
+            // corners and ring, Rex's bell light.
+            paint.continuousArrowLight = true;
+            paint.plateRules = true;
+            paint.bellRim = true;
+            paint.bellEnds = frame.bellEnds;
+            paint.sideRim = frame.sideRim;
+            paint.sideRimMiddle = frame.sideRimMiddle;
+            paint.sideRimCurve = frame.sideRimCurve;
+            paint.glowFalloff = frame.glowFalloff;
+            paint.lightRgba[0] = frame.light.redF();
+            paint.lightRgba[1] = frame.light.greenF();
+            paint.lightRgba[2] = frame.light.blueF();
+            paint.lightRgba[3] = frame.light.alphaF();
+            tooltip::render(m_glass, width(), height(), scale, shape, paint, arrowCenter - width() / 2.0);
+            m_glass.setDevicePixelRatio(scale);
+            m_glassSize = size();
+            m_glassScale = scale;
+            m_glassArrow = arrowCenter;
+        }
+        painter.save();
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.drawImage(QPointF(0, 0), m_glass);
+        painter.restore();
+    }
+
     void paintPointedFrame()
     {
         if (!PointedMenu::Style::pointed(this))
             return;
         const auto *pointedStyle = static_cast<const PointedMenu::Style *>(style());
         const auto &frame = pointedStyle->frame;
-        const auto outer = PointedMenu::outline(size(), arrow, frame.radius, arrowCenter);
-        const auto inner = PointedMenu::outline(size(), arrow, frame.radius, arrowCenter, 2);
+        const auto outer = PointedMenu::outline(size(), arrow, frame.radius, arrowCenter,
+                                                PointedMenu::bodyInset, frame.k);
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setBrush(frame.fill);
-        painter.setPen(frame.outerWidth > 0 ? QPen(frame.outer, frame.outerWidth) : QPen(Qt::NoPen));
-        painter.drawPath(outer.path);
-        if (frame.innerWidth > 0) {
-            painter.setBrush(Qt::NoBrush);
-            painter.setPen(QPen(frame.inner, frame.innerWidth));
-            painter.drawPath(inner.path);
+        if (frame.glass) {
+            paintGlassFrame(painter, frame);
+        } else {
+            const auto inner = PointedMenu::outline(size(), arrow, frame.radius, arrowCenter, 2, frame.k);
+            painter.setBrush(frame.fill);
+            painter.setPen(frame.outerWidth > 0 ? QPen(frame.outer, frame.outerWidth) : QPen(Qt::NoPen));
+            painter.drawPath(outer.path);
+            if (frame.innerWidth > 0) {
+                painter.setBrush(Qt::NoBrush);
+                painter.setPen(QPen(frame.inner, frame.innerWidth));
+                painter.drawPath(inner.path);
+            }
         }
         if (windowHandle()) {
             windowHandle()->setMask(QRegion(outer.path.toFillPolygon().toPolygon()));
@@ -815,6 +887,22 @@ static void reportAndDestroy(MenuSession *s)
     delete s;
 }
 
+// Hand the blur effect the exponent of the theme's corners for this helper's
+// class, so it masks the pointed root -- and the submenus, with its
+// MenuSquircle -- with the curve they are painted with. Kind "inherit" keeps
+// the class's mask kinds: the submenus share the class and must not become
+// pointed. Sent on every pointed show, without waiting, so a restarted effect
+// (which forgets published shapes) is caught up by the next menu.
+static void publishCornerExponent(qreal k)
+{
+    QDBusMessage call = QDBusMessage::createMethodCall(
+        QStringLiteral("org.kde.KWin"), QStringLiteral("/org/kde/KWin/Effects/BetterBlurDX"),
+        QStringLiteral("org.kde.KWin.Effects.BetterBlurDX"), QStringLiteral("setSurfaceShape"));
+    call << QStringLiteral("surfboard-menu") << QStringLiteral("inherit") << -1.0
+         << double(PointedMenu::squircleExponent(k)) << -1.0 << -1.0;
+    QDBusConnection::sessionBus().send(call);
+}
+
 static void showMenu(const QJsonObject &spec)
 {
     if (g_session)
@@ -833,6 +921,8 @@ static void showMenu(const QJsonObject &spec)
         qApp->setStyle(new PointedMenu::Style(qApp->style(), frame));
         g_pointedStyleInstalled = true;
     }
+    if (pointed)
+        publishCornerExponent(static_cast<const PointedMenu::Style *>(qApp->style())->frame.k);
 
     auto *s = new MenuSession;
     g_session = s;

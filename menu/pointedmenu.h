@@ -41,11 +41,24 @@ struct Outline {
     qreal arrowExtent;
 };
 
+// A circle's cubic corner handle; a larger k is the dock's squircle.
+inline constexpr qreal circleK = 0.5522847498;
+
+// The superellipse exponent the blur effect masks a corner with for a cubic
+// corner of handle k (their midpoints meet), as the dock maps its plate's k
+// and Kvantum its "menu_squircle_k". 2 for a circle.
+inline qreal squircleExponent(qreal k)
+{
+    const qreal mid = (4 + 3 * k) / 8;
+    return mid <= 0.7072 ? 2.0 : std::min(8.0, -std::log(2.0) / std::log(mid));
+}
+
 // The same joint shoulder/tip flank budget and circular tip fillet as
 // surfboard-tooltip.rs and thumbnailer/popup.qml. Insets deliberately remain
 // 1/2px, including at the tip, so the shared screen-bottom anchor is exact.
+// Corners take the theme's squircle handle `k` (tooltippaint's appendPath).
 inline Outline outline(QSizeF size, const Arrow &a, qreal radius, qreal rawCenter,
-                       qreal inset = bodyInset)
+                       qreal inset = bodyInset, qreal k = circleK)
 {
     const qreal left = inset, top = inset;
     const qreal right = std::max(left, size.width() - inset);
@@ -62,8 +75,7 @@ inline Outline outline(QSizeF size, const Arrow &a, qreal radius, qreal rawCente
     const qreal extent = a.height > 0 ? half + shoulder : 0;
     const qreal low = left + r + extent + 2, high = right - r - extent - 2;
     const qreal cx = low <= high ? std::clamp(rawCenter, low, high) : (left + right) / 2;
-    constexpr qreal kappa = 0.5522847498;
-    const qreal hd = r * kappa;
+    const qreal hd = r * k;
     QPainterPath p;
     p.moveTo(left + r, top);
     p.lineTo(right - r, top);
@@ -122,6 +134,19 @@ struct Frame {
     qreal innerWidth = 0.8;
     qreal radius = 10;
     int padding = 8;
+    // "menu_squircle_k": the corners' cubic handle, a circle by default.
+    qreal k = circleK;
+    // "menu_outline_style=glass": the body is painted as Kvantum paints a
+    // glass menu, with the dock's own glass painter (tooltippaint), from the
+    // theme's "menu_glass_*" keys; defaults are Kvantum's. The ring is the
+    // outer outline: its width, and its colour's alpha as its opacity.
+    bool glass = false;
+    qreal glowDepth = 30.7, glowLight = 0.04, glowFalloff = 2.5;
+    qreal rimDepth = 1, rimLight = 0.328;
+    qreal sideRim = 0.35, sideRimMiddle = 0.15, sideRimCurve = 1;
+    qreal bellEnds = 0.7;
+    qreal outerCenterStrength = 0.45, outerCornerReach = 0.3;
+    QColor light = Qt::white;
 
     // Rancho's custom menu frame uses CSS #RRGGBBAA colors. Reuse its active
     // Kvantum theme values; themes without these extensions use popup defaults.
@@ -165,6 +190,21 @@ struct Frame {
         frame.innerWidth = metric("menu_inner_outline_width", frame.innerWidth, 4);
         frame.radius = metric("menu_radius", frame.radius, 64);
         frame.padding = std::max(4, qRound(metric("menu_top_inset", frame.padding, 32)));
+        frame.k = std::clamp(metric("menu_squircle_k", frame.k, 0.95), circleK, 0.95);
+        frame.glass = settings.value(QStringLiteral("menu_outline_style")).toString().trimmed()
+                          .compare(QLatin1String("glass"), Qt::CaseInsensitive) == 0;
+        frame.glowDepth = metric("menu_glass_glow_depth", frame.glowDepth, 64);
+        frame.glowLight = metric("menu_glass_glow_light", frame.glowLight, 1);
+        frame.glowFalloff = metric("menu_glass_glow_falloff", frame.glowFalloff, 16);
+        frame.rimDepth = metric("menu_glass_rim_depth", frame.rimDepth, 12);
+        frame.rimLight = metric("menu_glass_rim_light", frame.rimLight, 1);
+        frame.sideRim = metric("menu_glass_side_rim", frame.sideRim, 1);
+        frame.sideRimMiddle = metric("menu_glass_side_rim_middle", frame.sideRimMiddle, 1);
+        frame.sideRimCurve = std::max(0.1, metric("menu_glass_side_rim_curve", frame.sideRimCurve, 8));
+        frame.bellEnds = metric("menu_glass_bell_ends", frame.bellEnds, 1);
+        frame.outerCenterStrength = metric("menu_glass_outer_center_strength", frame.outerCenterStrength, 1);
+        frame.outerCornerReach = metric("menu_glass_outer_corner_reach", frame.outerCornerReach, 1);
+        frame.light = color("menu_glass_color", frame.light);
         return frame;
     }
 };

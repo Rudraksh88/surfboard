@@ -30,6 +30,12 @@ ShaderEffect {
     // Dual keeps circular corners, as the painter does.
     readonly property real dual: TooltipStyle.outlineStyle === "glass" ? 0 : 1
     property real cornerExponent: dual ? 2 : -1 / Math.log2(0.5 + 0.375 * TooltipStyle.cornerRatio)
+    // Continuous caps (glassblob.frag capsuleDistance): a corner reaching
+    // capReach radii along the long side, its exponent easing from
+    // cornerExponent at the end to capJunctionExponent there. The defaults
+    // draw plain p-norm corners.
+    property real capReach: 1
+    property real capJunctionExponent: cornerExponent
     readonly property color outerColor: TooltipStyle.outerOutlineColor
     readonly property color innerColor: TooltipStyle.withAlpha(TooltipStyle.innerOutlineColor, 0.2)
     readonly property real inset: TooltipStyle.inset
@@ -65,5 +71,7 @@ ShaderEffect {
     property real sideRimCurve: 1
     property real bellFalloff: 2.5
     property color lightColor: "white"
+    // Logical px by which the first capsule is drawn inside `first`.
+    property real firstInset: 0
     fragmentShader: "qrc:/surfboard/stacks/glassblob.frag.qsb"
 }

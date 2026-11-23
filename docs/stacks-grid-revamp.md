@@ -1091,3 +1091,65 @@ Left as they are:
 max 12; user values: 0.899, max 9). Rig runs: `grid-rig/pillglass-base1`
 and `pillglass-final2` (the real Grid, the user's config), and
 `iconglass/runs/pillscene-2` to `pillscene-7` (scratch scene).
+
+### Continuous caps and a lighter ring (2026-11-24)
+
+After `fc074a8` the user found the rim and the dark ring a little too sharp
+("I can see what makes up the glass"), the ring too dark, and a small sharp
+shoulder where a cap meets the top and bottom, against Safari's back/forward
+pill, which looks puffed in the middle and tapered at the caps.
+
+Measured on Safari's back/forward pill (147 × 72 at 2x, R = 36): its top and
+bottom edges follow a circle out to about 0.6 R from the end, then ease into
+the straight edge over a tail reaching about 1.3 R, where a circle stops at
+1.0 R. The 1.95 exponent made that junction worse, its curvature spiking at
+the tangent point.
+
+A corner box reaching c R along the long side, its exponent easing from
+n_end at the tip to n_junction at the side, first fitted that pill and the
+address field at c 1.48, n_end 1.95, n_junction 3.1. Built, its caps came
+to a point (user): stretched 1.48 times at 1.95, the tip's radius of
+curvature is 0.68 R. The 2x crop was too coarse for the tip, and its ring and
+rim biased the edge. Refitted on full-resolution macOS 26 pills (the Notes
+toolbar's, R 104, both caps; a tab pill, R 94; 1,515 edge points, with the
+edge detector's constant offset fitted out), the caps are:
+- round at the tip (within 0.002 R of a circle for the first 30 degrees);
+- 1.2 to 1.5% R inside the circle across the shoulders (45 to 90 degrees);
+- 0.036, 0.023, 0.010 and 0.005 R below the top line at 0.8, 0.9, 1.0 and
+  1.1 R, fading out by about 1.3 R.
+
+c 1.18, n_end 2.05, n_junction 2.25 fits them (rms 0.0065 R; a circle 0.0089,
+the pointed fit 0.0086, the tooltip's 2.18 more): a round tip, shoulders 0.9
+to 1.7% R inside the circle, and a tail of 0.018, 0.007 and 0.001 R at 0.9,
+1.0 and 1.1 R that ends at 1.18 R.
+
+- `capsuleDistance` (glassblob.frag, mirrored in SplitMotion.js and the
+  split-motion tests) takes `capReach` and `capJunctionExponent`; its
+  distance is the corner's level set (f − 1) / |∇f|. With the defaults (1
+  and cornerExponent) it is the old formula, so other GlassBlobs and
+  `GlassBlobTest` are unchanged (defaults mean 0.424, max 12; user values
+  0.904, max 9). A capsule too short for the reach eases back to plain
+  corners, so the round folder button stays round (within 0.25 px of a
+  circle).
+- At rest the folder's round capsule would stand a fraction of a px out of
+  the pill's new shoulders and bring the old shoulder back on the left.
+  SplitMotion now reports `folderInset`, 0.5 px at rest and 0 once the
+  folder has left the pill, and the shader draws the folder that far inside
+  its rectangle. Only the drawing: the motion's geometry keeps both caps the
+  same size, which its fillet and flat-waist sums assume (an inset in the
+  geometry broke them).
+- The ring's opacity is 0.4 (user: grey rather than dark; kept black-over,
+  not a probed plus-darker).
+- Softer edges were tried and dropped (user, with the round caps): an
+  `edgeSoftness` widening the rim's and the ring's pixel footprint by 1
+  logical px took the top rim from 60, 25 to 50, 35 (code values per device
+  row). The rim and the ring are as crisp as in `fc074a8`.
+
+Tests: split-motion gains four (the shader copy and SplitMotion agree; the
+top edge within 0.01 R of the full-resolution pills, a round tip and the
+round button; at rest the folder inside the pill; the split never lifts the
+outline and keeps a rounded junction, with the continuous caps). Rig:
+`iconglass/runs/pillscene-8` and `pillscene-9` (scratch scene; the pointed
+and round fits against Apple's pills) and `grid-rig/pillglass-final3` and
+`pillglass-final4` (the real Grid, pointed and round). Not checked frame by
+frame: the split's motion with the new caps.

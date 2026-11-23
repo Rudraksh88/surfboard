@@ -62,15 +62,51 @@ layout(std140, binding = 0) uniform buf {
     float sideRimCurve;
     float bellFalloff;
     vec4 lightColor;
+    // The caps' continuous curve (capsuleDistance): their reach along the long
+    // side in radii and the exponent where they meet it; 1 and cornerExponent:
+    // plain p-norm corners.
+    float capReach;
+    float capJunctionExponent;
+    // Logical px by which the first capsule is drawn inside its rectangle
+    // (SplitMotion's folderInset).
+    float firstInset;
 };
 
+// A capsule's signed distance. Its caps are p-norm corners of the radius with
+// exponent cornerExponent; with capReach > 1 (the Grid header's pill, after
+// Apple's continuous capsules) a corner reaches capReach radii along the long
+// side and its exponent eases from cornerExponent at the end to
+// capJunctionExponent where it meets that side, so the curvature fades out
+// there instead of stopping at a tangent point. Such a corner's distance is
+// its level set's (f - 1) / |grad f|: exact on the outline, close nearby.
+// SplitMotion.js mirrors this.
 float capsuleDistance(vec2 p, vec4 rect) {
     vec2 halfSize = rect.zw * 0.5;
     float radius = min(halfSize.x, halfSize.y);
-    vec2 q = abs(p - rect.xy - halfSize) - halfSize + radius;
-    vec2 outside = max(q, vec2(0.0));
-    float corner = pow(pow(outside.x, cornerExponent) + pow(outside.y, cornerExponent), 1.0 / cornerExponent);
-    return corner + min(max(q.x, q.y), 0.0) - radius;
+    vec2 c = abs(p - rect.xy - halfSize);
+    if (capReach <= 1.0 && capJunctionExponent == cornerExponent) {
+        vec2 q = c - halfSize + radius;
+        vec2 outside = max(q, vec2(0.0));
+        float corner = pow(pow(outside.x, cornerExponent) + pow(outside.y, cornerExponent), 1.0 / cornerExponent);
+        return corner + min(max(q.x, q.y), 0.0) - radius;
+    }
+    // The long side along x.
+    bool wide = halfSize.x >= halfSize.y;
+    vec2 h = wide ? halfSize : halfSize.yx;
+    vec2 a = wide ? c : c.yx;
+    vec2 box = vec2(min(radius * capReach, h.x), radius);
+    // A capsule too short for the reach eases back to plain corners (a round
+    // button stays round).
+    float stretch = capReach > 1.0 ? clamp((box.x / radius - 1.0) / (capReach - 1.0), 0.0, 1.0) : 0.0;
+    vec2 q = a - h + box;
+    if (q.x <= 0.0 && q.y <= 0.0) return max(q.x - box.x, q.y - box.y);
+    vec2 u = max(q, vec2(0.0)) / box;
+    float t = atan(u.y, u.x) * 0.636619772;   // 0 at the end, 1 at the long side
+    float junction = mix(cornerExponent, capJunctionExponent, stretch);
+    float n = mix(cornerExponent, junction, t * t * (3.0 - 2.0 * t));
+    float f = pow(pow(u.x, n) + pow(u.y, n), 1.0 / n);
+    vec2 g = pow(f, 1.0 - n) * pow(u, vec2(n - 1.0)) / box;
+    return (f - 1.0) / max(length(g), 1e-6);
 }
 
 // Straight-edge pixel coverage of distance < 0, as in thumbnail.frag.
@@ -231,7 +267,7 @@ float smoothUnion(float a, float b, float k) {
 
 void main() {
     vec2 p = qt_TexCoord0 * itemSize;
-    float a = capsuleDistance(p, first);
+    float a = capsuleDistance(p, first) + firstInset;
     float b = second.z > 0.0 ? capsuleDistance(p, second) : 1e5;
     float plain = min(a, b);
     float d = min(plain, bridgeDistance(p));

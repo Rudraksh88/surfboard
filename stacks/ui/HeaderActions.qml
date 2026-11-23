@@ -65,7 +65,8 @@ Item {
     // Spring state, stepped by the frame clock while anything moves; `frame`
     // re-evaluates the shapes after each step.
     readonly property var geometry: ({ width: width, pill: pillWidth, size: size, field: fieldWidth,
-                                       exponent: glass.cornerExponent })
+                                       exponent: glass.cornerExponent, reach: glass.capReach,
+                                       junction: glass.capJunctionExponent })
     property var motion: null
     property bool moving: false
     property int frame: 0
@@ -118,6 +119,8 @@ Item {
         width: actions.width + bleedX * 2; height: actions.height + bleedY * 2
         fillColor: GridStyle.pillFillColor
         cornerExponent: GridStyle.pillCornerExponent
+        capReach: GridStyle.pillCapReach
+        capJunctionExponent: GridStyle.pillCapJunctionExponent
         // The Grid panel's light (PlatePanel.qml), with the pill's own glass.
         bellRim: 1
         rimDepth: GridStyle.pillRimDepth
@@ -134,6 +137,7 @@ Item {
         bridgeRadius: span.radius
         melt: actions.shape.melt
         meltRadius: actions.shape.meltRadius
+        firstInset: actions.shape.folderInset
         neckY: actions.shape.neckY + bleedY
     }
     // Rendered only into HeaderBackdrop's mask.
@@ -142,10 +146,13 @@ Item {
         visible: false
         coverageOnly: 1
         cornerExponent: glass.cornerExponent
+        capReach: glass.capReach
+        capJunctionExponent: glass.capJunctionExponent
         x: glass.x; y: glass.y; width: glass.width; height: glass.height
         first: glass.first; second: glass.second
         bridge: glass.bridge; bridgeRadius: glass.bridgeRadius
         melt: glass.melt; meltRadius: glass.meltRadius; neckY: glass.neckY
+        firstInset: glass.firstInset
     }
 
     // Open in file manager: the folder capsule (the pill's left end at rest).

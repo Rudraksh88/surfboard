@@ -92,17 +92,22 @@ QtObject {
     // about 6 pt, the bell light's caps fading out at mid-height, and a dark
     // ring across the caps' middles that is gone along the top and bottom.
     readonly property color pillFillColor: Qt.rgba(1, 1, 1, 0.1)
-    // Its caps' p-norm exponent (GlassBlob.cornerExponent): Safari's address
-    // field fits 1.95, a touch rounder than a circle (2); the tooltip's
-    // corner (k 0.6073, 2.18) read boxy on the pill.
-    readonly property real pillCornerExponent: 1.95
+    // Its caps (GlassBlob): Apple's continuous capsule, fitted to the macOS 26
+    // Notes toolbar and tab pills at full resolution. Each cap is round at its
+    // tip, sits up to 1.7% of the radius inside a circle across its shoulders
+    // and eases into the top and bottom over 1.18 radii: its exponent goes from
+    // 2.05 at the tip to 2.25 where it meets them. The tooltip's corner (k
+    // 0.6073, 2.18 everywhere) read boxy; a reach of 1.48 at 1.95 pointed.
+    readonly property real pillCornerExponent: 2.05
+    readonly property real pillCapReach: 1.18
+    readonly property real pillCapJunctionExponent: 2.25
     readonly property real pillRimDepth: 0.8
     readonly property real pillRimLight: 0.24
     readonly property real pillGlowDepth: 8
     readonly property real pillGlowLight: 0.07
     readonly property real pillGlowFalloff: 3.5
     readonly property real pillRingWidth: 0.75
-    readonly property real pillRingOpacity: 0.6
+    readonly property real pillRingOpacity: 0.4
     readonly property real pillRingCenterStrength: 0
     // Scroll edges (ScrollEdges.qml): content under the header blurs to this
     // Gaussian sigma and fades to this opacity at the panel's top, over this

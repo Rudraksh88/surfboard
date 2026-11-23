@@ -2,9 +2,10 @@
 // a search field, and merging back. Pure functions over a small state object,
 // so the motion can be stepped by a frame clock or by tests.
 //
-// Geometry `g`: { width, pill, size, field, exponent } in logical px; the
-// exponent is the glass corner's (GlassBlob.cornerExponent; the user's glass
-// if absent). At rest closed, the folder capsule lies inside the pill (union
+// Geometry `g`: { width, pill, size, field, exponent, reach, junction } in
+// logical px; the exponent is the glass corner's (GlassBlob.cornerExponent; the
+// user's glass if absent), reach and junction its continuous caps'
+// (GlassBlob.capReach, capJunctionExponent; plain corners if absent). At rest closed, the folder capsule lies inside the pill (union
 // = pill); at rest open, it sits at x 0 and the field fills the right `field`
 // px.
 //
@@ -53,6 +54,11 @@ var mergeGap = 14;            // closing: the facing sides swell below this gap
 var snapKick = 12;            // wobble velocity from a snap
 var stretchPerSpeed = 1 / 2600;
 var maxStretch = 0.16;
+// With continuous caps the folder's round capsule would stand a fraction of a
+// px out of the pill's caps at rest: it is drawn this far inside its outline
+// (`folderInset`, the shader's firstInset) until it leaves the pill. Only the
+// drawing: the motion's geometry keeps both caps the same size.
+var restInset = 0.5;
 var wobbleSquash = 0.1;
 var fieldRecoil = 5;          // px the field's end gives with the wobble
 var maxStep = 1 / 240;        // integration substep (s)
@@ -162,14 +168,35 @@ function settle(s, open, g) {
 
 function rect(x, y, w, h) { return { x: x, y: y, width: w, height: h }; }
 
-// The glass capsule distance (glassblob.frag): p-norm corners with the
-// tooltip's corner exponent (the user's glass unless the geometry says).
-function capsuleDistance(px, py, r, e) {
+// The glass capsule distance (glassblob.frag capsuleDistance) with the
+// geometry's corner: p-norm corners with its exponent (the user's glass unless
+// it says), or continuous caps reaching `reach` radii along the long side, the
+// exponent easing to `junction` where they meet it.
+function capsuleDistance(px, py, r, g) {
+    var e = g.exponent || defaultExponent, reach = g.reach || 1;
+    var junctionEnd = g.junction || e;
     var hx = r.width / 2, hy = r.height / 2, rad = Math.min(hx, hy);
-    var qx = Math.abs(px - r.x - hx) - hx + rad, qy = Math.abs(py - r.y - hy) - hy + rad;
-    var ox = Math.max(qx, 0), oy = Math.max(qy, 0);
-    var corner = ox === 0 && oy === 0 ? 0 : Math.pow(Math.pow(ox, e) + Math.pow(oy, e), 1 / e);
-    return corner + Math.min(Math.max(qx, qy), 0) - rad;
+    var cx = Math.abs(px - r.x - hx), cy = Math.abs(py - r.y - hy);
+    if (reach <= 1 && junctionEnd === e) {
+        var qx0 = cx - hx + rad, qy0 = cy - hy + rad;
+        var ox = Math.max(qx0, 0), oy = Math.max(qy0, 0);
+        var corner = ox === 0 && oy === 0 ? 0 : Math.pow(Math.pow(ox, e) + Math.pow(oy, e), 1 / e);
+        return corner + Math.min(Math.max(qx0, qy0), 0) - rad;
+    }
+    var wide = hx >= hy;
+    var lx = wide ? hx : hy, ly = wide ? hy : hx, ax = wide ? cx : cy, ay = wide ? cy : cx;
+    var bx = Math.min(rad * reach, lx), by = rad;
+    var stretch = reach > 1 ? Math.max(0, Math.min(1, (bx / rad - 1) / (reach - 1))) : 0;
+    var qx = ax - lx + bx, qy = ay - ly + by;
+    if (qx <= 0 && qy <= 0) return Math.max(qx - bx, qy - by);
+    var ux = Math.max(qx, 0) / bx, uy = Math.max(qy, 0) / by;
+    var t = Math.atan2(uy, ux) * 2 / Math.PI;
+    var junction = e + (junctionEnd - e) * stretch;
+    var n = e + (junction - e) * t * t * (3 - 2 * t);
+    var f = Math.pow(Math.pow(ux, n) + Math.pow(uy, n), 1 / n);
+    var k = Math.pow(f, 1 - n);
+    var gx = k * Math.pow(ux, n - 1) / bx, gy = k * Math.pow(uy, n - 1) / by;
+    return (f - 1) / Math.max(Math.sqrt(gx * gx + gy * gy), 1e-6);
 }
 
 // Quadratic polynomial smooth minimum: a blend of radius k. Of the usual
@@ -182,9 +209,9 @@ function smin(a, b, k) {
 
 // The field blend's signed waist at radius k: its half-height at the middle
 // of the caps' gap, or, parted, minus how far that point lies outside.
-function fieldWaist(c, caps, k, e, cy) {
+function fieldWaist(c, caps, k, g, cy) {
     var xm = (caps.x1 + caps.r1 + caps.x2 - caps.r2) / 2;
-    var at = function (y) { return smin(capsuleDistance(xm, y, c.folder, e), capsuleDistance(xm, y, c.field, e), k); };
+    var at = function (y) { return smin(capsuleDistance(xm, y, c.folder, g), capsuleDistance(xm, y, c.field, g), k); };
     var mid = at(cy);
     if (mid > 0) return -mid;
     var lo = 0, hi = Math.min(c.folder.height, c.field.height) / 2 + 2;
@@ -196,12 +223,12 @@ function fieldWaist(c, caps, k, e, cy) {
 }
 
 // The field radius giving a waist w (the waist grows with the radius).
-function fieldRadiusFor(c, caps, w, e, cy) {
+function fieldRadiusFor(c, caps, w, g, cy) {
     var lo = 0, hi = 4 * (caps.x2 - caps.x1) + 8;
-    if (fieldWaist(c, caps, lo, e, cy) >= w) return 0;
+    if (fieldWaist(c, caps, lo, g, cy) >= w) return 0;
     for (var i = 0; i < 28; i++) {
         var m = (lo + hi) / 2;
-        if (fieldWaist(c, caps, m, e, cy) < w) lo = m; else hi = m;
+        if (fieldWaist(c, caps, m, g, cy) < w) lo = m; else hi = m;
     }
     return (lo + hi) / 2;
 }
@@ -312,7 +339,7 @@ function shapes(s, g) {
     var bridge = { x1: caps.x1, x2: caps.x2, x: 0, height: 0, radius: 0 };
     var waist = waistOf(s, g);
     var gap = caps.x2 - caps.x1 - caps.r1 - caps.r2;
-    var e = g.exponent || defaultExponent, cy = g.size / 2;
+    var cy = g.size / 2;
     var melt = 0, meltRadius = 0;
     if (caps.x2 - caps.x1 > 1e-3) {
         if (waist > 0) {
@@ -327,7 +354,7 @@ function shapes(s, g) {
             // lift the shoulders a little; the shader clips it to the pill's
             // own top and bottom lines.)
             if (waist >= 0) {
-                meltRadius = fieldRadiusFor(c, caps, waist, e, cy);
+                meltRadius = fieldRadiusFor(c, caps, waist, g, cy);
             } else if (gap > 0) {
                 // Parted: the radius drawing this waist, exactly (see
                 // waistOf); one no wider than the gap adds nothing.
@@ -341,6 +368,7 @@ function shapes(s, g) {
         folder: c.folder, field: c.field, bridge: bridge, neckY: g.size / 2, waist: waist,
         melt: melt, meltRadius: meltRadius,
         folderScaleX: c.sx, folderScaleY: c.sy,
+        folderInset: (g.reach || 1) > 1 ? restInset * (1 - smoothstep(-6, 6, gapOf(s, g))) : 0,
         progress: closedX > 0 ? (closedX - s.folder) / closedX : 1
     };
 }

@@ -7,26 +7,45 @@ vm.runInContext(readFileSync(`${__dirname}/ui/SplitMotion.js`, 'utf8'), motion);
 
 // The Grid header's actions: 44 px folder, 8 px gap, 260 px field, 100 px pill.
 const g = { width: 312, pill: 100, size: 44, field: 260 };
+// The same with the pill's continuous caps (GridStyle.pillCornerExponent,
+// pillCapReach, pillCapJunctionExponent).
+const gc = { ...g, exponent: 2.05, reach: 1.18, junction: 2.25 };
 
 // Step at `hz` for `seconds`, calling `visit(state, time)` after each frame.
-function run(state, open, hz, seconds, visit) {
+function run(state, open, hz, seconds, visit, geo = g) {
     const frames = Math.round(hz * seconds);
     for (let i = 1; i <= frames; i++) {
-        motion.step(state, 1 / hz, open, g);
+        motion.step(state, 1 / hz, open, geo);
         if (visit) visit(state, i / hz);
     }
     return state;
 }
 
-// The outline, from a JS copy of glassblob.frag's distance field (p-norm
-// capsules, the fillet-arc bridge, melting into the field blend).
-const exponent = -1 / Math.log2(0.5 + 0.375 * 0.6073);
-function capsuleDistance(px, py, r) {
+// The outline, from a JS copy of glassblob.frag's distance field (p-norm or
+// continuous capsules, the fillet-arc bridge, melting into the field blend).
+const defaultExponent = -1 / Math.log2(0.5 + 0.375 * 0.6073);
+function capsuleDistance(px, py, r, geo = g) {
+    const exponent = geo.exponent || defaultExponent, reach = geo.reach || 1, end = geo.junction || exponent;
     const hx = r.width / 2, hy = r.height / 2, rad = Math.min(hx, hy);
-    const qx = Math.abs(px - r.x - hx) - hx + rad, qy = Math.abs(py - r.y - hy) - hy + rad;
-    const ox = Math.max(qx, 0), oy = Math.max(qy, 0);
-    const corner = ox === 0 && oy === 0 ? 0 : Math.pow(Math.pow(ox, exponent) + Math.pow(oy, exponent), 1 / exponent);
-    return corner + Math.min(Math.max(qx, qy), 0) - rad;
+    const cx = Math.abs(px - r.x - hx), cy = Math.abs(py - r.y - hy);
+    if (reach <= 1 && end === exponent) {
+        const qx = cx - hx + rad, qy = cy - hy + rad;
+        const ox = Math.max(qx, 0), oy = Math.max(qy, 0);
+        const corner = ox === 0 && oy === 0 ? 0 : Math.pow(Math.pow(ox, exponent) + Math.pow(oy, exponent), 1 / exponent);
+        return corner + Math.min(Math.max(qx, qy), 0) - rad;
+    }
+    const wide = hx >= hy;
+    const [lx, ly, ax, ay] = wide ? [hx, hy, cx, cy] : [hy, hx, cy, cx];
+    const bx = Math.min(rad * reach, lx), by = rad;
+    const stretch = reach > 1 ? Math.max(0, Math.min(1, (bx / rad - 1) / (reach - 1))) : 0;
+    const qx = ax - lx + bx, qy = ay - ly + by;
+    if (qx <= 0 && qy <= 0) return Math.max(qx - bx, qy - by);
+    const ux = Math.max(qx, 0) / bx, uy = Math.max(qy, 0) / by;
+    const t = Math.atan2(uy, ux) * 2 / Math.PI;
+    const n = exponent + (exponent + (end - exponent) * stretch - exponent) * t * t * (3 - 2 * t);
+    const f = Math.pow(Math.pow(ux, n) + Math.pow(uy, n), 1 / n);
+    const k = Math.pow(f, 1 - n);
+    return (f - 1) / Math.max(Math.hypot(k * Math.pow(ux, n - 1) / bx, k * Math.pow(uy, n - 1) / by), 1e-6);
 }
 function bridgeDistance(b, cy, px, py) {
     if (!(b.radius > 0)) return 1e5;
@@ -39,8 +58,9 @@ function smoothUnion(a, b, k) {
     const h = Math.max(k - Math.abs(a - b), 0) / k;
     return Math.min(a, b) - h * h * k / 4;
 }
-function outlineDistance(shape, px, py) {
-    const a = capsuleDistance(px, py, shape.folder), b = capsuleDistance(px, py, shape.field);
+function outlineDistance(shape, px, py, geo = g) {
+    const a = capsuleDistance(px, py, shape.folder, geo) + (shape.folderInset || 0);
+    const b = capsuleDistance(px, py, shape.field, geo);
     const d = Math.min(a, b, bridgeDistance(shape.bridge, shape.neckY, px, py));
     if (!(shape.melt > 0)) return d;
     let field = shape.meltRadius > 0 ? smoothUnion(a, b, shape.meltRadius) : Math.min(a, b);
@@ -49,14 +69,14 @@ function outlineDistance(shape, px, py) {
 }
 // How far the outline rises above the capsules' top line between their
 // facing cap centres (sphere-traced down each column).
-function rise(shape) {
+function rise(shape, geo = g) {
     const x0 = shape.folder.x + shape.folder.width / 2, x1 = shape.field.x + shape.field.height / 2;
     const top = Math.min(shape.folder.y, shape.field.y);
     let worst = -Infinity;
     for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x += 0.5) {
         let y = top - 6;
         for (let i = 0; i < 200 && y < 22; i++) {
-            const d = outlineDistance(shape, x, y);
+            const d = outlineDistance(shape, x, y, geo);
             if (d <= 0.01) { worst = Math.max(worst, top - y); break; }
             y += Math.max(d * 0.9, 0.01);
         }
@@ -341,5 +361,92 @@ test('parted, the facing sides are convex lemons whose points blunt as they rece
             assert.ok(at(0.05).reach > 0.3 * tips[0].reach, `reach at 50 ms ${at(0.05).reach}`);
             assert.ok(at(0.15).reach < 0.1 * tips[0].reach, `reach at 150 ms ${at(0.15).reach}`);
         }
+    }
+});
+
+test('continuous caps: the shader copy and SplitMotion agree', () => {
+    const rects = [{ x: 212, y: 0, width: 100, height: 44 }, { x: 0, y: 0, width: 44, height: 44 },
+                   { x: 52, y: 0, width: 260, height: 44 }, { x: 3, y: 2, width: 50, height: 38 }];
+    for (const geo of [g, gc]) {
+        for (const r of rects) {
+            for (let i = 0; i < 400; i++) {
+                const px = r.x - 6 + ((i * 37) % 101) / 100 * (r.width + 12);
+                const py = r.y - 6 + ((i * 53) % 97) / 96 * (r.height + 12);
+                const a = capsuleDistance(px, py, r, geo), b = motion.capsuleDistance(px, py, r, geo);
+                assert.ok(Math.abs(a - b) < 1e-9, `${px},${py}: ${a} vs ${b}`);
+            }
+        }
+    }
+});
+
+test('continuous caps: round tips, easing into the long sides past the radius; a round capsule stays round', () => {
+    const r = { x: 0, y: 0, width: 147, height: 72 }, R = 36;
+    // The top edge's depth below the top line, in radii, s radii from the end.
+    const depth = s => {
+        let lo = 0, hi = R;
+        for (let i = 0; i < 50; i++) {
+            const m = (lo + hi) / 2;
+            if (capsuleDistance(s * R, m, r, gc) > 0) lo = m; else hi = m;
+        }
+        return lo / R;
+    };
+    // Within 0.01 radii of macOS 26's Notes toolbar and tab pills: 0.421,
+    // 0.219, 0.098, 0.036, 0.023, 0.010 and 0.005 at 0.2, 0.4, 0.6, 0.8, 0.9,
+    // 1.0 and 1.1 radii; a circle has 0.4, 0.2, 0.083, 0.020, 0.005 and
+    // nothing from 1.
+    const expected = [[0.2, 0.421], [0.4, 0.219], [0.6, 0.098], [0.8, 0.036], [0.9, 0.023], [1.0, 0.010],
+                      [1.1, 0.005]];
+    for (const [s, d] of expected) assert.ok(Math.abs(depth(s) - d) < 0.01, `depth at ${s}: ${depth(s)}`);
+    assert.ok(depth(1.0) > 0.004 && depth(1.5) < 1e-6);
+    // The tip is round, not pointed: its first 0.1 radii up from the end
+    // follow a circle within 0.001 radii.
+    const tip = v => {
+        let lo = 0, hi = R;
+        for (let i = 0; i < 50; i++) {
+            const m = (lo + hi) / 2;
+            if (capsuleDistance(m, R - v * R, r, gc) > 0) lo = m; else hi = m;
+        }
+        return lo / R;
+    };
+    for (const v of [0.05, 0.1]) assert.ok(Math.abs(tip(v) - (1 - Math.sqrt(1 - v * v))) < 0.001, `tip at ${v}: ${tip(v)}`);
+    // The 44 px folder button keeps plain corners of exponent 2.05, a quarter
+    // of a px or less from a circle all round (stretched, it would be more).
+    const button = { x: 0, y: 0, width: 44, height: 44 };
+    for (let a = 0; a < Math.PI * 2; a += 0.05) {
+        const d = capsuleDistance(22 + 22 * Math.cos(a), 22 + 22 * Math.sin(a), button, gc);
+        assert.ok(Math.abs(d) < 0.25, `button at ${a.toFixed(2)}: ${d}`);
+    }
+});
+
+test('continuous caps: at rest the folder lies inside the pill, which the union draws alone', () => {
+    const closed = motion.shapes(motion.create(false, gc), gc);
+    let worst = -Infinity;
+    for (let x = closed.field.x - 2; x <= closed.field.x + 50; x += 0.25) {
+        for (let y = -2; y <= 46; y += 0.25) {
+            const a = capsuleDistance(x, y, closed.folder, gc) + closed.folderInset;
+            const b = capsuleDistance(x, y, closed.field, gc);
+            if (Math.abs(b) < 1) worst = Math.max(worst, b - a);
+        }
+    }
+    assert.ok(worst < 0, `the folder stands ${worst} px out of the pill`);
+    assert.equal(closed.folderInset, 0.5);
+    const open = motion.shapes(motion.create(true, gc), gc);
+    assert.deepEqual([open.folder.x, open.folder.width, open.field.x, open.field.width, open.folderInset],
+                     [0, 44, 52, 260, 0]);
+    assert.equal(motion.shapes(motion.create(false, g), g).folderInset, 0);
+});
+
+test('continuous caps: the split never lifts the outline and keeps a rounded junction', () => {
+    for (const open of [true, false]) {
+        const state = motion.create(!open, gc);
+        let worst = -Infinity, smallest = Infinity;
+        run(state, open, 240, 1.2, s => {
+            const shape = motion.shapes(s, gc);
+            worst = Math.max(worst, rise(shape, gc));
+            const { gap, span } = capGap(shape);
+            if (gap < -0.5 && span > 4) smallest = Math.min(smallest, shape.bridge.radius);
+        }, gc);
+        assert.ok(worst < 0.05, `${open ? 'opening' : 'closing'} lifts the outline ${worst} px`);
+        assert.ok(smallest > 8, `${open ? 'opening' : 'closing'} fillet radius ${smallest}`);
     }
 });

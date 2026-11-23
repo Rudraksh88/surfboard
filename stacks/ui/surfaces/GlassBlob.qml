@@ -29,7 +29,7 @@ ShaderEffect {
     // 45-degree extent: sqrt(2) 2^(-1/n) = 0.7071 + 0.5303 k (n = 2 is a circle).
     // Dual keeps circular corners, as the painter does.
     readonly property real dual: TooltipStyle.outlineStyle === "glass" ? 0 : 1
-    readonly property real cornerExponent: dual ? 2 : -1 / Math.log2(0.5 + 0.375 * TooltipStyle.cornerRatio)
+    property real cornerExponent: dual ? 2 : -1 / Math.log2(0.5 + 0.375 * TooltipStyle.cornerRatio)
     readonly property color outerColor: TooltipStyle.outerOutlineColor
     readonly property color innerColor: TooltipStyle.withAlpha(TooltipStyle.innerOutlineColor, 0.2)
     readonly property real inset: TooltipStyle.inset
@@ -37,22 +37,33 @@ ShaderEffect {
     // A capsule's requested radius, which the painter's fades are sized from
     // (clamped to 32 like TooltipSurface).
     property real bodyRadius: Math.min(32, first.height / 2)
-    // The fill and the glass's dark ring strength default to the tooltip's
-    // (the Grid's pill sets its own, GridStyle).
+    // The fill and the glass default to the tooltip's (the Grid's pill sets
+    // its own, GridStyle).
     property color fillColor: TooltipStyle.fillColor
     property real outerOpacity: TooltipStyle.glassOuterOpacity
-    readonly property real deepDepth: Math.max(0, Math.min(64, TooltipStyle.glassDeepDepth))
-    readonly property real deepLight: TooltipStyle.glassDeepLight
-    readonly property real rimDepth: Math.max(0, Math.min(12, TooltipStyle.glassRimDepth))
-    readonly property real rimLight: TooltipStyle.glassRimLight
-    readonly property real outerWidth: Math.max(0.25, Math.min(3, TooltipStyle.glassOuterWidth))
-    readonly property real outerCenterStrength: TooltipStyle.glassOuterCenterStrength
-    readonly property real outerCornerReach: TooltipStyle.glassOuterCornerReach
+    property real deepDepth: Math.max(0, Math.min(64, TooltipStyle.glassDeepDepth))
+    property real deepLight: TooltipStyle.glassDeepLight
+    property real rimDepth: Math.max(0, Math.min(12, TooltipStyle.glassRimDepth))
+    property real rimLight: TooltipStyle.glassRimLight
+    property real outerWidth: Math.max(0.25, Math.min(3, TooltipStyle.glassOuterWidth))
+    property real outerCenterStrength: TooltipStyle.glassOuterCenterStrength
+    property real outerCornerReach: TooltipStyle.glassOuterCornerReach
     // 1: draw only the fill's coverage, in white, as a mask for the blur
     // behind the glass (HeaderBackdrop.qml).
     property real coverageOnly: 0
     // 1: the Grid panel's bell light (light swelling to mid-capsule, a side
     // rim, a dithered exponential glow). Off: the tooltip's, as the pills.
     property real bellRim: 0
+    // bellRim's shape, as the painter's (tooltippaint.h Paint): the bell's
+    // share at a capsule's ends, the side rim's next to the corners and at
+    // mid-height with the curve between them (1 linear), the glow's falloff
+    // and the light's colour (alpha scales it). The defaults are the Grid
+    // panel's: no side rim at mid-height, white.
+    property real bellEnds: 0.70
+    property real sideRim: 0.35
+    property real sideRimMiddle: 0
+    property real sideRimCurve: 1
+    property real bellFalloff: 2.5
+    property color lightColor: "white"
     fragmentShader: "qrc:/surfboard/stacks/glassblob.frag.qsb"
 }

@@ -1034,3 +1034,60 @@ Rig `pillbell-3` (scratch scene, the user's tooltip glass at 1.5):
   centre → 96.
 - `GlassBlobTest` passes with the bell off (capsule mean 0.694, max 12; pair
   mean 0.676, max 12), so the at-rest match with the Fan pills holds.
+
+### Safari's pill glass (2026-11-23)
+
+The user asked for the header pill to wear the newer bell light, with a
+reference screenshot of Safari's toolbar on macOS 26 (sidebar, back/forward,
+a round button, the address field; 2x, dark appearance). The shader's bell
+now takes the painter's shape fields (`bafb199`): `bellEnds`, `sideRim`,
+`sideRimMiddle` with `sideRimCurve`, `bellFalloff` and `lightColor`, as
+GlassBlob properties whose defaults are the old constants. GlassBlob's glass
+values (rim, glow, ring width, opacity, centre strength, corner reach) can now
+be set per item; they still default to the tooltip's.
+
+Measured in Safari's address field (light added over its fill of 40, on a
+backdrop of 17):
+- Along the top centre, per 0.5 pt: +64, +37, then a glow of +13, +10, +8,
+  +6, +4, +4, +3, +2 … gone by about 6.5 pt; the bottom is the same.
+- The top light is flat along the field and dims only within about 1.5 cap
+  radii of an end.
+- Round a cap, as a share of the top centre: 0.72 where the cap starts, 0.52,
+  0.31, 0.25, 0.17 and 0.05 every 15 degrees, nothing at mid-height. That is
+  the bell light's old side rim (0.35 · |2t − 1|) plus a top light that fades
+  sooner than the painter's.
+- A dark ring, one device pixel of 5 at the cap's middle, fading out by about
+  45 degrees up the cap, absent along the top and bottom.
+
+The context menu's glass (Rancho's `menu_glass_side_rim_middle=0.7`) keeps a
+rim at mid-height, which Safari's caps do not have, so the pill follows Safari
+(user decision). In a scratch scene at 1.5 on Safari's backdrop, the user's
+tooltip glass gave a cumulative light of 21, 39, 45 and 46 (code values ×
+pt) within 1, 2, 4 and 7 pt of the outline against Safari's 50, 62, 72 and 78,
+and its ring darkened the cap's edge pixel by 1 against Safari's 12. The pill
+now has its own glass (`GridStyle.pill*`): rim 0.8 / 0.24, glow 8 / 0.07 with
+a falloff of 3.5, ring 0.75 pt at 0.6 with no centre strength. That gives 48,
+64, 75 and 79, the rim in the outline's first pixel as Safari's, and a ring
+4 darker at the cap's middle (spread over 1.5 device pixels, where Safari's
+is one pixel at 2x). Round a cap it gives 0.70, 0.65, 0.62, 0.32, 0.15, 0.07
+and 0.02.
+
+The pill's outline changed too (user: the tooltip's corner read boxy next to
+Safari's). Fitted to the left cap of Safari's address field (46 edge rows
+between 0.3 and 0.95 of the radius from the middle), its p-norm exponent is
+1.95 (rms 0.010 of the radius), a touch rounder than a circle (0.014); the
+tooltip's corner (k 0.6073, 2.18) misses by 0.047. The pill now takes
+`GridStyle.pillCornerExponent` 1.95 for the glass, its blur silhouette and
+SplitMotion's geometry; the scene's cap went from 0.048 to 0.017 off Safari's.
+
+Left as they are:
+- The bell across the width stays at 0.70 at the ends. A flat top (1.0)
+  matched Safari's long field but lit the cap shoulders at 0.9 to 1.0.
+- Between 15 and 30 degrees up a cap the light is still about twice
+  Safari's: the painter's top fade spans about a quarter of the pill's height.
+  Matching it needs a shorter fade, which the painter does not have.
+
+`GlassBlobTest` still passes with the bell off (defaults: capsule mean 0.424,
+max 12; user values: 0.899, max 9). Rig runs: `grid-rig/pillglass-base1`
+and `pillglass-final2` (the real Grid, the user's config), and
+`iconglass/runs/pillscene-2` to `pillscene-7` (scratch scene).

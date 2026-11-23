@@ -117,9 +117,17 @@ Item {
         x: -bleedX; y: -bleedY
         width: actions.width + bleedX * 2; height: actions.height + bleedY * 2
         fillColor: GridStyle.pillFillColor
-        outerOpacity: TooltipStyle.glassOuterOpacity * GridStyle.pillRingStrength
-        // The Grid panel's light (PlatePanel.qml), on the pill as on the panel.
+        cornerExponent: GridStyle.pillCornerExponent
+        // The Grid panel's light (PlatePanel.qml), with the pill's own glass.
         bellRim: 1
+        rimDepth: GridStyle.pillRimDepth
+        rimLight: GridStyle.pillRimLight
+        deepDepth: GridStyle.pillGlowDepth
+        deepLight: GridStyle.pillGlowLight
+        bellFalloff: GridStyle.pillGlowFalloff
+        outerWidth: GridStyle.pillRingWidth
+        outerOpacity: GridStyle.pillRingOpacity
+        outerCenterStrength: GridStyle.pillRingCenterStrength
         first: place(actions.shape.folder)
         second: place(actions.shape.field)
         bridge: Qt.vector4d(span.x1 + bleedX, span.x2 + bleedX, span.x + bleedX, span.height)
@@ -133,6 +141,7 @@ Item {
         id: silhouette
         visible: false
         coverageOnly: 1
+        cornerExponent: glass.cornerExponent
         x: glass.x; y: glass.y; width: glass.width; height: glass.height
         first: glass.first; second: glass.second
         bridge: glass.bridge; bridgeRadius: glass.bridgeRadius

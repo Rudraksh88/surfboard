@@ -86,9 +86,24 @@ QtObject {
     readonly property real marqueeRadius: 4
     readonly property int marqueeFadeMs: 200
     // The header's action pill (HeaderActions): a light fill in place of the
-    // tooltip's, and the glass's dark ring at this share of its strength.
+    // tooltip's, and its own glass, fitted to Safari's toolbar pills (macOS 26,
+    // measured from a screenshot; docs/stacks-grid-revamp.md "Safari's pill
+    // glass"): a crisp rim on the outline over a glow that falls off within
+    // about 6 pt, the bell light's caps fading out at mid-height, and a dark
+    // ring across the caps' middles that is gone along the top and bottom.
     readonly property color pillFillColor: Qt.rgba(1, 1, 1, 0.1)
-    readonly property real pillRingStrength: 0.6
+    // Its caps' p-norm exponent (GlassBlob.cornerExponent): Safari's address
+    // field fits 1.95, a touch rounder than a circle (2); the tooltip's
+    // corner (k 0.6073, 2.18) read boxy on the pill.
+    readonly property real pillCornerExponent: 1.95
+    readonly property real pillRimDepth: 0.8
+    readonly property real pillRimLight: 0.24
+    readonly property real pillGlowDepth: 8
+    readonly property real pillGlowLight: 0.07
+    readonly property real pillGlowFalloff: 3.5
+    readonly property real pillRingWidth: 0.75
+    readonly property real pillRingOpacity: 0.6
+    readonly property real pillRingCenterStrength: 0
     // Scroll edges (ScrollEdges.qml): content under the header blurs to this
     // Gaussian sigma and fades to this opacity at the panel's top, over this
     // share of the strip; a shallower strip does the same at the bottom edge

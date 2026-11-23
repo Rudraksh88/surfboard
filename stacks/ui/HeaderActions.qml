@@ -15,6 +15,11 @@ import "SplitMotion.js" as SplitMotion
 Item {
     id: actions
     property bool searchOpen: false
+    // How far this item's own place is off the device grid, negated (the
+    // Grid's snap(y) - y): the blur layers below sit that much lower, their
+    // contents that much higher, so the layers are whole device pixels on
+    // the grid and at blur 0 match their plain contents.
+    property real deviceShiftY: 0
     property alias text: input.text
     property int fieldWidth: 260
     readonly property int pillWidth: 100
@@ -137,7 +142,10 @@ Item {
         bridgeRadius: span.radius
         melt: actions.shape.melt
         meltRadius: actions.shape.meltRadius
-        firstInset: actions.shape.folderInset
+        pillMerge: actions.shape.pillMerge
+        firstSlack: actions.shape.folderSlack
+        facingCircle: actions.shape.facingCircle
+        firstShare: actions.shape.folderShare
         neckY: actions.shape.neckY + bleedY
     }
     // Rendered only into HeaderBackdrop's mask.
@@ -152,7 +160,9 @@ Item {
         first: glass.first; second: glass.second
         bridge: glass.bridge; bridgeRadius: glass.bridgeRadius
         melt: glass.melt; meltRadius: glass.meltRadius; neckY: glass.neckY
-        firstInset: glass.firstInset
+        pillMerge: glass.pillMerge
+        firstSlack: glass.firstSlack
+        facingCircle: glass.facingCircle
     }
 
     // Open in file manager: the folder capsule (the pill's left end at rest).
@@ -182,21 +192,25 @@ Item {
         }
     }
 
-    // Search: the pill's right end while closed.
+    // Search: the pill's right end while closed. Its blur layer is on this
+    // item, a whole number of device pixels at a whole-pixel place, so at blur
+    // 0 it matches the plain glyph (a 23 px glyph's own layer, 34.5 device px
+    // at 1.5, softened it the frame it turned on).
     Item {
         x: actions.width - actions.pillWidth / 2 - 6
+        y: actions.deviceShiftY
         width: actions.pillWidth / 2 + 6; height: actions.size
         visible: actions.searchGlyphOpacity > 0
+        layer.enabled: actions.morphing
+        layer.effect: MultiEffect { blurEnabled: true; blurMax: 12; blur: Math.min(1, actions.morph * 1.6) }
         HeaderGlyph {
             kind: "search"
             width: 23; height: 23
             x: parent.width - 29 - width / 2
-            y: (parent.height - height) / 2
+            y: (parent.height - height) / 2 - actions.deviceShiftY
             scale: searchArea.pressed ? 0.88 : 1
             opacity: actions.searchGlyphOpacity * (searchArea.containsMouse ? 1 : 0.92)
             Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
-            layer.enabled: actions.morphing
-            layer.effect: MultiEffect { blurEnabled: true; blurMax: 12; blur: Math.min(1, actions.morph * 1.6) }
         }
         MouseArea {
             id: searchArea
@@ -211,77 +225,90 @@ Item {
     // The field's contents: magnifier, text, placeholder, clear button.
     Item {
         id: field
-        x: actions.shape.field.x; width: actions.shape.field.width; height: actions.size
+        // The blur layer sits on the device grid, so at blur 0 it matches the
+        // plain contents (on a fractional place it resampled them, softening
+        // the text the frame the field began to move); the contents keep
+        // their exact place inside it.
+        readonly property real dpr: Window.window ? Window.window.devicePixelRatio : 1
+        x: Math.floor(actions.shape.field.x * dpr) / dpr
+        y: actions.deviceShiftY
+        width: Math.ceil((actions.shape.field.x + actions.shape.field.width) * dpr) / dpr - x
+        height: actions.size
         opacity: actions.fieldOpacity
         visible: opacity > 0
         layer.enabled: actions.morphing
         layer.effect: MultiEffect { blurEnabled: true; blurMax: 12; blur: 1 - actions.fieldOpacity }
-        HeaderGlyph {
-            kind: "search"
-            width: 18; height: 18
-            x: 14; y: (parent.height - height) / 2
-            color: Qt.rgba(1, 1, 1, 0.6)
-        }
-        TextInput {
-            id: input
-            x: 39; width: parent.width - x - 36; height: parent.height
-            verticalAlignment: TextInput.AlignVCenter
-            clip: true
-            color: Qt.rgba(1, 1, 1, 0.92)
-            selectionColor: GridStyle.selectionColor
-            selectedTextColor: GridStyle.selectedTextColor
-            selectByMouse: true
-            font.family: GridStyle.fontFamily
-            font.pixelSize: 14
-            font.weight: GridStyle.fontWeight
-            font.variableAxes: GridStyle.fontVariableAxes
-            font.features: GridStyle.fontFeatures
-            renderType: Text.NativeRendering
-            onTextChanged: actions.textEdited(text)
-            onActiveFocusChanged: if (!activeFocus && !text) actions.searchOpen = false
-            // Escape clears several marked items, then clears the text and
-            // closes the field, closes an empty one, and only then dismisses
-            // the Grid.
-            Keys.onEscapePressed: {
-                if (actions.itemsMarked) actions.unmarkItems();
-                else if (text) actions.clearAndClose();
-                else if (actions.searchOpen) actions.returnFocus();
-                else actions.dismissed();
-            }
-            Keys.onDownPressed: actions.leave()
-            Keys.onTabPressed: actions.leave()
-            Keys.onBacktabPressed: actions.leave()
-            Keys.onReturnPressed: actions.activate()
-            Keys.onEnterPressed: actions.activate()
-            Text {
-                anchors.fill: parent
-                verticalAlignment: Text.AlignVCenter
-                visible: !input.text
-                text: qsTr("Search")
-                color: Qt.rgba(1, 1, 1, 0.45)
-                font: input.font
-                renderType: Text.NativeRendering
-            }
-        }
-        // Clear: appears with text, anchored to the field's right end.
         Item {
-            width: 30; height: parent.height
-            x: parent.width - width - 6
-            opacity: input.text ? 1 : 0
-            visible: opacity > 0
-            Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
+            x: actions.shape.field.x - field.x
+            y: -actions.deviceShiftY
+            width: actions.shape.field.width; height: parent.height
             HeaderGlyph {
-                kind: "clear"
-                width: 16; height: 16
-                anchors.centerIn: parent
-                color: clearArea.containsMouse ? Qt.rgba(1, 1, 1, 0.75) : Qt.rgba(1, 1, 1, 0.5)
+                kind: "search"
+                width: 18; height: 18
+                x: 14; y: (parent.height - height) / 2
+                color: Qt.rgba(1, 1, 1, 0.6)
             }
-            MouseArea {
-                id: clearArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: { input.clear(); input.forceActiveFocus(); }
+            TextInput {
+                id: input
+                x: 39; width: parent.width - x - 36; height: parent.height
+                verticalAlignment: TextInput.AlignVCenter
+                clip: true
+                color: Qt.rgba(1, 1, 1, 0.92)
+                selectionColor: GridStyle.selectionColor
+                selectedTextColor: GridStyle.selectedTextColor
+                selectByMouse: true
+                font.family: GridStyle.fontFamily
+                font.pixelSize: 14
+                font.weight: GridStyle.fontWeight
+                font.variableAxes: GridStyle.fontVariableAxes
+                font.features: GridStyle.fontFeatures
+                renderType: Text.NativeRendering
+                onTextChanged: actions.textEdited(text)
+                onActiveFocusChanged: if (!activeFocus && !text) actions.searchOpen = false
+                // Escape clears several marked items, then clears the text and
+                // closes the field, closes an empty one, and only then dismisses
+                // the Grid.
+                Keys.onEscapePressed: {
+                    if (actions.itemsMarked) actions.unmarkItems();
+                    else if (text) actions.clearAndClose();
+                    else if (actions.searchOpen) actions.returnFocus();
+                    else actions.dismissed();
+                }
+                Keys.onDownPressed: actions.leave()
+                Keys.onTabPressed: actions.leave()
+                Keys.onBacktabPressed: actions.leave()
+                Keys.onReturnPressed: actions.activate()
+                Keys.onEnterPressed: actions.activate()
+                Text {
+                    anchors.fill: parent
+                    verticalAlignment: Text.AlignVCenter
+                    visible: !input.text
+                    text: qsTr("Search")
+                    color: Qt.rgba(1, 1, 1, 0.45)
+                    font: input.font
+                    renderType: Text.NativeRendering
+                }
+            }
+            // Clear: appears with text, anchored to the field's right end.
+            Item {
+                width: 30; height: parent.height
+                x: parent.width - width - 6
+                opacity: input.text ? 1 : 0
+                visible: opacity > 0
+                Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
+                HeaderGlyph {
+                    kind: "clear"
+                    width: 16; height: 16
+                    anchors.centerIn: parent
+                    color: clearArea.containsMouse ? Qt.rgba(1, 1, 1, 0.75) : Qt.rgba(1, 1, 1, 0.5)
+                }
+                MouseArea {
+                    id: clearArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: { input.clear(); input.forceActiveFocus(); }
+                }
             }
         }
     }

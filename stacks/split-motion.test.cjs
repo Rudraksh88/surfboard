@@ -24,9 +24,12 @@ function run(state, open, hz, seconds, visit, geo = g) {
 // The outline, from a JS copy of glassblob.frag's distance field (p-norm or
 // continuous capsules, the fillet-arc bridge, melting into the field blend).
 const defaultExponent = -1 / Math.log2(0.5 + 0.375 * 0.6073);
-function capsuleDistance(px, py, r, geo = g) {
-    const exponent = geo.exponent || defaultExponent, reach = geo.reach || 1, end = geo.junction || exponent;
+function capsuleDistance(px, py, r, geo = g, facing = 0, circle = 0) {
+    let exponent = geo.exponent || defaultExponent, reach = geo.reach || 1, end = geo.junction || exponent;
     const hx = r.width / 2, hy = r.height / 2, rad = Math.min(hx, hy);
+    if (facing && circle > 0 && (px - r.x - hx) * facing > 0) {
+        exponent += (2 - exponent) * circle; end += (2 - end) * circle; reach += (1 - reach) * circle;
+    }
     const cx = Math.abs(px - r.x - hx), cy = Math.abs(py - r.y - hy);
     if (reach <= 1 && end === exponent) {
         const qx = cx - hx + rad, qy = cy - hy + rad;
@@ -59,13 +62,24 @@ function smoothUnion(a, b, k) {
     return Math.min(a, b) - h * h * k / 4;
 }
 function outlineDistance(shape, px, py, geo = g) {
-    const a = capsuleDistance(px, py, shape.folder, geo) + (shape.folderInset || 0);
-    const b = capsuleDistance(px, py, shape.field, geo);
-    const d = Math.min(a, b, bridgeDistance(shape.bridge, shape.neckY, px, py));
-    if (!(shape.melt > 0)) return d;
-    let field = shape.meltRadius > 0 ? smoothUnion(a, b, shape.meltRadius) : Math.min(a, b);
-    field = Math.max(field, Math.abs(py - shape.neckY) - Math.max(shape.folder.height, shape.field.height) / 2);
-    return d + (field - d) * shape.melt;
+    const w = shape.facingCircle || 0;
+    const b = capsuleDistance(px, py, shape.field, geo, -1, w);
+    const a = capsuleDistance(px, py, shape.folder, geo, 1, w);
+    let d = Math.min(a, b, bridgeDistance(shape.bridge, shape.neckY, px, py));
+    if (shape.melt > 0) {
+        let field = shape.meltRadius > 0 ? smoothUnion(a, b, shape.meltRadius) : Math.min(a, b);
+        field = Math.max(field, Math.abs(py - shape.neckY) - Math.max(shape.folder.height, shape.field.height) / 2);
+        d += (field - d) * shape.melt;
+    }
+    const m = shape.pillMerge || 0;
+    if (m > 0) {
+        const left = Math.min(shape.folder.x, shape.field.x);
+        const pill = { x: left, y: shape.field.y, width: shape.field.x + shape.field.width - left, height: shape.field.height };
+        const joined = capsuleDistance(px, py, pill, geo);
+        const merged = Math.min(joined, b, Math.max(a, joined - shape.folderSlack));
+        d += (merged - d) * m;
+    }
+    return d;
 }
 // How far the outline rises above the capsules' top line between their
 // facing cap centres (sphere-traced down each column).
@@ -372,8 +386,11 @@ test('continuous caps: the shader copy and SplitMotion agree', () => {
             for (let i = 0; i < 400; i++) {
                 const px = r.x - 6 + ((i * 37) % 101) / 100 * (r.width + 12);
                 const py = r.y - 6 + ((i * 53) % 97) / 96 * (r.height + 12);
-                const a = capsuleDistance(px, py, r, geo), b = motion.capsuleDistance(px, py, r, geo);
-                assert.ok(Math.abs(a - b) < 1e-9, `${px},${py}: ${a} vs ${b}`);
+                for (const [facing, circle] of [[0, 0], [1, 0.4], [-1, 1]]) {
+                    const a = capsuleDistance(px, py, r, geo, facing, circle);
+                    const b = motion.capsuleDistance(px, py, r, geo, facing, circle);
+                    assert.ok(Math.abs(a - b) < 1e-9, `${px},${py}: ${a} vs ${b}`);
+                }
             }
         }
     }
@@ -418,22 +435,22 @@ test('continuous caps: round tips, easing into the long sides past the radius; a
     }
 });
 
-test('continuous caps: at rest the folder lies inside the pill, which the union draws alone', () => {
+test('continuous caps: merged, the pair is the pill, at rest exactly', () => {
     const closed = motion.shapes(motion.create(false, gc), gc);
     let worst = -Infinity;
     for (let x = closed.field.x - 2; x <= closed.field.x + 50; x += 0.25) {
         for (let y = -2; y <= 46; y += 0.25) {
-            const a = capsuleDistance(x, y, closed.folder, gc) + closed.folderInset;
             const b = capsuleDistance(x, y, closed.field, gc);
-            if (Math.abs(b) < 1) worst = Math.max(worst, b - a);
+            if (Math.abs(b) < 1) worst = Math.max(worst, Math.abs(outlineDistance(closed, x, y, gc) - b));
         }
     }
-    assert.ok(worst < 0, `the folder stands ${worst} px out of the pill`);
-    assert.equal(closed.folderInset, 0.5);
+    assert.ok(worst < 1e-9, `the resting outline is ${worst} px off the pill`);
+    assert.deepEqual([closed.pillMerge, closed.folderSlack], [1, 0]);
+    // Apart, two capsules.
     const open = motion.shapes(motion.create(true, gc), gc);
-    assert.deepEqual([open.folder.x, open.folder.width, open.field.x, open.field.width, open.folderInset],
+    assert.deepEqual([open.folder.x, open.folder.width, open.field.x, open.field.width, open.pillMerge],
                      [0, 44, 52, 260, 0]);
-    assert.equal(motion.shapes(motion.create(false, g), g).folderInset, 0);
+    assert.equal(motion.shapes(motion.create(false, g), g).pillMerge, 0);
 });
 
 test('continuous caps: the split never lifts the outline and keeps a rounded junction', () => {
@@ -448,5 +465,112 @@ test('continuous caps: the split never lifts the outline and keeps a rounded jun
         }, gc);
         assert.ok(worst < 0.05, `${open ? 'opening' : 'closing'} lifts the outline ${worst} px`);
         assert.ok(smallest > 8, `${open ? 'opening' : 'closing'} fillet radius ${smallest}`);
+    }
+});
+
+test('the folder owns none of the per-capsule terms at home and all of them apart, without a jump', () => {
+    for (const geo of [g, gc]) {
+        assert.equal(motion.shapes(motion.create(false, geo), geo).folderShare, 0);
+        assert.equal(motion.shapes(motion.create(true, geo), geo).folderShare, 1);
+        for (const open of [true, false]) {
+            const state = motion.create(!open, geo);
+            let last = motion.shapes(state, geo).folderShare, worst = 0;
+            run(state, open, 240, 1.2, s => {
+                const share = motion.shapes(s, geo).folderShare;
+                worst = Math.max(worst, Math.abs(share - last));
+                last = share;
+            }, geo);
+            assert.ok(worst < 0.2, `${open ? 'opening' : 'closing'} share steps ${worst} in a frame`);
+        }
+    }
+});
+
+test('continuous caps: merged, the left cap is already the resting pill\'s (no tuck once home)', () => {
+    const topAt = (shape, x) => {
+        let lo = -4, hi = 22;
+        if (outlineDistance(shape, x, 22, gc) > 0) return null;
+        for (let i = 0; i < 50; i++) {
+            const m = (lo + hi) / 2;
+            if (outlineDistance(shape, x, m, gc) > 0) lo = m; else hi = m;
+        }
+        return hi;
+    };
+    const rest = motion.shapes(motion.create(false, gc), gc);
+    const restCap = [2, 5, 10, 15, 20, 22, 24, 26].map(s => topAt(rest, rest.field.x + s));
+    const state = motion.create(true, gc);
+    let checked = 0, worst = 0;
+    run(state, false, 240, 1.2, s => {
+        const shape = motion.shapes(s, gc);
+        if (shape.pillMerge < 1 || shape.folder.height > shape.field.height + 1e-6) return;
+        const left = Math.min(shape.folder.x, shape.field.x);
+        [2, 5, 10, 15, 20, 22, 24, 26].forEach((s, k) => {
+            const y = topAt(shape, left + s);
+            if (y !== null && restCap[k] !== null) worst = Math.max(worst, Math.abs(y - restCap[k]));
+        });
+        checked++;
+    }, gc);
+    assert.ok(checked > 20, `only ${checked} merged frames`);
+    // The field's round facing end still shows through the pill's faint tail
+    // by a hundredth of a px for a few px out.
+    assert.ok(worst < 0.03, `the merged left cap is ${worst} px off the resting pill's`);
+});
+
+test('the folder\'s stretch eases in from rest instead of squashing it at once', () => {
+    // At 144 Hz from the open rest the folder's spring gives it 294 px/s on
+    // the first frame; a stretch read straight off the speed took 2.4 px off
+    // its height then and 1.1 px the next.
+    for (const geo of [g, gc]) {
+        const state = motion.create(true, geo);
+        let last = motion.shapes(state, geo).folder.height, first = null, worst = 0;
+        run(state, false, 144, 1.5, s => {
+            const height = motion.shapes(s, geo).folder.height;
+            if (first === null) first = Math.abs(height - last);
+            worst = Math.max(worst, Math.abs(height - last));
+            last = height;
+        }, geo);
+        assert.ok(first < 0.5, `the first frame takes ${first} px off the folder`);
+        assert.ok(worst < 1, `a frame changes the folder's height by ${worst} px`);
+    }
+});
+
+test('closing, the bridge fills without surging and eases out flat', () => {
+    // The neck: the deepest top edge between the folder's centre and the
+    // field's cap centre. Its fill used to surge twice after the join (the
+    // circles' crossing height, then a flattening over 20 px of overlap) and
+    // stop within a few frames.
+    for (const geo of [g, gc]) {
+        const neck = shape => {
+            const x1 = shape.folder.x + shape.folder.width / 2, x2 = shape.field.x + shape.field.height / 2;
+            let deepest = 0;
+            for (let x = Math.min(x1, x2); x <= Math.max(x1, x2); x += 0.25) {
+                if (outlineDistance(shape, x, 22, geo) > 0) continue;
+                let lo = -4, hi = 22;
+                for (let i = 0; i < 40; i++) {
+                    const m = (lo + hi) / 2;
+                    if (outlineDistance(shape, x, m, geo) > 0) lo = m; else hi = m;
+                }
+                deepest = Math.max(deepest, hi);
+            }
+            return deepest;
+        };
+        const state = motion.create(true, geo);
+        const depths = [];
+        run(state, false, 144, 0.5, s => depths.push(neck(motion.shapes(s, geo))), geo);
+        const start = depths.findIndex((d, i) => i > 2 && d < 20.5);
+        // From the join's peak on: how far the fill rate climbs back above
+        // its running minimum (a surge), and how hard it brakes after its
+        // last crest.
+        const rates = depths.slice(start + 1).map((d, i) => depths[start + i] - d).slice(0, 45);
+        const join = rates.indexOf(Math.max(...rates.slice(0, 8)));
+        const tail = rates.slice(join);
+        let low = Infinity, rise = 0, brake = 0;
+        tail.forEach((r, i) => {
+            low = Math.min(low, r);
+            rise = Math.max(rise, r - low);
+            // Braking once the join's own quick start has died down.
+            if (i && tail[i - 1] < 0.7) brake = Math.max(brake, tail[i - 1] - r);
+        });
+        assert.ok(rise < 0.15, `the fill surges by ${rise} px a frame`);
+        assert.ok(brake < 0.08, `the fill brakes by ${brake} px a frame`);
     }
 });

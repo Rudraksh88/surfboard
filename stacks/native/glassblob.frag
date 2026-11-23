@@ -67,9 +67,19 @@ layout(std140, binding = 0) uniform buf {
     // plain p-norm corners.
     float capReach;
     float capJunctionExponent;
-    // Logical px by which the first capsule is drawn inside its rectangle
-    // (SplitMotion's folderInset).
-    float firstInset;
+    // Merged (SplitMotion's pillMerge, 0 .. 1): the pair drawn as one pill
+    // from the first capsule's end to the second's, the first showing only
+    // where it stands out more than firstSlack px past that pill (its squash);
+    // 0: two capsules.
+    float pillMerge;
+    float firstSlack;
+    // How far the facing ends (the first capsule's right, the second's left)
+    // are circles, which the bridge is tangent to (SplitMotion's
+    // facingCircle).
+    float facingCircle;
+    // The first capsule's share of the per-capsule terms (SplitMotion's
+    // folderShare); 1: as its distance gives.
+    float firstShare;
 };
 
 // A capsule's signed distance. Its caps are p-norm corners of the radius with
@@ -79,31 +89,38 @@ layout(std140, binding = 0) uniform buf {
 // capJunctionExponent where it meets that side, so the curvature fades out
 // there instead of stopping at a tangent point. Such a corner's distance is
 // its level set's (f - 1) / |grad f|: exact on the outline, close nearby.
-// SplitMotion.js mirrors this.
-float capsuleDistance(vec2 p, vec4 rect) {
+// The end on `facing`'s side (1 right, -1 left, 0 none) is facingCircle of
+// the way to a circle. SplitMotion.js mirrors this.
+float capsuleDistance(vec2 p, vec4 rect, float facing) {
     vec2 halfSize = rect.zw * 0.5;
     float radius = min(halfSize.x, halfSize.y);
+    float exponent = cornerExponent, reach = capReach, junctionEnd = capJunctionExponent;
+    if (facing != 0.0 && facingCircle > 0.0 && (p.x - rect.x - halfSize.x) * facing > 0.0) {
+        exponent = mix(exponent, 2.0, facingCircle);
+        junctionEnd = mix(junctionEnd, 2.0, facingCircle);
+        reach = mix(reach, 1.0, facingCircle);
+    }
     vec2 c = abs(p - rect.xy - halfSize);
-    if (capReach <= 1.0 && capJunctionExponent == cornerExponent) {
+    if (reach <= 1.0 && junctionEnd == exponent) {
         vec2 q = c - halfSize + radius;
         vec2 outside = max(q, vec2(0.0));
-        float corner = pow(pow(outside.x, cornerExponent) + pow(outside.y, cornerExponent), 1.0 / cornerExponent);
+        float corner = pow(pow(outside.x, exponent) + pow(outside.y, exponent), 1.0 / exponent);
         return corner + min(max(q.x, q.y), 0.0) - radius;
     }
     // The long side along x.
     bool wide = halfSize.x >= halfSize.y;
     vec2 h = wide ? halfSize : halfSize.yx;
     vec2 a = wide ? c : c.yx;
-    vec2 box = vec2(min(radius * capReach, h.x), radius);
+    vec2 box = vec2(min(radius * reach, h.x), radius);
     // A capsule too short for the reach eases back to plain corners (a round
     // button stays round).
-    float stretch = capReach > 1.0 ? clamp((box.x / radius - 1.0) / (capReach - 1.0), 0.0, 1.0) : 0.0;
+    float stretch = reach > 1.0 ? clamp((box.x / radius - 1.0) / (reach - 1.0), 0.0, 1.0) : 0.0;
     vec2 q = a - h + box;
     if (q.x <= 0.0 && q.y <= 0.0) return max(q.x - box.x, q.y - box.y);
     vec2 u = max(q, vec2(0.0)) / box;
     float t = atan(u.y, u.x) * 0.636619772;   // 0 at the end, 1 at the long side
-    float junction = mix(cornerExponent, capJunctionExponent, stretch);
-    float n = mix(cornerExponent, junction, t * t * (3.0 - 2.0 * t));
+    float junction = mix(exponent, junctionEnd, stretch);
+    float n = mix(exponent, junction, t * t * (3.0 - 2.0 * t));
     float f = pow(pow(u.x, n) + pow(u.y, n), 1.0 / n);
     vec2 g = pow(f, 1.0 - n) * pow(u, vec2(n - 1.0)) / box;
     return (f - 1.0) / max(length(g), 1e-6);
@@ -267,8 +284,8 @@ float smoothUnion(float a, float b, float k) {
 
 void main() {
     vec2 p = qt_TexCoord0 * itemSize;
-    float a = capsuleDistance(p, first) + firstInset;
-    float b = second.z > 0.0 ? capsuleDistance(p, second) : 1e5;
+    float a = capsuleDistance(p, first, 1.0);
+    float b = second.z > 0.0 ? capsuleDistance(p, second, -1.0) : 1e5;
     float plain = min(a, b);
     float d = min(plain, bridgeDistance(p));
     if (melt > 0.0) {
@@ -280,17 +297,37 @@ void main() {
         // The blend compresses its distances where the capsules pull against
         // each other (their facing sides), which would widen the ring and the
         // light bands there: rescale to true distances (the outline, where
-        // d is zero, stays put).
+        // d is zero, stays put). Only within the blend's reach: elsewhere the
+        // capsules' own distances are kept, so continuous caps (whose
+        // distance is exact only on the outline) do not shift their bands the
+        // frame the melt starts.
         float unit = length(vec2(dFdx(p.x), dFdy(p.x)));
-        d /= clamp(length(vec2(dFdx(d), dFdy(d))) / max(unit, 1e-6), 0.25, 1.0);
+        float reachShare = meltRadius > 0.0 ? clamp(1.0 - abs(a - b) / meltRadius, 0.0, 1.0) : 0.0;
+        float rescale = clamp(length(vec2(dFdx(d), dFdy(d))) / max(unit, 1e-6), 0.25, 1.0);
+        d /= mix(1.0, rescale, reachShare);
+    }
+    // Merged, one pill: the bridge is flat by then, and drawn as two capsules
+    // the folder's round end would turn into the pill's continuous cap only
+    // once home. The shapes are morphed by their distances.
+    vec4 firstRect = first;
+    if (pillMerge > 0.0 && second.z > 0.0) {
+        float left = min(first.x, second.x);
+        vec4 pill = vec4(left, second.y, second.x + second.z - left, second.w);
+        float joined = capsuleDistance(p, pill, 0.0);
+        float squash = max(a, joined - firstSlack);
+        float merged = min(min(joined, b), squash);
+        d = mix(d, merged, pillMerge);
+        plain = mix(plain, merged, pillMerge);
+        a = mix(a, min(joined, squash), pillMerge);
+        firstRect = mix(first, pill, pillMerge);
     }
     if (coverageOnly > 0.5) {
         fragColor = vec4(coverage(d + inset)) * qt_Opacity;
         return;
     }
     // Share of the first capsule for per-capsule terms, eased across the bridge.
-    float weight = clamp(0.5 + 0.5 * (b - a) / clamp(max(bridgeRadius, meltRadius), 0.75, 12.0), 0.0, 1.0);
-    vec4 rect = mix(second, first, weight);
+    float weight = clamp(0.5 + 0.5 * (b - a) / clamp(max(bridgeRadius, meltRadius), 0.75, 12.0), 0.0, 1.0) * firstShare;
+    vec4 rect = mix(second, firstRect, weight);
     // Between the caps, where the bridge or the blend adds to the capsules, the
     // dark ring fades where a neck is thin (|y| - d estimates its half-height),
     // so one about to part (or just joined) reads as glass rather than a black
@@ -323,7 +360,7 @@ void main() {
         float rimRow = max(verticalMask(y, bodyBottom, rimDepth), side);
         // Each capsule's own bell, shared by the weight across the bridge.
         float across = mix(bell((p.x - second.x) / max(second.z, 1.0)),
-                           bell((p.x - first.x) / max(first.z, 1.0)), weight);
+                           bell((p.x - firstRect.x) / max(firstRect.z, 1.0)), weight);
         float lit = (bellGlow(depth) * verticalMask(y, bodyBottom, deepDepth)
                      + bellRimLight(depth, unit) * rimRow) * across * coverage(d + innerEdge);
         if (lit > 0.0) {
@@ -343,7 +380,7 @@ void main() {
     // towards the middle of a bridge, as along the middle of one outline. (An
     // interpolated rectangle jumped from one capsule's side to the middle of a
     // wider one within a pixel.)
-    float capsuleShare = mix(ringOpacity(p.x, second), ringOpacity(p.x, first), weight);
+    float capsuleShare = mix(ringOpacity(p.x, second), ringOpacity(p.x, firstRect), weight);
     float midway = 1.0 - abs(clamp((b - a) / 12.0, -1.0, 1.0));
     float onBridge = smoothstep(0.0, 2.0, plain - d);
     float ringAlpha = mix(capsuleShare, outerOpacity * outerCenterStrength, midway * onBridge);

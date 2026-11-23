@@ -71,7 +71,16 @@ ShaderEffect {
     property real sideRimCurve: 1
     property real bellFalloff: 2.5
     property color lightColor: "white"
-    // Logical px by which the first capsule is drawn inside `first`.
-    property real firstInset: 0
+    // Merged (SplitMotion's pillMerge): the pair drawn as one pill from
+    // first's end to second's, first showing only where it stands out more
+    // than firstSlack px past it (SplitMotion's folderSlack). 0: two capsules.
+    property real pillMerge: 0
+    property real firstSlack: 0
+    // How far the facing ends (first's right, second's left) are circles
+    // (SplitMotion's facingCircle).
+    property real facingCircle: 0
+    // The first capsule's share of the per-capsule terms (bell, ring, fades;
+    // SplitMotion's folderShare).
+    property real firstShare: 1
     fragmentShader: "qrc:/surfboard/stacks/glassblob.frag.qsb"
 }

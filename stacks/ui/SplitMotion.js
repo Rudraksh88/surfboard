@@ -35,6 +35,13 @@ var wobbleSpring = { stiffness: 420, damping: 9 };    // lightly damped jelly
 var mergeSpring = { stiffness: 1100, damping: 66 };   // coalescing: quick, then easing in
 var joinFillet = 14;          // fillet radius of the joined bridge (px)
 var flatOverlap = 20;         // overlap (px) by which the joined bridge is flat
+// Closing, the bridge flattens over more of the overlap, riding the folder's
+// own slowing home: over 20 px, while the folder still crossed 1.5 px a
+// frame, the arcs flattened in a surge and stopped within ~35 ms. The span in
+// use (s.flatSpan) eases between the two over flatSpanTime, so a reversal
+// mid-motion does not jump.
+var closingFlatOverlap = 38;
+var flatSpanTime = 0.06;
 // Below meltHigh the arcs melt into the field blend, which alone shapes the
 // bridge below meltLow and the parted swellings.
 var meltHigh = 11;
@@ -54,11 +61,12 @@ var mergeGap = 14;            // closing: the facing sides swell below this gap
 var snapKick = 12;            // wobble velocity from a snap
 var stretchPerSpeed = 1 / 2600;
 var maxStretch = 0.16;
-// With continuous caps the folder's round capsule would stand a fraction of a
-// px out of the pill's caps at rest: it is drawn this far inside its outline
-// (`folderInset`, the shader's firstInset) until it leaves the pill. Only the
-// drawing: the motion's geometry keeps both caps the same size.
-var restInset = 0.5;
+// The stretch follows the speed through a critically damped spring (90 rad/s:
+// 90% in about 43 ms), so it eases in from rest: from the open rest the
+// folder's spring gives it 294 px/s on its first frame at 144 Hz, and a
+// stretch read straight off the speed squashed it 5.5% at once and to the
+// cap on the second frame.
+var stretchSpring = { stiffness: 8100, damping: 180 };
 var wobbleSquash = 0.1;
 var fieldRecoil = 5;          // px the field's end gives with the wobble
 var maxStep = 1 / 240;        // integration substep (s)
@@ -81,7 +89,8 @@ function create(open, g) {
     var t = targets(open, g);
     return { folder: t.folder, folderV: 0, field: t.field, fieldV: 0,
              goo: open ? 0 : 1, gooV: 0, pinching: false, pinchFrom: 0, pinchTime: 0,
-             parted: open, wobble: 0, wobbleV: 0, snaps: 0 };
+             parted: open, wobble: 0, wobbleV: 0, stretch: 0, stretchV: 0,
+             flatSpan: open ? closingFlatOverlap : flatOverlap, snaps: 0 };
 }
 
 function gapOf(s, g) {
@@ -104,6 +113,9 @@ function step(s, dt, open, g) {
         s.folder = r[0]; s.folderV = r[1];
         r = spring(s.field, s.fieldV, t.field, fieldSpring, h);
         s.field = r[0]; s.fieldV = r[1];
+        s.flatSpan += ((open ? flatOverlap : closingFlatOverlap) - s.flatSpan) * (1 - Math.exp(-h / flatSpanTime));
+        r = spring(s.stretch, s.stretchV, Math.min(maxStretch, Math.abs(s.folderV) * stretchPerSpeed), stretchSpring, h);
+        s.stretch = Math.max(0, Math.min(maxStretch, r[0])); s.stretchV = r[1];
         var gap = gapOf(s, g);
         if (open) {
             // Pinch once stretched far enough, or once the folder settles apart;
@@ -128,7 +140,7 @@ function step(s, dt, open, g) {
                 // Carry on merging from the waist the pinch had reached.
                 if (s.goo > 0.5) {
                     var b = bounds(s, g), w = waistOf(s, g);
-                    s.goo = 0.5 + 0.5 * Math.max(0, Math.min(1, (w - b.least) / Math.max(1e-6, b.joined - b.least)));
+                    s.goo = 0.5 + 0.5 * Math.max(0, Math.min(1, w / Math.max(1e-6, b.joined)));
                 }
                 s.pinching = false;
             }
@@ -155,7 +167,8 @@ function atRest(s, open, g) {
     return Math.abs(s.folder - t.folder) < 0.02 && Math.abs(s.folderV) < 0.5
         && Math.abs(s.field - t.field) < 0.02 && Math.abs(s.fieldV) < 0.5
         && Math.abs(s.goo - (open ? 0 : 1)) < 0.002 && Math.abs(s.gooV) < 0.05 && !s.pinching
-        && Math.abs(s.wobble) < 0.001 && Math.abs(s.wobbleV) < 0.02;
+        && Math.abs(s.wobble) < 0.001 && Math.abs(s.wobbleV) < 0.02
+        && s.stretch < 0.001 && Math.abs(s.stretchV) < 0.05;
 }
 
 // Settle exactly on the targets (called once at rest, so resting shapes land
@@ -171,11 +184,18 @@ function rect(x, y, w, h) { return { x: x, y: y, width: w, height: h }; }
 // The glass capsule distance (glassblob.frag capsuleDistance) with the
 // geometry's corner: p-norm corners with its exponent (the user's glass unless
 // it says), or continuous caps reaching `reach` radii along the long side, the
-// exponent easing to `junction` where they meet it.
-function capsuleDistance(px, py, r, g) {
+// exponent easing to `junction` where they meet it. The end on `facing`'s side
+// (1 right, -1 left, 0 none) is that much of the way to a circle.
+function capsuleDistance(px, py, r, g, facing, circle) {
     var e = g.exponent || defaultExponent, reach = g.reach || 1;
     var junctionEnd = g.junction || e;
     var hx = r.width / 2, hy = r.height / 2, rad = Math.min(hx, hy);
+    var w = facing && circle > 0 && (px - r.x - hx) * facing > 0 ? circle : 0;
+    if (w > 0) {
+        e += (2 - e) * w;
+        junctionEnd += (2 - junctionEnd) * w;
+        reach += (1 - reach) * w;
+    }
     var cx = Math.abs(px - r.x - hx), cy = Math.abs(py - r.y - hy);
     if (reach <= 1 && junctionEnd === e) {
         var qx0 = cx - hx + rad, qy0 = cy - hy + rad;
@@ -274,7 +294,7 @@ function capsules(s, g) {
     var gap = gapOf(s, g);
     // The folder stretches along its flight only once it has left the pill;
     // inside, a shorter capsule would leave a step in the outline.
-    var stretch = Math.min(maxStretch, Math.abs(s.folderV) * stretchPerSpeed) * smoothstep(-6, 6, gap);
+    var stretch = (s.stretch || 0) * smoothstep(-6, 6, gap);
     var sx = (1 + stretch) * (1 + wobbleSquash * s.wobble);
     var sy = (1 - stretch * 0.5) * (1 - wobbleSquash * s.wobble);
     var fw = g.size * sx, fh = g.size * sy;
@@ -293,7 +313,7 @@ function bounds(s, g) {
     if (d <= 1e-6) return { touching: true, least: caps.r1, joined: caps.r1, gap: -caps.r1 - caps.r2 };
     var gap = d - caps.r1 - caps.r2;
     var joined = waistFor(caps, joinFillet);
-    joined += (waistFor(caps, 1e4) - joined) * smoothstep(0, flatOverlap, -gap);
+    joined += (waistFor(caps, 1e4) - joined) * smoothstep(0, s.flatSpan || flatOverlap, -gap);
     var least = gap >= 0 ? 0 : waistFor(caps, joinFillet * 0.5 * smoothstep(0, 8, -gap));
     return { touching: false, least: least, joined: joined, gap: gap };
 }
@@ -315,7 +335,7 @@ function waistOf(s, g) {
     var f = 2 * s.goo - 1;
     if (s.goo >= 0.5) {
         return s.pinching ? Math.max(least, s.pinchFrom * Math.pow(f, pinchShape))
-                          : least + (b.joined - least) * f;
+                          : Math.max(least, b.joined * f);
     }
     if (gap < 0) return least;
     // Parted, each facing side reaches `reach` towards the other (half the
@@ -325,6 +345,58 @@ function waistOf(s, g) {
     // gap's midpoint distance) is a quarter of that less half the gap.
     var reach = gap / 2 * swell(2 * s.goo);
     return Math.sqrt(reach * (gap - reach)) / 2 - gap / 4;
+}
+
+// How far the facing ends (the folder's right, the field's left) are circles:
+// the bridge's fillet arcs and flat top are tangent to circular caps, so while
+// they show those ends are circles (continuous caps would leave a notch where
+// an arc ends and a dip beside the flat top). They ease back as the arcs melt
+// into the field blend and as the folder docks; free ends and the resting pill
+// keep their continuous caps.
+function facingCircle(bridge, melt, g) {
+    if (!((g.reach || 1) > 1) || !(bridge.radius > 0)) return 0;
+    return (1 - melt) * smoothstep(0, 3, bridge.x2 - bridge.x1);
+}
+
+// How far the folder stands out past the field's end or top.
+function folderOut(c) {
+    return Math.max(c.field.x - c.folder.x, (c.folder.height - c.field.height) / 2, 0);
+}
+
+// With continuous caps, once the folder is merged (the bridge flat, the
+// folder within mergedLead px of home) the pair is drawn as one pill from the
+// folder's end to the field's (the shader's pillMerge), so the pill's
+// continuous cap is on through the merge's end rather than turning up once
+// the folder is home; between mergedLead and partingLead px the two shapes
+// morph, while the folder still travels fast. Merged, the folder shows only
+// where its squash stands it out of that pill by more than folderSlack px:
+// twice its overhang above and below, so the bounce shows and a still folder
+// does not.
+var mergedLead = 14;
+var partingLead = 24;
+// Closing, the bridge is flat only later (closingFlatOverlap), so the morph
+// runs from 16 to 3 px out, alongside the last of the flattening.
+var closingMergedLead = 3;
+var closingPartingLead = 16;
+function pillMerge(s, c, g) {
+    if (!((g.reach || 1) > 1)) return 0;
+    var k = Math.max(0, Math.min(1, ((s.flatSpan || flatOverlap) - flatOverlap) / (closingFlatOverlap - flatOverlap)));
+    var lo = mergedLead + (closingMergedLead - mergedLead) * k;
+    var hi = partingLead + (closingPartingLead - partingLead) * k;
+    return 1 - smoothstep(lo, hi, c.field.x - c.folder.x);
+}
+
+function folderSlack(c) {
+    return 2 * Math.max(0, (c.folder.height - c.field.height) / 2);
+}
+
+// The folder's share of the per-capsule terms (each capsule's bell, ring and
+// fades; the shader's firstShare): none once home, where the pill's own apply,
+// all of it from restReach px out. Without it those terms switched in one
+// frame as the bridge appeared or went, its width setting how they blend.
+var restReach = 6;
+function folderShare(c) {
+    return smoothstep(0, restReach, folderOut(c));
 }
 
 // Capsules and bridge for GlassBlob, plus the folder glyph's squash and the
@@ -368,7 +440,10 @@ function shapes(s, g) {
         folder: c.folder, field: c.field, bridge: bridge, neckY: g.size / 2, waist: waist,
         melt: melt, meltRadius: meltRadius,
         folderScaleX: c.sx, folderScaleY: c.sy,
-        folderInset: (g.reach || 1) > 1 ? restInset * (1 - smoothstep(-6, 6, gapOf(s, g))) : 0,
+        pillMerge: pillMerge(s, c, g),
+        folderSlack: folderSlack(c),
+        folderShare: folderShare(c),
+        facingCircle: facingCircle(bridge, melt, g),
         progress: closedX > 0 ? (closedX - s.folder) / closedX : 1
     };
 }

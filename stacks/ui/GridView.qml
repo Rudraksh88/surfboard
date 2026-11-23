@@ -466,6 +466,9 @@ Item {
         objectName: "stackGridActions"
         x: root.snap(parent.width - 25 - width)
         y: 23
+        // At 1.5, 23 is half a device pixel: the pill's rim is drawn for that
+        // place, but the glyphs' blur layers must sit on the device grid.
+        deviceShiftY: root.snap(23) - 23
         opacity: root.contentOpacity
         onOpenFolder: root.activated(root.source.folderUri)
         onTextEdited: text => root.filterChanged(text)

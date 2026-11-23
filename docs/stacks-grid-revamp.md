@@ -1133,11 +1133,8 @@ to 1.7% R inside the circle, and a tail of 0.018, 0.007 and 0.001 R at 0.9,
   circle).
 - At rest the folder's round capsule would stand a fraction of a px out of
   the pill's new shoulders and bring the old shoulder back on the left.
-  SplitMotion now reports `folderInset`, 0.5 px at rest and 0 once the
-  folder has left the pill, and the shader draws the folder that far inside
-  its rectangle. Only the drawing: the motion's geometry keeps both caps the
-  same size, which its fillet and flat-waist sums assume (an inset in the
-  geometry broke them).
+  `ce82707` drew it 0.5 px smaller there (`folderInset`); that left a step in
+  the merge and was replaced by a clip (below, "Merging without snaps").
 - The ring's opacity is 0.4 (user: grey rather than dark; kept black-over,
   not a probed plus-darker).
 - Softer edges were tried and dropped (user, with the round caps): an
@@ -1153,3 +1150,157 @@ outline and keeps a rounded junction, with the continuous caps). Rig:
 and round fits against Apple's pills) and `grid-rig/pillglass-final3` and
 `pillglass-final4` (the real Grid, pointed and round). Not checked frame by
 frame: the split's motion with the new caps.
+
+### Merging without snaps (2026-11-24)
+
+The user saw the split pill snap as it merged back (`ce82707`). Analysed
+frame by frame two ways:
+- **Geometry:** SplitMotion stepped at 240 Hz with a JS copy of the shader's
+  distance, the top edge traced per column each frame. A kink is a column's
+  second difference over ±0.5 px where the edge is within 3 px of the top
+  line.
+- **Pixels:** the real HeaderActions filmed at 144 Hz in the rig (a scratch
+  copy of stacks/ui with a filmstrip scene, every frame grabbed), and the
+  change between frames summed over the top and bottom rim rows, where the
+  field's text and caret do not reach.
+
+Found in `ce82707`, and fixed:
+1. **A 0.5 px step at the folder's cap centre for a third of a second.** The
+   merge's flat bridge is tangent to the folder's circle at the top line;
+   `folderInset` drew the folder 0.5 px lower. Kinks of 0.50 px in 81 of the
+   241 frames of a second's merge at 240 Hz (32 opening). The folder is no
+   longer drawn smaller; see "Snaps at normal speed" below for how the
+   resting pill is drawn now.
+2. **Notches where the bridge meets the continuous caps.** Its fillet arcs
+   and flat top are tangent to circular caps; the field's continuous cap
+   left a 0.2 to 0.4 px notch where an arc ends and a 0.14 px dip beside the
+   flat top. While the bridge's arcs show, the facing ends (the folder's
+   right, the field's left) are now circles (`facingCircle`, eased by
+   `1 − melt` and over the last 3 px between the cap centres). The free ends
+   and the resting pill keep Apple's caps.
+3. **The rim's brightness jumped in one frame as the bridge went (and as it
+   came, opening).** The shader blends each capsule's bell, ring and fades by
+   a weight whose width is the bridge's radius clamped to 0.75 to 12 px; on
+   the last frame of the merge the bridge (radius about 10,000) is removed,
+   the width falls from 12 to 0.75 and the rim near the folder changed by up
+   to 6 code values at once. This was older than the continuous caps. The
+   folder's share of those terms (`folderShare`, the shader's `firstShare`)
+   now eases from 0 at home to 1 over its last 6 px out, so the switch is
+   masked. At rest the pill's rim differs from `ce82707` by at most 6 code
+   values on a few pixels at the left cap (mean 0.03).
+
+Measured after the fixes:
+- Largest kink 0.066 px closing and 0.058 px opening. `ce82707` had 0.50
+  (both ways), `fc074a8` 0.18 and the tooltip caps 0.13 to 0.14.
+- No single-frame spike in the rim rows either way. Closing, the change per
+  frame decays smoothly to rest, with one gentle hump over about 40 ms as
+  the folder docks. Opening, the only step is the designed break (frame 43
+  at 144 Hz).
+- Tried and dropped: a 1 px smooth union between the bridge and the
+  capsules. It cannot reach past the bridge's wedge, where the notch is.
+
+Tests: split-motion's shader copy takes the facing circles and the clip, and
+a new test keeps `folderShare` at 0 home, 1 apart and free of jumps.
+Rig: `grid-rig/pillfilm-close1` to `close3`, `pillfilm-share0` (closing)
+and `pillfilm-open1`, `pillfilm-share1` (opening); the real Grid at rest
+`pillglass-final6`.
+
+### Snaps at normal speed (2026-11-24)
+
+The user still saw a snap at full speed (not at 0.25×), and the left cap's
+shoulder tucking in once the folder was home: the motion ran on the round
+folder's cap, the rest on the pill's continuous one. The filmstrip now
+follows the app's own path (`moving`'s glyph layers on, settled at the end,
+three rest frames either side), with the pill at the Grid's real place.
+
+- **The glyphs' blur layers.** `MultiEffect` resamples its source unless the
+  layered item is whole device pixels at a whole-pixel place; at blur 0 it
+  then matches the plain item exactly (difference 28 against 5,300 off the
+  grid). The search glyph (23 px, 34.5 device px) had its own layer, and the
+  whole pill sits half a pixel low in the Grid (y 23 at 1.5: 34.5 device px).
+  So each layer softened its contents the frame it turned on and sharpened
+  them the frame it went off: measured at the Grid's place, the field text
+  −16% at the start of closing and +15% at the end of opening, the search
+  glyph +10% at the end of closing and −13% at the start of opening. The
+  search glyph's layer is now on its 56 × 44 item; the field's layer item
+  is floored onto the device grid with its contents at their exact place
+  inside; and `deviceShiftY` (the Grid's snap(23) − 23) moves both layer
+  items onto the grid and their contents back. Now −3% (the blur's own
+  start), 0, −3% and −0.4%. The pill itself stays where it was: snapped to
+  the grid its rim straddled two rows instead of one.
+- **The melt's distance rescale** (which undoes the blend's compression
+  between the caps) applied wherever the melt was on, and continuous caps'
+  distances are exact only on the outline, so it nudged the light bands the
+  frame the melt began. It now applies only within the blend's reach.
+- **One pill once merged.** With the folder within 14 px of home (the bridge
+  already flat by 24) the pair is drawn as one pill from the folder's end to
+  the field's (`pillMerge`, the shader's morph by distance between the two
+  shapes, eased between 24 and 14 px while the folder still travels fast).
+  The folder shows only where its squash stands it out of that pill
+  (`folderSlack`: twice its overhang), so the bounce is kept. The slack clip
+  and margin of the previous round are gone. A split test checks the merged
+  left cap against the resting pill's: within 0.016 px (the field's round
+  facing end under the pill's faint tail).
+- **Measured after.** Largest kink 0.017 px closing and 0.019 px opening (the
+  JS copy of the shader, 240 Hz). No single-frame spike in the rim rows
+  either way. The resting pill differs from the approved render by at most
+  6 code values on a few pixels (mean 0.024).
+
+- **The folder's stretch eases in.** It is proportional to the folder's
+  speed, and from the open rest its spring gives it 294 px/s on the first
+  frame at 144 Hz, so it squashed 5.5% at once (2.4 px off its height) and
+  reached its 16% cap on the second frame: a jolt at the start of every
+  closing, latent since the split was built (the user found it in builds
+  from `949bce2` and earlier too). The stretch now follows the speed through
+  a critically damped spring (`stretchSpring`, 90 rad/s: 90% in about
+  43 ms); the "only once it has left the pill" gate stays instant, since a
+  lagging stretch inside the pill would leave a step in the outline. The
+  first frames now take 0.42, 0.85, 0.70, 0.50 … px off the folder, and no
+  frame of a closing more than 0.85 px (2.38 before); the rim rows' change
+  on the first frame went from 15,051 to 10,418, then ramps. Opening is
+  unchanged: its stretch starts as the folder leaves the pill, at speed, up
+  to 1 px a frame mid-flight.
+
+Rig: `grid-rig/pillfilm-real0/1` (the app's path, before),
+`pillfilm-half-noshift0/1` and `pillfilm-half-shift0/1` (at the Grid's
+half-pixel place, before and after the layer alignment), `pillfilm-merge0/1`
+(the merged pill), `pillfilm-ease0` (the eased stretch), `layerprobe-1` to
+`3` (MultiEffect against plain), and the resting Grid `pillglass-final8`.
+
+### The bridge flattens without a surge (2026-11-24)
+
+The user felt the merge's jolt where the bridge's arcs flatten, quickly and
+suddenly; the rest of the motion was fine (and the folder's eased stretch
+made no visible difference). Latent since the split was built.
+
+The drawn neck (the deepest top edge between the caps, from the JS copy of
+the shader at 144 Hz) filled in three surges, one per term of
+`waist = least + (joined − least)·f`:
+1. the join, f crossing 0 (+1.64 px a frame), the touch itself;
+2. at ~132 ms the capsules' circles began to overlap and their crossing
+   height `least` rose with the square root of the overlap (0, 3.1, 5.6,
+   7.5 px on successive frames): the fill sped up from 0.64 to 1.03 px a
+   frame;
+3. from ~165 ms `joined` went from the 14 px fillet's waist to flat over
+   20 px of overlap while the folder still crossed 1.5 px a frame: up again
+   to 0.84 px a frame, then stopped within ~35 ms.
+
+Now:
+- `waist = max(least, joined·f)` closing (equal to the old waist at f = 0
+  and f = 1, opening untouched): the crossing height is a floor, so no V
+  shows between the circles, rather than a term added on top. The pinch
+  resuming a merge inverts it accordingly.
+- Closing, the bridge flattens over 38 px of overlap (`closingFlatOverlap`)
+  instead of 20, so it rides the folder's own slowing home. The span in use
+  (`s.flatSpan`) eases between 20 opening and 38 closing over 60 ms, so a
+  reversal mid-motion does not jump; opening's shapes are identical frame
+  for frame to before.
+- The merged pill's morph follows the span: from 16 to 3 px out closing
+  (24 to 14 opening), alongside the last of the flattening.
+
+The fill now slows from the join to a single gentle crest of 0.66 px a frame
+and eases out over about 125 ms (0.60, 0.55, 0.51 … 0.05 px a frame), where
+it peaked twice (1.03 and 0.84) and stopped within ~35 ms. Smoothstep and
+smootherstep over 38 px measured alike (crest 0.66 and 0.64); 44 px went flat
+only exactly at rest. Largest kink 0.022 px closing and 0.018 px opening; no
+single-frame spike in the rim rows (`grid-rig/pillfilm-flat0`).

@@ -68,6 +68,18 @@ var maxStretch = 0.16;
 // cap on the second frame.
 var stretchSpring = { stiffness: 8100, damping: 180 };
 var wobbleSquash = 0.1;
+// Swelling, after a reference film of a round button splitting into two pills
+// and merging back (2026-11-24, measured frame by frame): while they part or
+// merge the blobs swell about a quarter, peaking ~150 ms in, level again by
+// ~300 ms, and settle through one small undershoot (-3%) by ~500 ms. The
+// swell follows the folder's speed (swellGain of its size per swellSpeed
+// px/s) through a spring fitted to the film, so a reversal carries on
+// smoothly. Both capsules swell alike, about their centre line (the field
+// in height), so their facing caps stay one size, as the bridge assumes.
+var swellSpring = { stiffness: 450, damping: 19 };   // damping ratio 0.45
+var swellSpeed = 1500;
+var swellGain = 0.28;
+var maxDrive = 1.25;
 var fieldRecoil = 5;          // px the field's end gives with the wobble
 var maxStep = 1 / 240;        // integration substep (s)
 // The user's glass corner (tooltip corner ratio 0.6073) as a p-norm exponent.
@@ -90,6 +102,7 @@ function create(open, g) {
     return { folder: t.folder, folderV: 0, field: t.field, fieldV: 0,
              goo: open ? 0 : 1, gooV: 0, pinching: false, pinchFrom: 0, pinchTime: 0,
              parted: open, wobble: 0, wobbleV: 0, stretch: 0, stretchV: 0,
+             swell: 0, swellV: 0,
              flatSpan: open ? closingFlatOverlap : flatOverlap, snaps: 0 };
 }
 
@@ -116,6 +129,9 @@ function step(s, dt, open, g) {
         s.flatSpan += ((open ? flatOverlap : closingFlatOverlap) - s.flatSpan) * (1 - Math.exp(-h / flatSpanTime));
         r = spring(s.stretch, s.stretchV, Math.min(maxStretch, Math.abs(s.folderV) * stretchPerSpeed), stretchSpring, h);
         s.stretch = Math.max(0, Math.min(maxStretch, r[0])); s.stretchV = r[1];
+        var drive = Math.min(maxDrive, Math.abs(s.folderV) / swellSpeed);
+        r = spring(s.swell, s.swellV, swellGain * drive, swellSpring, h);
+        s.swell = r[0]; s.swellV = r[1];
         var gap = gapOf(s, g);
         if (open) {
             // Pinch once stretched far enough, or once the folder settles apart;
@@ -168,7 +184,8 @@ function atRest(s, open, g) {
         && Math.abs(s.field - t.field) < 0.02 && Math.abs(s.fieldV) < 0.5
         && Math.abs(s.goo - (open ? 0 : 1)) < 0.002 && Math.abs(s.gooV) < 0.05 && !s.pinching
         && Math.abs(s.wobble) < 0.001 && Math.abs(s.wobbleV) < 0.02
-        && s.stretch < 0.001 && Math.abs(s.stretchV) < 0.05;
+        && s.stretch < 0.001 && Math.abs(s.stretchV) < 0.05
+        && Math.abs(s.swell) < 0.0005 && Math.abs(s.swellV) < 0.01;
 }
 
 // Settle exactly on the targets (called once at rest, so resting shapes land
@@ -297,10 +314,16 @@ function capsules(s, g) {
     var stretch = (s.stretch || 0) * smoothstep(-6, 6, gap);
     var sx = (1 + stretch) * (1 + wobbleSquash * s.wobble);
     var sy = (1 - stretch * 0.5) * (1 - wobbleSquash * s.wobble);
-    var fw = g.size * sx, fh = g.size * sy;
+    // Swollen, the folder grows away from the field (its facing end stays),
+    // as the field grows in height only (its ends stay): the gap between
+    // them, and so the bridge's timing, is the unswollen one.
+    var grow = Math.max(0.5, 1 + (s.swell || 0));
+    var right = s.folder + g.size * (1 + sx) / 2;
+    var fw = g.size * sx * grow, fh = g.size * sy * grow, swollen = g.size * grow;
     var fieldX = s.field + fieldRecoil * s.wobble;
-    return { folder: rect(s.folder + (g.size - fw) / 2, (g.size - fh) / 2, fw, fh),
-             field: rect(fieldX, 0, g.width - fieldX, g.size), sx: sx, sy: sy };
+    return { folder: rect(right - fw, (g.size - fh) / 2, fw, fh),
+             field: rect(fieldX, (g.size - swollen) / 2, g.width - fieldX, swollen), sx: sx, sy: sy,
+             folderLeft: right - g.size * sx };
 }
 
 // The joined bridge's waists at this state: `joined` with the fixed fillet
@@ -358,9 +381,10 @@ function facingCircle(bridge, melt, g) {
     return (1 - melt) * smoothstep(0, 3, bridge.x2 - bridge.x1);
 }
 
-// How far the folder stands out past the field's end or top.
+// How far the folder stands out past the field's end (unswollen, as the
+// merge's timing has it) or top.
 function folderOut(c) {
-    return Math.max(c.field.x - c.folder.x, (c.folder.height - c.field.height) / 2, 0);
+    return Math.max(c.field.x - c.folderLeft, (c.folder.height - c.field.height) / 2, 0);
 }
 
 // With continuous caps, once the folder is merged (the bridge flat, the
@@ -383,7 +407,7 @@ function pillMerge(s, c, g) {
     var k = Math.max(0, Math.min(1, ((s.flatSpan || flatOverlap) - flatOverlap) / (closingFlatOverlap - flatOverlap)));
     var lo = mergedLead + (closingMergedLead - mergedLead) * k;
     var hi = partingLead + (closingPartingLead - partingLead) * k;
-    return 1 - smoothstep(lo, hi, c.field.x - c.folder.x);
+    return 1 - smoothstep(lo, hi, c.field.x - c.folderLeft);
 }
 
 function folderSlack(c) {

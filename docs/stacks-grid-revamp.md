@@ -1344,3 +1344,49 @@ its header comment changed).
 Not covered: the melt rescale moves the fill's edge (`inset` 1 in the app)
 under a melt and the mirror leaves it out; HeaderActions' mapping of the
 shapes onto GlassBlob is repeated in the test, not shared.
+
+### The blobs swell as they part and merge (2026-11-24)
+
+The user asked for the split to feel more natural, after a reference film (a
+round delete button splitting into Confirm and Cancel pills and collapsing
+back, 60 fps, measured frame by frame from the pills' outline ring): while the
+blobs part or merge they swell, then settle with a bounce. Measured, both ways
+alike: the blob that stays (the source, then the one absorbing) grows to about
++25% in height, from ~+8% at 50 ms through +18% at 100 ms to its peak at
+150–170 ms, is level again at 300–330 ms and settles through one undershoot of
+-2 to -3% by ~480 ms; the blob that buds off grows about +15% leaving and
+shrinks below two thirds as it is taken back in.
+
+Now (`SplitMotion.js`): one swell spring (stiffness 450, damping 19: damping
+ratio 0.45) follows the folder's speed (0.28 of its size per 1500 px/s, the
+drive capped at 1.25), fitted to the film by least squares over both
+directions (a velocity kick on the toggle fitted 3.5 times worse). Both
+capsules swell alike: the folder by its squash, growing away from the field
+(its facing end stays), and the field in height about the centre line (its
+ends stay), so the gap between them, the bridge's timing and the break are the
+unswollen ones (swelling the folder about its centre delayed the break from
+0.30 to 0.41 s). The merge's morph (`pillMerge`) and the folder's share of the
+per-capsule terms use the folder's unswollen end. The folder glyph rides the
+folder's centre but does not scale with the swell.
+
+At 144 Hz: opening peaks at +28.7% at 160 ms, level at 313 ms, -3.1% at
+354 ms; closing +23.1% at 153 ms, level at 368 ms, -0.2%; at most 0.95 px of
+height a frame; toggles at 30–240 Hz and stalls stay under 54.9 px (the glass
+bleeds 8 px above and below). Rest times as before (opening 1.69 s, its wobble;
+closing 0.74 s); resting shapes are exact.
+
+Not taken from the film: the bud and the absorbing blob differ in size there
+(the bud small, the other swollen). Unequal facing caps break the bridge's
+model (its fillet radius is solved from the waist, and overlapping caps of
+different sizes meet in a V with no neck to solve for), so both swell alike
+here; the asymmetric version needs the bridge reworked for unequal caps.
+
+Tests: two new split-motion tests (the swell's shape and timing, and its
+bound); the merged-cap test compares with a pill of the current height; the
+closing neck is measured on screen (the swell lifts the top line too) and may
+brake up to 0.1 px a frame per frame, as it eases into the deflation (the old
+stop braked at 0.17 and more). GlassBlobTest's parity states now include
+swollen shapes (edge mean ≤ 0.0025 px, max 0.0695). Rig: `grid-rig/swellfilm-1`
+(the app's path at 144 Hz, opening then closing), `swell-glassblob-1`,
+`swell-interaction-2`. Verified live by the user ("now it indeed feels
+natural").

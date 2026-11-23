@@ -415,26 +415,28 @@ test('the folder owns none of the per-capsule terms at home and all of them apar
 });
 
 test('continuous caps: merged, the left cap is already the resting pill\'s (no tuck once home)', () => {
-    const topAt = (shape, x) => {
-        let lo = -4, hi = 22;
-        if (outlineDistance(shape, x, 22, gc) > 0) return null;
+    const topAt = (distance, x) => {
+        let lo = -12, hi = 22;
+        if (distance(x, 22) > 0) return null;
         for (let i = 0; i < 50; i++) {
             const m = (lo + hi) / 2;
-            if (outlineDistance(shape, x, m, gc) > 0) lo = m; else hi = m;
+            if (distance(x, m) > 0) lo = m; else hi = m;
         }
         return hi;
     };
-    const rest = motion.shapes(motion.create(false, gc), gc);
-    const restCap = [2, 5, 10, 15, 20, 22, 24, 26].map(s => topAt(rest, rest.field.x + s));
+    const offsets = [2, 5, 10, 15, 20, 22, 24, 26];
     const state = motion.create(true, gc);
     let checked = 0, worst = 0;
     run(state, false, 240, 1.2, s => {
         const shape = motion.shapes(s, gc);
         if (shape.pillMerge < 1 || shape.folder.height > shape.field.height + 1e-6) return;
+        // The resting pill's cap, swollen as the field is.
         const left = Math.min(shape.folder.x, shape.field.x);
-        [2, 5, 10, 15, 20, 22, 24, 26].forEach((s, k) => {
-            const y = topAt(shape, left + s);
-            if (y !== null && restCap[k] !== null) worst = Math.max(worst, Math.abs(y - restCap[k]));
+        const pill = { x: left, y: shape.field.y, width: shape.field.x + shape.field.width - left, height: shape.field.height };
+        offsets.forEach(s => {
+            const y = topAt((x, y) => outlineDistance(shape, x, y, gc), left + s);
+            const want = topAt((x, y) => capsuleDistance(x, y, pill, gc), left + s);
+            if (y !== null && want !== null) worst = Math.max(worst, Math.abs(y - want));
         });
         checked++;
     }, gc);
@@ -470,10 +472,11 @@ test('closing, the bridge fills without surging and eases out flat', () => {
     for (const geo of [g, gc]) {
         const neck = shape => {
             const x1 = shape.folder.x + shape.folder.width / 2, x2 = shape.field.x + shape.field.height / 2;
-            let deepest = 0;
+            // On screen: the swell lifts the top line above 0 too.
+            let deepest = -Infinity;
             for (let x = Math.min(x1, x2); x <= Math.max(x1, x2); x += 0.25) {
                 if (outlineDistance(shape, x, 22, geo) > 0) continue;
-                let lo = -4, hi = 22;
+                let lo = -12, hi = 22;
                 for (let i = 0; i < 40; i++) {
                     const m = (lo + hi) / 2;
                     if (outlineDistance(shape, x, m, geo) > 0) lo = m; else hi = m;
@@ -500,6 +503,58 @@ test('closing, the bridge fills without surging and eases out flat', () => {
             if (i && tail[i - 1] < 0.7) brake = Math.max(brake, tail[i - 1] - r);
         });
         assert.ok(rise < 0.15, `the fill surges by ${rise} px a frame`);
-        assert.ok(brake < 0.08, `the fill brakes by ${brake} px a frame`);
+        // The swell's deflation takes over as the neck fills (the edge eases
+        // into it at ~0.08 px a frame per frame); the old stop braked at 0.17
+        // and more.
+        assert.ok(brake < 0.1, `the fill brakes by ${brake} px a frame`);
     }
+});
+
+test('the blobs swell about a quarter as they part or merge, then settle through a slight undershoot', () => {
+    // After the reference film: about +25% at 150-170 ms, level again by
+    // ~300-330 ms, -2 to -3% after.
+    for (const geo of [g, gc]) {
+        for (const open of [true, false]) {
+            const state = motion.create(!open, geo);
+            let peak = 0, peakTime = 0, level = null, under = 0, step = 0, last = 0;
+            run(state, open, 144, 1, (s, t) => {
+                const shape = motion.shapes(s, geo);
+                const swell = shape.field.height / geo.size - 1;
+                // Both alike: the folder by its squash, the field in height.
+                assert.ok(Math.abs(shape.folder.height / (geo.size * shape.folderScaleY) - 1 - swell) < 1e-9);
+                // Their facing ends stay where the unswollen shapes are.
+                assert.ok(Math.abs(shape.folder.x + shape.folder.width - (s.folder + geo.size * (1 + shape.folderScaleX) / 2)) < 1e-9);
+                step = Math.max(step, Math.abs(swell - last));
+                last = swell;
+                if (swell > peak) { peak = swell; peakTime = t; }
+                if (level === null && peak > 0.1 && swell <= 0) level = t;
+                if (level !== null) under = Math.min(under, swell);
+            }, geo);
+            const label = `${open ? 'opening' : 'closing'}${geo.reach ? ', continuous caps' : ''}`;
+            assert.ok(peak > 0.2 && peak < 0.32 && peakTime > 0.12 && peakTime < 0.2, `${label}: peak ${peak} at ${peakTime}`);
+            assert.ok(level > 0.28 && level < 0.4, `${label}: level at ${level}`);
+            assert.ok(under > -0.05, `${label}: undershoot ${under}`);
+            assert.ok(step * geo.size < 1, `${label}: ${step * geo.size} px in a frame`);
+            assert.ok(Math.abs(last) < 0.003, `${label}: swell ${last} after 1 s`);
+        }
+    }
+});
+
+test('the swell stays within the glass\'s bleed through stalls and repeated toggles', () => {
+    // HeaderActions' glass reaches 8 px above and below the capsules.
+    let tallest = 0;
+    for (const hz of [30, 60, 144, 240]) {
+        const state = motion.create(false, gc);
+        for (let k = 0; k < 40; k++) {
+            run(state, k % 2 === 0, hz, 0.03 + ((k * 37) % 11) / 40, s => {
+                const shape = motion.shapes(s, gc);
+                tallest = Math.max(tallest, shape.field.height, shape.folder.height);
+            }, gc);
+        }
+        motion.step(state, 0.05, true, gc);
+        motion.step(state, 0.05, false, gc);
+        const shape = motion.shapes(state, gc);
+        tallest = Math.max(tallest, shape.field.height, shape.folder.height);
+    }
+    assert.ok(tallest < 44 + 2 * 8 - 2, `${tallest} px tall`);
 });

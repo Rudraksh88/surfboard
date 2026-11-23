@@ -1872,6 +1872,14 @@ fn host_vis_debug(message: &str) {
     }
 }
 
+/// The SURFBOARD_VIS_DEBUG lines' clock: wall-clock milliseconds, mod 100 s.
+fn vis_clock_ms() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() % 100_000)
+        .unwrap_or(0)
+}
+
 /// Hover-path tracing for the stuck-magnification hunt (ZPR-29). With
 /// SURFBOARD_HOVER_DEBUG=1 the host logs the pointer events it sees (the edge
 /// strip's crossings, the surface's `surfacepointer` reports) and its silhouette
@@ -5231,6 +5239,10 @@ fn edge_geometry_locked(edge_revealed: bool, input_active: bool, handoff_pending
 
 const EDGE_REVEAL_CAPTURE_PX: i32 = 24;
 const EDGE_REVEAL_SETTLE_MS: u64 = 250;
+// How long a drag that left the edge strip or the dock surface holds the dock
+// for the other surface's enter (`await_drag_handoff`). The dock surface's
+// arrives through the QML bridge, after the strip's leave.
+const DRAG_HANDOFF_MS: u64 = 150;
 
 /// A wider strip only after pointer contact with the configured edge. This changes
 /// spatial tolerance, not pointer ownership or the configured hide delay.
@@ -5681,6 +5693,9 @@ struct DockVisibilityInner {
     // not order one's drag-leave against the other's drag-enter.
     drag_in_strip: Cell<bool>,
     drag_in_dock: Cell<bool>,
+    // Live while a drag that left one of those surfaces may still be on its
+    // way to the other (`await_drag_handoff`); holds the dock like the flags.
+    drag_handoff_timer: RefCell<Option<glib::SourceId>>,
     // False until the first window snapshot delivers real geometry. Dodge
     // treats the unsettled state as obstructed so a cold start under a
     // maximized window never flashes the dock's top edge.
@@ -5805,6 +5820,7 @@ impl DockVisibilityManager {
             edge_handoff_generation: Cell::new(0),
             drag_in_strip: Cell::new(false),
             drag_in_dock: Cell::new(false),
+            drag_handoff_timer: RefCell::new(None),
             geometry_settled: Cell::new(false),
             startup_settled: Cell::new(false),
             startup_reveal_active: Cell::new(false),
@@ -5929,6 +5945,7 @@ impl DockVisibilityManager {
         self.0.edge_pointer.set(None);
         self.0.drag_in_strip.set(false);
         self.0.drag_in_dock.set(false);
+        Self::cancel_timer(&self.0.drag_handoff_timer);
         Self::cancel_timer(&self.0.reveal_timer);
         self.cancel_edge_handoff();
         self.set_edge_capture(EdgeRevealCapture::default());
@@ -6238,10 +6255,7 @@ impl DockVisibilityManager {
             self.0.pointer_inside.get()
         ));
         if std::env::var_os("SURFBOARD_VIS_DEBUG").is_some() {
-            let ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis() % 100_000)
-                .unwrap_or(0);
+            let ms = vis_clock_ms();
             eprintln!(
                 "[vis {ms}] set_hidden({hidden}) obstructed={} settled={} pointer={} edge={} plate={:?}",
                 self.0.obstructed.get(),
@@ -6581,9 +6595,14 @@ impl DockVisibilityManager {
         if self.edge_owns_reveal() && !self.hidden() {
             return false;
         }
-        // Same rule for a live drag hovering the strip or the dock: it is
-        // using the dock even though no pointer events say so.
-        if (self.0.drag_in_strip.get() || self.0.drag_in_dock.get()) && !self.hidden() {
+        // Same rule for a live drag hovering the strip or the dock, or crossing
+        // from one to the other: it is using the dock even though no pointer
+        // events say so.
+        if (self.0.drag_in_strip.get()
+            || self.0.drag_in_dock.get()
+            || self.0.drag_handoff_timer.borrow().is_some())
+            && !self.hidden()
+        {
             return false;
         }
         match self.0.config.borrow().behavior.visibility.mode {
@@ -6732,6 +6751,7 @@ impl DockVisibilityManager {
         // dock open forever).
         self.0.drag_in_strip.set(false);
         self.0.drag_in_dock.set(false);
+        Self::cancel_timer(&self.0.drag_handoff_timer);
         Self::cancel_timer(&self.0.hide_timer);
         Self::cancel_timer(&self.0.reveal_timer);
         self.set_hidden(false);
@@ -7031,6 +7051,12 @@ impl DockVisibilityManager {
             return;
         }
         self.0.drag_in_strip.set(true);
+        Self::cancel_timer(&self.0.drag_handoff_timer);
+        host_vis_debug(&format!(
+            "drag strip enter hidden={} at={}",
+            self.hidden(),
+            vis_clock_ms()
+        ));
         self.set_edge_capture(EdgeRevealCapture::default());
         if !self.hidden() {
             Self::cancel_timer(&self.0.hide_timer);
@@ -7044,15 +7070,27 @@ impl DockVisibilityManager {
 
     fn drag_strip_leave(&self) {
         self.0.drag_in_strip.set(false);
+        host_vis_debug(&format!(
+            "drag strip leave hidden={} dock={} at={}",
+            self.hidden(),
+            self.0.drag_in_dock.get(),
+            vis_clock_ms()
+        ));
         Self::cancel_timer(&self.0.reveal_timer);
         if !self.hidden() {
-            self.reconcile();
+            self.await_drag_handoff();
         }
     }
 
     /// A drag is over the dock surface itself (revealed by the strip dwell, or
     /// the dock was already up): hold the reveal; the surface handles the drop.
     fn surface_drag(&self, inside: bool) {
+        host_vis_debug(&format!(
+            "drag dock inside={inside} hidden={} strip={} at={}",
+            self.hidden(),
+            self.0.drag_in_strip.get(),
+            vis_clock_ms()
+        ));
         if inside {
             self.drag_dock_enter();
         } else {
@@ -7062,12 +7100,40 @@ impl DockVisibilityManager {
 
     fn drag_dock_enter(&self) {
         self.0.drag_in_dock.set(true);
+        Self::cancel_timer(&self.0.drag_handoff_timer);
         Self::cancel_timer(&self.0.hide_timer);
     }
 
     fn drag_dock_leave(&self) {
         self.0.drag_in_dock.set(false);
-        self.reconcile();
+        if self.hidden() {
+            self.reconcile();
+        } else {
+            self.await_drag_handoff();
+        }
+    }
+
+    /// A drag left the strip or the dock surface while the dock is up. The
+    /// other surface's enter may still be on its way: the strip's leave comes
+    /// straight from the compositor, the dock surface's enter only once the
+    /// QML surface relays it, so with a zero hide delay the dock hid under a
+    /// drag rising from the strip to the icons. Hold for DRAG_HANDOFF_MS.
+    fn await_drag_handoff(&self) {
+        Self::cancel_timer(&self.0.drag_handoff_timer);
+        if self.0.drag_in_strip.get() || self.0.drag_in_dock.get() {
+            // The other surface has it already.
+            self.reconcile();
+            return;
+        }
+        Self::cancel_timer(&self.0.hide_timer);
+        let manager = self.clone();
+        *self.0.drag_handoff_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+            std::time::Duration::from_millis(DRAG_HANDOFF_MS),
+            move || {
+                manager.0.drag_handoff_timer.borrow_mut().take();
+                manager.reconcile();
+            },
+        ));
     }
 
     fn edge_leave(&self) {

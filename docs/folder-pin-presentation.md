@@ -17,7 +17,9 @@ Status: package release 57, verified live by the user on 2026-10-23.
    theme's plain folder. Reset Icon returns to it.
 3. The Fan's overflow pill names the file manager Open in File Manager
    launches ("*N* More in Finder" on the user's machine), not a hard-coded
-   "Dolphin".
+   "Dolphin". Since 2026-11-23 the folder menu's item names it too ("Open in
+   Finder"), resolved by the host each time a folder menu opens; with no
+   default file manager it stays "Open in File Manager".
 
 Kept as they were: the open folder's tile still crossfades to the close
 arrow, whatever its icon; the menu, dialog and stored overrides are the app

@@ -43,6 +43,7 @@ export function folderMenuItems(g, defaults = {}, presentation = []) {
   return [
     { type: 'header', label: g.name, icon: g.icon },
     { id: 'folder:stack', label: view === 'grid' ? 'Open Grid' : 'Open Fan' },
+    // The host names the file manager here (launcher::name_file_manager_in_menu).
     { id: 'folder:open', label: 'Open in File Manager' },
     { type: 'sep' },
     { type: 'section', label: 'Sort by' },

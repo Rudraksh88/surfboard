@@ -1285,7 +1285,8 @@ fn build_dock(app: &Application) {
                     );
                 }
                 bridge::Command::Menu { spec } => {
-                    let spec = menu_spec_with_tooltip_geometry(spec, &config.borrow());
+                    let mut spec = menu_spec_with_tooltip_geometry(spec, &config.borrow());
+                    launcher::name_file_manager_in_menu(&mut spec, || file_manager_name(&resolver));
                     show_native_menu(&webview, &spec, &menu_helper, &menu_open)
                 }
                 bridge::Command::MenuAnchor { token, offset_x } => {
@@ -1331,9 +1332,7 @@ fn build_dock(app: &Application) {
                         dismiss_thumbs(&thumb_session, &thumb_gen);
                         surface_send(&tooltip, "tooltip 0 0 1 1 0 _");
                         // Named as the dock names that app (a renamed file manager too).
-                        let file_manager = launcher::file_manager_id()
-                            .map(|id| resolver.borrow_mut().meta(&id).0)
-                            .filter(|name| !name.is_empty());
+                        let file_manager = file_manager_name(&resolver);
                         stacks.toggle_at(
                             pin,
                             visibility_manager.dock_surface(),
@@ -4859,6 +4858,14 @@ impl PopupStyle {
         self.blur.popup(popup_paint(config));
         *self.last.borrow_mut() = surface;
     }
+}
+
+/// The default file manager as the dock names that app, for the Fan's
+/// overflow pill and a folder menu's Open in File Manager.
+fn file_manager_name(resolver: &RefCell<apps::Resolver>) -> Option<String> {
+    launcher::file_manager_id()
+        .map(|id| resolver.borrow_mut().meta(&id).0)
+        .filter(|name| !name.is_empty())
 }
 
 /// The host owns the runtime switch. Native menus keep their original anchor;

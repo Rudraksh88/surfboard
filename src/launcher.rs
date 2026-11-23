@@ -85,6 +85,29 @@ pub fn file_manager_id() -> Option<String> {
         .filter(|id| !id.is_empty())
 }
 
+/// Names the file manager in a folder menu's Open in File Manager, as the
+/// Fan's overflow pill does ("Open in Dolphin"). `name` is asked only when
+/// the menu has that item; without a name the generic label stays.
+pub fn name_file_manager_in_menu(
+    spec: &mut serde_json::Value,
+    name: impl FnOnce() -> Option<String>,
+) {
+    let Some(item) = spec
+        .get_mut("items")
+        .and_then(serde_json::Value::as_array_mut)
+        .and_then(|items| {
+            items.iter_mut().find(|item| {
+                item.get("id").and_then(serde_json::Value::as_str) == Some("folder:open")
+            })
+        })
+    else {
+        return;
+    };
+    if let Some(name) = name() {
+        item["label"] = serde_json::json!(format!("Open in {name}"));
+    }
+}
+
 pub fn launch_action(app_id: &str, action: &str) {
     send(request("action", app_id, None, Some(action)));
 }
@@ -279,6 +302,34 @@ mod tests {
         let action = request("action", "org.kde.konsole", None, Some("NewWindow"));
         assert_eq!(action["action"], "NewWindow");
         assert!(action.get("uri").is_none());
+    }
+
+    #[test]
+    fn folder_menus_name_the_file_manager() {
+        let folder_menu = || {
+            serde_json::json!({ "kind": "icon", "items": [
+                { "type": "header", "label": "Downloads" },
+                { "id": "folder:stack", "label": "Open Fan" },
+                { "id": "folder:open", "label": "Open in File Manager" },
+            ] })
+        };
+        let mut named = folder_menu();
+        name_file_manager_in_menu(&mut named, || Some("Dolphin".into()));
+        assert_eq!(named["items"][2]["label"], "Open in Dolphin");
+        assert_eq!(named["items"][1]["label"], "Open Fan");
+
+        // No resolvable file manager: the generic label stays.
+        let mut unnamed = folder_menu();
+        name_file_manager_in_menu(&mut unnamed, || None);
+        assert_eq!(unnamed, folder_menu());
+
+        // Other menus never ask for the name.
+        let mut app_menu = serde_json::json!({ "kind": "icon", "items": [
+            { "id": "newwindow", "label": "New Window" },
+        ] });
+        let before = app_menu.clone();
+        name_file_manager_in_menu(&mut app_menu, || panic!("asked for the name"));
+        assert_eq!(app_menu, before);
     }
 
     #[test]

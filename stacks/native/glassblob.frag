@@ -21,6 +21,9 @@
 // The painter's contours at inset i are the capsule shrunk by i, which are
 // exactly the level sets of the capsule's distance function; the cubic corner
 // handle k becomes a p-norm exponent with the same 45-degree extent.
+// SplitMotion.js mirrors the outline (capsuleDistance, outlineDistance) for
+// the motion and its tests, and GlassBlobTest.qml checks the two draw the
+// same: change them together.
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {

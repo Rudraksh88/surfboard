@@ -38,7 +38,9 @@ ShaderEffect {
     property real capJunctionExponent: cornerExponent
     readonly property color outerColor: TooltipStyle.outerOutlineColor
     readonly property color innerColor: TooltipStyle.withAlpha(TooltipStyle.innerOutlineColor, 0.2)
-    readonly property real inset: TooltipStyle.inset
+    // The fill's edge, this far inside the outline (GlassBlobTest's parity
+    // check draws the outline itself, at 0).
+    property real inset: TooltipStyle.inset
     readonly property real innerEdge: Math.max(outerWidth * 1.5, 0.5)
     // A capsule's requested radius, which the painter's fades are sized from
     // (clamped to 32 like TooltipSurface).

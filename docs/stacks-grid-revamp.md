@@ -1304,3 +1304,43 @@ it peaked twice (1.03 and 0.84) and stopped within ~35 ms. Smoothstep and
 smootherstep over 38 px measured alike (crest 0.66 and 0.64); 44 px went flat
 only exactly at rest. Largest kink 0.022 px closing and 0.018 px opening; no
 single-frame spike in the rim rows (`grid-rig/pillfilm-flat0`).
+
+### Shader parity (2026-11-24)
+
+The pill's outline existed in three copies: `glassblob.frag`, the
+`capsuleDistance` in `SplitMotion.js` (for `fieldWaist`) and a full mirror in
+`stacks/split-motion.test.cjs`, which the motion's geometry tests run on. The
+two JS copies were tested equal; the shader was checked against them only by
+rig films. Now there are two copies:
+- `SplitMotion.outlineDistance(shape, x, y, g)` (with `bridgeDistance`) is
+  the one JS mirror: `shapes()` output as GlassBlob draws it, without the
+  melt rescale (which keeps the outline in place). The node test calls it
+  through thin wrappers; the test that compared the two JS copies is gone
+  (293 tests).
+- `GlassBlobTest.qml` checks the shader against it on the GPU, after the
+  painter comparisons: 17 `shapes()` states (continuous caps: rest closed and
+  open, merged leaving and merging home, fillet arcs, arcs melting, the field
+  blend's X, parted swell, closing swell and touch, flat bridge, the merged
+  pill with the folder standing out of it; plain corners: rest, arcs,
+  melting, parted, touch), placed as HeaderActions places them, in coverage
+  mode at `inset` 0 (now settable), so 50% coverage lies on the outline. The
+  right column and odd rows sit a half device pixel off the grid. Per partly
+  covered pixel, the coverage is turned back into a distance with the
+  shader's `coverage()` (slopes from the mirror's gradient) and the drawn
+  edge's offset along the normal is compared with the mirror's; every pixel's
+  coverage must also be within 0.25 of what the mirror gives.
+
+At 1.5 in the headless KWin (`grid-rig/parity-3`): edge mean 0.0014–0.0031
+device px per state, max 0.0586 (plain closing touch), 0 stray pixels, about
+2 s. Limits: max 0.1, mean 0.006. A mutant mirror (`grid-rig/parity-mutant1`)
+fails: a smooth union of k/3.5 instead of k/4 is off by up to 7.3 px with
+hundreds of stray pixels; easing a cap's exponent linearly instead of by
+smoothstep (about 0.05 px of shape) stays under the max (0.077) but lifts
+every caps state's mean to 0.0096–0.038. The painter comparisons are
+unchanged (defaults 0.899 / 9 and 0.853 / 8, user glass 0.424 / 12 and
+0.425 / 12), and `glassblob.frag`'s compiled `.qsb` is byte-identical (only
+its header comment changed).
+
+Not covered: the melt rescale moves the fill's edge (`inset` 1 in the app)
+under a melt and the mirror leaves it out; HeaderActions' mapping of the
+shapes onto GlassBlob is repeated in the test, not shared.

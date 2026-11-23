@@ -21,66 +21,13 @@ function run(state, open, hz, seconds, visit, geo = g) {
     return state;
 }
 
-// The outline, from a JS copy of glassblob.frag's distance field (p-norm or
-// continuous capsules, the fillet-arc bridge, melting into the field blend).
-const defaultExponent = -1 / Math.log2(0.5 + 0.375 * 0.6073);
-function capsuleDistance(px, py, r, geo = g, facing = 0, circle = 0) {
-    let exponent = geo.exponent || defaultExponent, reach = geo.reach || 1, end = geo.junction || exponent;
-    const hx = r.width / 2, hy = r.height / 2, rad = Math.min(hx, hy);
-    if (facing && circle > 0 && (px - r.x - hx) * facing > 0) {
-        exponent += (2 - exponent) * circle; end += (2 - end) * circle; reach += (1 - reach) * circle;
-    }
-    const cx = Math.abs(px - r.x - hx), cy = Math.abs(py - r.y - hy);
-    if (reach <= 1 && end === exponent) {
-        const qx = cx - hx + rad, qy = cy - hy + rad;
-        const ox = Math.max(qx, 0), oy = Math.max(qy, 0);
-        const corner = ox === 0 && oy === 0 ? 0 : Math.pow(Math.pow(ox, exponent) + Math.pow(oy, exponent), 1 / exponent);
-        return corner + Math.min(Math.max(qx, qy), 0) - rad;
-    }
-    const wide = hx >= hy;
-    const [lx, ly, ax, ay] = wide ? [hx, hy, cx, cy] : [hy, hx, cy, cx];
-    const bx = Math.min(rad * reach, lx), by = rad;
-    const stretch = reach > 1 ? Math.max(0, Math.min(1, (bx / rad - 1) / (reach - 1))) : 0;
-    const qx = ax - lx + bx, qy = ay - ly + by;
-    if (qx <= 0 && qy <= 0) return Math.max(qx - bx, qy - by);
-    const ux = Math.max(qx, 0) / bx, uy = Math.max(qy, 0) / by;
-    const t = Math.atan2(uy, ux) * 2 / Math.PI;
-    const n = exponent + (exponent + (end - exponent) * stretch - exponent) * t * t * (3 - 2 * t);
-    const f = Math.pow(Math.pow(ux, n) + Math.pow(uy, n), 1 / n);
-    const k = Math.pow(f, 1 - n);
-    return (f - 1) / Math.max(Math.hypot(k * Math.pow(ux, n - 1) / bx, k * Math.pow(uy, n - 1) / by), 1e-6);
-}
-function bridgeDistance(b, cy, px, py) {
-    if (!(b.radius > 0)) return 1e5;
-    const qy = Math.abs(py - cy), vx = px - b.x, vy = qy - b.height;
-    const cross = (ax, ay, bx, by) => ax * by - ay * bx;
-    if (cross(b.x1 - b.x, -b.height, vx, vy) < 0 || cross(vx, vy, b.x2 - b.x, -b.height) < 0) return 1e5;
-    return b.radius - Math.hypot(vx, vy);
-}
-function smoothUnion(a, b, k) {
-    const h = Math.max(k - Math.abs(a - b), 0) / k;
-    return Math.min(a, b) - h * h * k / 4;
-}
-function outlineDistance(shape, px, py, geo = g) {
-    const w = shape.facingCircle || 0;
-    const b = capsuleDistance(px, py, shape.field, geo, -1, w);
-    const a = capsuleDistance(px, py, shape.folder, geo, 1, w);
-    let d = Math.min(a, b, bridgeDistance(shape.bridge, shape.neckY, px, py));
-    if (shape.melt > 0) {
-        let field = shape.meltRadius > 0 ? smoothUnion(a, b, shape.meltRadius) : Math.min(a, b);
-        field = Math.max(field, Math.abs(py - shape.neckY) - Math.max(shape.folder.height, shape.field.height) / 2);
-        d += (field - d) * shape.melt;
-    }
-    const m = shape.pillMerge || 0;
-    if (m > 0) {
-        const left = Math.min(shape.folder.x, shape.field.x);
-        const pill = { x: left, y: shape.field.y, width: shape.field.x + shape.field.width - left, height: shape.field.height };
-        const joined = capsuleDistance(px, py, pill, geo);
-        const merged = Math.min(joined, b, Math.max(a, joined - shape.folderSlack));
-        d += (merged - d) * m;
-    }
-    return d;
-}
+// The outline, from SplitMotion's mirror of glassblob.frag's distance field
+// (p-norm or continuous capsules, the fillet-arc bridge, melting into the
+// field blend, the merged pill); GlassBlobTest.qml checks the shader against
+// it.
+const capsuleDistance = (px, py, r, geo = g, facing = 0, circle = 0) => motion.capsuleDistance(px, py, r, geo, facing, circle);
+const outlineDistance = (shape, px, py, geo = g) => motion.outlineDistance(shape, px, py, geo);
+
 // How far the outline rises above the capsules' top line between their
 // facing cap centres (sphere-traced down each column).
 function rise(shape, geo = g) {
@@ -374,24 +321,6 @@ test('parted, the facing sides are convex lemons whose points blunt as they rece
             const at = time => tips.find(tip => tip.t - tips[0].t >= time);
             assert.ok(at(0.05).reach > 0.3 * tips[0].reach, `reach at 50 ms ${at(0.05).reach}`);
             assert.ok(at(0.15).reach < 0.1 * tips[0].reach, `reach at 150 ms ${at(0.15).reach}`);
-        }
-    }
-});
-
-test('continuous caps: the shader copy and SplitMotion agree', () => {
-    const rects = [{ x: 212, y: 0, width: 100, height: 44 }, { x: 0, y: 0, width: 44, height: 44 },
-                   { x: 52, y: 0, width: 260, height: 44 }, { x: 3, y: 2, width: 50, height: 38 }];
-    for (const geo of [g, gc]) {
-        for (const r of rects) {
-            for (let i = 0; i < 400; i++) {
-                const px = r.x - 6 + ((i * 37) % 101) / 100 * (r.width + 12);
-                const py = r.y - 6 + ((i * 53) % 97) / 96 * (r.height + 12);
-                for (const [facing, circle] of [[0, 0], [1, 0.4], [-1, 1]]) {
-                    const a = capsuleDistance(px, py, r, geo, facing, circle);
-                    const b = motion.capsuleDistance(px, py, r, geo, facing, circle);
-                    assert.ok(Math.abs(a - b) < 1e-9, `${px},${py}: ${a} vs ${b}`);
-                }
-            }
         }
     }
 });

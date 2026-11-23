@@ -447,3 +447,37 @@ function shapes(s, g) {
         progress: closedX > 0 ? (closedX - s.folder) / closedX : 1
     };
 }
+
+// The outline GlassBlob draws for `shapes()` output: glassblob.frag's
+// distance field (the capsules, the fillet-arc bridge, the melt into the
+// field blend, the merged pill), negative inside. It leaves out the shader's
+// melt rescale, which keeps the outline in place. The motion's geometry tests
+// run on this mirror; GlassBlobTest.qml checks the shader draws the same.
+function bridgeDistance(b, cy, px, py) {
+    if (!(b.radius > 0)) return 1e5;
+    var vx = px - b.x, vy = Math.abs(py - cy) - b.height;
+    // Inside the wedge from the fillet circle's centre to both cap centres.
+    if ((b.x1 - b.x) * vy + b.height * vx < 0 || -vx * b.height - vy * (b.x2 - b.x) < 0) return 1e5;
+    return b.radius - Math.sqrt(vx * vx + vy * vy);
+}
+
+function outlineDistance(shape, px, py, g) {
+    var w = shape.facingCircle || 0;
+    var b = capsuleDistance(px, py, shape.field, g, -1, w);
+    var a = capsuleDistance(px, py, shape.folder, g, 1, w);
+    var d = Math.min(a, b, bridgeDistance(shape.bridge, shape.neckY, px, py));
+    if (shape.melt > 0) {
+        var field = smin(a, b, shape.meltRadius);
+        field = Math.max(field, Math.abs(py - shape.neckY) - Math.max(shape.folder.height, shape.field.height) / 2);
+        d += (field - d) * shape.melt;
+    }
+    var m = shape.pillMerge || 0;
+    if (m > 0) {
+        var left = Math.min(shape.folder.x, shape.field.x);
+        var pill = rect(left, shape.field.y, shape.field.x + shape.field.width - left, shape.field.height);
+        var joined = capsuleDistance(px, py, pill, g);
+        var merged = Math.min(joined, b, Math.max(a, joined - shape.folderSlack));
+        d += (merged - d) * m;
+    }
+    return d;
+}

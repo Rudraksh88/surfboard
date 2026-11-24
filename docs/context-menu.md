@@ -99,11 +99,15 @@ surface, so the root also publishes its body (inside the shadow margin,
 own coordinates. Kvantum reads it only to place and round a highlight
 (`drawMenuHighlight`), so that `menu_highlight_concentric` nests the
 highlight's corners in the body's; its outline restoration is unaffected.
-Submenus retain their native popup geometry and shadows. For a submenu of a pointed root, the helper removes
-whatever of Kvantum's parent-shadow compensation the root's own shadow margin
-doesn't cover from the Wayland popup anchor, using the style's reported shadow
-margin for the opening side (nothing, when the root casts the theme's
-rendered shadow). This preserves
+Submenus retain their native popup geometry and shadows. For a submenu of a pointed root, the helper corrects
+the Wayland popup anchor by the difference between Kvantum's parent-shadow
+compensation (the style's reported shadow margin for the opening side) and
+the root's own shadow margin: nothing when the root casts the theme's
+rendered shadow in the same margin. With `menu_shadow_compositor`, Kvantum
+reserves and compensates for no margin, its menus' shadows being drawn by the
+compositor outside them, while the root keeps its own margin (its shadow
+follows the pointer, which compositor shadow tiles can't); the submenu is then
+drawn in by that margin. This preserves
 the theme's configured overlap without pulling the submenu too far inward.
 Vertical alignment, popup direction and compositor screen constraints remain
 as supplied by Kvantum. The original anchor is restored on hide so reopening

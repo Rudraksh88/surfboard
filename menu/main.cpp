@@ -287,12 +287,16 @@ protected:
         if (shadow.size() != 4 || !anchor.isValid() || left == right)
             return; // Other styles / Qt paths retain their own positioning.
         // The root reserves Kvantum's shadow margin too when the theme casts
-        // a rendered shadow (Frame::shadowDepth); only what it lacks is
-        // taken back, which is nothing then.
+        // a rendered shadow (Frame::shadowDepth); only the difference is
+        // corrected, which is nothing then. With "menu_shadow_compositor",
+        // Kvantum reserves no margin and compensates for none, while the root
+        // keeps its own (its shadow follows the pointer, which compositor
+        // tiles can't); the difference is then negative, and the submenu is
+        // drawn in by the root's margin.
         const auto *pointedStyle = dynamic_cast<const PointedMenu::Style *>(proxy);
         const int rootMargin = pointedStyle ? pointedStyle->frame.shadowDepth : 0;
         const int margin = shadow[left ? 0 : 2] - rootMargin;
-        if (margin <= 0)
+        if (margin == 0)
             return;
 
         m_originalSubmenuAnchor = anchor;

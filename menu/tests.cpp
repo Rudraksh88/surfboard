@@ -46,12 +46,14 @@ static void checkSubmenuAnchors()
             child.windowHandle()->setProperty("_q_waylandPopupAnchorRect", original);
             child.windowHandle()->setProperty("_q_waylandPopupGravity", QVariant::fromValue(gravity));
             child.windowHandle()->setProperty("_q_waylandPopupConstraintAdjustment", 3u);
-            // A root with a shadow margin of its own takes back only what
-            // it lacks of the opening side's shadow.
+            // A root with a shadow margin of its own corrects the anchor by
+            // the difference between the opening side's shadow and that
+            // margin, either way: a negative one (a compositor-drawn Kvantum
+            // shadow, which reserves nothing) draws the submenu in.
             const int rootMargin =
                 dynamic_cast<const PointedMenu::Style *>(qApp->style())->frame.shadowDepth;
-            const int lack = std::max(0, (left ? 7 : 11) - rootMargin);
-            const QRect expected = original.translated(pointed ? (left ? -lack : lack) : 0, 0);
+            const int difference = (left ? 7 : 11) - rootMargin;
+            const QRect expected = original.translated(pointed ? (left ? -difference : difference) : 0, 0);
             for (int opening = 0; opening < 2; ++opening) {
                 child.show();
                 check(child.windowHandle()->property("_q_waylandPopupAnchorRect").toRect() == expected,

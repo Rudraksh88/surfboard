@@ -83,6 +83,11 @@ layout(std140, binding = 0) uniform buf {
     // The first capsule's share of the per-capsule terms (SplitMotion's
     // folderShare); 1: as its distance gives.
     float firstShare;
+    // The outer ring fades from its full opacity at a cap's middle to its
+    // centre strength this far (radians) up the cap, by angle about the cap's
+    // centre, as macOS 26's nav pills do; 0: the painter's horizontal
+    // gradient.
+    float ringFadeAngle;
     // A touch glow (TouchGlow.js): light added in a Gaussian of radius
     // (sigma) glowRadius about glowCenter, glowStrength of glowColor
     // (premultiplied) at its centre; on the whole glass, or only on the first
@@ -254,11 +259,19 @@ float verticalMask(float y, float bodyBottom, float bandDepth) {
     return clamp(max(1.0 - t / fade, (t - (1.0 - fade)) / fade), 0.0, 1.0);
 }
 
-// The outer ring's opacity across one capsule's width.
-float ringOpacity(float x, vec4 rect) {
+// The outer ring's opacity at p on one capsule.
+float ringOpacity(vec2 p, vec4 rect) {
+    float centre = outerOpacity * outerCenterStrength;
+    if (ringFadeAngle > 0.0) {
+        float r = 0.5 * min(rect.z, rect.w);
+        float left = rect.x + r, right = rect.x + rect.z - r;
+        float beyond = max(max(left - p.x, p.x - right), 0.0);
+        float angle = atan(abs(p.y - rect.y - 0.5 * rect.w), beyond);
+        return mix(outerOpacity, centre, clamp(angle / ringFadeAngle, 0.0, 1.0));
+    }
+    float x = p.x;
     float t = clamp((x - rect.x) / max(rect.z, 1.0), 0.0, 1.0);
     float side = clamp((bodyRadius * outerCornerReach + outerWidth) / max(rect.z, 1.0), 0.05, 0.25);
-    float centre = outerOpacity * outerCenterStrength;
     float edge = min(t, 1.0 - t);
     return mix(outerOpacity, centre, clamp(edge / side, 0.0, 1.0));
 }
@@ -410,7 +423,7 @@ void main() {
     // towards the middle of a bridge, as along the middle of one outline. (An
     // interpolated rectangle jumped from one capsule's side to the middle of a
     // wider one within a pixel.)
-    float capsuleShare = mix(ringOpacity(p.x, second), ringOpacity(p.x, firstRect), weight);
+    float capsuleShare = mix(ringOpacity(p, second), ringOpacity(p, firstRect), weight);
     float midway = 1.0 - abs(clamp((b - a) / 12.0, -1.0, 1.0));
     float onBridge = smoothstep(0.0, 2.0, plain - d);
     float ringAlpha = mix(capsuleShare, outerOpacity * outerCenterStrength, midway * onBridge);

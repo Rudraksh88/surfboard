@@ -56,6 +56,9 @@ ShaderEffect {
     property real outerWidth: Math.max(0.25, Math.min(3, TooltipStyle.glassOuterWidth))
     property real outerCenterStrength: TooltipStyle.glassOuterCenterStrength
     property real outerCornerReach: TooltipStyle.glassOuterCornerReach
+    // Radians up a cap by which the ring fades to its centre strength, by
+    // angle (glassblob.frag); 0: the painter's horizontal gradient.
+    property real ringFadeAngle: 0
     // 1: draw only the fill's coverage, in white, as a mask for the blur
     // behind the glass (HeaderBackdrop.qml).
     property real coverageOnly: 0

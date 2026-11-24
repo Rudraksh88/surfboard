@@ -73,11 +73,12 @@ var wobbleSquash = 0.1;
 // merge the blobs swell about a quarter, peaking ~150 ms in, level again by
 // ~300 ms, and settle through one small undershoot (-3%) by ~500 ms. The
 // swell follows the folder's speed (swellGain of its size per swellSpeed
-// px/s) through a spring fitted to the film, so a reversal carries on
-// smoothly. Both capsules swell alike, about their centre line (the field
+// px/s for a swellTravel px flight; its speed scales with its travel)
+// through a spring fitted to the film, so a reversal carries on smoothly. Both capsules swell alike, about their centre line (the field
 // in height), so their facing caps stay one size, as the bridge assumes.
 var swellSpring = { stiffness: 450, damping: 19 };   // damping ratio 0.45
 var swellSpeed = 1500;
+var swellTravel = 212;
 var swellGain = 0.28;
 var maxDrive = 1.25;
 var fieldRecoil = 5;          // px the field's end gives with the wobble
@@ -129,7 +130,7 @@ function step(s, dt, open, g) {
         s.flatSpan += ((open ? flatOverlap : closingFlatOverlap) - s.flatSpan) * (1 - Math.exp(-h / flatSpanTime));
         r = spring(s.stretch, s.stretchV, Math.min(maxStretch, Math.abs(s.folderV) * stretchPerSpeed), stretchSpring, h);
         s.stretch = Math.max(0, Math.min(maxStretch, r[0])); s.stretchV = r[1];
-        var drive = Math.min(maxDrive, Math.abs(s.folderV) / swellSpeed);
+        var drive = Math.min(maxDrive, Math.abs(s.folderV) / swellSpeed * swellTravel / Math.max(1, g.width - g.pill));
         r = spring(s.swell, s.swellV, swellGain * drive, swellSpring, h);
         s.swell = r[0]; s.swellV = r[1];
         var gap = gapOf(s, g);
@@ -423,6 +424,20 @@ function folderShare(c) {
     return smoothstep(0, restReach, folderOut(c));
 }
 
+// Where the field's contents start: its end without the wobble's recoil,
+// which jiggles the glass's end a px either way for about a second after the
+// break (the text rode it and shook), and on its resting place once within
+// contentSnap px of it. The field's own spring creeps onto its place from
+// either side by thousandths of a px, and its text, a half device px in at
+// 1.5, flipped a whole px as it crossed (0.8 s into an opening).
+var contentSnap = 0.25;
+function contentX(s, g) {
+    var rests = [g.width - g.field, g.width - g.pill];
+    for (var i = 0; i < rests.length; i++)
+        if (Math.abs(s.field - rests[i]) < contentSnap) return rests[i];
+    return s.field;
+}
+
 // Capsules and bridge for GlassBlob, plus the folder glyph's squash and the
 // opening progress (0 closed .. 1 open, beyond on overshoot). The bridge: the
 // facing cap centres x1 < x2 (the blends' extent, given even without one)
@@ -464,6 +479,7 @@ function shapes(s, g) {
         folder: c.folder, field: c.field, bridge: bridge, neckY: g.size / 2, waist: waist,
         melt: melt, meltRadius: meltRadius,
         folderScaleX: c.sx, folderScaleY: c.sy,
+        contentX: contentX(s, g),
         pillMerge: pillMerge(s, c, g),
         folderSlack: folderSlack(c),
         folderShare: folderShare(c),

@@ -90,17 +90,22 @@ QtObject {
     // measured from a screenshot; docs/stacks-grid-revamp.md "Safari's pill
     // glass"): a crisp rim on the outline over a glow that falls off within
     // about 6 pt, the bell light's caps fading out at mid-height, and a dark
-    // ring across the caps' middles that is gone along the top and bottom.
+    // ring strongest across the caps' middles. Up a cap it fades by angle to
+    // a third along the top and bottom by about 55 degrees, as in the
+    // Settings and Safari nav pills (light appearance, 2026-11-25; the
+    // shares 0.74, 0.64, 0.48, 0.34 at 15, 30, 45, 60 degrees).
     readonly property color pillFillColor: Qt.rgba(1, 1, 1, 0.1)
-    // Its caps (GlassBlob): Apple's continuous capsule, fitted to the macOS 26
-    // Notes toolbar and tab pills at full resolution. Each cap is round at its
-    // tip, sits up to 1.7% of the radius inside a circle across its shoulders
-    // and eases into the top and bottom over 1.18 radii: its exponent goes from
-    // 2.05 at the tip to 2.25 where it meets them. The tooltip's corner (k
-    // 0.6073, 2.18 everywhere) read boxy; a reach of 1.48 at 1.95 pointed.
-    readonly property real pillCornerExponent: 2.05
-    readonly property real pillCapReach: 1.18
-    readonly property real pillCapJunctionExponent: 2.25
+    // Its caps (GlassBlob): Apple's continuous capsule, fitted first to the
+    // macOS 26 Notes toolbar and tab pills at full resolution (reach 1.18,
+    // 2.05 to 2.25), then jointly to the Settings and Safari nav pills: each
+    // cap is round at its tip and eases into the top and bottom over 1.10
+    // radii, its exponent going from 2.04 at the tip to 2.24 where it meets
+    // them (rms 0.0037 and 0.0072 of the radius off those pills, where 1.18
+    // gave 0.0053 and 0.0108). The tooltip's corner (k 0.6073, 2.18
+    // everywhere) read boxy; a reach of 1.48 at 1.95 pointed.
+    readonly property real pillCornerExponent: 2.04
+    readonly property real pillCapReach: 1.1
+    readonly property real pillCapJunctionExponent: 2.24
     readonly property real pillRimDepth: 0.8
     readonly property real pillRimLight: 0.24
     readonly property real pillGlowDepth: 8
@@ -108,7 +113,8 @@ QtObject {
     readonly property real pillGlowFalloff: 3.5
     readonly property real pillRingWidth: 0.75
     readonly property real pillRingOpacity: 0.4
-    readonly property real pillRingCenterStrength: 0
+    readonly property real pillRingCenterStrength: 0.34
+    readonly property real pillRingFadeAngle: 55 * Math.PI / 180
     // Pressed, the pill lights up under the pointer, after iOS 26's glass
     // (TouchGlow.js): white light adding this much at the pointer, a Gaussian
     // of this radius, spreading out as it fades once let go.

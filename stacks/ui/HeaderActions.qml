@@ -11,8 +11,10 @@ import "TouchGlow.js" as TouchGlow
 // left while the field widens, stretching a liquid bridge until it parts
 // (SplitMotion.js); closing merges them back. The search glyph blurs and fades
 // out as the field's own contents blur in. Geometry at 1.5 scale from the
-// mockup: a 100 x 44 pill, 25 and 23 px glyphs centred 29 px in from either
-// end.
+// mockup, the pill narrowed towards macOS 26's nav pills: 96 x 44 (they are
+// twice as wide as tall, 88 here, which crowded the glyphs; the mockup's 100
+// read wide: user), 25 and 23 px glyphs centred glyphInset px in from either
+// end, as far apart as the mockup's.
 Item {
     id: actions
     property bool searchOpen: false
@@ -23,7 +25,8 @@ Item {
     property real deviceShiftY: 0
     property alias text: input.text
     property int fieldWidth: 260
-    readonly property int pillWidth: 100
+    readonly property int pillWidth: 96
+    readonly property real glyphInset: 27
     readonly property int size: 44
     readonly property int gap: 8
     readonly property bool inputFocused: input.activeFocus
@@ -83,10 +86,10 @@ Item {
     Component.onCompleted: motion = SplitMotion.create(searchOpen, geometry)
     // Opening progress, 0 closed .. 1 open, for the fades.
     readonly property real morph: Math.max(0, Math.min(1, shape.progress))
-    function lerp(a, b, t) { return a + (b - a) * t; }
     function smooth(a, b, t) { const x = Math.max(0, Math.min(1, (t - a) / (b - a))); return x * x * (3 - 2 * x); }
     readonly property real searchGlyphOpacity: 1 - smooth(0, 0.6, morph)
     readonly property real fieldOpacity: smooth(0.35, 1, morph)
+    function lerp(a, b, t) { return a + (b - a) * t; }
     readonly property bool morphing: moving
 
     // The touch glow (TouchGlow.js): a press lights the glass under the
@@ -171,6 +174,7 @@ Item {
         outerWidth: GridStyle.pillRingWidth
         outerOpacity: GridStyle.pillRingOpacity
         outerCenterStrength: GridStyle.pillRingCenterStrength
+        ringFadeAngle: GridStyle.pillRingFadeAngle
         first: place(actions.shape.folder)
         second: place(actions.shape.field)
         bridge: Qt.vector4d(span.x1 + bleedX, span.x2 + bleedX, span.x + bleedX, span.height)
@@ -213,7 +217,8 @@ Item {
         HeaderGlyph {
             kind: "folder"
             width: 25; height: 25
-            x: actions.lerp(29, 22, actions.morph) - width / 2
+            // On the folder's circle's centre once apart.
+            x: actions.lerp(actions.glyphInset, actions.size / 2, actions.morph) - width / 2
             y: (parent.height - height) / 2
             transform: Scale {
                 origin.x: 12.5; origin.y: 12.5
@@ -250,7 +255,7 @@ Item {
         HeaderGlyph {
             kind: "search"
             width: 23; height: 23
-            x: parent.width - 29 - width / 2
+            x: parent.width - actions.glyphInset - width / 2
             y: (parent.height - height) / 2 - actions.deviceShiftY
             scale: searchArea.pressed ? 0.88 : 1
             opacity: actions.searchGlyphOpacity * (searchArea.containsMouse ? 1 : 0.92)
@@ -278,7 +283,9 @@ Item {
         // the text the frame the field began to move); the contents keep
         // their exact place inside it.
         readonly property real dpr: Window.window ? Window.window.devicePixelRatio : 1
-        x: Math.floor(actions.shape.field.x * dpr) / dpr
+        // Rounded, not floored: the field settles on its place from either
+        // side, and a floor flipped a device px there, jumping the text.
+        x: Math.round(actions.shape.contentX * dpr) / dpr
         y: actions.deviceShiftY
         width: Math.ceil((actions.shape.field.x + actions.shape.field.width) * dpr) / dpr - x
         height: actions.size
@@ -287,9 +294,10 @@ Item {
         layer.enabled: actions.morphing
         layer.effect: MultiEffect { blurEnabled: true; blurMax: 12; blur: 1 - actions.fieldOpacity }
         Item {
-            x: actions.shape.field.x - field.x
+            // The contents hold still while the glass's end bounces.
+            x: actions.shape.contentX - field.x
             y: -actions.deviceShiftY
-            width: actions.shape.field.width; height: parent.height
+            width: actions.shape.field.x + actions.shape.field.width - actions.shape.contentX; height: parent.height
             HeaderGlyph {
                 kind: "search"
                 width: 18; height: 18

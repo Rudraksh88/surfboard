@@ -5,11 +5,11 @@ const vm = require('node:vm');
 const motion = vm.createContext({});
 vm.runInContext(readFileSync(`${__dirname}/ui/SplitMotion.js`, 'utf8'), motion);
 
-// The Grid header's actions: 44 px folder, 8 px gap, 260 px field, 100 px pill.
-const g = { width: 312, pill: 100, size: 44, field: 260 };
+// The Grid header's actions: 44 px folder, 8 px gap, 260 px field, 96 px pill.
+const g = { width: 312, pill: 96, size: 44, field: 260 };
 // The same with the pill's continuous caps (GridStyle.pillCornerExponent,
 // pillCapReach, pillCapJunctionExponent).
-const gc = { ...g, exponent: 2.05, reach: 1.18, junction: 2.25 };
+const gc = { ...g, exponent: 2.04, reach: 1.1, junction: 2.24 };
 
 // Step at `hz` for `seconds`, calling `visit(state, time)` after each frame.
 function run(state, open, hz, seconds, visit, geo = g) {
@@ -97,7 +97,7 @@ function capGap(shape) {
 
 test('resting shapes are exact: the pill closed, two capsules open, no bridge', () => {
     const closed = motion.shapes(motion.create(false, g), g);
-    assert.deepEqual([closed.folder.x, closed.folder.width, closed.field.x, closed.field.width], [212, 44, 212, 100]);
+    assert.deepEqual([closed.folder.x, closed.folder.width, closed.field.x, closed.field.width], [216, 44, 216, 96]);
     const open = motion.shapes(motion.create(true, g), g);
     assert.deepEqual([open.folder.x, open.folder.width, open.field.x, open.field.width], [0, 44, 52, 260]);
     for (const shape of [closed, open]) assert.equal(shape.bridge.radius, 0);
@@ -336,14 +336,14 @@ test('continuous caps: round tips, easing into the long sides past the radius; a
         }
         return lo / R;
     };
-    // Within 0.01 radii of macOS 26's Notes toolbar and tab pills: 0.421,
-    // 0.219, 0.098, 0.036, 0.023, 0.010 and 0.005 at 0.2, 0.4, 0.6, 0.8, 0.9,
-    // 1.0 and 1.1 radii; a circle has 0.4, 0.2, 0.083, 0.020, 0.005 and
-    // nothing from 1.
-    const expected = [[0.2, 0.421], [0.4, 0.219], [0.6, 0.098], [0.8, 0.036], [0.9, 0.023], [1.0, 0.010],
-                      [1.1, 0.005]];
-    for (const [s, d] of expected) assert.ok(Math.abs(depth(s) - d) < 0.01, `depth at ${s}: ${depth(s)}`);
-    assert.ok(depth(1.0) > 0.004 && depth(1.5) < 1e-6);
+    // Within 0.015 radii of macOS 26's Settings and Safari nav pills (light
+    // appearance, their mean): 0.408, 0.200, 0.087, 0.024 and 0.009 at 0.2,
+    // 0.4, 0.6, 0.8 and 0.9 radii; a circle has 0.4, 0.2, 0.083, 0.020, 0.005
+    // and nothing from 1. (The Notes toolbar and tab pills measured 0.421,
+    // 0.219, 0.098, 0.036 and 0.023.)
+    const expected = [[0.2, 0.408], [0.4, 0.200], [0.6, 0.087], [0.8, 0.024], [0.9, 0.009]];
+    for (const [s, d] of expected) assert.ok(Math.abs(depth(s) - d) < 0.015, `depth at ${s}: ${depth(s)}`);
+    assert.ok(depth(1.0) > 0.001 && depth(1.5) < 1e-6);
     // The tip is round, not pointed: its first 0.1 radii up from the end
     // follow a circle within 0.001 radii.
     const tip = v => {
@@ -355,7 +355,7 @@ test('continuous caps: round tips, easing into the long sides past the radius; a
         return lo / R;
     };
     for (const v of [0.05, 0.1]) assert.ok(Math.abs(tip(v) - (1 - Math.sqrt(1 - v * v))) < 0.001, `tip at ${v}: ${tip(v)}`);
-    // The 44 px folder button keeps plain corners of exponent 2.05, a quarter
+    // The 44 px folder button keeps plain corners of exponent 2.04, a quarter
     // of a px or less from a circle all round (stretched, it would be more).
     const button = { x: 0, y: 0, width: 44, height: 44 };
     for (let a = 0; a < Math.PI * 2; a += 0.05) {
@@ -557,4 +557,30 @@ test('the swell stays within the glass\'s bleed through stalls and repeated togg
         tallest = Math.max(tallest, shape.field.height, shape.folder.height);
     }
     assert.ok(tallest < 44 + 2 * 8 - 2, `${tallest} px tall`);
+});
+
+test('the field\'s contents hold still while the glass\'s end bounces after the break', () => {
+    // The wobble's recoil swings the field's end about a px either way for a
+    // second after the break; its text rode it and shook.
+    const state = motion.create(false, gc);
+    let glass = [Infinity, -Infinity], content = [Infinity, -Infinity];
+    run(state, true, 144, 1.8, (s, t) => {
+        const shape = motion.shapes(s, gc);
+        if (t < 0.75) return;
+        glass = [Math.min(glass[0], shape.field.x), Math.max(glass[1], shape.field.x)];
+        content = [Math.min(content[0], shape.contentX), Math.max(content[1], shape.contentX)];
+    }, gc);
+    assert.ok(glass[1] - glass[0] > 0.5, `the glass's end moves ${glass[1] - glass[0]} px`);
+    // Not at all: they settle on their place, not creeping onto it.
+    assert.equal(content[1] - content[0], 0, `the contents move ${content[1] - content[0]} px`);
+    assert.equal(content[0], gc.width - gc.field);
+    // Before the break (no wobble yet) they are the glass's end, but for
+    // snapping onto a resting place.
+    const early = motion.create(false, gc);
+    run(early, true, 144, 0.2, s => {
+        const shape = motion.shapes(s, gc);
+        assert.ok(Math.abs(shape.contentX - shape.field.x) < 0.25);
+    }, gc);
+    motion.settle(state, true, gc);
+    assert.equal(motion.shapes(state, gc).contentX, motion.shapes(state, gc).field.x);
 });

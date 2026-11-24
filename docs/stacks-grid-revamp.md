@@ -1431,3 +1431,62 @@ painter comparisons and parity states are unchanged. Rig:
 parted folder, at 144 Hz over an opaque backdrop: `grabToImage` onto a
 transparent texture cannot keep light added to 10%-opaque glass),
 `glow-interaction-2`. Verified live by the user.
+
+### macOS 26's nav pill: proportions, ring and caps (2026-11-25)
+
+The user compared the pill with two light-appearance shots: System Settings'
+back/forward pill (2x, native) and Safari's (upscaled about 5x). Measured
+from the dark outline ring (its centre line, subpixel):
+- Both pills are twice as wide as tall: 119.9 x 59.9 and 294 x 146.4 px
+  (2.00, 2.01); ours was 100 x 44 (2.27), the user's "a little wider".
+- The ring does not vanish along the top and bottom as in the dark Safari
+  shot the glass was fitted to: as a share of its darkness at a cap's middle
+  it is 0.74, 0.64, 0.48 and 0.34 at 15, 30, 45 and 60 degrees up the cap
+  (both shots), then about 0.34 along the top (0.45 along the bottom, where
+  the drop shadow adds). Ours faded linearly across x from the tip and was
+  gone by 48 degrees: 0.90, 0.60, 0.12, 0.
+- The caps are close to round. Fitted error in radii (Settings, Safari):
+  a circle 0.0045, 0.0072; our caps (2.05 / 1.18 / 2.25) 0.0053, 0.0108; the
+  best joint fit 2.04 / 1.10 / 2.24 gives 0.0037, 0.0072. On the 44 px pill
+  the two cap shapes differ by up to 0.35 px where the cap meets the top.
+  The top edge's depth below the top line, 0.408, 0.200, 0.087, 0.024 and
+  0.009 radii at 0.2 to 0.9 radii from the end (the Notes pills: 0.421,
+  0.219, 0.098, 0.036, 0.023).
+
+Now:
+- The pill is 96 x 44, between the nav pills' aspect (88 here, where the
+  glyphs crowded, 38 px apart at 25 px in; centred on the caps, 44 apart, too
+  far) and the mockup's 100, leaning to the mockup (user). The glyphs sit 27
+  px in from either end, 42 px apart as in the mockup; the folder's still
+  eases to its circle's centre as it parts.
+- The ring fades by angle about the cap's centre (`GlassBlob.ringFadeAngle`,
+  55 degrees) to 0.34 of its strength (`pillRingCenterStrength`); the default
+  stays the painter's horizontal gradient, so the tooltip comparisons are
+  unchanged. The rim and glow are as they were (user).
+- The caps take the joint fit: `pillCornerExponent` 2.04, `pillCapReach`
+  1.10, `pillCapJunctionExponent` 2.24. The cap test now checks the nav
+  pills' depths within 0.015 radii.
+- The swell's speed reference scales with the folder's travel (fitted on a
+  212 px flight; an 88 px pill made it 224 and the folder ~6% faster, which
+  swelled it to +30.3% where the user approved +28.7%), so the swell is as
+  before to the third decimal. The split-motion tests run on the 96 px pill.
+- The "Search" placeholder shook for about a second after the split looked
+  done (user). Two causes: the field's contents rode the wobble's recoil,
+  which swings the glass's end 51.1 to 52.5 px and back (±0.1 px until
+  1.4 s); and the field's own spring creeps onto its place from either side
+  by thousandths of a px while the text sits a half device px in at 1.5
+  (39 px), so it flipped a whole px as it crossed (0.81 s). The contents now
+  follow the field's end without the recoil, on its resting place once within
+  0.25 px of it (`shapes().contentX`, reached about 0.48 s in, while the field
+  still glides). Filmed at 144 Hz, the text changed on 43 frames between 0.42
+  and 0.9 s, the last at 0.81 s; now on 10, the last at 0.48 s. The glass
+  still bounces. (A blur of a sliver against none, as the folder's bounce
+  takes the progress just under 1, made no measurable difference.)
+
+Checks: GlassBlobTest unchanged against the painter (0.899 / 9, 0.853 / 8;
+0.424 / 12, 0.425 / 12), parity and glow pass; InteractionTest passes. Rig:
+`grid-rig/navpill-glassblob-1`, `navpill-interaction-2`, `swellfilm-1` and
+`swellfilm-5` (the opening at 144 Hz, before and after), the real Grid at
+rest `navpill-grid-1` (88, glyphs on the caps), `navpill-grid-2` (88, 25 px
+in) and `navpill-grid-3` (96, 27 px in) against `pillglass-final8`. Verified
+live by the user.

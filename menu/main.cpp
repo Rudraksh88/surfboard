@@ -463,6 +463,17 @@ private:
     qreal m_dpr = 0.0;
 };
 
+// The width of the margins Kvantum reserves inside a menu's surface, round the
+// menu itself: its "menu_shadow" property, [left, top, right, bottom].
+static int kvantumMenuMarginWidth()
+{
+    const QStyle *style = qApp->style();
+    if (const auto *proxy = qobject_cast<const QProxyStyle *>(style))
+        style = proxy->baseStyle();
+    const QList<int> margins = style ? style->property("menu_shadow").value<QList<int>>() : QList<int>();
+    return margins.size() == 4 ? std::max(0, margins.at(0)) + std::max(0, margins.at(2)) : 0;
+}
+
 static QWidgetAction *createSectionAction(QMenu *menu, const QString &label)
 {
     auto *action = new QWidgetAction(menu);
@@ -510,6 +521,12 @@ static QWidgetAction *createHeaderAction(QMenu *menu, const QString &label, cons
     if (elided != label)
         title->setToolTip(label);
     layout->addWidget(title, 1, Qt::AlignVCenter);
+
+    // The menu is never narrower than the header: its left padding, the icon,
+    // the title and as much padding on the right. QMenu sizes its column to
+    // the widget's minimum size as well as its hint, so this holds where the
+    // menu's own width would otherwise be just short of the header's.
+    header->setMinimumWidth(header->sizeHint().width());
 
     action->setDefaultWidget(header);
     action->setEnabled(false);
@@ -962,7 +979,10 @@ static void buildItems(QMenu *menu, const QJsonArray &items, MenuBuild &b)
             // Same translucent + Kvantum treatment as the root; the popup is a
             // child surface of the layer window, KWin blurs it like any menu.
             sub->setAttribute(Qt::WA_TranslucentBackground);
-            sub->setMaximumWidth(kMenuMaxWidth);
+            // The width limit is for the menu, not for the margin Kvantum
+            // reserves round it in its surface (its shadow, or with a
+            // compositor-drawn shadow only a clearance from screen edges).
+            sub->setMaximumWidth(kMenuMaxWidth + kvantumMenuMarginWidth());
             if (o.value(QStringLiteral("disabled")).toBool())
                 sub->menuAction()->setEnabled(false);
             const QIcon subIcon = iconFromSpec(o.value(QStringLiteral("icon")).toString());
@@ -1109,8 +1129,12 @@ static void showMenu(const QJsonObject &spec)
     }
 
     menu.setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
-    menu.setMinimumWidth(kMenuMinWidth);
-    menu.setMaximumWidth(kMenuMaxWidth);
+    // The width limits are for the body: the root's surface also holds its
+    // shadow margin on both sides (Frame::shadowDepth), which a deep shadow
+    // makes wide enough to squeeze the rows under the limit and cut them off.
+    const int shadowMarginWidth = frame ? 2 * frame->shadowDepth : 0;
+    menu.setMinimumWidth(kMenuMinWidth + shadowMarginWidth);
+    menu.setMaximumWidth(kMenuMaxWidth + shadowMarginWidth);
     // Kvantum paints the menu frame translucent by design; KWin's blur effect
     // frosts any translucent surface, giving the native look. (The dock excludes
     // this class from blur *inversion* lists so it IS blurred.)

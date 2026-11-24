@@ -50,7 +50,15 @@ the ring inside the edge and the glow bending into the pointer, so the root
 matches the Kvantum submenus; `menu_squircle_k` shapes the corners. A theme
 with a rendered menu shadow (`menu_shadow_radius` > 0) makes the root reserve
 Kvantum's shadow margin round its body and cast the same shadow into it;
-without one the surface is the body, as before. Item
+without one the surface is the body, as before. With `menu_shadow_compositor`,
+Kvantum's menus have their shadows drawn by the compositor and their offsets
+limited to the depth alone; the root still casts its own (it follows the
+pointer) with the same offsets, in a margin as deep as the shadow reaches,
+the blur plus the larger offset. The root's width limits (`kMenuMinWidth`,
+`kMenuMaxWidth`) are for its body, the margin being added on both sides, and a
+submenu's maximum width likewise leaves out the margin Kvantum reserves in its
+surface; the app header's minimum width keeps its left padding on the right
+too. Item
 painting, keyboard navigation, checks, headers and submenu behavior continue
 through the native style. Vertical item padding is measured inside the body's
 1px outline inset (and the shadow margin), with the arrow's height reserved

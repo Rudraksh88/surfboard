@@ -148,9 +148,11 @@ struct Frame {
     qreal outerCenterStrength = 0.45, outerCornerReach = 0.3;
     QColor light = Qt::white;
     // Kvantum's rendered menu shadow ("menu_shadow_*"), with its clamps: the
-    // root reserves the same margin round its body that Kvantum reserves
-    // inside every menu surface, and casts the same shadow into it. Zero
-    // when the theme has no rendered shadow (SVG shadows, shadowless popups).
+    // root reserves a margin round its body and casts the same shadow into
+    // it -- the margin Kvantum reserves inside every menu surface, or, when
+    // the compositor draws Kvantum's shadows outside its menus, as far as the
+    // shadow reaches (see fromTheme). Zero when the theme has no rendered
+    // shadow (SVG shadows, shadowless popups).
     int shadowDepth = 0;
     int shadowRadius = 0;
     int shadowX = 0, shadowY = 0;
@@ -214,17 +216,26 @@ struct Frame {
         frame.outerCornerReach = metric("menu_glass_outer_corner_reach", frame.outerCornerReach, 1);
         frame.light = color("menu_glass_color", frame.light);
         // As ThemeConfig::getCompositeSpec(): the radius within the depth,
-        // the offsets within what the radius leaves of it.
+        // the offsets within what the radius leaves of it -- or, when
+        // Kvantum's menus have their shadows drawn by the compositor
+        // ("menu_shadow_compositor"), within the depth alone.
         const bool composite = settings.value(QStringLiteral("composite")).toBool();
         const bool shadowless = settings.value(QStringLiteral("shadowless_popup")).toBool();
+        const bool compositor = settings.value(QStringLiteral("menu_shadow_compositor")).toBool();
         const int depth = std::max(0, settings.value(QStringLiteral("menu_shadow_depth")).toInt());
         const int radius = std::clamp(settings.value(QStringLiteral("menu_shadow_radius")).toInt(), 0, depth);
         if (composite && !shadowless && radius > 0) {
-            const int room = depth - radius;
-            frame.shadowDepth = depth;
+            const int room = compositor ? depth : depth - radius;
             frame.shadowRadius = radius;
             frame.shadowX = std::clamp(settings.value(QStringLiteral("menu_shadow_x_offset")).toInt(), -room, room);
             frame.shadowY = std::clamp(settings.value(QStringLiteral("menu_shadow_y_offset")).toInt(), -room, room);
+            // The root still casts its shadow into a margin of its own surface
+            // (it follows the pointer, which compositor shadow tiles can't),
+            // as deep as the shadow reaches: the depth, or, with offsets that
+            // may take all of it, the blur and the larger offset.
+            frame.shadowDepth = compositor
+                ? radius + std::max(std::abs(frame.shadowX), std::abs(frame.shadowY))
+                : depth;
             frame.shadowColor = color("menu_shadow_color", frame.shadowColor);
         }
         return frame;

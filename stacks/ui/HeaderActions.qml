@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Effects
 import "surfaces"
 import "SplitMotion.js" as SplitMotion
+import "TouchGlow.js" as TouchGlow
 
 // The Grid header's right side, after the user's mockup: a glass pill with
 // Open in file manager and Search. Search splits it into a folder button and a
@@ -88,6 +89,40 @@ Item {
     readonly property real fieldOpacity: smooth(0.35, 1, morph)
     readonly property bool morphing: moving
 
+    // The touch glow (TouchGlow.js): a press lights the glass under the
+    // pointer and the light follows it; letting go spreads it out as it
+    // fades. Only the folder's capsule once it has parted from the field.
+    property point glowAt: Qt.point(0, 0)
+    property bool glowHeld: false
+    property real glowFrom: 0
+    property real glowTime: TouchGlow.releaseTime
+    property int glowCapsule: 0
+    readonly property var glow: glowHeld ? TouchGlow.press(glowTime, glowFrom)
+                                         : TouchGlow.release(glowTime, glowFrom)
+    function glowPlace(item, x, y) {
+        const p = item.mapToItem(glass, x, y);
+        glowAt = Qt.point(p.x, p.y);
+    }
+    function glowPress(item, x, y, capsule) {
+        glowFrom = glow.light;
+        glowPlace(item, x, y);
+        glowCapsule = capsule;
+        glowHeld = true;
+        glowClock.restart();
+    }
+    function glowRelease() {
+        if (!glowHeld) return;
+        glowFrom = glow.light;
+        glowHeld = false;
+        glowClock.restart();
+    }
+    NumberAnimation {
+        id: glowClock
+        target: actions; property: "glowTime"
+        from: 0; to: actions.glowHeld ? TouchGlow.pressTime : TouchGlow.releaseTime
+        duration: to * 1000
+    }
+
     onSearchOpenChanged: {
         moving = true;
         if (!searchOpen && input.activeFocus) actions.leave();
@@ -147,6 +182,11 @@ Item {
         facingCircle: actions.shape.facingCircle
         firstShare: actions.shape.folderShare
         neckY: actions.shape.neckY + bleedY
+        glowCenter: actions.glowAt
+        glowRadius: GridStyle.pillTouchGlowRadius * actions.glow.spread
+        glowStrength: actions.glow.light
+        glowColor: GridStyle.pillTouchGlowColor
+        glowCapsule: actions.glowCapsule
     }
     // Rendered only into HeaderBackdrop's mask.
     GlassBlob {
@@ -189,6 +229,10 @@ Item {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: actions.openFolder()
+            onPressed: mouse => actions.glowPress(folderArea, mouse.x, mouse.y, actions.shape.folderShare > 0.5 ? 1 : 0)
+            onPositionChanged: mouse => { if (pressed) actions.glowPlace(folderArea, mouse.x, mouse.y); }
+            onReleased: actions.glowRelease()
+            onCanceled: actions.glowRelease()
         }
     }
 
@@ -219,6 +263,10 @@ Item {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: actions.openSearch()
+            onPressed: mouse => actions.glowPress(searchArea, mouse.x, mouse.y, 0)
+            onPositionChanged: mouse => { if (pressed) actions.glowPlace(searchArea, mouse.x, mouse.y); }
+            onReleased: actions.glowRelease()
+            onCanceled: actions.glowRelease()
         }
     }
 

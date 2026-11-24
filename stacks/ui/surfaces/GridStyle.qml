@@ -109,6 +109,11 @@ QtObject {
     readonly property real pillRingWidth: 0.75
     readonly property real pillRingOpacity: 0.4
     readonly property real pillRingCenterStrength: 0
+    // Pressed, the pill lights up under the pointer, after iOS 26's glass
+    // (TouchGlow.js): white light adding this much at the pointer, a Gaussian
+    // of this radius, spreading out as it fades once let go.
+    readonly property color pillTouchGlowColor: Qt.rgba(1, 1, 1, 0.12)
+    readonly property real pillTouchGlowRadius: 20
     // Scroll edges (ScrollEdges.qml): content under the header blurs to this
     // Gaussian sigma and fades to this opacity at the panel's top, over this
     // share of the strip; a shallower strip does the same at the bottom edge

@@ -179,6 +179,58 @@ Scope {
             second: Qt.rect(52, 0, 138, 44)
         }
     }
+    // The touch glow (TouchGlow.js): white light added only inside the glass,
+    // the most at its centre and nothing a few radii off; with glowCapsule,
+    // only on that capsule. The pair as the Grid's pill draws it.
+    component GlowPair: GlassBlob {
+        width: 190; height: 44
+        first: Qt.rect(0, 0, 44, 44)
+        second: Qt.rect(52, 0, 138, 44)
+        fillColor: GridStyle.pillFillColor
+        cornerExponent: GridStyle.pillCornerExponent
+        capReach: GridStyle.pillCapReach
+        capJunctionExponent: GridStyle.pillCapJunctionExponent
+        bellRim: 1
+        glowRadius: 12
+        glowColor: Qt.rgba(1, 1, 1, 0.12)
+    }
+    // One pair, lit and unlit in turn (the bell light's dither follows the
+    // screen pixel, so two pairs side by side differ by a code or two).
+    Window {
+        id: glowWindow
+        visible: true
+        width: 210; height: 64
+        color: "#40464e"
+        GlowPair { id: glowPair; x: 10; y: 10 }
+    }
+    function checkGlow() {
+        const added = (a, b, x, y) => {
+            const dpr = a.width / 190;
+            const px = Math.round(x * dpr - 0.5), py = Math.round(y * dpr - 0.5);
+            return Math.max(b.red(px, py) - a.red(px, py), b.green(px, py) - a.green(px, py), b.blue(px, py) - a.blue(px, py));
+        };
+        const off = lookup.grabImage(glowPair);
+        glowPair.glowStrength = 1;
+        glowPair.glowCenter = Qt.point(22, 22);
+        const on = lookup.grabImage(glowPair);
+        glowPair.glowCenter = Qt.point(48, 22);
+        glowPair.glowCapsule = 2;
+        const on2 = lookup.grabImage(glowPair);
+        const off2 = off;
+        const dump = Quickshell.env("GLASSBLOB_DUMP");
+        if (dump) { off.save(dump + "/glow-off.png"); on.save(dump + "/glow-on.png"); on2.save(dump + "/glow-second.png"); }
+        // 0.12 of white at the centre: 31 codes, give or take the dither.
+        const centre = added(off, on, 22, 22), far = added(off, on, 160, 22), gap = added(off, on, 48, 22);
+        const firstSide = added(off2, on2, 38, 22), secondSide = added(off2, on2, 56, 22);
+        console.log("glow: centre +" + centre + ", 11 radii off +" + far + ", between the capsules +" + gap
+                    + "; second only: first +" + firstSide + ", second +" + secondSide);
+        let worst = 0;
+        for (let y = 0; y < on.height; y++)
+            for (let x = Math.round(on.width * 0.6); x < on.width; x++)
+                worst = Math.max(worst, Math.abs(on.red(x, y) - off.red(x, y)), Math.abs(on.alpha(x, y) - off.alpha(x, y)));
+        if (centre < 28 || centre > 33 || far !== 0 || gap !== 0 || worst !== 0 || firstSide !== 0 || secondSide < 8)
+            fail("the touch glow is off (far side differs by " + worst + ")");
+    }
     // The parity states, two to a row: the right column a half device pixel
     // off the grid, as are odd rows (the Grid's pill sits at y 34.5 at 1.5).
     Window {
@@ -251,7 +303,9 @@ Scope {
                 test.checkParity(image, dpr, parityBlobs.itemAt(i), test.parityCases[i]);
             console.log("parity: " + test.parityCases.length + " states at scale " + dpr + " in " + (Date.now() - started) + " ms");
             if (test.failed) return;
-            console.log("PASS: GlassBlob matches the tooltip painter and SplitMotion's outline");
+            test.checkGlow();
+            if (test.failed) return;
+            console.log("PASS: GlassBlob matches the tooltip painter and SplitMotion's outline, and glows where touched");
             Qt.quit();
         }
     }

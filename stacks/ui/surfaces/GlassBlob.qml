@@ -84,5 +84,14 @@ ShaderEffect {
     // The first capsule's share of the per-capsule terms (bell, ring, fades;
     // SplitMotion's folderShare).
     property real firstShare: 1
+    // A touch glow (TouchGlow.js, glassblob.frag): white light by default,
+    // glowStrength of glowColor at glowCenter (item coordinates), a Gaussian
+    // of radius glowRadius; on the whole glass, or only on first (glowCapsule
+    // 1) or second (2). 0: none.
+    property point glowCenter: Qt.point(0, 0)
+    property real glowRadius: 20
+    property real glowStrength: 0
+    property color glowColor: Qt.rgba(1, 1, 1, 0.12)
+    property real glowCapsule: 0
     fragmentShader: "qrc:/surfboard/stacks/glassblob.frag.qsb"
 }

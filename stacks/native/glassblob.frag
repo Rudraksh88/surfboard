@@ -83,6 +83,15 @@ layout(std140, binding = 0) uniform buf {
     // The first capsule's share of the per-capsule terms (SplitMotion's
     // folderShare); 1: as its distance gives.
     float firstShare;
+    // A touch glow (TouchGlow.js): light added in a Gaussian of radius
+    // (sigma) glowRadius about glowCenter, glowStrength of glowColor
+    // (premultiplied) at its centre; on the whole glass, or only on the first
+    // (glowCapsule 1) or second (2) capsule. Strength 0: none.
+    vec2 glowCenter;
+    float glowRadius;
+    float glowStrength;
+    vec4 glowColor;
+    float glowCapsule;
 };
 
 // A capsule's signed distance. Its caps are p-norm corners of the radius with
@@ -279,6 +288,22 @@ float bridgeDistance(vec2 p) {
     return bridgeRadius - length(v);
 }
 
+// The touch glow added to `rgb` (premultiplied) at p, inside the glass
+// (`fill`), on the capsule glowCapsule picks (distances a and b). Added as
+// the bell light is, dithered (the gradient spans few codes), where it adds
+// half a code or more: beyond, dithering a nothing would scatter single codes
+// over the glass. glowStrength is uniform, so derivatives stay defined.
+vec3 touchGlow(vec3 rgb, vec2 p, float a, float b, float fill) {
+    if (glowStrength <= 0.0) return rgb;
+    vec2 off = p - glowCenter;
+    float r = max(glowRadius, 0.5);
+    float mask = glowCapsule < 0.5 ? 1.0 : coverage((glowCapsule < 1.5 ? a : b) + inset);
+    float lit = glowStrength * exp(-0.5 * dot(off, off) / (r * r)) * mask * fill;
+    if (lit * 255.0 * max(glowColor.r, max(glowColor.g, glowColor.b)) < 0.5) return rgb;
+    vec3 code = floor(lit * 255.0 * glowColor.rgb + dither(gl_FragCoord.xy + vec2(31.0, 7.0)) + 0.5);
+    return min(rgb + max(code, vec3(0.0)) / 255.0, vec3(1.0));
+}
+
 // Quadratic polynomial smooth minimum: a blend of radius k.
 float smoothUnion(float a, float b, float k) {
     float h = max(k - abs(a - b), 0.0) / k;
@@ -348,6 +373,7 @@ void main() {
     float fill = coverage(d + inset);
     vec4 colour = fillColor * fill;
     if (dual > 0.5) {
+        colour.rgb = touchGlow(colour.rgb, p, a, b, fill);
         // Dual: an opaque 1 px ring on the outline, a 20% white one inside it.
         float outer = band(d, inset - 0.5, inset + 0.5) * thin;
         colour = colour * (1.0 - outer) + outerColor * outer;
@@ -376,6 +402,7 @@ void main() {
             + light(depth, rimDepth, rimLight) * verticalMask(y, bodyBottom, rimDepth);
         colour.rgb = min(colour.rgb + added * coverage(d + innerEdge), vec3(1.0));
     }
+    colour.rgb = touchGlow(colour.rgb, p, a, b, fill);
 
     float ringInset = max(outerWidth, inset);
     // The ring's side-to-centre gradient: each capsule's own, shared by the

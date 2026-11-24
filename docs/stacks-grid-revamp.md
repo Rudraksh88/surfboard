@@ -1390,3 +1390,44 @@ swollen shapes (edge mean ≤ 0.0025 px, max 0.0695). Rig: `grid-rig/swellfilm-1
 (the app's path at 144 Hz, opening then closing), `swell-glassblob-1`,
 `swell-interaction-2`. Verified live by the user ("now it indeed feels
 natural").
+
+### A touch glow on the pill (2026-11-24)
+
+The user asked for the soft glow iOS 26's glass shows under a finger, after a
+screen recording of Apple Music's menus (iOS 26.6.1, 30 fps; measured on one
+held press against the frame before it): pressed, a soft Gaussian of light
+(sigma ~64 pt, the centre ~31 luma brighter) comes up within ~100 ms (25%,
+80%, 100% on successive frames) and follows the finger; let go, it spreads
+out (its half-width 88 -> 175 px within 67 ms, ~2.5x by 133 ms) as its peak
+fades as (1 + t/τ) e^(-t/τ) with τ ≈ 83 ms (within 0.04 of every sample), gone
+by ~430 ms: the ripple. It is the glass's own tint brightened there; here it
+is white light, as the bell light is.
+
+Now:
+- `TouchGlow.js`: the timing as pure functions of the time since the press
+  or release (light and radius; a press during a fade picks it up where it
+  is), tested against the samples (`stacks/touch-glow.test.cjs`).
+- `glassblob.frag` (`touchGlow`): light added in a Gaussian about
+  `glowCenter`, `glowStrength` of `glowColor` at its centre, inside the glass
+  only and, with `glowCapsule`, only on one capsule; dithered where it adds
+  half a code or more (beyond, dithering nothing scattered single codes over
+  the glass). Strength 0 draws as before. Also in the Dual style.
+- `HeaderActions`: pressing the folder or search lights the glass under the
+  pointer (0.12 white, sigma 20 px, `GridStyle.pillTouchGlow*`), the light
+  follows it while held, and letting go spreads it to 2.6x and fades it. Once
+  the folder has parted, only its capsule lights. A click on search ripples
+  as the split starts. A press starts at the pointer's radius, keeping only
+  the light a fade left: picking up a faded glow's spread (2.6x) drew its
+  first frames across the pill, then narrowed them to the pointer (found
+  live by the user; `grid-rig/glowprobe-before` and `-after` log the glow on
+  the frames after a real mouse press).
+
+GlassBlobTest checks the glow on the GPU (one pair, unlit and lit in turn,
+since the bell light's dither follows the screen pixel): +30 codes at the
+centre, nothing 11 radii off, between the capsules or on the far side, and
+with `glowCapsule` 2 nothing on the first capsule and +24 on the second. The
+painter comparisons and parity states are unchanged. Rig:
+`grid-rig/glow-glassblob-2`, `glowfilm-2` (a click on search, then on the
+parted folder, at 144 Hz over an opaque backdrop: `grabToImage` onto a
+transparent texture cannot keep light added to 10%-opaque glass),
+`glow-interaction-2`. Verified live by the user.

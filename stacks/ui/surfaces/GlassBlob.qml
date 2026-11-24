@@ -96,5 +96,11 @@ ShaderEffect {
     property real glowStrength: 0
     property color glowColor: Qt.rgba(1, 1, 1, 0.12)
     property real glowCapsule: 0
+    // The hover's glow: the same light, its own place, radius, strength and
+    // capsule; where both glows light the glass the brighter shows.
+    property point hoverCenter: Qt.point(0, 0)
+    property real hoverRadius: 20
+    property real hoverStrength: 0
+    property real hoverCapsule: 0
     fragmentShader: "qrc:/surfboard/stacks/glassblob.frag.qsb"
 }

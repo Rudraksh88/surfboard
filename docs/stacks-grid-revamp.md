@@ -1490,3 +1490,31 @@ Checks: GlassBlobTest unchanged against the painter (0.899 / 9, 0.853 / 8;
 rest `navpill-grid-1` (88, glyphs on the caps), `navpill-grid-2` (88, 25 px
 in) and `navpill-grid-3` (96, 27 px in) against `pillglass-final8`. Verified
 live by the user.
+
+### A hover glow (2026-11-25)
+
+The user asked for a fainter version of the touch glow on hover. Hovering
+the folder or search now lights the glass the same way at 0.5 of the press's
+light (`GridStyle.pillHoverGlow`; 0.45 read a little faint): it comes up
+under the pointer as it arrives, as a press's does, follows it, and fades
+where it is as the pointer leaves (`TouchGlow.leave`: the release's fade
+without its spread; spreading out on leave read as a click's ripple at the
+hover's strength, or the light re-centring into the glass: user). It is a second glow in `glassblob.frag`
+(`hoverCenter`, `hoverRadius`, `hoverStrength`, `hoverCapsule`); where both
+light the glass the brighter shows (max, not sum), so a press looks as
+before and the hover's light returns as the press's ripple fades. Moving
+from search to the folder keeps one glow, following the pointer.
+
+A probe sending real pointer events (`grid-rig/hoverprobe-3`) logs the
+light coming up (0.94, 1.0), following the pointer, a press over it (the
+press's light 1.0, released 0.81, 0.40, 0.17 …) and the leave (0.81, 0.40,
+0.17, 0.07, 0 at its own radius; `hoverprobe-4`). Its first run found the leave's fade
+stopping at 0.705: the hover clock's `to` was bound to the hover state, and
+the state's change handler restarted the clock before that binding updated
+(the press's 90 ms); the clock now always runs the release's length.
+GlassBlobTest checks the hover glow on the GPU: +15 codes alone (0.5 of the
+press's +30), nothing far off, and +30 with a press at the same place.
+`InteractionTest` passes (`hover-interaction-1`). The folder, search and
+the field's clear button show the default arrow cursor, as macOS's toolbar
+buttons do, where they showed a pointing hand (user). Verified live by the
+user.

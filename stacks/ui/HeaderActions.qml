@@ -125,6 +125,41 @@ Item {
         from: 0; to: actions.glowHeld ? TouchGlow.pressTime : TouchGlow.releaseTime
         duration: to * 1000
     }
+    // Hovered, the same glow fainter (GridStyle.pillHoverGlow): it comes up
+    // under the pointer as it arrives over the folder or search, as a press's
+    // does, follows it, and fades where it is as the pointer leaves. A press
+    // outshines it where both light the glass.
+    readonly property bool hoverHeld: folderArea.containsMouse || searchArea.containsMouse
+    property point hoverAt: Qt.point(0, 0)
+    property real hoverFrom: 0
+    property real hoverTime: TouchGlow.releaseTime
+    property int hoverCapsule: 0
+    readonly property var hover: hoverHeld ? TouchGlow.press(hoverTime, hoverFrom)
+                                           : TouchGlow.leave(hoverTime, hoverFrom)
+    function hoverPlace(item, x, y, capsule) {
+        const p = item.mapToItem(glass, x, y);
+        hoverAt = Qt.point(p.x, p.y);
+        hoverCapsule = capsule;
+    }
+    property bool hoverWas: false
+    onHoverHeldChanged: {
+        // From the arriving pointer, or the light where it left.
+        if (folderArea.containsMouse) hoverPlace(folderArea, folderArea.mouseX, folderArea.mouseY, folderCapsule());
+        else if (searchArea.containsMouse) hoverPlace(searchArea, searchArea.mouseX, searchArea.mouseY, 0);
+        hoverFrom = hoverWas ? TouchGlow.press(hoverTime, hoverFrom).light : TouchGlow.leave(hoverTime, hoverFrom).light;
+        hoverWas = hoverHeld;
+        hoverClock.restart();
+    }
+    function folderCapsule() { return shape.folderShare > 0.5 ? 1 : 0; }
+    // Always the release's length (a press holds once full): hoverHeld is a
+    // binding, and its change handler can run before a `to` bound to it
+    // updates, which stopped a fade at the press's 90 ms.
+    NumberAnimation {
+        id: hoverClock
+        target: actions; property: "hoverTime"
+        from: 0; to: TouchGlow.releaseTime
+        duration: TouchGlow.releaseTime * 1000
+    }
 
     onSearchOpenChanged: {
         moving = true;
@@ -191,6 +226,10 @@ Item {
         glowStrength: actions.glow.light
         glowColor: GridStyle.pillTouchGlowColor
         glowCapsule: actions.glowCapsule
+        hoverCenter: actions.hoverAt
+        hoverRadius: GridStyle.pillTouchGlowRadius * actions.hover.spread
+        hoverStrength: GridStyle.pillHoverGlow * actions.hover.light
+        hoverCapsule: actions.hoverCapsule
     }
     // Rendered only into HeaderBackdrop's mask.
     GlassBlob {
@@ -232,10 +271,12 @@ Item {
             id: folderArea
             anchors.fill: parent
             hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
             onClicked: actions.openFolder()
-            onPressed: mouse => actions.glowPress(folderArea, mouse.x, mouse.y, actions.shape.folderShare > 0.5 ? 1 : 0)
-            onPositionChanged: mouse => { if (pressed) actions.glowPlace(folderArea, mouse.x, mouse.y); }
+            onPressed: mouse => actions.glowPress(folderArea, mouse.x, mouse.y, actions.folderCapsule())
+            onPositionChanged: mouse => {
+                actions.hoverPlace(folderArea, mouse.x, mouse.y, actions.folderCapsule());
+                if (pressed) actions.glowPlace(folderArea, mouse.x, mouse.y);
+            }
             onReleased: actions.glowRelease()
             onCanceled: actions.glowRelease()
         }
@@ -266,10 +307,12 @@ Item {
             anchors.fill: parent
             enabled: !actions.searchOpen
             hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
             onClicked: actions.openSearch()
             onPressed: mouse => actions.glowPress(searchArea, mouse.x, mouse.y, 0)
-            onPositionChanged: mouse => { if (pressed) actions.glowPlace(searchArea, mouse.x, mouse.y); }
+            onPositionChanged: mouse => {
+                actions.hoverPlace(searchArea, mouse.x, mouse.y, 0);
+                if (pressed) actions.glowPlace(searchArea, mouse.x, mouse.y);
+            }
             onReleased: actions.glowRelease()
             onCanceled: actions.glowRelease()
         }
@@ -362,7 +405,6 @@ Item {
                     id: clearArea
                     anchors.fill: parent
                     hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
                     onClicked: { input.clear(); input.forceActiveFocus(); }
                 }
             }

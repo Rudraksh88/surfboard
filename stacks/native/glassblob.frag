@@ -97,6 +97,13 @@ layout(std140, binding = 0) uniform buf {
     float glowStrength;
     vec4 glowColor;
     float glowCapsule;
+    // A second glow of the same colour, the hover's (fainter): its own
+    // centre, radius, strength and capsule. Where both light the glass the
+    // brighter shows (max, not sum).
+    vec2 hoverCenter;
+    float hoverRadius;
+    float hoverStrength;
+    float hoverCapsule;
 };
 
 // A capsule's signed distance. Its caps are p-norm corners of the radius with
@@ -306,12 +313,18 @@ float bridgeDistance(vec2 p) {
 // the bell light is, dithered (the gradient spans few codes), where it adds
 // half a code or more: beyond, dithering a nothing would scatter single codes
 // over the glass. glowStrength is uniform, so derivatives stay defined.
+float glowAt(vec2 p, vec2 centre, float radius, float strength, float capsule, float a, float b) {
+    if (strength <= 0.0) return 0.0;
+    vec2 off = p - centre;
+    float r = max(radius, 0.5);
+    float mask = capsule < 0.5 ? 1.0 : coverage((capsule < 1.5 ? a : b) + inset);
+    return strength * exp(-0.5 * dot(off, off) / (r * r)) * mask;
+}
+
 vec3 touchGlow(vec3 rgb, vec2 p, float a, float b, float fill) {
-    if (glowStrength <= 0.0) return rgb;
-    vec2 off = p - glowCenter;
-    float r = max(glowRadius, 0.5);
-    float mask = glowCapsule < 0.5 ? 1.0 : coverage((glowCapsule < 1.5 ? a : b) + inset);
-    float lit = glowStrength * exp(-0.5 * dot(off, off) / (r * r)) * mask * fill;
+    if (glowStrength <= 0.0 && hoverStrength <= 0.0) return rgb;
+    float lit = max(glowAt(p, glowCenter, glowRadius, glowStrength, glowCapsule, a, b),
+                    glowAt(p, hoverCenter, hoverRadius, hoverStrength, hoverCapsule, a, b)) * fill;
     if (lit * 255.0 * max(glowColor.r, max(glowColor.g, glowColor.b)) < 0.5) return rgb;
     vec3 code = floor(lit * 255.0 * glowColor.rgb + dither(gl_FragCoord.xy + vec2(31.0, 7.0)) + 0.5);
     return min(rgb + max(code, vec3(0.0)) / 255.0, vec3(1.0));

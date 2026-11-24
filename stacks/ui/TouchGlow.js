@@ -25,6 +25,13 @@ function press(t, fromLight) {
     return { light: fromLight + (1 - fromLight) * k, spread: 1 };
 }
 
+// `t` s after the pointer left a hover's light at `fromLight`: it fades as a
+// release does, where it is. (Spreading out as a release does read as a
+// click's ripple, or the light re-centring into the glass.)
+function leave(t, fromLight) {
+    return { light: release(t, fromLight).light, spread: 1 };
+}
+
 // `t` s after a release with the light at `fromLight`.
 function release(t, fromLight) {
     var s = Math.max(0, t);

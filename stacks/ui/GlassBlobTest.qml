@@ -216,19 +216,32 @@ Scope {
         glowPair.glowCenter = Qt.point(48, 22);
         glowPair.glowCapsule = 2;
         const on2 = lookup.grabImage(glowPair);
+        // The hover's glow: alone, its share of the light; with a press's at
+        // the same place, the brighter (the press's), not their sum.
+        glowPair.glowCenter = Qt.point(22, 22);
+        glowPair.glowCapsule = 0;
+        glowPair.hoverCenter = Qt.point(22, 22);
+        glowPair.hoverStrength = GridStyle.pillHoverGlow;
+        const both = lookup.grabImage(glowPair);
+        glowPair.glowStrength = 0;
+        const hovered = lookup.grabImage(glowPair);
         const off2 = off;
         const dump = Quickshell.env("GLASSBLOB_DUMP");
         if (dump) { off.save(dump + "/glow-off.png"); on.save(dump + "/glow-on.png"); on2.save(dump + "/glow-second.png"); }
         // 0.12 of white at the centre: 31 codes, give or take the dither.
         const centre = added(off, on, 22, 22), far = added(off, on, 160, 22), gap = added(off, on, 48, 22);
         const firstSide = added(off2, on2, 38, 22), secondSide = added(off2, on2, 56, 22);
+        const bothCentre = added(off, both, 22, 22), hoverCentre = added(off, hovered, 22, 22);
+        const hoverFar = added(off, hovered, 160, 22);
         console.log("glow: centre +" + centre + ", 11 radii off +" + far + ", between the capsules +" + gap
-                    + "; second only: first +" + firstSide + ", second +" + secondSide);
+                    + "; second only: first +" + firstSide + ", second +" + secondSide
+                    + "; hover +" + hoverCentre + " (far +" + hoverFar + "), with a press +" + bothCentre);
         let worst = 0;
         for (let y = 0; y < on.height; y++)
             for (let x = Math.round(on.width * 0.6); x < on.width; x++)
                 worst = Math.max(worst, Math.abs(on.red(x, y) - off.red(x, y)), Math.abs(on.alpha(x, y) - off.alpha(x, y)));
-        if (centre < 28 || centre > 33 || far !== 0 || gap !== 0 || worst !== 0 || firstSide !== 0 || secondSide < 8)
+        if (centre < 28 || centre > 33 || far !== 0 || gap !== 0 || worst !== 0 || firstSide !== 0 || secondSide < 8
+                || Math.abs(hoverCentre - centre * GridStyle.pillHoverGlow) > 2 || hoverFar !== 0 || Math.abs(bothCentre - centre) > 1)
             fail("the touch glow is off (far side differs by " + worst + ")");
     }
     // The parity states, two to a row: the right column a half device pixel

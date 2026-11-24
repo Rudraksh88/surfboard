@@ -24,6 +24,14 @@ test('a press brings the light up under the pointer within ~100 ms, from what a 
     assert.deepEqual({ ...glow.press(1, 0.3) }, { light: 1, spread: 1 });
 });
 
+test('a hover\'s light fades where it is as the pointer leaves, as a release fades', () => {
+    for (let t = 0; t < glow.releaseTime + 0.1; t += 0.01) {
+        const left = glow.leave(t, 0.8);
+        assert.equal(left.spread, 1);
+        assert.equal(left.light, glow.release(t, 0.8).light);
+    }
+});
+
 test('let go, the light spreads out and fades as the reference does', () => {
     // iOS 26 (Apple Music's menu), from release at 30 fps: the peak's share
     // of the held light, and the half-width's growth.

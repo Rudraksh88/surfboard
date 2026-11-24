@@ -120,6 +120,10 @@ QtObject {
     // of this radius, spreading out as it fades once let go.
     readonly property color pillTouchGlowColor: Qt.rgba(1, 1, 1, 0.12)
     readonly property real pillTouchGlowRadius: 20
+    // Hovered, the same glow at this share of the light, coming up as the
+    // pointer arrives and fading where it is as it leaves (0.45 read a
+    // little faint: user).
+    readonly property real pillHoverGlow: 0.5
     // Scroll edges (ScrollEdges.qml): content under the header blurs to this
     // Gaussian sigma and fades to this opacity at the panel's top, over this
     // share of the strip; a shallower strip does the same at the bottom edge

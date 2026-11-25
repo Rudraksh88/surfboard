@@ -2913,6 +2913,48 @@ run `fitcap-1`):
   DX copy). The live dock does not.
 - The device snap still returns in one frame at an ease's ends (≤ 0.33 px).
 
+## End icons flashed on an unpin at auto-fit capacity — 2026-11-26
+
+The user corrected nit 2 above. The icons that flashed were the last one or
+two on the right, when something was unpinned from a dock at auto-fit
+capacity. The fixes above are separate and stand (user, 2026-11-26).
+
+**Measured** (rig step `unpincap`: an idle middle pin, then a running pin,
+each unpinned through its icon menu; per-frame raster states from
+`raster-diag.patch`; runs `unpincap-2`/`-3`): on the frame after an idle
+unpin, the last two icon tiles drew no raster at all. They were the
+"2024-08" folder and "Traysh", with the separator between them. Their rest
+and zoomed rasters were both loading, with no earlier image kept. The source
+URLs were unchanged. Every other tile right of the unpinned one also
+reloaded its rest raster, but kept painting its last image.
+
+**Cause:** a temporary `onGroupChanged` log (`unpincap-4`) showed every tile
+right of the change reading its right neighbour's group for one binding
+pass. The delegate read its slot from `tileSet.slots` and its group as
+`displayTiles[slot]`. Both derive from the one `row`, but they are notified
+separately, so `group` re-ran with the old slot. A tile shown the separator,
+or a slot past the row's new end (the fallback group), got an empty icon. Its
+image went Null and forgot it had an image, so the reload drew nothing until
+the image was ready. The others swapped to a neighbour's icon and back:
+wasted reloads, no gap. A running pin's unpin moves its tile to the row's
+end, and it shows the same wrong reads.
+
+**Fix** (`shell.qml`, the tile delegate): `slot`, `group` and `boxWidth`
+each read `tileSet.row` in a single binding (`boxWidth` from the group's
+kind, as `dock.widths` computes it).
+
+**Measured after** (`unpincap-fix1`):
+- No tile reads a wrong group; the log shows only the removed tile's
+  teardown.
+- No frame without a raster on an icon tile.
+- The idle unpin's 21 rest-raster reloads are the auto-fit size change
+  (68 to 72 px), each keeping its last image.
+- Against master (`unpin-base1` / `unpin-fix1`: rest, stare, sweep, enter,
+  exit, drag, input): shots equal except the input step's four after the
+  middle-click launch, where only the launching Zed tile differs, caught at
+  another bounce phase (live motion). Zoom ramp within 2 px; all 22
+  tooltips equal.
+
 ## Risks and open questions
 
 - **SVG rasterizer differences** (resvg vs WebKit's Skia). The 512 px → 100–180 px

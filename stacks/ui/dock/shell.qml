@@ -691,7 +691,14 @@ Scope {
                     delegate: DockTile {
                         id: tileItem
                         required property string tileKey
-                        readonly property int slot: tileSet.slots[tileKey] === undefined ? -1 : tileSet.slots[tileKey]
+                        // Slot, group and box width each read the one `row` in a
+                        // single binding. Read as `slots` then `displayTiles[slot]`,
+                        // a row change showed every tile right of it its
+                        // neighbour's group for a binding pass. A tile shown the
+                        // separator, or past the row's end, lost its icon and drew
+                        // nothing until the reload: the end icons flashed on an
+                        // unpin.
+                        readonly property int slot: { const i = tileSet.row.slots[tileKey]; return i === undefined ? -1 : i; }
                         readonly property var rest: dock.restLayout[tileKey] || null
                         readonly property real restLeft: rest ? rest.left : 0
                         // Flip (parity 15f): a kept tile whose slot moved eases from
@@ -725,13 +732,17 @@ Scope {
                             lastRestLeft = rest.left;
                             lastSlot = rest.slot;
                         }
-                        group: tileSet.displayTiles[slot] || ({ kind: "app", windows: [] })
+                        group: {
+                            const row = tileSet.row;
+                            const i = row.slots[tileKey];
+                            return (i === undefined ? null : row.tiles[i]) || ({ kind: "app", windows: [] });
+                        }
                         geometry: dock.geometry
                         fit: dock.layoutGeometry.base / dock.geometry.base
                         badgeSettings: dock.surfaceSettings.counter_badge || {}
                         fontFamily: dock.systemFont || Qt.application.font.family
                         dpr: content.dpr
-                        boxWidth: dock.widths[slot] || dock.geometry.base
+                        boxWidth: group.kind === "separator" ? dock.geometry.separatorWidth : dock.layoutGeometry.base
                         zoom: magnifier.zoomOf(tileKey)
                         // Exact stare rasters wait for a slide to end, as
                         // the page's refine does (parity 14).

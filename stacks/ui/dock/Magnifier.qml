@@ -5,6 +5,7 @@
 // 120 Hz and every frame advances by the presentation interval.
 import QtQuick
 import "lib/zoom-envelope.mjs" as Envelope
+import "lib/zoom-row.mjs" as Row
 
 Item {
     id: mag
@@ -31,12 +32,41 @@ Item {
     property bool hostCrossingsSeen: false
 
     property var renderShape: []
+    // The same shapes by tile key, so a tile entering or leaving mid-hover
+    // keeps the others' (lib/zoom-row.mjs smoothShapes).
+    property var shapeByKey: ({})
     property real lastShapeAt: 0
     property bool shapesSettling: false
 
-    // The pose the tiles render: empty scales = rest.
+    // The pose the tiles render: empty scales = rest. By slot, and by tile
+    // key ({scale, shift}), which the tiles read: between a tile entering or
+    // leaving and the next frame, the slots have moved but the pose has not.
     property var scales: []
     property var tx: []
+    property var poses: ({})
+    function zoomOf(key) {
+        const pose = poses[key];
+        return pose ? pose.scale : 1;
+    }
+    // A tile with no pose yet (it entered since the last frame) sits where
+    // that frame's layout puts it at scale 1, beside a neighbour.
+    function shiftOf(key, slot) {
+        const pose = poses[key];
+        if (pose) return pose.shift;
+        if (!magnifying) return 0;
+        const tiles = dock.displayTiles;
+        const near = index => {
+            const tile = tiles[index];
+            const other = tile ? poses[dock.keyOf(tile)] : null;
+            return other ? { shift: other.shift, width: dock.widths[index], scale: other.scale } : null;
+        };
+        return Row.entryShift(near(slot - 1), near(slot + 1));
+    }
+    function clearPose() {
+        scales = [];
+        tx = [];
+        poses = ({});
+    }
     readonly property bool magnifying: scales.length > 0
     // The pose is held (cursor parked, envelope and shapes at rest): tiles swap
     // in exact device rasters on the device grid until the next move.
@@ -68,6 +98,7 @@ Item {
         cursorX = x;
         lastShapeAt = 0;
         renderShape = [];
+        shapeByKey = ({});
     }
 
     function setZoomTarget(target) {
@@ -92,27 +123,16 @@ Item {
         zoomAmount = zoomAmountAt(clock);
     }
 
-    function advanceShapes(target) {
-        if (renderShape.length !== target.length) {
-            renderShape = target.slice();
-            return false;
-        }
+    // A new hover (no shapes yet) starts on the targets; mid-hover each
+    // tile's shape moves on from its own, a new tile's from 0.
+    function advanceShapes(target, keys) {
         const dt = lastShapeAt ? Math.min(64, clock - lastShapeAt) : 0;
         lastShapeAt = clock;
-        if (cursorSmoothMs <= 0 || dt <= 0) {
-            renderShape = target.slice();
-            return false;
-        }
-        const alpha = 1 - Math.exp(-dt / cursorSmoothMs);
-        let moving = false;
-        const next = renderShape.slice();
-        for (let i = 0; i < target.length; i++) {
-            const value = next[i] + (target[i] - next[i]) * alpha;
-            next[i] = Math.abs(target[i] - value) < 0.001 ? target[i] : value;
-            if (next[i] !== target[i]) moving = true;
-        }
-        renderShape = next;
-        return moving;
+        const alpha = cursorSmoothMs <= 0 || dt <= 0 ? 1 : 1 - Math.exp(-dt / cursorSmoothMs);
+        const next = Row.smoothShapes(renderShape.length ? shapeByKey : null, keys, target, alpha);
+        renderShape = next.shapes;
+        shapeByKey = next.byKey;
+        return next.moving;
     }
 
     function cancelZoomRamp() {
@@ -151,8 +171,7 @@ Item {
         frames.stop();
         dirty = false;
         dock.setTooltip(-1, 0);
-        scales = [];
-        tx = [];
+        clearPose();
         cancelZoomRamp();
         dock.hoverLost();
     }
@@ -208,8 +227,7 @@ Item {
         reportFrames();
         settled = false;
         stopZoomActivity();
-        scales = [];
-        tx = [];
+        clearPose();
         cancelZoomRamp();
         dock.publish(true);
     }
@@ -226,8 +244,7 @@ Item {
         dirty = false;
         settled = false;
         dock.setTooltip(-1, 0);
-        scales = [];
-        tx = [];
+        clearPose();
         cancelZoomRamp();
     }
     // After a release or a drop: the cursor is known, but the zoom waits for
@@ -264,11 +281,16 @@ Item {
     }
 
     // --- frame loop (App.svelte recompute) ----------------------------------
-    function schedule() {
+    // `fromRow`: woken by the row changing under a parked cursor (a tile
+    // entering or leaving, an auto-fit step), not by the cursor: the shapes'
+    // first step then spans one frame, not the capped gap since the last
+    // move, which took a new tile two thirds of the way in one frame.
+    function schedule(fromRow) {
         dirty = true;
         settled = false;
         if (!frames.running) {
             clockBase = clock + (stoppedAt > 0 ? Math.max(0, Date.now() - stoppedAt) : 0);
+            if (fromRow === true && lastShapeAt > 0) lastShapeAt = clockBase;
             stats.last = 0;
             frames.start();
         }
@@ -308,8 +330,7 @@ Item {
         const n = tiles.length;
         const centre = dock.panelWidth / 2;
         if (n === 0) {
-            scales = [];
-            tx = [];
+            clearPose();
             dock.hoverFrame({}, -1);
             dock.setTooltip(-1, 0);
             dock.sendPlate(2 * g.padX, magnifying);
@@ -317,35 +338,37 @@ Item {
             return;
         }
         const bw = dock.widths;
-        const rest = dock.rowTotal;
-        const restCentres = [];
-        let x = -rest / 2;
-        for (let i = 0; i < n; i++) {
-            restCentres.push(x + bw[i] / 2);
-            x += bw[i] + g.tileGap;
-        }
-        const target = tiles.map((tile, i) => tile.kind === "separator" ? 0
-            : Envelope.cellZoomFalloff(cursorX - (centre + restCentres[i]), g.falloffRadius, g.base + g.tileGap));
-        shapesSettling = advanceShapes(target);
-        const s = renderShape.map(shape => 1 + g.zoomBump * zoomAmount * shape);
-        const widths = s.map((scale, i) => tiles[i].kind === "separator" ? bw[i] : bw[i] * scale);
-        const total = widths.reduce((a, v) => a + v, 0) + Math.max(0, n - 1) * g.tileGap;
+        const keys = tiles.map(tile => dock.keyOf(tile));
+        // Mid-slide (a tile entering or leaving, a slot's flip) the rest row is
+        // drawn rowShift and each tile's flip away from where it now rests:
+        // the envelope reads the row where it is drawn, so the zoom under the
+        // cursor carries on rather than jumping to the row's new place.
+        const slide = dock.rowShift;
+        const flips = dock.tileFlips();
+        const restCentres = Row.magnifiedRow(bw, bw.map(() => 1), g.tileGap).restCentres;
+        // A tile leaving eases back to rest scale before its slot goes, so its
+        // slot takes no magnified width with it.
+        const target = tiles.map((tile, i) => tile.kind === "separator" || tile.exiting ? 0
+            : Envelope.cellZoomFalloff(cursorX - (centre + restCentres[i] + slide + (flips[keys[i]] || 0)),
+                                       g.falloffRadius, g.base + g.tileGap));
+        shapesSettling = advanceShapes(target, keys);
+        const s = renderShape.map((shape, i) => tiles[i].kind === "separator" ? 1 : 1 + g.zoomBump * zoomAmount * shape);
+        const row = Row.magnifiedRow(bw, s, g.tileGap);
         const shapeMass = renderShape.reduce((a, v) => a + v, 0);
-        const envelope = total + 2 * g.padX;
+        const envelope = row.total + 2 * g.padX;
         const plateAmount = zoomAmount === 0 && zoomTarget === 1
             ? 0 : Math.max(zoomAmount, zoomAmountAt(clock + plateLeadMs));
-        const plateEnvelope = Math.max(rest + g.base * g.zoomBump * plateAmount * shapeMass + 2 * g.padX, envelope);
-        const dockLeft = centre - (rest + 2 * g.padX) / 2;
+        const plateEnvelope = Math.max(row.rest + g.base * g.zoomBump * plateAmount * shapeMass + 2 * g.padX, envelope);
+        const dockLeft = centre - (row.rest + 2 * g.padX) / 2;
         let nearest = -1;
         let nearestDistance = Infinity;
         let nearestX = 0;
-        const shifts = [];
         const offsets = {};
-        x = -total / 2;
+        const pose = {};
         for (let i = 0; i < n; i++) {
-            const visualCentre = centre + x + widths[i] / 2;
-            offsets[dock.keyOf(tiles[i])] = visualCentre - centre;
-            shifts.push(x + widths[i] / 2 - restCentres[i]);
+            const visualCentre = centre + row.centres[i] + slide + (flips[keys[i]] || 0);
+            offsets[keys[i]] = visualCentre - centre;
+            pose[keys[i]] = { scale: s[i], shift: row.shifts[i] };
             if (tiles[i].kind !== "separator") {
                 const distance = Math.abs(cursorX - visualCentre);
                 if (distance < nearestDistance) {
@@ -354,13 +377,17 @@ Item {
                     nearestX = visualCentre - dockLeft;
                 }
             }
-            x += widths[i] + g.tileGap;
         }
         scales = s;
-        tx = shifts;
+        tx = row.shifts;
+        poses = pose;
         dock.hoverFrame(offsets, nearest);
         dock.setTooltip(hoverInside ? nearest : -1, nearestX);
-        dock.sendPlate(plateEnvelope, true);
-        dock.sendInput(envelope, dock.inputHoverHeight);
+        // The plate is centred: mid-slide it is the envelope less the slide on
+        // either side, so its edges ride with the row's (streamed whole it
+        // jumped a slot wide the frame a tile entered while the icons slid);
+        // the input region covers the row wherever it is drawn.
+        dock.sendPlate(plateEnvelope - 2 * slide, true);
+        dock.sendInput(envelope + 2 * Math.abs(slide), dock.inputHoverHeight);
     }
 }

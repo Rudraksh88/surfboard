@@ -123,7 +123,9 @@ Scope {
     readonly property var widths: displayTiles.map(t => t.kind === "separator" ? geometry.separatorWidth : layoutGeometry.base)
     readonly property real rowTotal: widths.reduce((sum, w) => sum + w, 0) + Math.max(0, displayTiles.length - 1) * geometry.tileGap
     readonly property real plateWidth: rowTotal + 2 * geometry.padX
-    readonly property real rowCx: Math.round((surfaceWidth - plateWidth) / 2)
+    // On whole px at rest; unrounded while an auto-fit ease moves it every
+    // frame, where whole-px steps made the row wobble a px back and forth.
+    readonly property real rowCx: fitEasing ? (surfaceWidth - plateWidth) / 2 : Math.round((surfaceWidth - plateWidth) / 2)
     readonly property real plateHeight: layoutGeometry.plateHeight
     readonly property real inputHeight: plateHeight + bottomFill
     // The hover keep-zone height (App.svelte INPUT_HOVER_H).
@@ -334,6 +336,29 @@ Scope {
     // --- streams to the host (deduped like the page) ------------------------
     property string lastLayout: ""
     property string lastPlate: ""
+    // The parity rig's per-frame recorder (RigAdapter `frames_start`): each
+    // tile's drawn centre and size as shown.
+    // Each tile's slot flip in flight, by tile key (the zoom reads the row
+    // where it is drawn).
+    function tileFlips() {
+        const out = {};
+        for (let i = 0; i < tileRepeater.count; i++) {
+            const item = tileRepeater.itemAt(i);
+            if (item && item.flip !== 0) out[item.tileKey] = item.flip;
+        }
+        return out;
+    }
+    function rigPoses() {
+        const out = [];
+        for (let i = 0; i < tileRepeater.count; i++) {
+            const item = tileRepeater.itemAt(i);
+            if (!item) continue;
+            const enter = item.enterPose && item.enterPose.transform ? item.enterPose.transform.sx : 1;
+            out.push({ k: item.tileKey, s: item.slot, cx: item.x + item.width / 2, z: item.zoom,
+                       w: item.width, e: enter, x: Boolean(item.group.exiting) });
+        }
+        return out;
+    }
     property string lastInput: ""
     property string lastMinGeom: ""
     // `restPlate`: the zoom's teardown, which sends the resting plate even
@@ -357,7 +382,7 @@ Scope {
         // follower has landed (leaving the pill mid-landing must not read as
         // a leave).
         if (!zoomFrozen() && (magnifier.hoverActive || magnifier.magnifying)) {
-            magnifier.schedule();
+            magnifier.schedule(true);
         } else {
             // The plate waits for the startup reveal's resting width.
             if (startup.done || startup.plateShown || restPlate === true) sendPlate(drawnPlateWidth, fitEasing);
@@ -700,7 +725,7 @@ Scope {
                         fontFamily: dock.systemFont || Qt.application.font.family
                         dpr: content.dpr
                         boxWidth: dock.widths[slot] || dock.geometry.base
-                        zoom: magnifier.scales[slot] || 1
+                        zoom: magnifier.zoomOf(tileKey)
                         // Exact stare rasters wait for a slide to end, as
                         // the page's refine does (parity 14).
                         settled: magnifier.settled && !visibility.sliding && !visibility.hidden
@@ -725,12 +750,14 @@ Scope {
                         // or a release hands the shifted row over (the page's .icon
                         // transition): a drag's abrupt rest snaps the icons' size
                         // and eases their positions.
-                        property real shift: (magnifier.tx[slot] || 0) + drag.shiftFor(slot, tileKey)
+                        property real shift: magnifier.shiftOf(tileKey, slot) + drag.shiftFor(slot, tileKey)
                         Behavior on shift {
                             enabled: !magnifier.magnifying && !drag.handoff
                             NumberAnimation { duration: 110; easing.type: Easing.Bezier; easing.bezierCurve: [0, 0, 0.58, 1, 1, 1] }
                         }
-                        x: dock.rowX + restLeft + (Math.round(restX * content.dpr) / content.dpr - restX) + flip + shift
+                        // No device snap while an auto-fit ease moves the rest
+                        // box every frame (it stepped the icons by a device px).
+                        x: dock.rowX + restLeft + (dock.fitEasing ? 0 : Math.round(restX * content.dpr) / content.dpr - restX) + flip + shift
                         y: Math.round((content.height - dock.geometry.padBottom - dock.bottomFill - dock.geometry.base) * content.dpr) / content.dpr
                             + dock.geometry.base - dock.layoutGeometry.base
                     }
@@ -820,5 +847,6 @@ Scope {
         content: content
         motion: motion
         tileSet: tileSet
+        magnifier: magnifier
     }
 }

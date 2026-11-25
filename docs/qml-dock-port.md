@@ -2748,6 +2748,80 @@ icons map again above the plate` for each restack, `warning: the icon window
 lost its surface` for each loss and `surface made anew` for each tooltip
 re-map; the dock's log has the `[surface]` lines.
 
+## Row changes while zoomed, and the auto-fit ease — 2026-11-25
+
+The user found a tile entering or leaving while the dock is zoomed
+stuttery and janky (the dock's growing or shrinking, the other icons
+sliding), and the same with auto-fit's size changes.
+
+**Measured** with a per-frame recorder (rig step `zoomenter`, below): each
+rendered frame's tile centres and sizes and the plate width sent, as the
+Loose app's tile enters and leaves, at rest and zoomed with the pointer near
+the row's right end, by default and with auto-fit (`icon_size` 96).
+
+- At rest the row slide moves the kept tiles 10.0, 8.3, 5.4, 3.8 … px a frame.
+- Zoomed, the kept tiles near the pointer jumped 38 px in the first frame,
+  the entering tile showed one frame unmagnified and then jumped 55 px, and
+  the plate stepped 76 px in one frame while the icons slid. With auto-fit,
+  57 px in a frame and a plate pulse (+60, −19, −13, −9).
+- Auto-fit at rest wobbled: the first tile moved −2.0, −0.7, +0.5, −0.6,
+  −1.1, +0.1, −1.3 … px a frame through the ease.
+
+**Causes.**
+- The zoom read the row at its new rest place at once, while the tiles are
+  drawn there only once the row slide (`rowShift`) and the slot flips have
+  run, so the zoom under the pointer jumped to the row's new place.
+- The per-tile shape smoothing was an array by slot, reset whenever the
+  count changed: every tile's shape snapped to its target, the newcomer's
+  from nothing to full.
+- Tiles read their pose by slot, so between a tile entering and the next
+  zoom frame the slots had moved but the pose had not (the stale frame).
+- Zoomed, the frame loop streams the plate as-is (`snap`), so a new slot's
+  width reached the plate in one frame; at rest the plate eases a step.
+- A row change woke a parked zoom loop with the capped 64 ms gap since the
+  last move, taking a new tile two thirds of the way in one frame.
+- Through an auto-fit ease, `rowCx` was rounded to whole px and each tile's
+  rest box snapped to the device grid every frame.
+
+**Fix.**
+- `lib/zoom-row.mjs` (tested in `stacks/dock-zoom-row.test.mjs`): the
+  magnified row's layout (`magnifiedRow`), the shape smoothing by tile key
+  (`smoothShapes`: a new tile grows in from 0, the others carry on) and the
+  place of a tile with no pose yet (`entryShift`, where the next frame's
+  layout puts a scale-1 tile beside its neighbour). A scale-1 tile entering
+  or leaving leaves the others' shifts as they were (tested).
+- `Magnifier.qml`: the envelope reads each tile where it is drawn (rest
+  centre + `rowShift` + its flip, `dock.tileFlips()`); a leaving tile's shape
+  goes to 0, so its slot takes no magnified width with it; poses by tile key
+  (`zoomOf`, `shiftOf`); the plate goes out as the envelope less the slide
+  on either side (`plateEnvelope − 2·rowShift`) and the input region covers
+  the row wherever it is drawn; a wake from a row change (`schedule(true)`)
+  takes one frame's step.
+- `shell.qml`: through an auto-fit ease `rowCx` is unrounded and the tiles
+  skip the device snap (both return when it ends).
+
+**Measured after** (`zoomenter-4`, `zoomenter-fit3`): zoomed, the kept tiles
+move 10.6, 10.8, 10.2, 7.5, 5.7, 4.1 … px a frame (the rest slide's first
+frame is 10.0), the entering tile grows 1.01, 1.06, 1.15, 1.21 … to its
+1.46, and the plate eases +21, +18, +13, +9, +6 …; zoomed auto-fit's first
+frame (22.9 px) equals the rest's (21.5) and the plate pulse is gone; auto-fit
+at rest moves −19.7, −15.4, −9.9, −7.5, −5.0, −3.0, −2.0 … px a frame on the
+moving tiles (the first tile within 0.02 px of monotone). Against master
+(`jank-base1` vs `jank-fix1`): rest, every stare, enter and exit shots equal
+(max 1 level); the sweep's zoom ramp within 3 px at matched times (end
+1658/1659); all 22 tooltips equal.
+
+**Rig:** `parity/drive.py` step `zoomenter`, and the adapter's
+`frames_start` / `frames_stop` (sampled on `afterAnimating`, the state that
+renders: a `FrameAnimation` of its own ticked before the zoom's and recorded
+frames never shown).
+
+**Not covered:** the headless output runs at 60 Hz; 120 Hz is judged live. At
+rest the plate still eases a step itself (τ 29.4 ms) against the row slide's
+220 ms curve, a few px ahead for about 100 ms, as before.
+
+**Live (user, 2026-11-25):** "Absolutely perfect."
+
 ## Risks and open questions
 
 - **SVG rasterizer differences** (resvg vs WebKit's Skia). The 512 px → 100–180 px

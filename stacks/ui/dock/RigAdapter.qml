@@ -12,6 +12,7 @@ QtObject {
     required property Item content
     required property var motion
     required property var tileSet
+    property var magnifier: null
     readonly property string url: Quickshell.env("SURFBOARD_DOCK_RIG") || ""
     property var lastMove: null
     // On from load, as the WebKit adapter's, so the first trace_stop also
@@ -57,8 +58,35 @@ QtObject {
         return out;
     }
 
+    // `frames_start` / `frames_stop`: per presented frame, each tile's drawn
+    // centre and size, the zoom and the plate width last sent, for checking
+    // motion between frames (which shots cannot show).
+    property var frameLog: []
+    property bool recording: false
+    // Sampled after the frame's animations ran (the state that syncs and
+    // renders), not from a FrameAnimation of its own, which can tick before
+    // the magnifier's.
+    property Connections recorder: Connections {
+        target: rig.recording ? rig.content.Window.window : null
+        function onAfterAnimating() {
+            rig.frameLog.push({ t: rig.now(), plate: rig.dock.lastPlate, zoom: rig.magnifier ? rig.magnifier.zoomAmount : 0,
+                                shift: rig.dock.rowShift, base: rig.dock.layoutGeometry.base,
+                                tiles: rig.dock.rigPoses() });
+        }
+    }
+
     function answer(command) {
         switch (command.op) {
+        case "frames_start":
+            frameLog = [];
+            recording = true;
+            return { on: true };
+        case "frames_stop": {
+            recording = false;
+            const list = frameLog;
+            frameLog = [];
+            return { frames: list };
+        }
         case "ping":
             return { ready: dock.startupDone, tiles: dock.displayTiles.length, dpr: content.dpr, inner: [panel.width, panel.height] };
         case "tiles":

@@ -59,3 +59,17 @@ export function entryShift(left, right) {
     if (right) return right.shift - right.width * (right.scale - 1) / 2;
     return 0;
 }
+
+// Whether two poses by tile key ({scale, shift}) draw the same row, within
+// `epsilon`: a row wake under a parked cursor that moved nothing keeps the
+// held pose's exact rasters (Magnifier.qml).
+export function samePoses(a, b, epsilon = 1e-4) {
+    if (!a || !b) return false;
+    const keys = Object.keys(a);
+    if (keys.length !== Object.keys(b).length) return false;
+    for (const key of keys) {
+        const p = a[key], q = b[key];
+        if (!q || Math.abs(p.scale - q.scale) > epsilon || Math.abs(p.shift - q.shift) > epsilon) return false;
+    }
+    return true;
+}

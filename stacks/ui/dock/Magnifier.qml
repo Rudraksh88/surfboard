@@ -284,10 +284,13 @@ Item {
     // `fromRow`: woken by the row changing under a parked cursor (a tile
     // entering or leaving, an auto-fit step), not by the cursor: the shapes'
     // first step then spans one frame, not the capped gap since the last
-    // move, which took a new tile two thirds of the way in one frame.
+    // move, which took a new tile two thirds of the way in one frame. It
+    // keeps a held pose until a frame moves it (frame()): any new row array
+    // wakes it (a window's title), and dropping the exact rasters for that
+    // frame flashed every magnified icon.
     function schedule(fromRow) {
         dirty = true;
-        settled = false;
+        if (fromRow !== true) settled = false;
         if (!frames.running) {
             clockBase = clock + (stoppedAt > 0 ? Math.max(0, Date.now() - stoppedAt) : 0);
             if (fromRow === true && lastShapeAt > 0) lastShapeAt = clockBase;
@@ -314,8 +317,10 @@ Item {
             freeze(true);
             return;
         }
+        const held = settled ? poses : null;
         advanceZoom();
         applyHover();
+        if (held && !Row.samePoses(held, poses)) settled = false;
         if (zoomAmount === zoomTarget && zoomTarget === 0 && !hoverInside) {
             resetZoomState();
         } else if (!(zoomAmount !== zoomTarget || shapesSettling || dirty)) {

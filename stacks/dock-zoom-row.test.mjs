@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { magnifiedRow, smoothShapes, entryShift } from './ui/dock/lib/zoom-row.mjs';
+import { magnifiedRow, smoothShapes, entryShift, samePoses } from './ui/dock/lib/zoom-row.mjs';
 
 const close = (a, b, eps = 1e-9) => Math.abs(a - b) < eps;
 
@@ -53,4 +53,15 @@ test('shapes smooth by tile key: a new tile grows in from 0, the others carry on
     assert.equal(land.moving, false);
     // alpha 1: straight to the targets.
     assert.deepEqual(smoothShapes({ a: 0 }, ['a', 'b'], [0.3, 0.6], 1).shapes, [0.3, 0.6]);
+});
+
+test('poses match by key within epsilon, and differ on any key, scale or shift change', () => {
+    const pose = { a: { scale: 1.5, shift: -12 }, b: { scale: 1, shift: 0 } };
+    assert.ok(samePoses(pose, { b: { scale: 1, shift: 0 }, a: { scale: 1.5 + 1e-6, shift: -12 } }));
+    assert.ok(!samePoses(pose, { a: { scale: 1.5, shift: -12 } }));
+    assert.ok(!samePoses(pose, { a: { scale: 1.5, shift: -12 }, c: { scale: 1, shift: 0 } }));
+    assert.ok(!samePoses(pose, { a: { scale: 1.51, shift: -12 }, b: { scale: 1, shift: 0 } }));
+    assert.ok(!samePoses(pose, { a: { scale: 1.5, shift: -11.9 }, b: { scale: 1, shift: 0 } }));
+    assert.ok(!samePoses(null, pose));
+    assert.ok(samePoses({}, {}));
 });

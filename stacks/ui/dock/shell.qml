@@ -201,12 +201,17 @@ Scope {
     // Row slide (parity 15f): the row eases to a new centre once startup is
     // done; startup itself snaps. `slideReady` arms once rowCx has held steady
     // for 300 ms, which the startup reveal waits for. A step of an auto-fit
-    // ease is already a frame of motion and passes straight through.
+    // ease is already a frame of motion and passes straight through; the rest
+    // of a move slides (a tile entering or leaving, the whole-px rounding
+    // leaving or returning round an ease). The ease's step is the drawn size's
+    // change alone: a new row array mid-ease (the new window taking focus, a
+    // title) is no move. Counted as one, that frame's step went into a fresh
+    // slide that then ran out of step with the ease, and at capacity the end
+    // icons, which an ease moves furthest, wobbled back and forth.
     property bool slideReady: false
     property real rowShift: 0
     readonly property real rowX: rowCx + rowShift
     property real lastRowCx: NaN
-    property var lastRowTiles: null
     property real lastRowBase: NaN
     NumberAnimation {
         id: rowSlide
@@ -218,14 +223,16 @@ Scope {
         easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
     }
     onRowCxChanged: {
-        const structural = lastRowTiles !== displayTiles || shownBase === lastRowBase;
-        if (slideReady && startup.done && structural && !isNaN(lastRowCx)) {
+        // The centre moves by half the icons' change of width (rowCx).
+        const icons = displayTiles.filter(t => t.kind !== "separator").length;
+        const easeStep = isNaN(lastRowBase) ? 0 : -icons * (shownBase - lastRowBase) / 2;
+        const slide = lastRowCx - rowCx + easeStep;
+        if (slideReady && startup.done && !isNaN(lastRowCx) && Math.abs(slide) > 1e-6) {
             rowSlide.stop();
-            rowShift += lastRowCx - rowCx;
+            rowShift += slide;
             rowSlide.start();
         }
         lastRowCx = rowCx;
-        lastRowTiles = displayTiles;
         lastRowBase = shownBase;
         armSlide();
     }

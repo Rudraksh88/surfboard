@@ -2822,6 +2822,97 @@ rest the plate still eases a step itself (τ 29.4 ms) against the row slide's
 
 **Live (user, 2026-11-25):** "Absolutely perfect."
 
+## Menus at the row's ends, and flicker at auto-fit capacity — 2026-11-25
+
+Two user nits.
+
+- With magnification off, the icon menu of the first (or last) icon sat well
+  inward from the screen edge, and its arrow did not point at the icon's
+  centre.
+- With auto-fit on and the dock at capacity, some icons flickered, seen on
+  the end icons.
+
+**Menus, measured** (parity rig step `menuedge`, `RIG_KVANTUM=1` for the
+user's Rancho theme, auto-fit at `icon_size` 96, runs `menuedge-base3-*` /
+`menuedge-fix3-*`): Rancho's `menu_shadow_compositor` gives the pointed root
+a shadow margin of 74 px (radius 64 + y offset 10). The helper clamped the
+root's surface, margin included, to the screen. So the body stopped 74 px
+from the screen edge (spec in `docs/context-menu.md`, "Optional root menu
+arrows"). With zoom off, Finder's centre was at x 67, and the pointer stopped
+at the body's corner near x 102. Zoomed, the live centre (124) lay inside
+that limit, which is why it looked right. The right end was the same (body
+right at 1846, the last tile's centre at 1853).
+
+**Menus, fix** (`menu/main.cpp`): the body keeps its clearance from the
+screen's sides and top, and the surface's layer-shell margin goes negative
+(clearance − `shadowDepth`). KWin takes the negative margin. Measured first
+at the old 4 px clearance (`menuedge-fix3-*`): the body at x 4 with zoom off,
+and the pointer on the first and last tiles' centres. Middle menus were
+unchanged, docked matched floating, and arrows off (no shadow margin) was
+unchanged, its body already at 4. The user then asked for 10 px of clearance
+(`menuedge-fix10-*`). With arrows on, the bodies span 10–270 and 1650–1910,
+and the pointer is still on both end tiles' centres. With arrows off, the
+menus sit 10 px in. A submenu still opens 20 px inside the root's body edge, as
+before.
+
+**Flicker, measured** (rig step `fitcap`: per-frame poses at rest, slow
+sweeps over each end, the Loose app entering and leaving at rest and zoomed;
+run `fitcap-1`):
+- Through an auto-fit ease at rest, the end tiles went back and forth: the
+  first moved +1.97, −0.50, +2.81 px, and other tiles −4.51 then +0.18 px.
+  A temporary log on `onRowCxChanged` showed why. The frame after the new
+  tile arrived brought a new row array (the new window taking focus) while
+  the base eased. A new array counted as structural, so that frame's ease
+  step (−13.96 px) went into a fresh 220 ms slide, which then ran out of
+  step with the ease. End tiles carry the most of an ease (±n/2 × Δbase), so
+  they wobbled most. At its end the ease also rounded `rowCx` back in one
+  frame (124.5 to 125; float noise kept that frame from counting as a slide).
+- With the pointer parked, any task update flashed every magnified icon. Rig
+  step `stareupdate` shows it: a window retitles every 400 ms, and the icons
+  swapped from the exact stare raster to the mipmapped one and back for 1–2
+  frames each time (14 swaps per tile in 3 s). Cause: `publish()` wakes the
+  zoom loop with `schedule(true)`, which cleared `settled` even when the pose
+  did not move. This is not specific to auto-fit.
+
+**Flicker, fix.**
+- `shell.qml` `onRowCxChanged`: the ease's own step (`−icons × Δbase / 2`)
+  passes through. Every other change of `rowCx` slides: a tile entering or
+  leaving, and the rounding leaving or returning round an ease. A new array
+  alone is no move.
+- `Magnifier.qml`: a row wake keeps `settled` until a frame's pose differs
+  (`lib/zoom-row.mjs` `samePoses`, tested).
+
+**Measured after** (`fitcap-fix2`, `stareupdate-fix1`):
+- Through the ease at rest, no tile reverses beyond the device snap
+  returning at the ease's ends (≤ 0.33 px). The 0.5 px rounding now slides.
+- Retitles under a parked pointer: no raster swaps.
+- Zoomed enter and exit: no stare flip after the pose settles. The
+  reversals there (the exit's contraction, then the fit regrowing under the
+  pointer's spread) match master's.
+- Against master (`edge-base1` / `edge-fix1`, snapshot config): rest, every
+  stare, and the enter and exit shots are equal (max 1 level). The zoom ramp
+  is within 8 px at matched times (same-code runs differ 3–4 px), and all 22
+  tooltips are equal.
+- Auto-fit pair (`edge-basefit1` / `edge-fixfit2`): equal, except
+  `enter-00`, which also differs between two runs of the fix (the held enter
+  does not hold the auto-fit ease). Ramp within 6 px.
+
+**Rig:**
+- `parity/drive.py` steps `menuedge`, `fitcap` and `stareupdate` (explicit
+  only).
+- `RIG_KVANTUM=1` copies the user's `kdeglobals` and Kvantum themes into the
+  dock's config. Without it the helper's menus render in the platform style,
+  with no root shadow margin.
+- `fixture-window.py --retitle MS`.
+
+**Open:**
+- With arrows on, a submenu at the row's right end slides over the root
+  instead of flipping to its left (master does the same; with arrows off it
+  flips). See `docs/context-menu.md`.
+- The rig's blur fills the root's whole shadow margin (the rig's Better Blur
+  DX copy). The live dock does not.
+- The device snap still returns in one frame at an ease's ends (≤ 0.33 px).
+
 ## Risks and open questions
 
 - **SVG rasterizer differences** (resvg vs WebKit's Skia). The 512 px → 100–180 px

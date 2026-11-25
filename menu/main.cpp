@@ -645,6 +645,37 @@ public:
         return size().shrunkBy(QMargins(m, m, m, m));
     }
 
+    // The body's box on whole device pixels at `scale`, as Kvantum places a
+    // menu's edges: the shadow margin, the box inside it and the body's inset
+    // in that box, each rounded to device pixels and given back in logical
+    // ones. Unrounded, a 1px inset is 1.5 device pixels at a scale of 1.5, and
+    // the ring and the rim along the edge were spread over two pixels each.
+    struct DeviceBox {
+        qreal margin;
+        QSizeF box;
+        qreal inset;
+    };
+    DeviceBox deviceBox(qreal scale) const
+    {
+        const int m = shadowMargin();
+        const int left = qRound(m * scale);
+        const int right = qRound((width() - m) * scale);
+        const int bottom = qRound((height() - m) * scale);
+        const int inset = std::max(1, qRound(PointedMenu::bodyInset * scale));
+        return {left / scale, QSizeF((right - left) / scale, (bottom - left) / scale), inset / scale};
+    }
+
+    // bodyOutline() on whole device pixels (deviceBox), for painting.
+    PointedMenu::Outline deviceBodyOutline(qreal scale) const
+    {
+        const DeviceBox d = deviceBox(scale);
+        auto shape = PointedMenu::outline(d.box, arrow, frame().radius, arrowCenter - d.margin,
+                                          d.inset, frame().k);
+        shape.path.translate(d.margin, d.margin);
+        shape.center += d.margin;
+        return shape;
+    }
+
     // The body and pointer's outline on the surface, inside the shadow margin.
     PointedMenu::Outline bodyOutline(qreal inset = PointedMenu::bodyInset) const
     {
@@ -689,7 +720,7 @@ public:
             QPainter p(&shape);
             p.setRenderHint(QPainter::Antialiasing);
             p.scale(scale, scale);
-            p.fillPath(bodyOutline().path, Qt::black);
+            p.fillPath(deviceBodyOutline(scale).path, Qt::black);
         }
         QImage img(device, QImage::Format_ARGB32_Premultiplied);
         img.fill(Qt::transparent);
@@ -712,7 +743,11 @@ public:
 
     QImage renderGlass(const PointedMenu::Frame &f, qreal scale) const
     {
-        const QSize box = bodyBox();
+        const DeviceBox d = deviceBox(scale);
+        // The painter sizes its image as ceil(width * scale): the box is a
+        // whole number of device pixels, which a rounding error past it would
+        // make a pixel wider.
+        const QSizeF box(d.box.width() - 1e-4 / scale, d.box.height() - 1e-4 / scale);
         tooltip::Shape shape;
         shape.radius = f.radius;
         shape.k = f.k;
@@ -720,7 +755,7 @@ public:
         shape.arrowHalf = arrow.half;
         shape.shoulder = arrow.shoulder;
         shape.tipRadius = arrow.tipRadius;
-        shape.inset = PointedMenu::bodyInset;
+        shape.inset = d.inset;
         tooltip::Paint paint;
         paint.outline = tooltip::OutlineStyle::Glass;
         paint.fillRgb[0] = f.fill.redF();
@@ -731,8 +766,14 @@ public:
         paint.glass.deepLight = f.glowLight;
         paint.glass.rimDepth = f.rimDepth;
         paint.glass.rimLight = f.rimLight;
-        paint.glass.outerWidth = f.outerWidth;
-        paint.glass.outerOpacity = f.outerWidth > 0 ? f.outer.alphaF() : 0.0;
+        // The ring is a whole number of device pixels wide, with its opacity
+        // reduced by as much as the rounding widened it, as Kvantum draws a
+        // menu's outlines, so that a fractional width is a real hairline.
+        const int ringPixels = f.outerWidth > 0 ? std::max(1, qRound(f.outerWidth * scale)) : 0;
+        paint.glass.outerWidth = ringPixels / scale;
+        paint.glass.outerOpacity = ringPixels > 0
+            ? f.outer.alphaF() * std::min(1.0, f.outerWidth * scale / ringPixels)
+            : 0.0;
         paint.glass.outerPlusDarker = true;
         paint.glass.outerCenterStrength = f.outerCenterStrength;
         paint.glass.outerCornerReach = f.outerCornerReach;
@@ -755,7 +796,7 @@ public:
         paint.lightRgba[3] = f.light.alphaF();
         QImage img;
         tooltip::render(img, box.width(), box.height(), scale, shape, paint,
-                        arrowCenter - shadowMargin() - box.width() / 2.0);
+                        arrowCenter - d.margin - box.width() / 2.0);
         img.setDevicePixelRatio(scale);
         return img;
     }
@@ -781,7 +822,6 @@ public:
         if (!PointedMenu::Style::pointed(this))
             return;
         const auto &frame = this->frame();
-        const int m = shadowMargin();
         const auto outer = bodyOutline();
         publishBodyRect();
         refreshFrameImages();
@@ -797,7 +837,8 @@ public:
             // the light can't overflow a channel over it.
             if (!m_shadow.isNull())
                 painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
-            painter.drawImage(QPointF(m, m), m_glass);
+            const qreal at = deviceBox(m_frameScale).margin; // on a device pixel
+            painter.drawImage(QPointF(at, at), m_glass);
         }
         painter.restore();
         if (!frame.glass) {
@@ -1089,7 +1130,13 @@ static void publishSurfaceShape(const PointedMenu::Frame &frame)
         QDBusConnection::sessionBus().send(call);
     };
     publish(QStringLiteral("surfboard-menu"), -1.0);
-    publish(QStringLiteral("surfboard-menu@dock"), double(frame.shadowDepth + PointedMenu::bodyInset));
+    // The body's inset as the root paints it, on whole device pixels
+    // (DockMenu::deviceBox), so that the mask meets the ring exactly.
+    const qreal scale = QGuiApplication::primaryScreen()
+        ? QGuiApplication::primaryScreen()->devicePixelRatio() : 1.0;
+    publish(QStringLiteral("surfboard-menu@dock"),
+            qRound(frame.shadowDepth * scale) / scale
+                + std::max(1, qRound(PointedMenu::bodyInset * scale)) / scale);
 }
 
 static void showMenu(const QJsonObject &spec)

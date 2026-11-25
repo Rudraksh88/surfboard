@@ -58,7 +58,12 @@ the blur plus the larger offset. The root's width limits (`kMenuMinWidth`,
 `kMenuMaxWidth`) are for its body, the margin being added on both sides, and a
 submenu's maximum width likewise leaves out the margin Kvantum reserves in its
 surface; the app header's minimum width keeps its left padding on the right
-too. Item
+too. The root paints its body on whole device pixels, as Kvantum places a
+menu's edges (`DockMenu::deviceBox`): the shadow margin and the 1px body inset
+are rounded at the device scale, and the ring is a whole number of device
+pixels wide with its opacity reduced to match, so that at a scale of 1.5 its
+ring and rim are as crisp as a Kvantum menu's rather than spread over two
+pixels; the inset published to the blur effect is rounded the same way. Item
 painting, keyboard navigation, checks, headers and submenu behavior continue
 through the native style. Vertical item padding is measured inside the body's
 1px outline inset (and the shadow margin), with the arrow's height reserved

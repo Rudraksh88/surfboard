@@ -32,6 +32,20 @@ relaxes. Dock background arrows stay at the clicked x. The rendered center is
 clamped away from the body's rounded corners after screen-edge placement.
 Anchor updates neither rebuild the action snapshot nor reopen the menu.
 
+Screen-edge placement keeps the body, not the surface, 10px from the screen's
+sides and top. A root with a shadow margin lets that margin run off the screen,
+and its layer-shell margins then go negative. Before 2026-11-25 the surface
+was kept on screen, so Rancho's 74px margin held the body 74px in at the row's
+ends. With magnification off, the arrow then stopped at the body's corner, to
+one side of the first and last icons' centres (`docs/qml-dock-port.md`, "Menus
+at the row's ends").
+
+Known limitation (2026-11-25, pre-existing): at the row's right end, a pointed
+root's submenu (More, Move to Desktop) slides back over the root at the
+screen's edge instead of opening to its left. An unpointed root's submenu flips
+correctly. The cause lies in Qt/Kvantum's popup placement for the pointed root
+and is not diagnosed yet.
+
 Specs retain their legacy `bottom` and additionally carry `tooltipBottom`.
 When arrows are enabled the host converts the latter using the same geometry helper
 as thumbnails: floating margin, zoom-dependent baseline, user tooltip offset,

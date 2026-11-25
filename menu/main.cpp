@@ -1204,9 +1204,12 @@ static void showMenu(const QJsonObject &spec)
     // A root with a shadow margin (Frame::shadowDepth) places its body, not
     // its surface: the surface reaches the margin further out on every side,
     // so the pointer's tip still lands `bottom` above the screen edge and the
-    // body keeps its 4px from the sides (its shadow may run off them).
+    // body keeps its 10px from the sides. Its shadow runs off them: the
+    // surface's margins go negative there. Held on screen, a deep margin
+    // (Rancho's is 74px) kept the body that far in at the row's ends, and the
+    // pointer, stopped at the body's corner, missed the end icons' centres.
     const int shadowMargin = frame ? frame->shadowDepth : 0;
-    const int edge = std::max(0, 4 - shadowMargin);
+    const int edge = 10 - shadowMargin;
     int left = sr.width() / 2 + static_cast<int>(offsetX) - sz.width() / 2;
     left = std::clamp(left, edge, std::max(edge, sr.width() - sz.width() - edge));
     // Keep the clamp valid even if a future contributor makes the root taller

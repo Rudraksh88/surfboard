@@ -1,5 +1,7 @@
 //! The dock surface's process (docs/qml-dock-port.md): Quickshell on
-//! `stacks/ui/dock/shell.qml`.
+//! `stacks/ui/dock/shell.qml`, or surfboard-rs with
+//! `SURFBOARD_DOCK_FRONTEND=rust` (src/dock_frontend.rs, docs/rust-frontend.md).
+//! Both get the same lines (docs/dock-channel.md).
 //!
 //! JSON lines over stdio. Host → surface: `{"call": entry, "args": [..]}`,
 //! plus `"reply": n` for the one call whose result the host reads. Surface →
@@ -18,6 +20,8 @@ use std::time::Duration;
 use gtk4::glib;
 use serde_json::Value;
 
+use crate::dock_frontend::DockFrontend;
+
 /// Longest line the surface reads (its HostChannel): setTasks carries every
 /// window's task data in one call.
 const MAX_LINE: usize = 4 << 20;
@@ -33,6 +37,7 @@ type Reply = Box<dyn FnOnce(bool)>;
 pub struct QmlDock(Rc<Inner>);
 
 struct Inner {
+    frontend: DockFrontend,
     child: RefCell<Option<Child>>,
     stdin: RefCell<Option<ChildStdin>>,
     ready: Cell<bool>,
@@ -47,8 +52,9 @@ struct Inner {
 }
 
 impl QmlDock {
-    pub fn new() -> Self {
+    pub fn new(frontend: DockFrontend) -> Self {
         Self(Rc::new(Inner {
+            frontend,
             child: RefCell::new(None),
             stdin: RefCell::new(None),
             ready: Cell::new(false),
@@ -118,12 +124,13 @@ impl QmlDock {
         self.0.generation.set(generation);
         self.0.ready.set(false);
         self.fail_replies();
-        let child = match command().and_then(|mut command| {
+        let tag = self.0.frontend.log_tag();
+        let child = match command(self.0.frontend).and_then(|mut command| {
             command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(|e| e.to_string())
         }) {
             Ok(child) => child,
             Err(error) => {
-                eprintln!("[dock-qml] could not start the surface: {error}");
+                eprintln!("[{tag}] could not start the surface: {error}");
                 // Without the surface there is no dock to show anything, and
                 // the retries below run every few seconds: tell the user once
                 // per distinct failure.
@@ -173,7 +180,7 @@ impl QmlDock {
             }
             if let Some(inner) = weak.upgrade() {
                 if inner.generation.get() == generation {
-                    eprintln!("[dock-qml] surface exited; restarting");
+                    eprintln!("[{tag}] surface exited; restarting");
                     QmlDock(inner).restart_later(generation, started);
                 }
             }
@@ -234,10 +241,16 @@ impl QmlDock {
     }
 }
 
-/// Quickshell on the dock surface's shell, with the stacks runtime's imports.
-fn command() -> Result<std::process::Command, String> {
+/// Quickshell on the dock surface's shell, with the stacks runtime's imports,
+/// or surfboard-rs. Either inherits stderr: its lines go where the host's do.
+fn command(frontend: DockFrontend) -> Result<std::process::Command, String> {
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
-    let runtime = crate::stack_runtime::resolve(&executable, &|key| std::env::var_os(key))?;
+    let env = |key: &str| std::env::var_os(key);
+    if frontend == DockFrontend::Rust {
+        let binary = crate::dock_frontend::rust_binary(&executable, &env)?;
+        return Ok(crate::dock_frontend::rust_command(&binary, MAX_LINE));
+    }
+    let runtime = crate::stack_runtime::resolve(&executable, &env)?;
     crate::stack_runtime::hosted_shell(&runtime, "dock", crate::stack_runtime::DOCK_PROCESS, "surfboard-dock", MAX_LINE)
 }
 

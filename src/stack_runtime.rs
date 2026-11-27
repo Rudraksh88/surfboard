@@ -49,13 +49,13 @@ pub fn root_for(executable: &Path) -> (PathBuf, bool) {
     (prefix.join("lib/surfboard/stacks"), false)
 }
 
-fn executable(path: &Path) -> bool {
+pub(crate) fn executable(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 /// `shutil.which`: a command with a slash as given, else the first
 /// executable of that name on `path`.
-fn which(command: &OsStr, path: Option<&OsStr>) -> Option<PathBuf> {
+pub(crate) fn which(command: &OsStr, path: Option<&OsStr>) -> Option<PathBuf> {
     if command.as_encoded_bytes().contains(&b'/') {
         let candidate = PathBuf::from(command);
         return executable(&candidate).then_some(candidate);

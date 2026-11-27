@@ -2,6 +2,7 @@ mod apps;
 mod bridge;
 mod config;
 mod control;
+mod dock_frontend;
 mod dock_icons;
 mod dock_qml;
 mod dock_view;
@@ -632,13 +633,20 @@ fn build_dock(app: &Application) {
 
     prepare_display();
 
+    // The QML dock or surfboard-rs (src/dock_frontend.rs). surfboard-rs draws
+    // the plate and tooltip itself: their slots below stay empty, and every
+    // `surface_send` to them is skipped (docs/rust-frontend.md).
+    let frontend = dock_frontend::DockFrontend::from_env();
+    if frontend == dock_frontend::DockFrontend::Rust {
+        eprintln!("[dock] frontend: surfboard-rs; it draws its own plate and tooltip");
+    }
     // The frosted plate is a SEPARATE process so it has its own executable name
     // (KWin class "surfboard-plate") that better-blur-dx force-blurs, while
     // this process ("surfboard") is excluded. It takes size/zone on stdin.
-    let plate = spawn_surface_helper("surfboard-plate", true);
+    let plate = spawn_frontend_helper(frontend, dock_frontend::PLATE, true);
     // Tooltips live in their own process/class so compositor blur policy and
     // per-window color/radius overrides are independent from the dock plate.
-    let tooltip = spawn_surface_helper("surfboard-tooltip", false);
+    let tooltip = spawn_frontend_helper(frontend, dock_frontend::TOOLTIP, false);
     // App/URI/action launches go through the KIO companion so systemd owns the
     // launched processes (never dock children); warm it so the first launch is
     // a pipe write, not a spawn.
@@ -699,9 +707,9 @@ fn build_dock(app: &Application) {
     let _ = surface_preview_tx.try_send(config.borrow().surfaces.clone());
 
     // The dock surface: the QML dock in its own Quickshell process
-    // (src/dock_qml.rs, docs/qml-dock-port.md). Everything that talks to it goes
-    // through DockView.
-    let webview = DockView::new();
+    // (src/dock_qml.rs, docs/qml-dock-port.md), or surfboard-rs. Everything
+    // that talks to it goes through DockView.
+    let webview = DockView::new(frontend);
 
     // one Wayland connection, shared: dispatched on the wl thread, requests
     // (activate/close) sent from this thread. None if not on Wayland.
@@ -1239,9 +1247,14 @@ fn build_dock(app: &Application) {
                 }
                 bridge::Command::SurfaceLost => {
                     // Failure only: an output went away under the dock.
+                    // Without a plate helper the dock maps itself again.
+                    let after = if frontend.spawns(dock_frontend::PLATE) {
+                        "; it maps again above the plate"
+                    } else {
+                        ""
+                    };
                     eprintln!(
-                        "[dock] warning: the icon window lost its surface (its output went away?); \
-                         it maps again above the plate"
+                        "[dock] warning: the icon window lost its surface (its output went away?){after}"
                     );
                     visibility_manager.icon_surface_lost();
                     let action = icon_stacking.borrow_mut().icons_lost();
@@ -7510,6 +7523,17 @@ fn create_edge_trigger(
     window.set_child(Some(&target));
     window.present();
     (window, target)
+}
+
+/// The native surface helper `name` when `frontend` uses it; otherwise an
+/// empty slot, which `surface_send` skips and whose missing stdout releases
+/// the icons on the dock's Ready (src/icon_stacking.rs `plate_gone`).
+fn spawn_frontend_helper(frontend: dock_frontend::DockFrontend, name: &str, capture_stdout: bool) -> SurfaceChild {
+    if frontend.spawns(name) {
+        spawn_surface_helper(name, capture_stdout)
+    } else {
+        Rc::new(RefCell::new(None))
+    }
 }
 
 /// The GTK renderer of the plate and tooltip helpers when the user set none:

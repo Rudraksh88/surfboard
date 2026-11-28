@@ -29,8 +29,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gtk4::gio;
-use gtk4::glib::{self, variant::ToVariant};
+use futures_lite::StreamExt;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 use serde_json::Value;
 
 /// How soon an exit counts as "right after it started", by the unit's own
@@ -57,6 +57,7 @@ const NO_UNIT_FOR_PID: &str = "org.freedesktop.systemd1.NoUnitForPID";
 const CLD_EXITED: i32 = 1;
 
 type Post = Rc<dyn Fn(&str, &str)>;
+type Bus = zbus::Connection;
 type Ended = Rc<dyn Fn(&str)>;
 
 thread_local! {
@@ -107,18 +108,15 @@ pub fn launched(message: &Value) -> Option<Launched> {
 
 /// Watch each process of a launch; main thread only.
 pub fn watch(launch: Launched) {
-    let bus = match gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
-        Ok(bus) => bus,
-        Err(error) => {
-            eprintln!("[launch-watch] no session bus: {error}");
-            return;
-        }
+    let Some(bus) = crate::notify::session_bus() else {
+        eprintln!("[launch-watch] no session bus");
+        return;
     };
     let post: Post = Rc::new(crate::notify::action_error);
     // A dock launch ends once every process it started has ended.
     let end = launch.id.map(|id| Rc::new(LaunchEnd { id, left: Cell::new(launch.pids.len()) }));
     for pid in launch.pids {
-        glib::spawn_future_local(watch_pid(
+        crate::rt::spawn(watch_pid(
             bus.clone(),
             launch.name.clone(),
             pid,
@@ -142,9 +140,9 @@ impl LaunchEnd {
     }
 }
 
-async fn watch_pid(bus: gio::DBusConnection, name: String, pid: u32, post: Post, end: Option<Rc<LaunchEnd>>) {
+async fn watch_pid(bus: Bus, name: String, pid: u32, post: Post, end: Option<Rc<LaunchEnd>>) {
     // systemd sends unit signals only once some client has subscribed.
-    let _ = call(&bus, MANAGER_PATH, MANAGER, "Subscribe", None, None).await;
+    let _ = call(&bus, MANAGER_PATH, MANAGER, "Subscribe", &()).await;
     let unit = match unit_of(&bus, pid).await {
         Lookup::Found(unit) => unit,
         Lookup::Gone => {
@@ -156,19 +154,12 @@ async fn watch_pid(bus: gio::DBusConnection, name: String, pid: u32, post: Post,
         }
         Lookup::Foreign => return,
     };
-    let (wake, woken) = async_channel::unbounded::<()>();
-    let subscription = bus.signal_subscribe(
-        Some(SYSTEMD),
-        Some(PROPERTIES),
-        Some("PropertiesChanged"),
-        Some(&unit.path),
-        None,
-        gio::DBusSignalFlags::NONE,
-        move |_, _, _, _, _, _| {
-            let _ = wake.try_send(());
-        },
-    );
-    // Subscribed before the first read, so no change falls in between.
+    // Subscribed before the first read, so no change falls in between;
+    // dropping the stream unsubscribes.
+    let mut changes = match property_changes(&bus, &unit.path).await {
+        Some(changes) => changes,
+        None => return,
+    };
     let deadline = Instant::now() + if end.is_some() { LAUNCH } else { WATCH };
     let exit = loop {
         match active_state(&bus, &unit.path).await.as_deref() {
@@ -188,12 +179,13 @@ async fn watch_pid(bus: gio::DBusConnection, name: String, pid: u32, post: Post,
             Some(_) => {}
         }
         let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() || glib::future_with_timeout(left, woken.recv()).await.is_err() {
+        if left.is_zero() || !matches!(crate::rt::with_timeout(left, changes.next()).await, Ok(Some(_))) {
             break None;
         }
-        while woken.try_recv().is_ok() {}
+        // One read answers every change already queued.
+        while let Some(Some(_)) = futures_lite::future::poll_once(changes.next()).await {}
     };
-    bus.signal_unsubscribe(subscription);
+    drop(changes);
     let Some(exit) = exit else {
         return;
     };
@@ -240,21 +232,13 @@ enum Lookup {
 /// The launch's unit, by its main PID. A process that is already gone has
 /// no unit to look up; a failed unit stays loaded, so it is found among
 /// those (an exit 0 unit may be gone, and is quiet anyway).
-async fn unit_of(bus: &gio::DBusConnection, pid: u32) -> Lookup {
-    let reply = call(
-        bus,
-        MANAGER_PATH,
-        MANAGER,
-        "GetUnitByPID",
-        Some((pid,).to_variant()),
-        Some("(o)"),
-    )
-    .await;
+async fn unit_of(bus: &Bus, pid: u32) -> Lookup {
+    let reply = call(bus, MANAGER_PATH, MANAGER, "GetUnitByPID", &(pid,)).await;
     let path = match reply {
-        Ok(reply) => reply.child_value(0).str().map(str::to_owned),
+        Ok(reply) => reply.body().deserialize::<OwnedObjectPath>().ok().map(|path| path.to_string()),
         // Only systemd saying so means the process is gone; no systemd on
         // the bus (or any other failure) leaves the launch unknown.
-        Err(error) if gio::DBusError::remote_error(&error).as_deref() == Some(NO_UNIT_FOR_PID) => {
+        Err(zbus::Error::MethodError(error, _, _)) if error.as_str() == NO_UNIT_FOR_PID => {
             return exited_unit(bus, pid).await.map_or(Lookup::Gone, Lookup::Found);
         }
         Err(_) => None,
@@ -262,20 +246,18 @@ async fn unit_of(bus: &gio::DBusConnection, pid: u32) -> Lookup {
     let Some(path) = path else {
         return Lookup::Foreign;
     };
-    let Some(name) = property(bus, &path, UNIT, "Id").await.and_then(|id| id.get::<String>()) else {
+    let Some(name) = property(bus, &path, UNIT, "Id").await.and_then(|id| String::try_from(id).ok()) else {
         return Lookup::Foreign;
     };
     if launch_unit(&name) { Lookup::Found(Unit { name, path }) } else { Lookup::Foreign }
 }
 
-async fn exited_unit(bus: &gio::DBusConnection, pid: u32) -> Option<Unit> {
+async fn exited_unit(bus: &Bus, pid: u32) -> Option<Unit> {
     for (name, path) in app_units(bus, &["failed"]).await {
         if !launch_unit(&name) {
             continue;
         }
-        let main = property(bus, &path, SERVICE, "ExecMainPID")
-            .await
-            .and_then(|value| value.get::<u32>());
+        let main = property(bus, &path, SERVICE, "ExecMainPID").await.and_then(|value| u32::try_from(value).ok());
         if main == Some(pid) {
             return Some(Unit { name, path });
         }
@@ -283,70 +265,47 @@ async fn exited_unit(bus: &gio::DBusConnection, pid: u32) -> Option<Unit> {
     None
 }
 
+/// One row of `ListUnitsByPatterns`.
+type UnitRow = (String, String, String, String, String, String, OwnedObjectPath, u32, String, OwnedObjectPath);
+
 /// Loaded `app-*.service` units in one of `states`, by name and object path.
-async fn app_units(bus: &gio::DBusConnection, states: &[&str]) -> Vec<(String, String)> {
-    let parameters = (states.to_vec(), vec!["app-*.service"]).to_variant();
-    let Ok(reply) = call(
-        bus,
-        MANAGER_PATH,
-        MANAGER,
-        "ListUnitsByPatterns",
-        Some(parameters),
-        Some("(a(ssssssouso))"),
-    )
-    .await
-    else {
+async fn app_units(bus: &Bus, states: &[&str]) -> Vec<(String, String)> {
+    let Ok(reply) = call(bus, MANAGER_PATH, MANAGER, "ListUnitsByPatterns", &(states, ["app-*.service"])).await else {
         return Vec::new();
     };
     reply
-        .child_value(0)
-        .iter()
-        .filter_map(|unit| {
-            Some((
-                unit.child_value(0).str()?.to_owned(),
-                unit.child_value(6).str()?.to_owned(),
-            ))
-        })
-        .collect()
+        .body()
+        .deserialize::<Vec<UnitRow>>()
+        .map(|rows| rows.into_iter().map(|row| (row.0, row.6.to_string())).collect())
+        .unwrap_or_default()
 }
 
-async fn active_state(bus: &gio::DBusConnection, path: &str) -> Option<String> {
-    property(bus, path, UNIT, "ActiveState")
-        .await?
-        .get::<String>()
+async fn active_state(bus: &Bus, path: &str) -> Option<String> {
+    String::try_from(property(bus, path, UNIT, "ActiveState").await?).ok()
 }
 
-async fn exit_of(bus: &gio::DBusConnection, path: &str) -> Option<Exit> {
-    let reply = call(
-        bus,
-        path,
-        PROPERTIES,
-        "GetAll",
-        Some((SERVICE,).to_variant()),
-        Some("(a{sv})"),
-    )
-    .await
-    .ok()?;
-    let properties = glib::VariantDict::new(Some(&reply.child_value(0)));
-    let start = properties
-        .lookup::<u64>("ExecMainStartTimestampMonotonic")
-        .ok()
-        .flatten()
-        .unwrap_or(0);
-    let exit = properties
-        .lookup::<u64>("ExecMainExitTimestampMonotonic")
-        .ok()
-        .flatten()
-        .unwrap_or(0);
+async fn exit_of(bus: &Bus, path: &str) -> Option<Exit> {
+    let reply = call(bus, path, PROPERTIES, "GetAll", &(SERVICE,)).await.ok()?;
+    let properties: std::collections::HashMap<String, OwnedValue> = reply.body().deserialize().ok()?;
+    exit_from(&properties)
+}
+
+/// A service's exit from its `GetAll` properties.
+fn exit_from(properties: &std::collections::HashMap<String, OwnedValue>) -> Option<Exit> {
+    fn get<T: TryFrom<OwnedValue>>(properties: &std::collections::HashMap<String, OwnedValue>, key: &str) -> Option<T> {
+        properties.get(key)?.try_clone().ok().and_then(|value| T::try_from(value).ok())
+    }
+    let start = get::<u64>(properties, "ExecMainStartTimestampMonotonic").unwrap_or(0);
+    let exit = get::<u64>(properties, "ExecMainExitTimestampMonotonic").unwrap_or(0);
     Some(Exit {
-        result: properties.lookup::<String>("Result").ok().flatten()?,
-        code: properties.lookup::<i32>("ExecMainCode").ok().flatten()?,
-        status: properties.lookup::<i32>("ExecMainStatus").ok().flatten()?,
+        result: get::<String>(properties, "Result")?,
+        code: get::<i32>(properties, "ExecMainCode")?,
+        status: get::<i32>(properties, "ExecMainStatus")?,
         ran: (start > 0 && exit >= start).then(|| Duration::from_micros(exit - start)),
     })
 }
 
-async fn another_instance_runs(bus: &gio::DBusConnection, unit: &str) -> bool {
+async fn another_instance_runs(bus: &Bus, unit: &str) -> bool {
     let running = app_units(bus, &["active", "activating", "reloading"]).await;
     sibling_running(unit, running.iter().map(|(name, _)| name.as_str()))
 }
@@ -355,7 +314,7 @@ async fn another_instance_runs(bus: &gio::DBusConnection, unit: &str) -> bool {
 async fn journal_reason(unit: &str) -> Option<String> {
     for attempt in 0..2 {
         if attempt > 0 {
-            glib::timeout_future(JOURNAL_RETRY).await;
+            crate::rt::sleep(JOURNAL_RETRY).await;
         }
         if let Some(reason) = journal_tail(unit).await.as_deref().and_then(reason) {
             return Some(reason);
@@ -368,64 +327,48 @@ async fn journal_tail(unit: &str) -> Option<String> {
     // Only the unit's own processes: systemd's lines about it carry the
     // manager's unit in this field.
     let filter = format!("_SYSTEMD_USER_UNIT={unit}");
-    let argv = [
-        "journalctl",
-        "--user",
-        "--quiet",
-        "--no-pager",
-        "--output=cat",
-        "--lines=5",
-        &filter,
-    ]
-    .map(std::ffi::OsStr::new);
-    let process = gio::Subprocess::newv(
-        &argv,
-        gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE,
-    )
+    let output = crate::rt::unblock(move || {
+        std::process::Command::new("journalctl")
+            .args(["--user", "--quiet", "--no-pager", "--output=cat", "--lines=5", &filter])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+    })
+    .await?
     .ok()?;
-    let (stdout, _) = process.communicate_utf8_future(None).await.ok()?;
-    stdout.map(|text| text.to_string())
+    String::from_utf8(output.stdout).ok()
 }
 
-async fn property(
-    bus: &gio::DBusConnection,
-    path: &str,
-    interface: &str,
-    name: &str,
-) -> Option<glib::Variant> {
-    let reply = call(
-        bus,
-        path,
-        PROPERTIES,
-        "Get",
-        Some((interface, name).to_variant()),
-        Some("(v)"),
-    )
-    .await
-    .ok()?;
-    reply.child_value(0).as_variant()
+/// PropertiesChanged from systemd for the unit at `path`.
+async fn property_changes(bus: &Bus, path: &str) -> Option<zbus::MessageStream> {
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender(SYSTEMD)
+        .ok()?
+        .interface(PROPERTIES)
+        .ok()?
+        .member("PropertiesChanged")
+        .ok()?
+        .path(path.to_string())
+        .ok()?
+        .build();
+    zbus::MessageStream::for_match_rule(rule, bus, None).await.ok()
 }
 
-async fn call(
-    bus: &gio::DBusConnection,
-    path: &str,
-    interface: &str,
-    method: &str,
-    parameters: Option<glib::Variant>,
-    reply: Option<&str>,
-) -> Result<glib::Variant, glib::Error> {
-    let reply = reply.map(|reply| glib::VariantTy::new(reply).unwrap());
-    bus.call_future(
-        Some(SYSTEMD),
-        path,
-        interface,
-        method,
-        parameters.as_ref(),
-        reply,
-        gio::DBusCallFlags::NONE,
-        5000,
-    )
-    .await
+async fn property(bus: &Bus, path: &str, interface: &str, name: &str) -> Option<OwnedValue> {
+    let reply = call(bus, path, PROPERTIES, "Get", &(interface, name)).await.ok()?;
+    reply.body().deserialize::<OwnedValue>().ok()
+}
+
+/// A systemd method call, given up after 5 s as GIO's call was.
+async fn call<B>(bus: &Bus, path: &str, interface: &str, method: &str, body: &B) -> zbus::Result<zbus::Message>
+where
+    B: serde::Serialize + zbus::zvariant::DynamicType,
+{
+    let reply = bus.call_method(Some(SYSTEMD), path, Some(interface), method, body);
+    crate::rt::with_timeout(Duration::from_millis(5000), reply)
+        .await
+        .unwrap_or_else(|_| Err(zbus::Error::Failure("timed out".into())))
 }
 
 /// How a launch unit's main process ended.
@@ -672,7 +615,7 @@ mod tests {
         use std::process::Command;
         let unit = format!(
             "app-{app}@{}.service",
-            glib::uuid_string_random().replace('-', "")
+            std::fs::read_to_string("/proc/sys/kernel/random/uuid").unwrap().trim().replace('-', "")
         );
         let started = Command::new("systemd-run")
             .args([
@@ -735,39 +678,35 @@ mod tests {
             let ended = ended.clone();
             on_launch_end(move |id| ended.borrow_mut().push(id.to_owned()));
         }
-        let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
-        let context = glib::MainContext::new();
-        let posted = context
-            .with_thread_default(|| {
-                context.block_on(async {
-                    let mut watches = Vec::new();
+        let bus = crate::notify::session_bus().unwrap();
+        let results = Rc::new(RefCell::new(Vec::new()));
+        let finished = Rc::new(Cell::new(0usize));
+        {
+            let (results, done) = (results.clone(), finished.clone());
+            crate::rt::test::run_until(
+                Duration::from_secs(150),
+                move || {
                     for (app, script, _) in cases {
                         let posts = Rc::new(RefCell::new(Vec::<(String, String)>::new()));
                         let sink = posts.clone();
                         let post: Post = Rc::new(move |summary: &str, body: &str| {
-                            sink.borrow_mut()
-                                .push((summary.to_owned(), body.to_owned()));
+                            sink.borrow_mut().push((summary.to_owned(), body.to_owned()));
                         });
                         let (unit, pid) = start(app, script);
                         let end = Rc::new(LaunchEnd { id: app.to_owned(), left: Cell::new(1) });
-                        let watch = glib::spawn_future_local(watch_pid(
-                            bus.clone(),
-                            app.to_owned(),
-                            pid,
-                            post,
-                            Some(end),
-                        ));
-                        watches.push((app, unit, watch, posts));
+                        results.borrow_mut().push((app, unit, posts));
+                        let (bus, done) = (bus.clone(), done.clone());
+                        crate::rt::spawn(async move {
+                            watch_pid(bus, app.to_owned(), pid, post, Some(end)).await;
+                            done.set(done.get() + 1);
+                        });
                     }
-                    let mut posted = Vec::new();
-                    for (app, unit, watch, posts) in watches {
-                        watch.await.unwrap();
-                        posted.push((app, unit, posts.take()));
-                    }
-                    posted
-                })
-            })
-            .unwrap();
+                },
+                move || finished.get() == cases.len(),
+            );
+        }
+        let posted: Vec<(&str, String, Vec<(String, String)>)> =
+            results.take().into_iter().map(|(app, unit, posts)| (app, unit, posts.take())).collect();
         let units: Vec<&str> = posted
             .iter()
             .map(|(_, unit, _)| unit.as_str())

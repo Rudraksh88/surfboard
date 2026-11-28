@@ -18,6 +18,8 @@ calloop-wayland-source = "0.4"
 base64 = "0.22.1"
 freedesktop-desktop-entry = "0.8.1"
 freedesktop-icons = "0.4.0"
+# Stream helpers for zbus signal streams (src/launch_watch.rs).
+futures-lite = "2"
 # v4_12 gates gdk::Surface::scale() — the output's FRACTIONAL scale (1.5), vs the
 # integer ceiling scale_factor() (2). The frontend needs the real one to raster
 # icons on the grid they actually land on.
@@ -25,8 +27,11 @@ gtk4 = { version = "0.9", features = ["v4_12"] }
 gtk4-layer-shell = "0.5"
 # The tooltip font's shaping for `--measure-tooltip` (src/tooltip_measure.rs).
 harfrust = "0.5.2"
-# Dock icon masters (src/dock_icons.rs): PNG, JPEG and WebP, as the host accepts.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+# Dock icon masters (src/image_codec.rs): PNG, JPEG and WebP, as the host
+# accepts, through the codecs directly (not `image`: src/image_codec.rs).
+image-webp = "0.2"
+png = "0.18"
+zune-jpeg = "0.5"
 libc = "0.2"
 quick-xml = "0.41.0"
 regex = "1.11"
@@ -38,7 +43,7 @@ serde_json = "1.0.150"
 # `Exec` lines as g_shell_parse_argv splits them (src/desktop_app.rs).
 shell-words = "1.1"
 wayland-client = { version = "0.31.14", features = ["system"] }
-wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging", "unstable"] }
 wayland-protocols-plasma = { version = "0.3.12", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 zbus = "5.17.0"

@@ -95,10 +95,6 @@ impl KeyFile {
         self.groups.first().map(|(name, _)| name.as_str())
     }
 
-    pub fn has_group(&self, group: &str) -> bool {
-        self.groups.iter().any(|(name, _)| name == group)
-    }
-
     fn raw(&self, group: &str, key: &str) -> Result<&[u8], Error> {
         let (_, keys) = self.groups.iter().find(|(name, _)| name == group).ok_or(Error::GroupNotFound)?;
         keys.get(key).map(Vec::as_slice).ok_or(Error::KeyNotFound)

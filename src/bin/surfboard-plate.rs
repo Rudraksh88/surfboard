@@ -39,6 +39,13 @@ use gtk4::prelude::*;
 use gtk4::{gdk, glib, Application, ApplicationWindow};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 
+// gtk4-layer-shell interposes Wayland symbols and must be loaded before
+// libwayland-client (which wayland-client's system backend links) or it
+// cannot assign layer-surface roles. Linked here, not by build.rs, so the
+// host binary links no GTK (docs/gtk-free-host.md).
+#[link(name = "gtk4-layer-shell")]
+extern "C" {}
+
 #[path = "surfboard_plate/shape.rs"]
 mod shape;
 #[path = "surfboard_plate/wayland_mask.rs"]

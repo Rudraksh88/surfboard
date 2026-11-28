@@ -19,17 +19,14 @@ use std::cell::RefCell;
 use std::io::Write;
 use std::process::{Child, Command, Stdio};
 
-use gtk4::gdk;
-use gtk4::gio;
-use gtk4::glib;
-use gtk4::prelude::*;
 
 const COMPANION: &str = "surfboard-klauncher";
 
 thread_local! {
-    // All launches originate from bridge command handlers on the GTK main
+    // All launches originate from bridge command handlers on the main
     // thread, so the companion handle needs no cross-thread sharing.
     static COMPANION_CHILD: RefCell<Option<Child>> = const { RefCell::new(None) };
+    static ACTIVATION_SURFACE: RefCell<Option<crate::edge::EdgeTrigger>> = const { RefCell::new(None) };
 }
 
 /// Start the companion at dock startup so the first launch pays no spawn cost.
@@ -50,37 +47,28 @@ pub fn open_uri(app_id: &str, uri: &str) {
 /// Folder pins use the configured file manager through the same isolated
 /// launcher as app pins, so restarting the dock cannot stop the file manager.
 pub fn open_folder(path: &str) {
-    let uri = gio::File::for_path(path).uri();
+    let uri = crate::uri::File::for_path(path).uri();
     if let Some(app_id) = file_manager_id() {
         open_uri(&app_id, &uri);
     } else {
-        eprintln!("[launch] No desktop handler for inode/directory; falling back to GIO for {uri}");
+        eprintln!("[launch] No desktop handler for inode/directory; nothing else can open {uri}");
         let name = std::path::Path::new(path)
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.to_string());
-        gio::AppInfo::launch_default_for_uri_async(
-            &uri,
-            None::<&gio::AppLaunchContext>,
-            None::<&gio::Cancellable>,
-            move |result| {
-                if let Err(error) = result {
-                    eprintln!("[launch] open folder: {error}");
-                    crate::notify::action_error(
-                        &format!("Couldn't open {name}"),
-                        error.message(),
-                    );
-                }
-            },
-        );
+        // GIO's default handler for a local folder is this same lookup, so
+        // its fallback failed the same way, with this message.
+        let message = "No application is registered as handling this file";
+        eprintln!("[launch] open folder: {message}");
+        crate::notify::action_error(&format!("Couldn't open {name}"), message);
     }
 }
 
 /// The desktop id of the app folders open with, which Open in File Manager
 /// launches.
 pub fn file_manager_id() -> Option<String> {
-    gio::AppInfo::default_for_type("inode/directory", false)
-        .and_then(|app| app.id())
+    crate::desktop_app::DesktopAppInfo::default_for_type("inode/directory")
+        .map(|app| app.id().to_owned())
         .map(|id| id.strip_suffix(".desktop").unwrap_or(&id).to_owned())
         .filter(|id| !id.is_empty())
 }
@@ -126,17 +114,25 @@ fn request(op: &str, app_id: &str, uri: Option<&str>, action: Option<&str>) -> s
     body
 }
 
-/// Ask the compositor for an xdg-activation token on behalf of the app. GDK
-/// binds it to the dock surface's most recent input serial (the click that
-/// triggered this launch), so KWin will let the new window take focus instead
-/// of applying focus-stealing prevention against a token-less launch.
+/// The host surface activation tokens are minted from: the edge strip
+/// (src/edge.rs), as GDK minted them from the host's display.
+pub fn set_activation_surface(edge: Option<crate::edge::EdgeTrigger>) {
+    ACTIVATION_SURFACE.with(|slot| *slot.borrow_mut() = edge);
+}
+
+/// Ask the compositor for an xdg-activation token on behalf of the app, as
+/// GDK's launch context did: bound to the host's most recent input serial,
+/// so KWin will let the new window take focus instead of applying
+/// focus-stealing prevention against a token-less launch.
 fn mint_activation_token(app_id: &str) -> Option<String> {
-    let display = gdk::Display::default()?;
-    let info = gio::DesktopAppInfo::new(&format!("{app_id}.desktop"))?;
-    display
-        .app_launch_context()
-        .startup_notify_id(Some(&info), &[])
-        .map(|token| token.to_string())
+    let edge = ACTIVATION_SURFACE.with(|slot| slot.borrow().clone())?;
+    let info = crate::desktop_app::DesktopAppInfo::new(&format!("{app_id}.desktop"))?;
+    // GDK's find_app_id: X-Flatpak, else the desktop id without .desktop.
+    let id = info.string("X-Flatpak").unwrap_or_else(|| {
+        let id = info.id();
+        id.strip_suffix(".desktop").unwrap_or(id).to_owned()
+    });
+    edge.activation_token(&id)
 }
 
 fn send(request: serde_json::Value) {
@@ -173,8 +169,8 @@ fn send(request: serde_json::Value) {
 
 /// The app's name as menus show it, for a notification's summary.
 fn app_name(app_id: &str) -> String {
-    gio::DesktopAppInfo::new(&format!("{app_id}.desktop"))
-        .map(|info| info.display_name().to_string())
+    crate::desktop_app::DesktopAppInfo::new(&format!("{app_id}.desktop"))
+        .map(|info| info.display_name().unwrap_or_else(|| "Unnamed".to_string()))
         .unwrap_or_else(|| app_id.to_string())
 }
 
@@ -194,7 +190,7 @@ fn watch_reports(child: &mut Child) {
             }
         }
     });
-    glib::spawn_future_local(async move {
+    crate::rt::spawn(async move {
         while let Ok(line) = rx.recv().await {
             if let Some(failure) = parse_failure(&line) {
                 // No process: the dock's launch has ended already.

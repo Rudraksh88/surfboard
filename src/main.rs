@@ -8,6 +8,7 @@ mod dock_qml;
 mod dock_view;
 mod folder_icon;
 mod icon_resample;
+mod image_codec;
 mod icon_stacking;
 mod launcher;
 mod launch_watch;
@@ -34,6 +35,7 @@ mod settings_view;
 mod settings_zoom;
 mod visibility;
 mod wl;
+mod edge;
 mod rt;
 mod xdg;
 mod uri;
@@ -49,10 +51,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use base64::prelude::*;
-use gdk::prelude::SurfaceExt;
-use gtk4::prelude::*;
-use gtk4::{gdk, gio, glib, Application, ApplicationWindow};
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use std::process::ExitCode;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::Connection;
 use wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_window::OrgKdePlasmaWindow;
@@ -275,9 +274,7 @@ fn build_marker() -> String {
         .and_then(|meta| meta.modified())
         .ok()
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|since| glib::DateTime::from_unix_local(since.as_secs() as i64).ok())
-        .and_then(|stamp| stamp.format("%m-%d %H:%M:%S").ok())
-        .map(|formatted| formatted.to_string())
+        .and_then(|since| xdg::local_time("%m-%d %H:%M:%S", Some(since.as_secs() as i64)))
         .unwrap_or_else(|| "unknown".into());
     format!(
         "profile={} built={built}",
@@ -285,16 +282,16 @@ fn build_marker() -> String {
     )
 }
 
-fn main() -> glib::ExitCode {
+fn main() -> ExitCode {
     // Folder stacks' runtime for tools and tests (the dock starts it itself).
     // Before the UTF-8 argument list: stack folders may have any name.
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "--stacks") {
-        return glib::ExitCode::from(stack_runtime::cli(std::env::args_os().skip(2)));
+        return ExitCode::from(stack_runtime::cli(std::env::args_os().skip(2)) as u8);
     }
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--build") {
         println!("surfboard {}", build_marker());
-        return glib::ExitCode::SUCCESS;
+        return ExitCode::SUCCESS;
     }
 
     // Headless client used by Dolphin's service menu and shell integrations.
@@ -303,7 +300,7 @@ fn main() -> glib::ExitCode {
         let targets = &args[pos + 1..];
         if targets.is_empty() {
             eprintln!("usage: surfboard --pin <path-or-uri>...");
-            return glib::ExitCode::FAILURE;
+            return ExitCode::FAILURE;
         }
         return match control::pin(targets) {
             Ok(result) => {
@@ -318,14 +315,14 @@ fn main() -> glib::ExitCode {
                     eprintln!("not pinned {target}: {reason}");
                 }
                 if result.refused.is_empty() {
-                    glib::ExitCode::SUCCESS
+                    ExitCode::SUCCESS
                 } else {
-                    glib::ExitCode::FAILURE
+                    ExitCode::FAILURE
                 }
             }
             Err(error) => {
                 eprintln!("pin failed: {error}");
-                glib::ExitCode::FAILURE
+                ExitCode::FAILURE
             }
         };
     }
@@ -356,7 +353,7 @@ fn main() -> glib::ExitCode {
                 .unwrap_or_else(|| "NONE".into());
             println!("{id} -> name={:?} icon={icon}", u.name);
         }
-        return glib::ExitCode::SUCCESS;
+        return ExitCode::SUCCESS;
     }
 
     // Headless permission probe: no GTK window, just try to bind the manager.
@@ -368,7 +365,7 @@ fn main() -> glib::ExitCode {
             .map(|name| (name.clone(), serde_json::json!(tooltip_measure::text_width(name))))
             .collect();
         println!("{}", serde_json::json!({ "family": tooltip_measure::system_family(), "widths": widths }));
-        return glib::ExitCode::SUCCESS;
+        return ExitCode::SUCCESS;
     }
     if args.iter().any(|a| a == "--check-wm") {
         match wl::check() {
@@ -397,11 +394,11 @@ fn main() -> glib::ExitCode {
                     println!("    active={} minimized={}", task.active, task.minimized);
                     println!("    state={:#x} desktops={:?}", task.state, task.desktops);
                 }
-                return glib::ExitCode::SUCCESS;
+                return ExitCode::SUCCESS;
             }
             Err(e) => {
                 eprintln!("FAIL: {e}");
-                return glib::ExitCode::FAILURE;
+                return ExitCode::FAILURE;
             }
         }
     }
@@ -410,7 +407,7 @@ fn main() -> glib::ExitCode {
     // and change state. Ctrl-C to stop.
     if args.iter().any(|a| a == "--watch-mpris") {
         let Some(conn) = mpris::connect() else {
-            return glib::ExitCode::FAILURE;
+            return ExitCode::FAILURE;
         };
         let (tx, rx) = async_channel::unbounded::<Vec<mpris::Player>>();
         mpris::spawn(conn, tx);
@@ -428,20 +425,21 @@ fn main() -> glib::ExitCode {
                 }
             );
         }
-        return glib::ExitCode::SUCCESS;
+        return ExitCode::SUCCESS;
     }
 
     // Headless Places watcher: print a line per change signal. Ctrl-C to stop.
     if args.iter().any(|a| a == "--watch-places") {
-        let main_loop = glib::MainLoop::new(None, false);
-        let guards = places::watch(|| {
-            println!("changed: {} place(s)", places::snapshot().len());
+        rt::run(|| {
+            let guards = places::watch(|| {
+                println!("changed: {} place(s)", places::snapshot().len());
+            });
+            // Watched until Ctrl-C ends the process.
+            std::mem::forget(guards);
+            println!("watching {:?} + mounts", places::xbel_path());
+            println!("initial: {} place(s)", places::snapshot().len());
         });
-        println!("watching {:?} + mounts", places::xbel_path());
-        println!("initial: {} place(s)", places::snapshot().len());
-        main_loop.run();
-        drop(guards);
-        return glib::ExitCode::SUCCESS;
+        return ExitCode::SUCCESS;
     }
 
     // Headless Places probe: parsed xbel entries + live mounts, grouped.
@@ -458,11 +456,10 @@ fn main() -> glib::ExitCode {
                 &PresetView::build(&config, &mut presets::Store::open()),
             )
         );
-        return glib::ExitCode::SUCCESS;
+        return ExitCode::SUCCESS;
     }
 
     if args.iter().any(|a| a == "--check-places") {
-        // gio::VolumeMonitor needs a main context; a bare glib init suffices
         let places = places::snapshot();
         println!(
             "OK: {} place(s) from {:?} + mounts",
@@ -475,7 +472,7 @@ fn main() -> glib::ExitCode {
                 p.group, p.label, p.icon, p.uri
             );
         }
-        return glib::ExitCode::SUCCESS;
+        return ExitCode::SUCCESS;
     }
 
     // Preset-file probe: with a path, decode it and report what would be
@@ -519,7 +516,7 @@ fn main() -> glib::ExitCode {
                 },
             },
         }
-        return glib::ExitCode::SUCCESS;
+        return ExitCode::SUCCESS;
     }
 
     // Portal file-chooser probe: exercises the D-Bus round trip preset
@@ -546,7 +543,7 @@ fn main() -> glib::ExitCode {
             Ok(portal::Outcome::Failed(message)) => println!("failed: {message}"),
             Err(error) => println!("channel closed: {error}"),
         }
-        return glib::ExitCode::SUCCESS;
+        return ExitCode::SUCCESS;
     }
 
     // Headless Recent Files probe: the same guarded, exact-first query the
@@ -555,7 +552,7 @@ fn main() -> glib::ExitCode {
         let app_ids = &args[pos + 1..];
         if app_ids.is_empty() {
             eprintln!("usage: surfboard --check-recents <app_id>...");
-            return glib::ExitCode::FAILURE;
+            return ExitCode::FAILURE;
         }
         match recents::check(app_ids, config::RECENT_FILES_LIMIT_MAX) {
             Ok(groups) => {
@@ -565,11 +562,11 @@ fn main() -> glib::ExitCode {
                         println!("  {:?} icon={:?} uri={}", item.label, item.icon, item.uri);
                     }
                 }
-                return glib::ExitCode::SUCCESS;
+                return ExitCode::SUCCESS;
             }
             Err(e) => {
                 eprintln!("FAIL: {e}");
-                return glib::ExitCode::FAILURE;
+                return ExitCode::FAILURE;
             }
         }
     }
@@ -596,48 +593,46 @@ fn main() -> glib::ExitCode {
                         p.can_go_next
                     );
                 }
-                return glib::ExitCode::SUCCESS;
+                return ExitCode::SUCCESS;
             }
             Err(e) => {
                 eprintln!("FAIL: {e}");
-                return glib::ExitCode::FAILURE;
+                return ExitCode::FAILURE;
             }
         }
     }
 
-    let app = Application::builder().application_id(APP_ID).build();
-    app.connect_activate(build_dock);
-    app.run()
+    // One dock per session, as GApplication's unique name made it: a second
+    // start finds the name taken and leaves (docs/gtk-free-host.md).
+    if !own_app_name() {
+        return ExitCode::SUCCESS;
+    }
+    rt::run(build_dock);
+    ExitCode::SUCCESS
 }
 
-/// What every GTK window of the dock host needs.
-fn prepare_display() {
-    // Transparent windows (the edge strip). Also kill any
-    // GTK-theme CSD border/shadow (e.g. Mojave's .solid-csd 1px border).
-    let provider = gtk4::CssProvider::new();
-    provider.load_from_string(
-        "window, window.background, window.csd, window.solid-csd { \
-         background-color: transparent; background-image: none; \
-         box-shadow: none; border: none; outline: none; }\n\
-         decoration { background: transparent; border: none; box-shadow: none; }\n\
-         /* kill the theme's accent drop-target highlight during external DnD */\n\
-         *:drop(active), window:drop(active) { \
-         outline-style: none; outline-width: 0; box-shadow: none; \
-         background-image: none; border-color: transparent; }",
-    );
-    if let Some(display) = gdk::Display::default() {
-        gtk4::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
+/// Own `dock.surfboard.app` on the session bus for the process's life;
+/// false when another instance holds it. Without a session bus the dock
+/// still starts, as GApplication's did.
+fn own_app_name() -> bool {
+    let Some(bus) = notify::session_bus() else {
+        return true;
+    };
+    use zbus::fdo::{RequestNameFlags, RequestNameReply};
+    match zbus::block_on(bus.request_name_with_flags(APP_ID, RequestNameFlags::DoNotQueue.into())) {
+        Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => true,
+        Ok(_) | Err(zbus::Error::NameTaken) => false,
+        Err(error) => {
+            eprintln!("[dock] could not own {APP_ID}: {error}");
+            true
+        }
     }
 }
 
-fn build_dock(app: &Application) {
+fn build_dock() {
     eprintln!("[dock] {}", build_marker());
-
-    prepare_display();
+    // fontconfig's system-ui, ready before the dock asks (setSystemFont).
+    tooltip_measure::warm_up();
 
     // The QML dock or surfboard-rs (src/dock_frontend.rs). surfboard-rs draws
     // the plate and tooltip itself: their slots below stay empty, and every
@@ -739,7 +734,7 @@ fn build_dock(app: &Application) {
     recents::spawn(recent_request_rx, recent_response_tx);
     {
         let webview = webview.clone();
-        glib::spawn_future_local(async move {
+        rt::spawn(async move {
             while let Ok(response) = recent_response_rx.recv().await {
                 push_recent_files_result(&webview, &response);
             }
@@ -763,7 +758,7 @@ fn build_dock(app: &Application) {
         let last_tasks = last_tasks.clone();
         let last_json = last_json.clone();
         let config = config.clone();
-        glib::spawn_future_local(async move {
+        rt::spawn(async move {
             while let Ok(request) = control_rx.recv().await {
                 let result = {
                     let mut current = pins.borrow_mut();
@@ -860,10 +855,6 @@ fn build_dock(app: &Application) {
             }
         })
     };
-    {
-        let stacks = stacks.clone();
-        app.connect_shutdown(move |_| stacks.shutdown());
-    }
     // Minimize-geometry: the invisible anchor surface (published by the wl thread)
     // used as the panel reference and the frontend's resting icon rects keyed by
     // window uuid, so custom-matched windows target their owning pin's icon.
@@ -903,12 +894,12 @@ fn build_dock(app: &Application) {
         settings_revision.clone(),
     );
     let visibility_settings = config.borrow().behavior.visibility.clone();
-    let (edge_window, edge_target) = create_edge_trigger(app, &visibility_settings);
+    let edge = create_edge_trigger(&visibility_settings);
+    launcher::set_activation_surface(Some(edge.clone()));
     let visibility_manager = DockVisibilityManager::new(
         config.clone(),
         webview.clone(),
-        edge_window.clone(),
-        edge_target.clone(),
+        edge.clone(),
         plate.clone(),
         tooltip.clone(),
         last_tasks.clone(),
@@ -921,67 +912,45 @@ fn build_dock(app: &Application) {
         settings_session.clone(),
     );
     {
+        // What GTK's controllers on the strip reported (src/edge.rs). A drag
+        // never produces pointer crossings, so dwell at the strip reveals the
+        // dock through the drag events; the surface reports a drag over
+        // itself (`surfacedrag`).
         let manager = visibility_manager.clone();
-        let motion = gtk4::EventControllerMotion::new();
-        motion.connect_enter(move |_, x, y| manager.edge_enter(x, y));
-        let manager = visibility_manager.clone();
-        motion.connect_motion(move |_, x, y| manager.edge_motion(x, y));
-        let manager = visibility_manager.clone();
-        motion.connect_leave(move |_| manager.edge_leave());
-        edge_target.add_controller(motion);
-    }
-    {
-        // A DnD session never produces pointer crossings, so the motion
-        // controller above is blind to drags. Dwell at the strip reveals the
-        // dock; the surface reports a drag over itself (`surfacedrag`).
-        let manager = visibility_manager.clone();
-        let drag = gtk4::DropControllerMotion::new();
-        drag.connect_enter(move |_, x, y| manager.drag_strip_enter(x, y));
-        let manager = visibility_manager.clone();
-        drag.connect_leave(move |_| manager.drag_strip_leave());
-        edge_target.add_controller(drag);
-    }
-    {
-        let manager = visibility_manager.clone();
-        edge_target.connect_resize(move |_, _, _| manager.sync_edge_input());
+        let stacks = stacks.clone();
+        edge.connect(move |event| match event {
+            edge::Event::Enter(x, y) => manager.edge_enter(x, y),
+            edge::Event::Motion(x, y) => manager.edge_motion(x, y),
+            edge::Event::Leave => manager.edge_leave(),
+            edge::Event::DragEnter(x, y) => manager.drag_strip_enter(x, y),
+            edge::Event::DragLeave => manager.drag_strip_leave(),
+            edge::Event::Resize => manager.sync_edge_input(),
+            // The compositor closed the strip (its output went away): GTK
+            // closed the window, and with its last window GApplication shut
+            // down and left run.
+            edge::Event::Closed => {
+                stacks.shutdown();
+                rt::quit();
+            }
+        });
     }
     {
         // Normally invisible; paints itself while span/sensitivity are being
         // tuned in settings so the user can see the geometry they are editing.
         let manager = visibility_manager.clone();
-        edge_target.set_draw_func(move |_, cr, width, height| {
-            let alpha = 0.4 * manager.edge_hint_alpha();
-            if alpha > 0.0 {
-                use std::f64::consts::{FRAC_PI_2, PI};
-                let configured_height = manager
-                    .0
-                    .config
-                    .borrow()
-                    .behavior
-                    .visibility
-                    .edge_sensitivity_px as i32;
-                let h = f64::from(configured_height.min(height));
-                let w = f64::from(width);
-                // The backing surface also has room for temporary reveal
-                // capture. The settings hint shows only the configured strip.
-                cr.translate(0.0, f64::from(height) - h);
-                let r = (h / 2.0).min(4.0);
-                cr.new_sub_path();
-                cr.arc(w - r, r, r, -FRAC_PI_2, 0.0);
-                cr.arc(w - r, h - r, r, 0.0, FRAC_PI_2);
-                cr.arc(r, h - r, r, FRAC_PI_2, PI);
-                cr.arc(r, r, r, PI, PI + FRAC_PI_2);
-                cr.close_path();
-                cr.set_source_rgba(1.0, 1.0, 1.0, alpha);
-                let _ = cr.fill();
-            }
+        edge.set_painter(move || {
+            let alpha = manager.edge_hint_alpha();
+            // The backing surface also has room for temporary reveal
+            // capture. The settings hint shows only the configured strip.
+            let height = manager.0.config.borrow().behavior.visibility.edge_sensitivity_px as i32;
+            (alpha > 0.0).then_some(edge::Hint { alpha, height })
         });
     }
     {
         let manager = visibility_manager.clone();
-        edge_window.add_tick_callback(move |_, _| {
+        edge.add_tick_callback(move || {
             manager.sync_edge_input();
-            glib::ControlFlow::Break
+            false
         });
     }
     visibility_manager.apply_settings();
@@ -996,7 +965,7 @@ fn build_dock(app: &Application) {
     {
         let advanced_status = advanced_status.clone();
         let settings_session = settings_session.clone();
-        glib::spawn_future_local(async move {
+        rt::spawn(async move {
             while let Ok(event) = surface_status_rx.recv().await {
                 if !advanced_status.borrow_mut().apply(event) {
                     continue;
@@ -1701,7 +1670,7 @@ fn build_dock(app: &Application) {
         mpris::spawn(mpris_conn, ptx);
         let webview = webview.clone();
         let last_players_json = last_players_json.clone();
-        glib::spawn_future_local(async move {
+        rt::spawn(async move {
             while let Ok(mut players) = prx.recv().await {
                 while let Ok(newer) = prx.try_recv() {
                     players = newer; // collapse bursts like the task stream
@@ -1730,7 +1699,7 @@ fn build_dock(app: &Application) {
             let proxies = proxies.clone();
             let min_geoms = min_geoms.clone();
             let conn = conn_apply.clone();
-            glib::spawn_future_local(async move {
+            rt::spawn(async move {
                 if let Ok(surface) = anchor_rx.recv().await {
                     *anchor.borrow_mut() = Some(surface);
                     apply_min_geoms(
@@ -1752,7 +1721,7 @@ fn build_dock(app: &Application) {
         let last_desktops_json = last_desktops_json.clone();
         let visibility_manager = visibility_manager.clone();
         let conn = conn_apply;
-        glib::spawn_future_local(async move {
+        rt::spawn(async move {
             while let Ok(mut snapshot) = rx.recv().await {
                 // A heavy app map fires a burst of window events; only the newest
                 // state matters. Collapse anything already queued so we do ONE
@@ -1861,7 +1830,7 @@ fn build_dock(app: &Application) {
         });
         let icon_stacking = icon_stacking.clone();
         let webview = webview.clone();
-        glib::spawn_future_local(async move {
+        rt::spawn(async move {
             while let Ok(event) = mrx.recv().await {
                 let action = {
                     let mut stacking = icon_stacking.borrow_mut();
@@ -2024,7 +1993,7 @@ fn apply_icon_stacking(
         icon_stacking::Action::RestackAfter(wait) => {
             let webview = webview.clone();
             let stacking = stacking.clone();
-            glib::timeout_add_local_once(wait, move || {
+            rt::timeout_once(wait, move || {
                 let action = stacking.borrow_mut().restack_due();
                 apply_icon_stacking(&webview, &stacking, action);
             });
@@ -2496,7 +2465,7 @@ fn open_settings(
                         suggested: preset_file::suggested_file_name(&label),
                     });
                     let slot = slot.clone();
-                    glib::spawn_future_local(async move {
+                    rt::spawn(async move {
                         match chooser.recv().await {
                             Ok(portal::Outcome::Picked(path)) => match std::fs::write(&path, text) {
                                 Ok(()) => {
@@ -2537,7 +2506,7 @@ fn open_settings(
                     let slot = slot.clone();
                     let dialog_host = dialog_host.clone();
                     let preset_store = preset_store.clone();
-                    glib::spawn_future_local(async move {
+                    rt::spawn(async move {
                         let path = match chooser.recv().await {
                             Ok(portal::Outcome::Picked(path)) => path,
                             Ok(portal::Outcome::Failed(message)) => {
@@ -2631,10 +2600,9 @@ fn open_settings(
                 }
                 bridge::SettingsCommand::OpenUrl { url } => {
                     if url.starts_with("https://") || url.starts_with("http://") {
-                        let _ = gio::AppInfo::launch_default_for_uri(
-                            &url,
-                            None::<&gio::AppLaunchContext>,
-                        );
+                        if let Err(error) = desktop_app::launch_default_for_uri(&url) {
+                            eprintln!("[settings] open {url:?}: {error}");
+                        }
                     } else {
                         eprintln!("[settings] refusing to open non-http url {url:?}");
                     }
@@ -2910,7 +2878,7 @@ fn push_updates_status(webview: &SettingsView, status: &UpdatesStatus) {
 /// back on the main context. Fired on settings Ready and Check for Updates.
 fn spawn_updates_probe(webview: &SettingsView) {
     let webview = webview.clone();
-    glib::spawn_future_local(async move {
+    rt::spawn(async move {
         let (tx, rx) = async_channel::bounded::<UpdatesStatus>(1);
         std::thread::spawn(move || {
             let _ = tx.send_blocking(probe_updates_status());
@@ -3522,7 +3490,7 @@ fn restart_surfboard_service() {
             Err(error) => format!("systemctl could not run: {error}."),
         };
         eprintln!("[restart] {error}");
-        glib::MainContext::default().invoke(move || {
+        rt::invoke(move || {
             notify::action_error("Couldn't restart Surfboard", &error);
         });
     });
@@ -3680,7 +3648,7 @@ fn ensure_menu_helper(
     {
         let webview = webview.clone();
         let menu_open = menu_open.clone();
-        glib::spawn_future_local(async move {
+        rt::spawn(async move {
             while let Ok(line) = rx.recv().await {
                 let Ok(report) = serde_json::from_str::<serde_json::Value>(&line) else {
                     eprintln!("[menu] unparseable helper report: {line}");
@@ -4227,7 +4195,7 @@ impl DialogHost {
         });
         {
             let host = self.clone();
-            glib::spawn_future_local(async move {
+            rt::spawn(async move {
                 while let Ok(line) = rx.recv().await {
                     host.handle_report(&line);
                 }
@@ -4577,7 +4545,7 @@ type ThumbSession = Rc<RefCell<Option<ThumbChild>>>;
 /// still current (generation check — the same staleness scheme as the menu).
 fn show_thumbs(
     webview: &DockView,
-    surface: Option<gdk::Surface>,
+    surface: Option<edge::EdgeTrigger>,
     spec: &serde_json::Value,
     session: &ThumbSession,
     thumb_gen: &Rc<Cell<u64>>,
@@ -4615,8 +4583,8 @@ fn show_thumbs(
     }
     let mut helper_spec = spec.clone();
     if let (Some(surface), Some(object)) = (surface, helper_spec.as_object_mut()) {
-        if let Some(monitor) = surface.display().monitor_at_surface(&surface) {
-            if let Some(connector) = monitor.connector() {
+        if let Some(monitor) = surface.monitor() {
+            if let Some(connector) = monitor.connector {
                 object.insert(
                     "screen".into(),
                     serde_json::Value::String(connector.to_string()),
@@ -4684,7 +4652,7 @@ fn show_thumbs(
     let webview = webview.clone();
     let session = session.clone();
     let thumb_gen = thumb_gen.clone();
-    glib::spawn_future_local(async move {
+    rt::spawn(async move {
         while let Ok(line) = rx.recv().await {
             if thumb_gen.get() != gen {
                 return; // superseded: a newer popup owns the webview events now
@@ -5298,14 +5266,14 @@ fn edge_input_band(
     surface_height: i32,
     configured_height: i32,
     expanded: bool,
-) -> gtk4::cairo::RectangleInt {
+) -> edge::Rect {
     let height = if expanded {
         configured_height.max(EDGE_REVEAL_CAPTURE_PX)
     } else {
         configured_height
     }
     .clamp(1, surface_height.max(1));
-    gtk4::cairo::RectangleInt::new(0, surface_height.max(1) - height, width.max(1), height)
+    edge::Rect::new(0, surface_height.max(1) - height, width.max(1), height)
 }
 
 /// Which surface currently owns an edge-triggered pointer. Cutting the
@@ -5502,24 +5470,25 @@ mod reveal_state_tests {
 
     #[test]
     fn one_pixel_activation_tolerates_jitter_only_during_capture() {
-        use gtk4::cairo::Region;
-
-        let normal = Region::create_rectangle(&edge_input_band(400, 24, 1, false));
-        let capture = Region::create_rectangle(&edge_input_band(400, 24, 1, true));
-        assert!(normal.contains_point(200, 23));
-        assert!(!normal.contains_point(200, 22));
-        assert!(capture.contains_point(200, 22));
-        assert!(capture.contains_point(200, 0));
-        assert!(!capture.contains_point(200, -1));
-        assert!(!capture.contains_point(400, 23));
+        let region = |rect| {
+            let mut region = crate::edge::Region::default();
+            region.union_rectangle(rect);
+            region
+        };
+        let normal = region(edge_input_band(400, 24, 1, false));
+        let mut capture = region(edge_input_band(400, 24, 1, true));
+        assert!(normal.contains(200, 23));
+        assert!(!normal.contains(200, 22));
+        assert!(capture.contains(200, 22));
+        assert!(capture.contains(200, 0));
+        assert!(!capture.contains(200, -1));
+        assert!(!capture.contains(400, 23));
 
         // Icon handoff still cuts through the expanded strip; its sides can
         // retain the pointer briefly without intercepting clicks on icons.
-        capture
-            .subtract_rectangle(&gtk4::cairo::RectangleInt::new(100, 0, 200, 24))
-            .unwrap();
-        assert!(!capture.contains_point(200, 22));
-        assert!(capture.contains_point(50, 22));
+        capture.subtract_rectangle(crate::edge::Rect::new(100, 0, 200, 24));
+        assert!(!capture.contains(200, 22));
+        assert!(capture.contains(50, 22));
     }
 
     #[test]
@@ -5528,12 +5497,12 @@ mod reveal_state_tests {
             let normal = edge_input_band(400, configured, configured, false);
             let capture = edge_input_band(400, configured, configured, true);
             assert_eq!(normal, capture);
-            assert_eq!(capture.height(), configured);
-            assert_eq!(capture.y(), 0);
+            assert_eq!(capture.height, configured);
+            assert_eq!(capture.y, 0);
         }
         let configuring = edge_input_band(400, 1, 1, true);
-        assert_eq!(configuring.y(), 0);
-        assert_eq!(configuring.height(), 1);
+        assert_eq!(configuring.y, 0);
+        assert_eq!(configuring.height, 1);
     }
 
     #[test]
@@ -5629,11 +5598,8 @@ mod reveal_state_tests {
 struct DockVisibilityInner {
     config: Rc<RefCell<config::Config>>,
     webview: DockView,
-    edge_window: ApplicationWindow,
-    // The strip's child. GTK caches render nodes per widget, so invalidating
-    // the window alone reuses the child's cached paint — every redraw that
-    // must re-run the hint draw func has to queue on the DrawingArea itself.
-    edge_target: gtk4::DrawingArea,
+    // The edge-reveal strip (src/edge.rs).
+    edge: edge::EdgeTrigger,
     plate: SurfaceChild,
     tooltip: SurfaceChild,
     tasks: Rc<RefCell<Vec<wl::Task>>>,
@@ -5714,7 +5680,7 @@ struct DockVisibilityInner {
     drag_in_dock: Cell<bool>,
     // Live while a drag that left one of those surfaces may still be on its
     // way to the other (`await_drag_handoff`); holds the dock like the flags.
-    drag_handoff_timer: RefCell<Option<glib::SourceId>>,
+    drag_handoff_timer: RefCell<Option<rt::TimerId>>,
     // False until the first window snapshot delivers real geometry. Dodge
     // treats the unsettled state as obstructed so a cold start under a
     // maximized window never flashes the dock's top edge.
@@ -5756,9 +5722,9 @@ struct DockVisibilityInner {
     // surface rides on top of the plate's strut — which only exists while the
     // plate reserves space, so non-reserving modes must see zone 0.
     raw_zone: Cell<i32>,
-    hide_timer: RefCell<Option<glib::SourceId>>,
-    reveal_timer: RefCell<Option<glib::SourceId>>,
-    edge_capture_timer: RefCell<Option<glib::SourceId>>,
+    hide_timer: RefCell<Option<rt::TimerId>>,
+    reveal_timer: RefCell<Option<rt::TimerId>>,
+    edge_capture_timer: RefCell<Option<rt::TimerId>>,
     // Hover/visibility disagreement watchdog. Hover exits on the silhouette
     // test the moment motion says outside; visibility (pointer_inside)
     // deliberately waits for the real GDK crossing — which the compositor can
@@ -5766,10 +5732,10 @@ struct DockVisibilityInner {
     // zoom-out frame under the departing pointer. 250ms of "hover says gone,
     // crossing never came" is not a state a present pointer can occupy
     // (presence re-seeds and cancels this), so resolve toward gone.
-    pointer_gone_timer: RefCell<Option<glib::SourceId>>,
-    edge_handoff_timer: RefCell<Option<glib::SourceId>>,
-    plate_reveal_timer: RefCell<Option<glib::SourceId>>,
-    reveal_finish_timer: RefCell<Option<glib::SourceId>>,
+    pointer_gone_timer: RefCell<Option<rt::TimerId>>,
+    edge_handoff_timer: RefCell<Option<rt::TimerId>>,
+    plate_reveal_timer: RefCell<Option<rt::TimerId>>,
+    reveal_finish_timer: RefCell<Option<rt::TimerId>>,
     /// When the frontend last streamed a live slide value. The finish timers are
     /// dead-frontend escape hatches, not deadlines — a ramp that starts late
     /// still deserves its whole slide, so they wait on silence, not on elapsed.
@@ -5781,8 +5747,7 @@ impl DockVisibilityManager {
     fn new(
         config: Rc<RefCell<config::Config>>,
         webview: DockView,
-        edge_window: ApplicationWindow,
-        edge_target: gtk4::DrawingArea,
+        edge: edge::EdgeTrigger,
         plate: SurfaceChild,
         tooltip: SurfaceChild,
         tasks: Rc<RefCell<Vec<wl::Task>>>,
@@ -5805,8 +5770,7 @@ impl DockVisibilityManager {
         Self(Rc::new(DockVisibilityInner {
             config,
             webview,
-            edge_window,
-            edge_target,
+            edge,
             plate,
             tooltip,
             tasks,
@@ -5883,7 +5847,7 @@ impl DockVisibilityManager {
         !self.hidden() && self.0.reveal_phase.get().icon_input_unlocked()
     }
 
-    fn cancel_timer(slot: &RefCell<Option<glib::SourceId>>) {
+    fn cancel_timer(slot: &RefCell<Option<rt::TimerId>>) {
         if let Some(source) = slot.borrow_mut().take() {
             source.remove();
         }
@@ -5896,7 +5860,7 @@ impl DockVisibilityManager {
         }
         if let Some(until) = capture.until {
             let manager = self.clone();
-            *self.0.edge_capture_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+            *self.0.edge_capture_timer.borrow_mut() = Some(rt::timeout_once(
                 until.saturating_duration_since(std::time::Instant::now()),
                 move || {
                     manager.0.edge_capture_timer.borrow_mut().take();
@@ -5929,24 +5893,17 @@ impl DockVisibilityManager {
     /// Both input surfaces are centered on their output's bottom edge with
     /// exclusive_zone(-1), so task geometry and pointer coordinates can be
     /// compared in global logical pixels, including on offset/scaled outputs.
-    fn bottom_surface_bounds(window: &ApplicationWindow) -> Option<visibility::Rect> {
-        let surface = window.surface()?;
-        let monitor = surface.display().monitor_at_surface(&surface)?;
-        let geometry = monitor.geometry();
+    fn bottom_surface_bounds(window: &edge::EdgeTrigger) -> Option<visibility::Rect> {
+        let monitor = window.monitor()?;
         Some(visibility::dock_rect(
-            visibility::Rect {
-                x: geometry.x(),
-                y: geometry.y(),
-                width: geometry.width(),
-                height: geometry.height(),
-            },
+            visibility::Rect { x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height },
             (window.width(), window.height()),
             0,
             true,
         ))
     }
 
-    fn pointer_occluded(&self, window: &ApplicationWindow, x: f64, y: f64) -> bool {
+    fn pointer_occluded(&self, window: &edge::EdgeTrigger, x: f64, y: f64) -> bool {
         let occlusions = self.0.input_occlusions.borrow();
         if occlusions.is_empty() {
             return false;
@@ -5990,7 +5947,7 @@ impl DockVisibilityManager {
             .0
             .edge_pointer
             .get()
-            .is_some_and(|(x, y)| self.pointer_occluded(&self.0.edge_window, x, y));
+            .is_some_and(|(x, y)| self.pointer_occluded(&self.0.edge, x, y));
         if pointer_occluded {
             self.release_occluded_pointer();
         }
@@ -6005,12 +5962,9 @@ impl DockVisibilityManager {
     /// dock's own window so icon clicks at the very edge pass through.
     /// Otherwise: inert.
     fn sync_edge_input(&self) {
-        let Some(surface) = self.0.edge_window.surface() else {
-            return;
-        };
-        let region = gtk4::cairo::Region::create();
-        let width = self.0.edge_window.width().max(1);
-        let height = self.0.edge_window.height().max(1);
+        let mut region = edge::Region::default();
+        let width = self.0.edge.width().max(1);
+        let height = self.0.edge.height().max(1);
         let band = edge_input_band(
             width,
             height,
@@ -6018,9 +5972,9 @@ impl DockVisibilityManager {
             self.0.edge_capture.get().active(std::time::Instant::now()),
         );
         if self.hidden() {
-            let _ = region.union_rectangle(&band);
+            region.union_rectangle(band);
         } else if self.0.edge_revealed.get() {
-            let _ = region.union_rectangle(&band);
+            region.union_rectangle(band);
             // The hole matches the dock's interactive row — NOT the icon
             // window (max-zoom envelope, wide enough to swallow the strip)
             // and not the plate (its side padding would leave a dead margin
@@ -6038,15 +5992,14 @@ impl DockVisibilityManager {
             );
             if hole_ready {
                 if let Some((left, hole_width)) = self.edge_hole(width) {
-                    let hole = gtk4::cairo::RectangleInt::new(left, 0, hole_width, height);
-                    let _ = region.subtract_rectangle(&hole);
+                    region.subtract_rectangle(edge::Rect::new(left, 0, hole_width, height));
                 }
             }
         }
-        if let Some(bounds) = Self::bottom_surface_bounds(&self.0.edge_window) {
+        if let Some(bounds) = Self::bottom_surface_bounds(&self.0.edge) {
             for blocked in self.0.input_occlusions.borrow().iter() {
                 if let Some(overlap) = bounds.intersection(*blocked) {
-                    let _ = region.subtract_rectangle(&gtk4::cairo::RectangleInt::new(
+                    region.subtract_rectangle(edge::Rect::new(
                         overlap.x - bounds.x,
                         overlap.y - bounds.y,
                         overlap.width,
@@ -6055,11 +6008,11 @@ impl DockVisibilityManager {
                 }
             }
         }
-        surface.set_input_region(&region);
-        // GDK only hands the staged input region to the compositor on the next
+        self.0.edge.set_input_region(region);
+        // The staged input region reaches the compositor on the next
         // surface commit, and this window never repaints on its own — force a
         // frame or the strip toggles silently no-op.
-        self.0.edge_target.queue_draw();
+        self.0.edge.queue_draw();
     }
 
     fn update_icon_input(&self, width: i32, height: i32) {
@@ -6097,8 +6050,8 @@ impl DockVisibilityManager {
 
     fn edge_pointer_as_icon_pointer(&self) -> Option<(f64, f64)> {
         let (x, y) = self.0.edge_pointer.get()?;
-        let edge_width = self.0.edge_window.width().max(1);
-        let edge_height = self.0.edge_window.height().max(1);
+        let edge_width = self.0.edge.width().max(1);
+        let edge_height = self.0.edge.height().max(1);
         let (left, hole_width) = self.edge_hole(edge_width)?;
         if x < f64::from(left) || x >= f64::from(left + hole_width) {
             return None;
@@ -6156,7 +6109,7 @@ impl DockVisibilityManager {
         // neither surface owning the pointer means exit, full stop: release
         // the handoff so visibility can hide immediately. Magnification is
         // presentation state and must never gate this decision.
-        glib::timeout_add_local_once(std::time::Duration::from_millis(16), move || {
+        rt::timeout_once(std::time::Duration::from_millis(16), move || {
             if manager.0.reveal_generation.get() == reveal_generation
                 && !manager.hidden()
                 && manager.0.reveal_phase.get() == RevealPhase::Idle
@@ -6189,18 +6142,8 @@ impl DockVisibilityManager {
         // A QML dock surface leaves this window unrealized: the strip's frame
         // clock (a host surface on the same output) paces the handoff instead.
         if let Some(surface) = self.dock_surface() {
-            let clock = surface.frame_clock();
-            let handler = Rc::new(RefCell::new(None));
-            let handler_for_signal = handler.clone();
-            let clock_for_signal = clock.clone();
             let manager = self.clone();
-            let id = clock.connect_after_paint(move |_| {
-                if let Some(id) = handler_for_signal.borrow_mut().take() {
-                    clock_for_signal.disconnect(id);
-                }
-                manager.finish_edge_handoff_frame(generation);
-            });
-            *handler.borrow_mut() = Some(id);
+            surface.connect_after_paint_once(move || manager.finish_edge_handoff_frame(generation));
             surface.queue_render();
         }
 
@@ -6214,7 +6157,7 @@ impl DockVisibilityManager {
         // wants_hidden and read as the dock sticking open.
         let timeout_ms: u64 = if self.edge_inside() { 500 } else { 150 };
         let manager = self.clone();
-        *self.0.edge_handoff_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+        *self.0.edge_handoff_timer.borrow_mut() = Some(rt::timeout_once(
             std::time::Duration::from_millis(timeout_ms.into()),
             move || {
                 manager.0.edge_handoff_timer.borrow_mut().take();
@@ -6335,7 +6278,7 @@ impl DockVisibilityManager {
         // in the WebKit dock this was tuned on); this is a failure-only escape
         // hatch, deliberately beyond observed stalls.
         let manager = self.clone();
-        *self.0.plate_reveal_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+        *self.0.plate_reveal_timer.borrow_mut() = Some(rt::timeout_once(
             std::time::Duration::from_millis(1_500),
             move || {
                 manager.0.plate_reveal_timer.borrow_mut().take();
@@ -6462,7 +6405,7 @@ impl DockVisibilityManager {
     fn arm_slide_deadline(&self, generation: u64, delay_ms: u64, retracting: bool) {
         Self::cancel_timer(&self.0.reveal_finish_timer);
         let manager = self.clone();
-        *self.0.reveal_finish_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+        *self.0.reveal_finish_timer.borrow_mut() = Some(rt::timeout_once(
             std::time::Duration::from_millis(delay_ms),
             move || {
                 manager.0.reveal_finish_timer.borrow_mut().take();
@@ -6663,7 +6606,7 @@ impl DockVisibilityManager {
         // Normal choreography is bounded to roughly three seconds even with
         // the stagger cap, so five seconds is a failure-only escape hatch.
         let manager = self.clone();
-        glib::timeout_add_local_once(std::time::Duration::from_secs(5), move || {
+        rt::timeout_once(std::time::Duration::from_secs(5), move || {
             if manager.0.startup_reveal_active.get() {
                 manager.set_startup_complete();
             }
@@ -6693,7 +6636,7 @@ impl DockVisibilityManager {
             delay = delay.max(50);
         }
         let manager = self.clone();
-        *self.0.hide_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+        *self.0.hide_timer.borrow_mut() = Some(rt::timeout_once(
             std::time::Duration::from_millis(delay.into()),
             move || {
                 manager.0.hide_timer.borrow_mut().take();
@@ -6874,7 +6817,7 @@ impl DockVisibilityManager {
         Self::cancel_timer(&self.0.pointer_gone_timer);
         if self.0.pointer_inside.get() {
             let manager = self.clone();
-            *self.0.pointer_gone_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+            *self.0.pointer_gone_timer.borrow_mut() = Some(rt::timeout_once(
                 std::time::Duration::from_millis(250),
                 move || {
                     manager.0.pointer_gone_timer.borrow_mut().take();
@@ -6945,7 +6888,7 @@ impl DockVisibilityManager {
     fn edge_enter(&self, x: f64, y: f64) {
         // Window updates and input-region commits are asynchronous; ignore a
         // crossing that was already queued for a now-covered part of the strip.
-        if self.pointer_occluded(&self.0.edge_window, x, y) {
+        if self.pointer_occluded(&self.0.edge, x, y) {
             return;
         }
         self.0.edge_pointer.set(Some((x, y)));
@@ -6977,7 +6920,7 @@ impl DockVisibilityManager {
                 // waiting pointer. Re-check when the window closes: still
                 // there and still hidden reads as the start of a dwell.
                 let manager = self.clone();
-                glib::timeout_add_local_once(window - elapsed, move || {
+                rt::timeout_once(window - elapsed, move || {
                     if manager.hidden()
                         && manager.edge_inside()
                         && manager.0.config.borrow().behavior.visibility.can_hide()
@@ -6992,7 +6935,7 @@ impl DockVisibilityManager {
     }
 
     fn edge_motion(&self, x: f64, y: f64) {
-        if self.pointer_occluded(&self.0.edge_window, x, y) {
+        if self.pointer_occluded(&self.0.edge, x, y) {
             self.release_occluded_pointer();
             return;
         }
@@ -7044,7 +6987,7 @@ impl DockVisibilityManager {
         self.begin_edge_capture();
         let delay = self.0.config.borrow().behavior.visibility.reveal_delay_ms;
         let manager = self.clone();
-        *self.0.reveal_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+        *self.0.reveal_timer.borrow_mut() = Some(rt::timeout_once(
             std::time::Duration::from_millis(delay.into()),
             move || {
                 manager.0.reveal_timer.borrow_mut().take();
@@ -7066,7 +7009,7 @@ impl DockVisibilityManager {
     /// an input region while hidden or in hole mode, so fixed mode never gets
     /// here.
     fn drag_strip_enter(&self, x: f64, y: f64) {
-        if self.pointer_occluded(&self.0.edge_window, x, y) {
+        if self.pointer_occluded(&self.0.edge, x, y) {
             return;
         }
         self.0.drag_in_strip.set(true);
@@ -7146,7 +7089,7 @@ impl DockVisibilityManager {
         }
         Self::cancel_timer(&self.0.hide_timer);
         let manager = self.clone();
-        *self.0.drag_handoff_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+        *self.0.drag_handoff_timer.borrow_mut() = Some(rt::timeout_once(
             std::time::Duration::from_millis(DRAG_HANDOFF_MS),
             move || {
                 manager.0.drag_handoff_timer.borrow_mut().take();
@@ -7172,7 +7115,7 @@ impl DockVisibilityManager {
                 let generation = self.0.edge_handoff_generation.get();
                 Self::cancel_timer(&self.0.edge_handoff_timer);
                 let manager = self.clone();
-                *self.0.edge_handoff_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+                *self.0.edge_handoff_timer.borrow_mut() = Some(rt::timeout_once(
                     std::time::Duration::from_millis(150),
                     move || {
                         manager.0.edge_handoff_timer.borrow_mut().take();
@@ -7246,7 +7189,8 @@ impl DockVisibilityManager {
             return;
         }
         let manager = self.clone();
-        self.0.edge_target.add_tick_callback(move |target, _| {
+        let target = self.0.edge.clone();
+        self.0.edge.add_tick_callback(move || {
             const STEP: f64 = 0.055; // full fade in ~300ms of 60Hz frames
             let goal = if manager.0.edge_hint_until.get().is_some() {
                 1.0
@@ -7265,9 +7209,9 @@ impl DockVisibilityManager {
             target.queue_draw();
             if next == goal {
                 manager.0.edge_hint_ticking.set(false);
-                glib::ControlFlow::Break
+                false
             } else {
-                glib::ControlFlow::Continue
+                true
             }
         });
     }
@@ -7284,7 +7228,7 @@ impl DockVisibilityManager {
         // Every flash arms its own expiry and only the one matching the newest
         // deadline clears — no repoll chain that can die and strand the paint.
         let manager = self.clone();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(950), move || {
+        rt::timeout_once(std::time::Duration::from_millis(950), move || {
             if manager.0.edge_hint_until.get() == Some(deadline) {
                 manager.clear_edge_hint();
             }
@@ -7328,7 +7272,7 @@ impl DockVisibilityManager {
     /// hidden forever; after a grace window, treat geometry as settled.
     fn arm_settle_fallback(&self) {
         let manager = self.clone();
-        glib::timeout_add_local_once(std::time::Duration::from_secs(2), move || {
+        rt::timeout_once(std::time::Duration::from_secs(2), move || {
             if !manager.0.geometry_settled.replace(true) {
                 manager.reconcile();
             }
@@ -7337,7 +7281,7 @@ impl DockVisibilityManager {
         // covers a dead/ancient frontend, so it can afford to outwait a slow
         // webview load rather than racing a normal startup.
         let manager = self.clone();
-        glib::timeout_add_local_once(std::time::Duration::from_secs(6), move || {
+        rt::timeout_once(std::time::Duration::from_secs(6), move || {
             if !manager.0.startup_settled.get() {
                 eprintln!("[vis] warning: no startupdone from the dock within 6 s; treating its startup as settled");
             }
@@ -7384,23 +7328,16 @@ impl DockVisibilityManager {
 
     /// A host surface on the dock's output: the edge strip, beside the dock
     /// surface (which lives in its own process).
-    fn dock_surface(&self) -> Option<gdk::Surface> {
-        self.0.edge_window.surface()
+    fn dock_surface(&self) -> Option<edge::EdgeTrigger> {
+        Some(self.0.edge.clone())
     }
 
     fn refresh_obstruction(&self) {
         let obstructed = (|| {
-            let surface = self.dock_surface()?;
-            let monitor = surface.display().monitor_at_surface(&surface)?;
-            let geometry = monitor.geometry();
+            let monitor = self.dock_surface()?.monitor()?;
             let config = self.0.config.borrow();
             let dock = visibility::dock_rect(
-                visibility::Rect {
-                    x: geometry.x(),
-                    y: geometry.y(),
-                    width: geometry.width(),
-                    height: geometry.height(),
-                },
+                visibility::Rect { x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height },
                 self.0.plate_size.get(),
                 config.layout.floating_margin.round() as i32,
                 config.dock_mode.is_docked(),
@@ -7456,15 +7393,12 @@ impl DockVisibilityManager {
         } else {
             settings.edge_span_px as i32
         };
-        // size_request alone only raises the minimum — a narrower span would
-        // never shrink the mapped window. Move the default size with it so the
-        // layer surface renegotiates in both directions.
+        // The layer surface renegotiates its size in both directions.
         // Allocate the capture headroom before the pointer arrives. Expanding
         // only the input region avoids resize-generated leave events and keeps
         // strip-to-icon pointer coordinates stable throughout the reveal.
         let height = (settings.edge_sensitivity_px as i32).max(EDGE_REVEAL_CAPTURE_PX);
-        self.0.edge_window.set_size_request(span, height);
-        self.0.edge_window.set_default_size(span, height);
+        self.0.edge.set_size(span, height);
     }
 
     fn apply_settings(&self) {
@@ -7494,41 +7428,35 @@ impl DockVisibilityManager {
     }
 }
 
-fn create_edge_trigger(
-    app: &Application,
-    settings: &config::DockVisibilitySettings,
-) -> (ApplicationWindow, gtk4::DrawingArea) {
-    let window = ApplicationWindow::builder()
-        .application(app)
-        .default_width(settings.edge_span_px as i32)
-        .default_height((settings.edge_sensitivity_px as i32).max(EDGE_REVEAL_CAPTURE_PX))
-        .build();
-    window.init_layer_shell();
-    // Stay above the moving plate until the icon input handoff finishes.
-    // Covering fullscreen/Keep Above windows are excluded from the strip's
-    // input region; lowering its layer lets the plate steal the reveal dwell.
-    window.set_layer(Layer::Overlay);
-    window.set_anchor(Edge::Bottom, true);
-    window.set_exclusive_zone(-1);
-    window.set_keyboard_mode(KeyboardMode::None);
-    // KWin types a layer surface from its NAMESPACE: LayerShellV1Window runs the
-    // scope string through a fixed table ("dock", "desktop", "notification", …) and
-    // anything unrecognised becomes WindowType::Normal. Normal is why the dock used
-    // to fly away: Overview/Grid/Present Windows put every non-Dock window in their
-    // heap and Peek at Desktop flung it to a screen corner. "dock" buys the
-    // Plasma-panel treatment: excluded from the heap, drawn at its real position
-    // and faded in place by the effect, skipped by Show Desktop. Every surfboard
-    // surface uses it (the dock surface sets its own, stacks/ui/dock/shell.qml);
-    // without it this invisible strip gets its own tile in the heap. Stacking is
-    // unaffected (it follows the layer-shell layer), and so is the KWin window
-    // class (the executable's name), so class-keyed effect rules still match.
-    window.set_namespace(Some("dock"));
-    let target = gtk4::DrawingArea::new();
-    target.set_hexpand(true);
-    target.set_vexpand(true);
-    window.set_child(Some(&target));
-    window.present();
-    (window, target)
+/// The edge-reveal strip: an Overlay layer surface on the bottom edge, no
+/// exclusive zone, no keyboard (src/edge.rs). Stay above the moving plate
+/// until the icon input handoff finishes: covering fullscreen/Keep Above
+/// windows are excluded from the strip's input region; lowering its layer
+/// lets the plate steal the reveal dwell.
+///
+/// KWin types a layer surface from its NAMESPACE: LayerShellV1Window runs the
+/// scope string through a fixed table ("dock", "desktop", "notification", …) and
+/// anything unrecognised becomes WindowType::Normal. Normal is why the dock used
+/// to fly away: Overview/Grid/Present Windows put every non-Dock window in their
+/// heap and Peek at Desktop flung it to a screen corner. "dock" buys the
+/// Plasma-panel treatment: excluded from the heap, drawn at its real position
+/// and faded in place by the effect, skipped by Show Desktop. Every surfboard
+/// surface uses it (the dock surface sets its own, stacks/ui/dock/shell.qml);
+/// without it this invisible strip gets its own tile in the heap. Stacking is
+/// unaffected (it follows the layer-shell layer), and so is the KWin window
+/// class (the executable's name), so class-keyed effect rules still match.
+fn create_edge_trigger(settings: &config::DockVisibilitySettings) -> edge::EdgeTrigger {
+    let size = (
+        settings.edge_span_px as i32,
+        (settings.edge_sensitivity_px as i32).max(EDGE_REVEAL_CAPTURE_PX),
+    );
+    match edge::EdgeTrigger::new(size) {
+        Some(edge) => edge,
+        None => {
+            eprintln!("[dock] the edge strip needs a Wayland session with wlr-layer-shell");
+            std::process::exit(1);
+        }
+    }
 }
 
 /// The native surface helper `name` when `frontend` uses it; otherwise an

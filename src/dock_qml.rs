@@ -17,7 +17,6 @@ use std::process::{Child, ChildStdin, Stdio};
 use std::rc::Rc;
 use std::time::Duration;
 
-use gtk4::glib;
 use serde_json::Value;
 
 use crate::dock_frontend::DockFrontend;
@@ -168,7 +167,7 @@ impl QmlDock {
             }
         });
         let weak = Rc::downgrade(&self.0);
-        glib::spawn_future_local(async move {
+        crate::rt::spawn(async move {
             while let Ok(line) = rx.recv().await {
                 let Some(inner) = weak.upgrade() else {
                     return;
@@ -224,7 +223,7 @@ impl QmlDock {
         let delay = if started.elapsed() >= STABLE_RUN { RESTART_MIN } else { self.0.backoff.get() };
         self.0.backoff.set((delay * 2).min(RESTART_MAX));
         let weak = Rc::downgrade(&self.0);
-        glib::timeout_add_local_once(delay, move || {
+        crate::rt::timeout_once(delay, move || {
             if let Some(inner) = weak.upgrade() {
                 if inner.generation.get() == generation {
                     QmlDock(inner).spawn();

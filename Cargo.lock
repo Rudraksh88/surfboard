@@ -2057,11 +2057,13 @@ dependencies = [
  "calloop-wayland-source",
  "freedesktop-desktop-entry",
  "freedesktop-icons",
+ "futures-lite",
  "gtk4",
  "gtk4-layer-shell",
  "harfrust",
- "image",
+ "image-webp",
  "libc",
+ "png",
  "quick-xml 0.41.0",
  "regex",
  "resvg",
@@ -2074,6 +2076,7 @@ dependencies = [
  "wayland-protocols-plasma",
  "wayland-protocols-wlr",
  "zbus",
+ "zune-jpeg",
 ]
 
 [[package]]

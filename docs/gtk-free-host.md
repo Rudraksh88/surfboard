@@ -19,7 +19,17 @@ edge-reveal strip.
 | `glib::KeyFile` | `src/keyfile.rs`: the same files load or fail, the same values come back |
 | `gio::DesktopAppInfo::new` / `from_filename`, `display_name`, `AppInfo::default_for_type` | `src/desktop_app.rs` |
 | `gio::content_type_guess(name, &[])`, `content_type_get_icon` | `src/mime.rs`, reading `mime.cache` as xdgmime does |
-| `gio::VolumeMonitor` mounts | `src/mounts.rs`: GIO's Unix monitor (this system has no GVfs) from `/proc/self/mountinfo` and `/etc/fstab` |
+| `gio::VolumeMonitor` mounts and its change signals | `src/mounts.rs`: GIO's Unix monitor (this system has no GVfs) from `/proc/self/mountinfo` (watched with `POLLPRI`, as GIO's mount monitor watches it) and `/etc/fstab` |
+| `gio::FileMonitor` on `user-places.xbel` | inotify on its directory (`src/places.rs`) |
+| `gio::DBusConnection` calls and signal subscriptions (notifications, systemd units for early-exit launches), `gio::Subprocess` (journalctl) | zbus on one shared session connection (`notify::session_bus`), `MessageStream` for `PropertiesChanged`, `std::process` on a worker thread |
+| `gtk4::Application` (unique name `dock.surfboard.app`, `connect_shutdown`) | the name owned through zbus; a second start leaves, as GApplication's remote instance did; the shutdown hook runs when the strip is closed, as GTK's last window closing ended `run` |
+| `create_edge_trigger` (GTK window, gtk4-layer-shell, `DrawingArea` + motion/drop controllers, cairo input region, frame clock ticks and `after-paint`) | `src/edge.rs`: a wlr layer surface on the host's own Wayland connection, same layer, anchor, exclusive zone, keyboard mode, namespace and size; `wl_shm` only (a 1x1 transparent pixel scaled by wp_viewporter, a full buffer only while Settings shows the hint) |
+| `gdk::Surface` monitor, connector and scale | `EdgeTrigger::monitor` (xdg-output logical geometry, `wl_output` name) and `scale` (wp_fractional_scale) |
+| GDK's activation tokens (`AppLaunchContext::startup_notify_id`) | `EdgeTrigger::activation_token`: the same requests (last press serial, seat, app id), blocking as GDK did |
+| `AppInfo::default_for_type("inode/directory")`, `launch_default_for_uri_async` fallback | `DesktopAppInfo::default_for_type`; the fallback fails exactly as GIO's did (same lookup), with GIO's message |
+| `AppInfo::launch_default_for_uri` (Settings' Open URL) | `desktop_app::launch_default_for_uri`: the scheme handler's `Exec` with the URI |
+| Pango `system-ui` family, `--measure-tooltip` widths | fc-match (fontconfig's own answer, which Pango asked for), harfrust shaping |
+| gdk-pixbuf icon masters | resvg, png, zune-jpeg, image-webp (below) |
 
 `src/gio_parity_tests.rs` checks each of these against GLib itself on this
 system's real data: every desktop file in `~/.local/share/applications` and
@@ -56,8 +66,8 @@ side-by-side sheets with the difference x4):
 
 | Source | Icons | Max | Mean | Pixels off by more than 8 |
 | --- | --- | --- | --- | --- |
-| PNG at 1024 px (`icon_512x512@2x`) | 9 | 2 | 0.12-0.27 | 0 |
-| PNG at 1024 px (icns exports, Glass Icons) | 9 | 9-13 | 0.15-0.33 | 0-0.02 % |
+| PNG (the `icon_512x512@2x` exports, `app-icon.png`, two icns exports) | 10 | 2 | 0.12-0.27 | 0 |
+| PNG (other icns exports, Glass Icons, `~/.icons`) | 9 | 9-13 | 0.15-0.33 | 0-0.02 % |
 | PNG, helium | 1 | 20 | 0.28 | 0.15 % |
 | SVG, `assets/stack-close.svg` (no filters) | 1 | 29 | 0.20 | 0.23 % |
 | SVG with `feGaussianBlur`: Zephyr `folder.svg` | 1 | 45 | 0.22 | 0.004 % |
@@ -70,3 +80,14 @@ approximation against librsvg's along the blurred rims (the trash can's rim
 is the largest, 2 % of its pixels by more than 8 of 255; the sheets show it
 only in the amplified difference). Masters are 512 px; the dock draws them
 at about a tenth of that.
+
+## Linking
+
+`tests/host_links_no_gtk.rs` runs `ldd` on the host binary and fails on any
+GTK, GLib, GIO, GObject, Pango, GDK, gdk-pixbuf, cairo, graphene or HarfBuzz
+library. The host now needs libwayland-client, libffi, libsqlite3 and libc.
+`gtk4-layer-shell` is linked by the two GTK helper binaries themselves
+(`#[link]` in their sources, still ahead of libwayland-client in
+`DT_NEEDED`), no longer by build.rs for every binary. The image codecs are
+used directly because Cargo unifies `image`'s features with the stacks
+adapter's, which would link libdav1d into the host.

@@ -6,8 +6,7 @@
 
 use std::collections::HashMap;
 
-use gtk4::gio;
-use gtk4::glib::{self, variant::ToVariant};
+use zbus::zvariant::Value;
 
 /// A failure of something the user just did: it pops up and is not kept in
 /// the history, since they are looking at the dock.
@@ -21,52 +20,53 @@ pub fn background_error(summary: &str, body: &str) {
     post(summary, body, false);
 }
 
-fn post(summary: &str, body: &str, transient: bool) {
-    let connection = match gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
-        Ok(connection) => connection,
+/// The session bus, shared by the host's D-Bus calls (GIO's `bus_get_sync`
+/// singleton). None without a session bus.
+pub fn session_bus() -> Option<zbus::Connection> {
+    static BUS: std::sync::OnceLock<Option<zbus::Connection>> = std::sync::OnceLock::new();
+    BUS.get_or_init(|| match zbus::blocking::Connection::session() {
+        Ok(connection) => Some(connection.into_inner()),
         Err(error) => {
             eprintln!("[notify] no session bus: {error}");
-            return;
+            None
         }
-    };
-    connection.call(
-        Some("org.freedesktop.Notifications"),
-        "/org/freedesktop/Notifications",
-        "org.freedesktop.Notifications",
-        "Notify",
-        Some(&parameters(summary, body, transient)),
-        Some(glib::VariantTy::new("(u)").unwrap()),
-        gio::DBusCallFlags::NONE,
-        -1,
-        gio::Cancellable::NONE,
-        |result| {
-            if let Err(error) = result {
-                eprintln!("[notify] {error}");
-            }
-        },
-    );
+    })
+    .clone()
 }
+
+fn post(summary: &str, body: &str, transient: bool) {
+    let Some(connection) = session_bus() else {
+        return;
+    };
+    let (summary, body) = (summary.to_string(), body.to_string());
+    crate::rt::spawn(async move {
+        let reply = connection
+            .call_method(
+                Some("org.freedesktop.Notifications"),
+                "/org/freedesktop/Notifications",
+                Some("org.freedesktop.Notifications"),
+                "Notify",
+                &parameters(&summary, &body, transient),
+            )
+            .await;
+        if let Err(error) = reply {
+            eprintln!("[notify] {error}");
+        }
+    });
+}
+
+type Parameters<'a> = (&'a str, u32, &'a str, &'a str, String, Vec<String>, HashMap<&'a str, Value<'a>>, i32);
 
 /// Posted as Surfboard: its desktop entry gives Plasma the name, the icon and
 /// the per-app notification settings. Bodies are plain text (KIO's errors,
 /// file names, an app's output); Plasma reads them as markup, so they are
 /// escaped.
-fn parameters(summary: &str, body: &str, transient: bool) -> glib::Variant {
-    let mut hints = HashMap::from([("desktop-entry".to_string(), "dock.surfboard.app".to_variant())]);
+fn parameters<'a>(summary: &'a str, body: &str, transient: bool) -> Parameters<'a> {
+    let mut hints = HashMap::from([("desktop-entry", Value::from("dock.surfboard.app"))]);
     if transient {
-        hints.insert("transient".to_string(), true.to_variant());
+        hints.insert("transient", Value::from(true));
     }
-    (
-        "Surfboard",
-        0u32,
-        "surfboard",
-        summary,
-        escape_markup(body),
-        Vec::<String>::new(),
-        hints,
-        -1i32,
-    )
-        .to_variant()
+    ("Surfboard", 0u32, "surfboard", summary, escape_markup(body), Vec::new(), hints, -1i32)
 }
 
 fn escape_markup(text: &str) -> String {
@@ -81,45 +81,23 @@ mod tests {
 
     #[test]
     fn notify_parameters_match_the_freedesktop_signature() {
+        use zbus::zvariant::Type;
+        assert_eq!(<Parameters<'_> as Type>::SIGNATURE.to_string(), "(susssasa{sv}i)");
         let action = parameters("Summary", "Body", true);
-        assert_eq!(action.type_().as_str(), "(susssasa{sv}i)");
         // Never replacing one: each failure pops up.
-        assert_eq!(action.child_value(1).get::<u32>(), Some(0));
-        let hints = |parameters: &glib::Variant| {
-            parameters
-                .child_value(6)
-                .get::<HashMap<String, glib::Variant>>()
-                .unwrap()
-        };
-        let action = hints(&action);
-        assert_eq!(
-            action["desktop-entry"].get::<String>(),
-            Some("dock.surfboard.app".to_string())
-        );
-        assert_eq!(action["transient"].get::<bool>(), Some(true));
-        let background = hints(&parameters("Summary", "Body", false));
-        assert!(!background.contains_key("transient"));
+        assert_eq!(action.1, 0);
+        assert_eq!(action.6["desktop-entry"], Value::from("dock.surfboard.app"));
+        assert_eq!(action.6["transient"], Value::from(true));
+        let background = parameters("Summary", "Body", false);
+        assert!(!background.6.contains_key("transient"));
     }
 
     #[test]
     fn bodies_are_plain_text() {
-        let body = |text| {
-            parameters("Couldn't open D&D", text, true)
-                .child_value(4)
-                .get::<String>()
-                .unwrap()
-        };
-        assert_eq!(
-            body("Could not find the program 'a<b>'"),
-            "Could not find the program 'a&lt;b&gt;'"
-        );
+        let body = |text| parameters("Couldn't open D&D", text, true).4;
+        assert_eq!(body("Could not find the program 'a<b>'"), "Could not find the program 'a&lt;b&gt;'");
         assert_eq!(body("D&D &amp; more"), "D&amp;D &amp;amp; more");
         // The summary is plain text by the specification.
-        assert_eq!(
-            parameters("Couldn't open D&D", "", true)
-                .child_value(3)
-                .get::<String>(),
-            Some("Couldn't open D&D".to_string())
-        );
+        assert_eq!(parameters("Couldn't open D&D", "", true).3, "Couldn't open D&D");
     }
 }

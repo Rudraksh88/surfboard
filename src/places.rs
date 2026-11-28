@@ -6,14 +6,12 @@
 //!   entries are dropped, and entries scoped to another app (`OnlyInApp`) are
 //!   skipped. `<separator>` elements are device *placeholders* (UDI metadata),
 //!   not visual separators — skipped; live devices come from GIO instead.
-//! - Devices are the mounted GIO mounts (our stand-in for Solid).
+//! - Devices are the mounts GIO's volume monitor listed (our stand-in for
+//!   Solid), from src/mounts.rs.
 //!
 //! The whole list ships to the frontend via `window.__dock.setPlaces` (global,
 //! not per-app); the per-app `is_file_manager` gate travels with app meta.
 
-use gtk4::gio;
-use gtk4::gio::prelude::*;
-use gtk4::glib;
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
 
@@ -174,69 +172,90 @@ pub fn parse_xbel(text: &str) -> Vec<PlaceDto> {
     out
 }
 
-/// Mounted GIO mounts as the Devices group. Main-thread only (GIO singleton).
+/// The volume monitor's mounts as the Devices group (src/mounts.rs).
 pub fn devices() -> Vec<PlaceDto> {
-    let monitor = gio::VolumeMonitor::get();
-    monitor
-        .mounts()
+    crate::mounts::mounts()
         .into_iter()
-        .filter(|m| !m.is_shadowed())
-        .map(|m| PlaceDto {
-            group: "devices",
-            label: m.name().to_string(),
-            icon: icon_theme_name(&m.icon()),
-            uri: m.root().uri().to_string(),
-        })
+        .map(|mount| PlaceDto { group: "devices", label: mount.name, icon: mount.icon.to_string(), uri: mount.uri })
         .collect()
 }
 
-/// First themed-icon name of a GIcon (the Qt helper resolves it), else "".
-fn icon_theme_name(icon: &gio::Icon) -> String {
-    icon.downcast_ref::<gio::ThemedIcon>()
-        .and_then(|t| t.names().first().map(|n| n.to_string()))
-        .unwrap_or_default()
-}
-
-/// Process-lifetime guards for the XBEL and mount-list subscriptions.
+/// Process-lifetime guard for the XBEL and mount-list subscriptions: its
+/// drop ends the delivery of changes.
 pub struct WatchGuards {
-    _file_monitor: Option<gio::FileMonitor>,
-    _volume_monitor: gio::VolumeMonitor,
+    _changes: async_channel::Sender<()>,
 }
 
-/// Watch the xbel store + the mount list; call `changed` on any change. The
-/// returned guards must stay alive. Recompute + JSON-dedupe happens at the
-/// call site, so bursty signals (mount added + changed) collapse there.
+/// Watch the xbel store + the mount list; call `changed` on the main thread
+/// on any change. The returned guard must stay alive. Recompute +
+/// JSON-dedupe happens at the call site, so bursty events (a write's
+/// modify and close) collapse there.
 pub fn watch(changed: impl Fn() + Clone + 'static) -> WatchGuards {
-    let file = gio::File::for_path(xbel_path());
-    // KDE rewrites the xbel atomically, so WATCH_MOVES is required. Failure is
-    // non-fatal: the initial snapshot and mount updates remain useful even when
-    // the backend cannot monitor this filesystem.
-    let file_monitor = match file.monitor(
-        gio::FileMonitorFlags::WATCH_MOVES,
-        None::<&gio::Cancellable>,
-    ) {
-        Ok(monitor) => {
-            let changed = changed.clone();
-            monitor.connect_changed(move |_, _, _, _| changed());
-            Some(monitor)
-        }
-        Err(err) => {
-            eprintln!("[places] cannot watch {:?}: {err}", xbel_path());
-            None
-        }
-    };
-    let volume_monitor = gio::VolumeMonitor::get();
-    for signal in ["mount-added", "mount-removed", "mount-changed"] {
-        let changed = changed.clone();
-        volume_monitor.connect_local(signal, false, move |_| {
+    let (tx, rx) = async_channel::unbounded::<()>();
+    // KDE rewrites the xbel atomically, so moves into place count. Failure
+    // is non-fatal: the initial snapshot and mount updates remain useful
+    // even when this filesystem cannot be watched.
+    if let Err(err) = watch_file(&xbel_path(), tx.clone()) {
+        eprintln!("[places] cannot watch {:?}: {err}", xbel_path());
+    }
+    let mounts = tx.clone();
+    crate::mounts::watch(move || {
+        let _ = mounts.send_blocking(());
+    });
+    crate::rt::spawn(async move {
+        while rx.recv().await.is_ok() {
             changed();
-            None::<glib::Value>
-        });
+        }
+    });
+    WatchGuards { _changes: tx }
+}
+
+/// Send on `changes` whenever `path` is written, replaced, moved or
+/// deleted: inotify on its directory, as GIO's file monitor watches a file.
+fn watch_file(path: &std::path::Path, changes: async_channel::Sender<()>) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = path.parent().ok_or(std::io::ErrorKind::NotFound)?;
+    let name = path.file_name().ok_or(std::io::ErrorKind::NotFound)?.as_bytes().to_vec();
+    // SAFETY: a fresh inotify descriptor, owned below.
+    let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
     }
-    WatchGuards {
-        _file_monitor: file_monitor,
-        _volume_monitor: volume_monitor,
+    let file = unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(fd) };
+    let dir_c = std::ffi::CString::new(dir.as_os_str().as_bytes()).map_err(|_| std::io::ErrorKind::InvalidInput)?;
+    let mask = libc::IN_MODIFY
+        | libc::IN_ATTRIB
+        | libc::IN_CLOSE_WRITE
+        | libc::IN_MOVED_FROM
+        | libc::IN_MOVED_TO
+        | libc::IN_CREATE
+        | libc::IN_DELETE;
+    // SAFETY: a NUL-terminated path and an inotify descriptor.
+    if unsafe { libc::inotify_add_watch(fd, dir_c.as_ptr(), mask) } < 0 {
+        return Err(std::io::Error::last_os_error());
     }
+    std::thread::Builder::new().name("places-watch".into()).spawn(move || {
+        use std::io::Read;
+        let mut file = file;
+        let mut buffer = [0u8; 4096];
+        loop {
+            let Ok(read) = file.read(&mut buffer) else { return };
+            let mut at = 0;
+            let mut hit = false;
+            // struct inotify_event: wd, mask, cookie, len, then the name.
+            while at + 16 <= read {
+                let len = u32::from_ne_bytes(buffer[at + 12..at + 16].try_into().unwrap()) as usize;
+                let raw = &buffer[at + 16..(at + 16 + len).min(read)];
+                let event_name = &raw[..raw.iter().position(|&b| b == 0).unwrap_or(raw.len())];
+                hit |= event_name == name.as_slice();
+                at += 16 + len;
+            }
+            if hit && changes.send_blocking(()).is_err() {
+                return;
+            }
+        }
+    })?;
+    Ok(())
 }
 
 #[cfg(test)]

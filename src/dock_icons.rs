@@ -194,17 +194,9 @@ pub(crate) struct Image {
 impl Image {
     /// The image as a PNG, as `gdk_pixbuf_save(…, "png")` would hold it.
     pub(crate) fn to_png(&self) -> Option<Vec<u8>> {
-        use image::ImageEncoder;
-        let mut out = Vec::new();
-        image::codecs::png::PngEncoder::new(&mut out)
-            .write_image(&self.rgba, self.width, self.height, image::ExtendedColorType::Rgba8)
-            .ok()?;
-        Some(out)
+        crate::image_codec::encode_png(self.width, self.height, &self.rgba)
     }
 }
-
-/// Decoded rasters are refused past this many px a side.
-const MAX_SOURCE_PX: u32 = 8192;
 
 /// The size `decode` renders at: the long side to `size`, vectors up or
 /// down, rasters down only; each side rounded, at least 1 (the GTK host's
@@ -218,13 +210,14 @@ fn fit(width: f64, height: f64, vector: bool, size: i32) -> (u32, u32) {
 
 /// Decode at most `size` px on the long side: vectors at exactly `size`,
 /// rasters scaled down only. The decoder is picked by the bytes, as
-/// gdk-pixbuf sniffed them: PNG, JPEG and WebP through the image crate,
-/// anything else as SVG (or SVGZ) through resvg (docs/gtk-free-host.md).
+/// gdk-pixbuf sniffed them: PNG, JPEG and WebP as rasters
+/// (src/image_codec.rs), anything else as SVG (or SVGZ) through resvg
+/// (docs/gtk-free-host.md).
 pub(crate) fn decode(bytes: &[u8], vector: bool, size: i32) -> Option<Image> {
-    if image::guess_format(bytes).is_err() {
+    if !crate::image_codec::is_raster(bytes) {
         return decode_svg(bytes, vector, size);
     }
-    let (sw, sh, rgba) = decode_raster(bytes)?;
+    let (sw, sh, rgba) = crate::image_codec::decode(bytes)?;
     let (w, h) = fit(sw as f64, sh as f64, vector, size);
     let rgba = if (w, h) == (sw, sh) {
         rgba
@@ -233,23 +226,9 @@ pub(crate) fn decode(bytes: &[u8], vector: bool, size: i32) -> Option<Image> {
     } else {
         // Raster bytes under a vector's name take the vector rule: enlarged,
         // bilinear, as gdk-pixbuf's loader scales.
-        let source = image::RgbaImage::from_raw(sw, sh, rgba)?;
-        image::imageops::resize(&source, w, h, image::imageops::FilterType::Triangle).into_raw()
+        crate::image_codec::enlarge(&rgba, sw, sh, w, h)
     };
     Some(Image { width: w, height: h, rgba })
-}
-
-fn decode_raster(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
-    let mut decoder = reader.into_decoder().ok()?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(MAX_SOURCE_PX);
-    limits.max_image_height = Some(MAX_SOURCE_PX);
-    limits.max_alloc = Some(MAX_SOURCE_PX as u64 * MAX_SOURCE_PX as u64 * 8);
-    image::ImageDecoder::set_limits(&mut decoder, limits).ok()?;
-    let rgba = image::DynamicImage::from_decoder(decoder).ok()?.into_rgba8();
-    let (width, height) = rgba.dimensions();
-    Some((width, height, rgba.into_raw()))
 }
 
 /// Render an SVG at its fitted size, aspect kept (`xMidYMid meet`), as
@@ -307,8 +286,8 @@ pub(crate) mod tests {
     }
 
     fn png_size(path: &str) -> (u32, u32) {
-        let image = image::open(path).unwrap();
-        (image.width(), image.height())
+        let (width, height, _) = crate::image_codec::decode(&std::fs::read(path).unwrap()).unwrap();
+        (width, height)
     }
 
     #[test]
@@ -443,21 +422,20 @@ pub(crate) mod tests {
         for (label, url) in &sources {
             let Some(key) = icon_key(url) else { continue };
             let old_path = cache.join(format!("{key:016x}-v1.png"));
-            let Ok(old) = image::open(&old_path) else {
+            let Some((old_width, old_height, old)) = std::fs::read(&old_path).ok().and_then(|png| crate::image_codec::decode(&png)) else {
                 missing += 1;
                 println!("{label:<34} no gdk-pixbuf master ({})", old_path.display());
                 continue;
             };
-            let old = old.into_rgba8();
             let (bytes, vector) = icon_bytes(url).unwrap();
             let new = square(&decode(&bytes, vector, MASTER).unwrap()).unwrap();
-            assert_eq!((new.width, new.height), old.dimensions(), "{label}: same size");
+            assert_eq!((new.width, new.height), (old_width, old_height), "{label}: same size");
             let premul = |px: &[u8]| -> [i32; 4] {
                 let a = px[3] as i32;
                 [px[0] as i32 * a / 255, px[1] as i32 * a / 255, px[2] as i32 * a / 255, a]
             };
             let (mut max, mut sum, mut over2, mut over8) = (0i32, 0u64, 0usize, 0usize);
-            for (a, b) in old.as_raw().chunks_exact(4).zip(new.rgba.chunks_exact(4)) {
+            for (a, b) in old.chunks_exact(4).zip(new.rgba.chunks_exact(4)) {
                 let (a, b) = (premul(a), premul(b));
                 let d = (0..4).map(|i| (a[i] - b[i]).abs()).max().unwrap();
                 max = max.max(d);
@@ -469,7 +447,7 @@ pub(crate) mod tests {
                 // Side by side on grey: gdk-pixbuf, resvg/image, |difference| x4.
                 let side = new.width as usize;
                 let mut sheet = vec![0u8; side * 3 * side * 4];
-                for (i, (a, b)) in old.as_raw().chunks_exact(4).zip(new.rgba.chunks_exact(4)).enumerate() {
+                for (i, (a, b)) in old.chunks_exact(4).zip(new.rgba.chunks_exact(4)).enumerate() {
                     let (x, y) = (i % side, i / side);
                     let over = |px: &[u8]| -> [u8; 3] {
                         let a = px[3] as u32;

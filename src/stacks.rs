@@ -4,8 +4,6 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Stdio};
 use std::rc::Rc;
 
-use gtk4::prelude::*;
-use gtk4::glib;
 use serde_json::{json, Value};
 use crate::dock_view::DockView;
 
@@ -213,7 +211,7 @@ impl Stacks {
     pub fn toggle_at(
         &self,
         pin: &crate::pins::Pin,
-        surface: Option<gtk4::gdk::Surface>,
+        surface: Option<crate::edge::EdgeTrigger>,
         offset_x: f64,
         bottom: f64,
         config: &crate::config::Config,
@@ -222,7 +220,7 @@ impl Stacks {
         let Some(surface) = surface else {
             return;
         };
-        let Some(monitor) = surface.display().monitor_at_surface(&surface) else {
+        let Some(monitor) = surface.monitor() else {
             return;
         };
         let bottom = crate::tooltip_screen_bottom(
@@ -233,8 +231,8 @@ impl Stacks {
         );
         self.toggle(
             pin,
-            monitor.connector().as_deref().unwrap_or(""),
-            monitor.geometry().width() as f64 / 2.0,
+            monitor.connector.as_deref().unwrap_or(""),
+            monitor.width as f64 / 2.0,
             offset_x,
             bottom,
             surface.scale(),
@@ -353,7 +351,7 @@ impl Stacks {
             ),
         };
         let weak = Rc::downgrade(&self.0);
-        glib::timeout_add_local_once(std::time::Duration::from_secs(seconds), move || {
+        crate::rt::timeout_once(std::time::Duration::from_secs(seconds), move || {
             if let Some(inner) = weak.upgrade() {
                 if inner.process_generation.get() == process_generation
                     && inner.requests.borrow().waiting_for(generation, deadline)
@@ -379,7 +377,7 @@ impl Stacks {
     fn schedule_recycle(&self) {
         let scheduled = (self.0.requests.borrow().generation, self.0.process_generation.get());
         let weak = Rc::downgrade(&self.0);
-        glib::timeout_add_local_once(RECYCLE_AFTER, move || {
+        crate::rt::timeout_once(RECYCLE_AFTER, move || {
             let Some(inner) = weak.upgrade() else {
                 return;
             };
@@ -526,7 +524,7 @@ impl Stacks {
             }
         });
         let weak = Rc::downgrade(&self.0);
-        glib::spawn_future_local(async move {
+        crate::rt::spawn(async move {
             while let Ok(message) = rx.recv().await {
                 let Some(inner) = weak.upgrade() else {
                     return;
@@ -584,7 +582,7 @@ impl Stacks {
             }
         });
         let weak = Rc::downgrade(&self.0);
-        glib::timeout_add_local_once(std::time::Duration::from_secs(5), move || {
+        crate::rt::timeout_once(std::time::Duration::from_secs(5), move || {
             if let Some(inner) = weak.upgrade() {
                 if inner.process_generation.get() == process_generation && !inner.ready.get() {
                     Stacks(inner).shutdown_with_error(Some(

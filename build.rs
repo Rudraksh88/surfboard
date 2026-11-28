@@ -15,10 +15,9 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
 
-    // wayland-client's system backend is needed to wrap GTK's wl_display for
-    // plate blur regions. gtk4-layer-shell interposes Wayland symbols and must
-    // be loaded first or it cannot assign layer-surface roles.
-    println!("cargo:rustc-link-lib=gtk4-layer-shell");
+    // The GTK plate and tooltip helpers link gtk4-layer-shell first
+    // themselves (src/bin/surfboard-plate.rs, surfboard-tooltip.rs); the host
+    // links no GTK (docs/gtk-free-host.md).
 
     build_helper("menu", "surfboard-menu");
     // The popup and the menu compile in the stacks' tooltip painter

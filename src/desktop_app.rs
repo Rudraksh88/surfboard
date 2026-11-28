@@ -12,6 +12,7 @@ const GROUP: &str = "Desktop Entry";
 
 pub struct DesktopAppInfo {
     id: String,
+    path: PathBuf,
     keyfile: KeyFile,
 }
 
@@ -56,7 +57,7 @@ impl DesktopAppInfo {
             let argv = shell_words::split(&exec).ok()?;
             crate::xdg::find_program(argv.first()?, working_dir)?;
         }
-        Some(Self { id, keyfile })
+        Some(Self { id, path: path.to_path_buf(), keyfile })
     }
 
     /// `g_app_info_get_id`: the desktop id, `.desktop` included.
@@ -125,6 +126,56 @@ impl DesktopAppInfo {
             }
         }
         None
+    }
+}
+
+/// `g_app_info_launch_default_for_uri(uri, NULL)` for a URI that is not a
+/// local file: the scheme's default app (`x-scheme-handler/<scheme>`), its
+/// `Exec` with the URI in place of its field code, started detached in its
+/// `Path`, as GIO starts it (with `GIO_LAUNCHED_DESKTOP_FILE` set).
+pub fn launch_default_for_uri(uri: &str) -> Result<(), String> {
+    let scheme = uri.split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase()).ok_or("not a URI")?;
+    let app = DesktopAppInfo::default_for_type(&format!("x-scheme-handler/{scheme}"))
+        .ok_or_else(|| format!("no default application for {scheme} URIs"))?;
+    let argv = app.command_for(uri)?;
+    let (program, args) = argv.split_first().ok_or("empty Exec")?;
+    let mut command = std::process::Command::new(program);
+    command.args(args).env("GIO_LAUNCHED_DESKTOP_FILE", &app.path);
+    if let Some(dir) = app.string("Path").filter(|dir| !dir.is_empty()) {
+        command.current_dir(dir);
+    }
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    // Reaped off-thread, as GIO's spawn never leaves a zombie.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+impl DesktopAppInfo {
+    /// `Exec` split as `g_shell_parse_argv` splits it, with its field codes
+    /// expanded for one URI (gdesktopappinfo.c `expand_macro`).
+    fn command_for(&self, uri: &str) -> Result<Vec<String>, String> {
+        let exec = self.string("Exec").ok_or("no Exec")?;
+        let words = shell_words::split(&exec).map_err(|error| error.to_string())?;
+        let path = crate::uri::filename_from_uri(uri).map(|path| path.to_string_lossy().into_owned());
+        let mut argv = Vec::new();
+        for word in words {
+            match word.as_str() {
+                "%u" | "%U" => argv.push(uri.to_string()),
+                "%f" | "%F" => argv.push(path.clone().unwrap_or_else(|| uri.to_string())),
+                "%i" => {
+                    if let Some(icon) = self.string("Icon").filter(|icon| !icon.is_empty()) {
+                        argv.extend(["--icon".to_string(), icon]);
+                    }
+                }
+                "%c" => argv.extend(self.keyfile.locale_string(GROUP, "Name").ok()),
+                "%k" => argv.push(self.path.to_string_lossy().into_owned()),
+                "%d" | "%D" | "%n" | "%N" | "%v" | "%m" => {}
+                _ => argv.push(word.replace("%%", "%")),
+            }
+        }
+        Ok(argv)
     }
 }
 

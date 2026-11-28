@@ -22,7 +22,6 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{ChildStdin, Stdio};
 use std::rc::Rc;
 
-use gtk4::glib;
 use serde_json::Value;
 
 #[derive(Debug, PartialEq)]
@@ -107,7 +106,7 @@ impl SettingsView {
             let _ = child.wait();
         });
         let weak = Rc::downgrade(&view.0);
-        glib::spawn_future_local(async move {
+        crate::rt::spawn(async move {
             while let Ok(line) = rx.recv().await {
                 let Some(inner) = weak.upgrade() else {
                     return;
@@ -146,7 +145,7 @@ impl SettingsView {
         let (request, rx) = crate::settings_icons::request(json);
         self.0.catalog_request.replace(Some(request));
         let weak = Rc::downgrade(&self.0);
-        glib::spawn_future_local(async move {
+        crate::rt::spawn(async move {
             let Ok(slim) = rx.recv().await else {
                 return;
             };

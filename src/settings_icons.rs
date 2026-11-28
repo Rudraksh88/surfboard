@@ -122,8 +122,8 @@ mod tests {
     fn size_of(url: &str) -> (i32, i32) {
         let (bytes, vector) = data_url_bytes(url).unwrap();
         assert!(!vector && url.starts_with("data:image/png;base64,"));
-        let image = image::load_from_memory(&bytes).unwrap();
-        (image.width() as i32, image.height() as i32)
+        let (width, height, _) = crate::image_codec::decode(&bytes).unwrap();
+        (width as i32, height as i32)
     }
 
     #[test]

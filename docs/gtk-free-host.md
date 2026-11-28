@@ -91,3 +91,80 @@ library. The host now needs libwayland-client, libffi, libsqlite3 and libc.
 `DT_NEEDED`), no longer by build.rs for every binary. The image codecs are
 used directly because Cargo unifies `image`'s features with the stacks
 adapter's, which would link libdav1d into the host.
+
+## Rig evidence
+
+Isolated rig (`RIG_SOCKET=surfboard-rs-rig-1`, runs `nogtk-*` under
+`~/dev/surfboard-grid-rig/grid-rig/`), the GTK host (this branch's base,
+`d5eac98`, built as `target/baseline/surfboard`) against the GTK-free one,
+both debug, same helpers, same QML. The rig scripts are surfboard-rs's,
+copied unchanged except: a warm cache (the v2 masters this renderer makes,
+beside the copied v1 ones, as the GTK host's runs start with theirs), the
+interaction comparer naming QML dock tokens by their counters (the dock
+stamps each token family with a millisecond, and two families made a
+millisecond apart are not a difference), and an `edgehint` step.
+
+Phase by phase, dock messages and host answers in order (the per-frame
+streams counted, as the comparers do):
+
+| Session | QML dock | surfboard-rs |
+| --- | --- | --- |
+| Interaction (`session-interaction.sh`: popups, menus, Places, wheel, Shift+click) | 14/14 identical | 14/14 identical |
+| Visibility, auto-hide (`session-visib.sh`: rest, hover, every mode with a maximized window, the edge reveal and hide, six reveal/exit invariant cycles, edge hold, drag over the strip) | 38/38 identical | 38/38 identical |
+| Drag and drop, auto-hide (`session-dnd.sh`: reorder, separator, folder, unpin, drops of a file and an app, drag leaving) | 16/16 identical | 16/16 identical |
+
+The edge strip's hint (Settings tuning span or sensitivity, an `edgehint`
+step added to the copied visibility driver) shows and fades the same: the
+band's rows match the GTK host's to 5 levels of 255 at one anti-aliased
+row. The QML dock's tiles, drawn from v2 masters, differ from the GTK
+host's by at most 22 levels at 0.16 % of the crop's pixels, invisible
+side by side.
+
+Run to run, two GTK-host interaction runs differ from each other in
+`click-popup` and `shift-click`, where the QML dock's own dwell timers decide
+whether a popup refresh lands; the first GTK/GTK-free QML pair (cold v2
+cache) differed in exactly those two phases and in startup.
+
+With a cold cache the first start renders the masters it lacks on the main
+thread (about 2 s for 23 in a debug build, between `setAppMeta` and
+`setPins`), as the GTK host did once for its v1 masters; the QML dock then
+finishes its startup reveal before the pins arrive, and in auto-hide the
+startup messages interleave differently. That happens once per master
+version; with the masters cached, startup is identical.
+
+## Host memory
+
+The host process in the rig (`nogtk-mem-qml`, `nogtk-mem-rust`: each host
+started twice in one session, alternating, sampled three times 30 s after
+start with warm masters; `/proc/<pid>/smaps_rollup`, DRM fdinfo deduped by
+`drm-client-id`). Both hosts are debug builds (disk was too short for two
+release trees), so the code pages are larger than an installed host's; the
+difference between them is the point. MiB:
+
+| Frontend | Host | PSS | USS | RSS | Anonymous | VRAM | GTT | Threads | Mapped libraries |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| QML dock | GTK | 45 | 35 | 99 | 17 | 5.4 | 4.3 | 28-30 | 129 |
+| QML dock | GTK-free | 20 | 20 | 23 | 3.3 | 0 | 0 | 23 | 8 |
+| surfboard-rs | GTK | 57.5 | 42.6 | 104 | 22.4 | 5.4 | 4.3 | 28 | 129 |
+| surfboard-rs | GTK-free | 20.4 | 20.4 | 23.5 | 3.3 | 0 | 0 | 22 | 8 |
+
+(With the QML dock the GTK plate and tooltip helpers share GTK's pages with
+the GTK host, so its PSS is lower there than beside surfboard-rs.) The
+GTK-free host opens no DRM device at all.
+
+`--measure-tooltip` in the same session, 23 names (the pins' and a few
+with punctuation and accents): the family is the same (Adwaita Sans); 12
+widths are identical and the rest differ by at most 0.005 px (Pango's
+1/1024 px positions against harfrust's float advances).
+
+## What remains
+
+- The GTK `surfboard-plate` and `surfboard-tooltip` helpers keep gtk4 a
+  dependency of the crate (and `src/gio_parity_tests.rs` uses it); both go
+  when those helpers are replaced.
+- The live session was not touched: the early-exit launch watch's live test
+  (`real_launch_units`, ignored) starts units on the real user manager and
+  was not run; its D-Bus port is checked only by building and by the rig
+  (whose private bus has no systemd, as before). Settings' Open URL and the
+  activation token minting were not exercised by the rig scripts.
+- Release-build memory numbers.

@@ -11,7 +11,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use gtk4::glib;
 
 use freedesktop_desktop_entry::{get_languages_from_env, DesktopEntry};
 
@@ -384,9 +383,7 @@ fn icon_url(path: &std::path::Path) -> Result<String, String> {
     if metadata.len() > MAX_ICON_BYTES {
         return Err("Icon file is larger than 8 MiB".to_string());
     }
-    glib::filename_to_uri(path, None)
-        .map(|uri| uri.to_string())
-        .map_err(|_| "Icon file could not be read".to_string())
+    crate::uri::filename_to_uri(path).ok_or_else(|| "Icon file could not be read".to_string())
 }
 
 /// The path behind a `file://` icon URL.
@@ -394,7 +391,7 @@ pub(crate) fn file_url_path(url: &str) -> Option<PathBuf> {
     if !url.starts_with("file://") {
         return None;
     }
-    glib::filename_from_uri(url).ok().map(|(path, _)| path)
+    crate::uri::filename_from_uri(url)
 }
 
 pub(crate) fn validate_data_url(value: &str) -> Result<String, String> {

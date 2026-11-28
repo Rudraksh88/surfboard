@@ -7,9 +7,6 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use gtk4::gio;
-use gtk4::gio::prelude::{AppInfoExt, FileExt};
-use gtk4::glib;
 
 use crate::pins::{self, Pin};
 
@@ -264,7 +261,7 @@ fn pin_from_target(target: &str) -> Result<Pin, String> {
 
     // `for_commandline_arg` deliberately accepts both the `%U` values supplied
     // by Dolphin and ordinary paths passed to `--pin` by a shell.
-    let file = gio::File::for_commandline_arg(target);
+    let file = crate::uri::File::for_commandline_arg(target);
     let path = file
         .path()
         .ok_or_else(|| "only local paths and file:// URIs are supported".to_string())?;
@@ -301,12 +298,11 @@ fn desktop_app_id(path: &Path) -> Result<String, String> {
     // Parse the selected file as well as resolving its id. A renamed text file
     // cannot impersonate an installed launcher, while copies/symlinks of a real
     // launcher (for example on the Desktop) remain useful.
-    let canonical_id = match gio::DesktopAppInfo::from_filename(path) {
-        Some(_) => gio::DesktopAppInfo::new(&desktop_id)
+    let canonical_id = match crate::desktop_app::DesktopAppInfo::from_filename(path) {
+        Some(_) => crate::desktop_app::DesktopAppInfo::new(&desktop_id)
             .ok_or_else(|| "no installed app has this file name".to_string())?
             .id()
-            .map(|id| id.to_string())
-            .unwrap_or(desktop_id),
+            .to_string(),
         // GLib rejects any entry whose first group isn't [Desktop Entry], and
         // KDE's KConfig writeback sorts groups alphabetically — an edited entry
         // can legally open with [Desktop Action …] and turn GIO-invisible while
@@ -317,9 +313,7 @@ fn desktop_app_id(path: &Path) -> Result<String, String> {
                 .ok()
                 .filter(|target| in_applications_dir(target))
                 .ok_or_else(|| "not a valid app launcher".to_string())?;
-            let keyfile = glib::KeyFile::new();
-            keyfile
-                .load_from_file(&installed, glib::KeyFileFlags::NONE)
+            let keyfile = crate::keyfile::KeyFile::load_from_file(&installed)
                 .map_err(|_| "not a valid app launcher".to_string())?;
             if !entry_is_launchable(&keyfile) {
                 return Err("not a valid app launcher".to_string());
@@ -336,25 +330,22 @@ fn desktop_app_id(path: &Path) -> Result<String, String> {
 
 /// The program a launcher's `TryExec` names when it cannot be found.
 fn missing_program(path: &Path) -> Option<String> {
-    let keyfile = glib::KeyFile::new();
-    keyfile
-        .load_from_file(path, glib::KeyFileFlags::NONE)
-        .ok()?;
+    let keyfile = crate::keyfile::KeyFile::load_from_file(path).ok()?;
     let program = keyfile.string("Desktop Entry", "TryExec").ok()?;
     let program = program.trim();
-    (!program.is_empty() && glib::find_program_in_path(program).is_none())
+    (!program.is_empty() && crate::xdg::find_program(program, None).is_none())
         .then(|| program.to_string())
 }
 
 fn in_applications_dir(target: &Path) -> bool {
-    let mut dirs = vec![glib::user_data_dir()];
-    dirs.extend(glib::system_data_dirs());
+    let mut dirs = vec![crate::xdg::user_data_dir()];
+    dirs.extend(crate::xdg::system_data_dirs());
     dirs.into_iter()
         .filter_map(|dir| std::fs::canonicalize(dir.join("applications")).ok())
         .any(|dir| target.starts_with(dir))
 }
 
-fn entry_is_launchable(keyfile: &glib::KeyFile) -> bool {
+fn entry_is_launchable(keyfile: &crate::keyfile::KeyFile) -> bool {
     let string = |key: &str| keyfile.string("Desktop Entry", key).ok();
     string("Type").as_deref() == Some("Application")
         && string("Name").is_some_and(|name| !name.trim().is_empty())
@@ -366,7 +357,7 @@ fn entry_is_launchable(keyfile: &glib::KeyFile) -> bool {
 
 /// The file name, as a notice names the file the user dragged or picked.
 fn target_label(target: &str) -> String {
-    let name = gio::File::for_commandline_arg(target)
+    let name = crate::uri::File::for_commandline_arg(target)
         .basename()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| target.to_string());
@@ -453,31 +444,21 @@ mod tests {
     fn kde_sorted_entries_still_validate() {
         // KConfig writeback puts [Desktop Action …] groups before
         // [Desktop Entry]; the tolerant path must accept those.
-        let keyfile = glib::KeyFile::new();
-        keyfile
-            .load_from_data(
-                "[Desktop Action quit]\nExec=Telegram -quit\n\n\
-                 [Desktop Entry]\nType=Application\nName=Telegram\nExec=Telegram -- %u\n",
-                glib::KeyFileFlags::NONE,
-            )
-            .unwrap();
+        let keyfile = crate::keyfile::KeyFile::load_from_data(
+            b"[Desktop Action quit]\nExec=Telegram -quit\n\n\
+              [Desktop Entry]\nType=Application\nName=Telegram\nExec=Telegram -- %u\n",
+        )
+        .unwrap();
         assert!(entry_is_launchable(&keyfile));
 
-        let link = glib::KeyFile::new();
-        link.load_from_data(
-            "[Desktop Entry]\nType=Link\nName=Somewhere\nURL=https://example.org\n",
-            glib::KeyFileFlags::NONE,
+        let link = crate::keyfile::KeyFile::load_from_data(
+            b"[Desktop Entry]\nType=Link\nName=Somewhere\nURL=https://example.org\n",
         )
         .unwrap();
         assert!(!entry_is_launchable(&link));
 
-        let execless = glib::KeyFile::new();
-        execless
-            .load_from_data(
-                "[Desktop Entry]\nType=Application\nName=Ghost\n",
-                glib::KeyFileFlags::NONE,
-            )
-            .unwrap();
+        let execless =
+            crate::keyfile::KeyFile::load_from_data(b"[Desktop Entry]\nType=Application\nName=Ghost\n").unwrap();
         assert!(!entry_is_launchable(&execless));
     }
 
@@ -534,7 +515,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let alias = root.join("alias");
         std::os::unix::fs::symlink(&folder, &alias).unwrap();
-        let uri = gio::File::for_path(&folder).uri().to_string();
+        let uri = crate::uri::File::for_path(&folder).uri();
         let candidates = vec![
             pin_from_target(folder.to_str().unwrap()).unwrap(),
             pin_from_target(&uri).unwrap(),
@@ -594,7 +575,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let text = root.join("notes.txt");
         std::fs::write(&text, "notes\n").unwrap();
-        let uri = |path: &Path| gio::File::for_path(path).uri().to_string();
+        let uri = |path: &Path| crate::uri::File::for_path(path).uri();
         let targets = vec![
             uri(&text),
             uri(&folder),
@@ -670,7 +651,7 @@ mod tests {
         )
         .unwrap();
         let refuse = |path: &Path| {
-            let uri = gio::File::for_path(path).uri().to_string();
+            let uri = crate::uri::File::for_path(path).uri();
             pin_targets(&[uri], &mut Vec::new(), None, &Default::default()).unwrap_err()
         };
 

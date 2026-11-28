@@ -2,7 +2,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gtk4::glib;
 use regex::Regex;
 
 use crate::wl::Task;
@@ -951,10 +950,7 @@ pub fn load() -> Vec<Pin> {
 /// the next save cannot overwrite what the user may still want back. Once
 /// moved it is gone from the store's path, so later starts are quiet.
 fn set_aside(path: &std::path::Path) -> Option<PathBuf> {
-    let stamp = glib::DateTime::now_local()
-        .ok()?
-        .format("%Y%m%d-%H%M%S")
-        .ok()?;
+    let stamp = crate::xdg::local_time("%Y%m%d-%H%M%S", None)?;
     let backup = path.with_file_name(format!("pins.unreadable-{stamp}.json"));
     if backup.exists() {
         return None;

@@ -10,9 +10,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use async_channel::{Receiver, Sender};
-use gtk4::gio;
-use gtk4::gio::prelude::*;
-use gtk4::glib;
 use rusqlite::{Connection as SqliteConnection, OpenFlags};
 use zbus::blocking::{connection::Builder as ConnectionBuilder, Connection, Proxy};
 
@@ -227,21 +224,12 @@ fn kde_history_allowed_at(path: &Path) -> bool {
     if !path.is_file() {
         return true;
     }
-    let key_file = glib::KeyFile::new();
-    if key_file
-        .load_from_file(path, glib::KeyFileFlags::NONE)
-        .is_err()
-    {
+    let Ok(key_file) = crate::keyfile::KeyFile::load_from_file(path) else {
         return false;
-    }
+    };
     match key_file.integer(KAMD_CONFIG_GROUP, "what-to-remember") {
         Ok(mode) => mode != 2,
-        Err(error)
-            if error.matches(glib::KeyFileError::GroupNotFound)
-                || error.matches(glib::KeyFileError::KeyNotFound) =>
-        {
-            true
-        }
+        Err(crate::keyfile::Error::GroupNotFound | crate::keyfile::Error::KeyNotFound) => true,
         Err(_) => false,
     }
 }
@@ -358,7 +346,7 @@ fn normalize_resource(raw: &str, db_mimetype: &str) -> Option<RecentDto> {
     }
     let (file, local_path) = if Path::new(raw).is_absolute() {
         let path = PathBuf::from(raw);
-        (gio::File::for_path(&path), Some(path))
+        (crate::uri::File::for_path(&path), Some(path))
     } else {
         let scheme_end = raw.find(':')?;
         let scheme = &raw[..scheme_end];
@@ -368,7 +356,7 @@ fn normalize_resource(raw: &str, db_mimetype: &str) -> Option<RecentDto> {
         {
             return None;
         }
-        let file = gio::File::for_uri(raw);
+        let file = crate::uri::File::for_uri(raw);
         let path = file.path();
         (file, path)
     };
@@ -382,14 +370,14 @@ fn normalize_resource(raw: &str, db_mimetype: &str) -> Option<RecentDto> {
         .basename()
         .map(|name| name.to_string_lossy().into_owned())
         .filter(|name| !name.is_empty());
-    let scheme = file.uri_scheme().map(|s| s.to_string()).unwrap_or_default();
-    let uri = file.uri().to_string();
+    let scheme = file.uri_scheme().unwrap_or_default();
+    let uri = file.uri();
     let without_suffix = uri.split(['?', '#']).next().unwrap_or(&uri);
     let remote_root = scheme != "file" && without_suffix.ends_with('/');
     let label = if remote_root {
         uri.clone()
     } else {
-        basename.unwrap_or_else(|| file.parse_name().to_string())
+        basename.unwrap_or_else(|| file.parse_name())
     };
     let mimetype = if is_folder {
         "inode/directory".to_string()
@@ -398,7 +386,9 @@ fn normalize_resource(raw: &str, db_mimetype: &str) -> Option<RecentDto> {
     } else {
         let basename_path = file.basename();
         let guess_path = local_path.as_deref().or(basename_path.as_deref());
-        gio::content_type_guess(guess_path, &[]).0.to_string()
+        // A NULL name guesses from the empty data alone, as a name with no
+        // single glob match does (src/mime.rs).
+        guess_path.map_or_else(|| "application/x-zerosize".to_string(), crate::mime::guess_from_name)
     };
     let icon = themed_content_icon(&mimetype);
     Some(RecentDto {
@@ -411,11 +401,7 @@ fn normalize_resource(raw: &str, db_mimetype: &str) -> Option<RecentDto> {
 
 /// First MIME-specific name from GIO's ordered themed-icon candidates.
 fn themed_content_icon(mimetype: &str) -> String {
-    let icon = gio::content_type_get_icon(mimetype);
-    icon.downcast_ref::<gio::ThemedIcon>()
-        .and_then(|themed| themed.names().first().map(|name| name.to_string()))
-        .or_else(|| gio::content_type_get_generic_icon_name(mimetype).map(|name| name.to_string()))
-        .unwrap_or_else(|| "text-x-generic".to_string())
+    crate::mime::icon_name(mimetype)
 }
 
 fn add_duplicate_details(items: &mut [RecentDto]) {
@@ -431,7 +417,7 @@ fn add_duplicate_details(items: &mut [RecentDto]) {
 }
 
 fn display_location(uri: &str) -> String {
-    let file = gio::File::for_uri(uri);
+    let file = crate::uri::File::for_uri(uri);
     let Some(path) = file.path() else {
         // Query/fragment data is irrelevant for disambiguation and can contain
         // long OAuth state or tokens. Keep it in the launch URI, never the menu.
@@ -697,9 +683,7 @@ mod tests {
         let home = std::env::var("HOME").unwrap();
         let mut items = vec![
             RecentDto {
-                uri: gio::File::for_path(format!("{home}/Downloads"))
-                    .uri()
-                    .to_string(),
+                uri: crate::uri::File::for_path(format!("{home}/Downloads")).uri(),
                 label: "Downloads".into(),
                 icon: "folder".into(),
                 detail: None,

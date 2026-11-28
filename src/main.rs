@@ -7,6 +7,7 @@ mod dock_icons;
 mod dock_qml;
 mod dock_view;
 mod folder_icon;
+mod icon_resample;
 mod icon_stacking;
 mod launcher;
 mod launch_watch;
@@ -362,10 +363,6 @@ fn main() -> glib::ExitCode {
     // Diagnostics: the system-ui family and tooltip text widths as Pango sets
     // them (src/tooltip_measure.rs), one JSON object per call.
     if let Some(pos) = args.iter().position(|a| a == "--measure-tooltip") {
-        if gtk4::init().is_err() {
-            eprintln!("--measure-tooltip needs a display");
-            std::process::exit(1);
-        }
         let widths: serde_json::Map<String, serde_json::Value> = args[pos + 1..]
             .iter()
             .map(|name| (name.clone(), serde_json::json!(tooltip_measure::text_width(name))))

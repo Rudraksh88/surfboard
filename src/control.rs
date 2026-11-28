@@ -3,8 +3,6 @@
 use std::sync::mpsc;
 
 use async_channel::Sender;
-use gtk4::gio;
-use gtk4::gio::prelude::FileExt;
 
 use crate::pinning::{PinBatch, PinError};
 
@@ -132,7 +130,7 @@ pub fn pin(targets: &[String]) -> Result<ClientResult, String> {
             if target.contains('\0') {
                 return Err("pin targets cannot contain a NUL byte".to_string());
             }
-            Ok(gio::File::for_commandline_arg(target).uri().to_string())
+            Ok(crate::uri::File::for_commandline_arg(target).uri())
         })
         .collect::<Result<_, _>>()?;
     let connection = zbus::blocking::Connection::session()

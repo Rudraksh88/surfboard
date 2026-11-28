@@ -6,7 +6,6 @@
 
 use std::path::{Path, PathBuf};
 
-use gtk4::glib;
 
 use crate::apps::Resolver;
 
@@ -49,10 +48,7 @@ fn directory_icon(folder: &Path) -> Option<(&'static str, String)> {
     if !file.is_file() {
         return None;
     }
-    let keyfile = glib::KeyFile::new();
-    keyfile
-        .load_from_file(&file, glib::KeyFileFlags::NONE)
-        .ok()?;
+    let keyfile = crate::keyfile::KeyFile::load_from_file(&file).ok()?;
     let read = |key: &str| {
         keyfile
             .string("Desktop Entry", key)
@@ -86,10 +82,10 @@ fn directory_icon(folder: &Path) -> Option<(&'static str, String)> {
 /// Qt's QStandardPaths finds them: the XDG user directories, else Qt's
 /// defaults in the home folder.
 fn standard_locations() -> Vec<(PathBuf, &'static str)> {
-    use glib::UserDirectory as Dir;
-    let home = glib::home_dir();
+    use crate::xdg::UserDirectory as Dir;
+    let home = crate::xdg::home_dir();
     let special =
-        |dir: Dir, default: &str| glib::user_special_dir(dir).unwrap_or_else(|| home.join(default));
+        |dir: Dir, default: &str| crate::xdg::user_special_dir(dir).unwrap_or_else(|| home.join(default));
     vec![
         (special(Dir::Templates, "Templates"), "folder-templates"),
         (special(Dir::PublicShare, "Public"), "folder-public"),
@@ -166,6 +162,6 @@ mod tests {
         assert_eq!(standard_icon(Path::new("/home/u/Other"), &locations), None);
         assert!(standard_locations()
             .iter()
-            .any(|(path, icon)| *path == glib::home_dir() && *icon == "user-home"));
+            .any(|(path, icon)| *path == crate::xdg::home_dir() && *icon == "user-home"));
     }
 }

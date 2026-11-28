@@ -101,7 +101,7 @@ fn small(source: &str) -> Option<String> {
 fn render(source: &str) -> Option<String> {
     let (bytes, vector) = icon_bytes(source)?;
     let image = decode(&bytes, vector, SIZE)?;
-    let png = square(&image)?.save_to_bufferv("png", &[]).ok()?;
+    let png = square(&image)?.to_png()?;
     Some(format!("data:image/png;base64,{}", BASE64_STANDARD.encode(png)))
 }
 
@@ -109,8 +109,7 @@ fn render(source: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::dock_icons::data_url_bytes;
-    use gtk4::gdk_pixbuf::{Colorspace, Pixbuf, PixbufLoader};
-    use gtk4::prelude::*;
+    use crate::dock_icons::tests::png;
 
     fn slim_now(json: &str) -> String {
         slim(json, &AtomicBool::new(false)).unwrap()
@@ -123,24 +122,19 @@ mod tests {
     fn size_of(url: &str) -> (i32, i32) {
         let (bytes, vector) = data_url_bytes(url).unwrap();
         assert!(!vector && url.starts_with("data:image/png;base64,"));
-        let loader = PixbufLoader::new();
-        loader.write(&bytes).unwrap();
-        loader.close().unwrap();
-        let image = loader.pixbuf().unwrap();
-        (image.width(), image.height())
+        let image = image::load_from_memory(&bytes).unwrap();
+        (image.width() as i32, image.height() as i32)
     }
 
     #[test]
     fn icons_become_small_square_pngs() {
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="512"><rect width="1024" height="512" fill="red"/></svg>"#;
-        let big = Pixbuf::new(Colorspace::Rgb, true, 8, 900, 900).unwrap();
-        big.fill(0x336699ff);
-        let small_png = Pixbuf::new(Colorspace::Rgb, false, 8, 40, 30).unwrap();
-        small_png.fill(0x00ff00ff);
+        let big = png(900, 900, [0x33, 0x66, 0x99, 0xff]);
+        let small_png = png(40, 30, [0, 0xff, 0, 0xff]);
         let json = serde_json::json!([
             {"app_id": "a", "name": "A", "icon": data_url("image/svg+xml", svg)},
-            {"app_id": "b", "name": "B", "icon": data_url("image/png", &big.save_to_bufferv("png", &[]).unwrap())},
-            {"app_id": "c", "name": "C", "icon": data_url("image/png", &small_png.save_to_bufferv("png", &[]).unwrap())},
+            {"app_id": "b", "name": "B", "icon": data_url("image/png", &big)},
+            {"app_id": "c", "name": "C", "icon": data_url("image/png", &small_png)},
             {"app_id": "d", "name": "D", "icon": "data:image/png;base64,bm90IGFuIGltYWdl"},
             {"app_id": "e", "name": "E", "icon": null},
         ])

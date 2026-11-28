@@ -69,3 +69,8 @@ tiff = { opt-level = 3 }
 icns = { opt-level = 3 }
 moxcms = { opt-level = 3 }
 sha2 = { opt-level = 3 }
+# The host's icon masters (src/dock_icons.rs) render SVGs through these.
+resvg = { opt-level = 3 }
+usvg = { opt-level = 3 }
+tiny-skia = { opt-level = 3 }
+tiny-skia-path = { opt-level = 3 }

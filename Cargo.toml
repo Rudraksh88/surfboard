@@ -12,6 +12,9 @@ default-run = "surfboard"
 
 [dependencies]
 async-channel = "2.5.0"
+# The host's main loop (src/rt.rs), and the edge strip's Wayland queue on it.
+calloop = { version = "0.14", features = ["executor"] }
+calloop-wayland-source = "0.4"
 base64 = "0.22.1"
 freedesktop-desktop-entry = "0.8.1"
 freedesktop-icons = "0.4.0"
@@ -20,11 +23,14 @@ freedesktop-icons = "0.4.0"
 # icons on the grid they actually land on.
 gtk4 = { version = "0.9", features = ["v4_12"] }
 gtk4-layer-shell = "0.5"
+libc = "0.2"
 quick-xml = "0.41.0"
 regex = "1.11"
 rusqlite = "0.32.1"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
+# `Exec` lines as g_shell_parse_argv splits them (src/desktop_app.rs).
+shell-words = "1.1"
 wayland-client = { version = "0.31.14", features = ["system"] }
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 wayland-protocols-plasma = { version = "0.3.12", features = ["client"] }

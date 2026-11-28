@@ -33,6 +33,15 @@ mod settings_view;
 mod settings_zoom;
 mod visibility;
 mod wl;
+mod rt;
+mod xdg;
+mod uri;
+mod keyfile;
+mod desktop_app;
+mod mime;
+mod mounts;
+#[cfg(test)]
+mod gio_parity_tests;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};

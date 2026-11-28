@@ -417,6 +417,14 @@ pub(crate) mod tests {
             ("stack-close (asset)", format!("data:image/svg+xml;base64,{}", BASE64_STANDARD.encode(include_bytes!("../assets/stack-close.svg")))),
         ];
         sources.extend(assets.into_iter().map(|(label, url)| (label.to_string(), url)));
+        if let Some(dir) = std::env::var_os("SURFBOARD_MASTER_OUT") {
+            // This renderer's masters for the same sources, under the names
+            // the host gives them (for a rig cache that starts warm).
+            let icons = DockIcons { dir: dir.into(), memo: RefCell::new(HashMap::new()), last: RefCell::new(HashMap::new()) };
+            for (_, url) in &sources {
+                icons.master_url(url);
+            }
+        }
         println!("{:<34} {:>5} {:>4} {:>7} {:>7} {:>7}  source", "icon", "side", "max", "mean", ">2 %", ">8 %");
         let (mut compared, mut missing) = (0, 0);
         for (label, url) in &sources {

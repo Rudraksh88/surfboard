@@ -7512,13 +7512,25 @@ fn create_edge_trigger(
     (window, target)
 }
 
-/// Spawn a native dock surface with its own executable name/KWin class.
-fn spawn_surface_helper(name: &str, capture_stdout: bool) -> SurfaceChild {
-    let Some(path) = paths::helper(name) else {
-        eprintln!("[surface] could not locate {name}");
-        return Rc::new(RefCell::new(None));
-    };
-    let mut command = std::process::Command::new(&path);
+/// The GTK renderer of the plate and tooltip helpers when the user set none:
+/// GTK's software renderer. The GL renderer held about 20 MiB of GPU memory
+/// and PSS in each, and the tooltip's grew with use (65 MiB of VRAM seen);
+/// with cairo: plate 38.5 -> 20.2 MiB, tooltip 40-47 -> 22.2 (PSS + VRAM +
+/// GTT, live 2026-11-29), the plate's pixels identical in the rig, the
+/// label's glyph edges a little different, neither told apart live, the
+/// plate's resizes on screen no later. Only these helpers' processes get it:
+/// apps launched from the dock inherit the host's environment.
+const SURFACE_HELPER_GSK_RENDERER: &str = "cairo";
+
+/// A native dock surface's command: its own executable name/KWin class, the
+/// host's lines on stdin, and GTK's software renderer unless the user picked
+/// one (`user_renderer`, the host's own GSK_RENDERER).
+fn surface_helper_command(
+    path: &std::path::Path,
+    capture_stdout: bool,
+    user_renderer: Option<&std::ffi::OsStr>,
+) -> std::process::Command {
+    let mut command = std::process::Command::new(path);
     command
         .stdin(std::process::Stdio::piped())
         .stdout(if capture_stdout {
@@ -7526,6 +7538,20 @@ fn spawn_surface_helper(name: &str, capture_stdout: bool) -> SurfaceChild {
         } else {
             std::process::Stdio::null()
         });
+    if user_renderer.is_none_or(|renderer| renderer.is_empty()) {
+        command.env("GSK_RENDERER", SURFACE_HELPER_GSK_RENDERER);
+    }
+    command
+}
+
+/// Spawn a native dock surface with its own executable name/KWin class.
+fn spawn_surface_helper(name: &str, capture_stdout: bool) -> SurfaceChild {
+    let Some(path) = paths::helper(name) else {
+        eprintln!("[surface] could not locate {name}");
+        return Rc::new(RefCell::new(None));
+    };
+    let user_renderer = std::env::var_os("GSK_RENDERER");
+    let mut command = surface_helper_command(&path, capture_stdout, user_renderer.as_deref());
     match command.spawn() {
         Ok(child) => Rc::new(RefCell::new(Some(child))),
         Err(e) => {
@@ -7922,4 +7948,26 @@ surfboard-thumbnailer\t10\t\t\t\tpointed";
 fn send_dock_mode(webview: &DockView, mode: config::DockMode) {
     let key = mode.as_str();
     webview.call("setMode", &format!("{key:?}"));
+}
+
+#[cfg(test)]
+mod surface_helper_command_tests {
+    use super::{surface_helper_command, SURFACE_HELPER_GSK_RENDERER};
+    use std::ffi::OsStr;
+
+    fn renderer(command: &std::process::Command) -> Option<Option<&OsStr>> {
+        command.get_envs().find(|(key, _)| *key == OsStr::new("GSK_RENDERER")).map(|(_, value)| value)
+    }
+
+    #[test]
+    fn helpers_render_in_software_unless_the_user_picked_a_renderer() {
+        let path = std::path::Path::new("/usr/lib/surfboard/surfboard-tooltip");
+        let unset = surface_helper_command(path, false, None);
+        assert_eq!(renderer(&unset), Some(Some(OsStr::new(SURFACE_HELPER_GSK_RENDERER))));
+        let empty = surface_helper_command(path, false, Some(OsStr::new("")));
+        assert_eq!(renderer(&empty), Some(Some(OsStr::new("cairo"))));
+        // The user's own choice reaches the helper as inherited, untouched.
+        let chosen = surface_helper_command(path, true, Some(OsStr::new("vulkan")));
+        assert_eq!(renderer(&chosen), None);
+    }
 }

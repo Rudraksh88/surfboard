@@ -157,14 +157,31 @@ with punctuation and accents): the family is the same (Adwaita Sans); 12
 widths are identical and the rest differ by at most 0.005 px (Pango's
 1/1024 px positions against harfrust's float advances).
 
+## Live (2026-11-29)
+
+The release host (`cargo build --release`, with the plate and tooltip
+helpers on GTK's software renderer as master has them since 310f1d3) ran as
+the user's dock for a session, against the installed rel 140 (the GTK host).
+The user checked, all as before: hovers, menus, stacks, a launch from a
+pinned app that was not running (activation token, focus, the bounce
+ending), a launch into an app already running (Firefox, Konsole: the
+early-exit watch ending the bounce), a file opened from a stack, Settings'
+Open URL (Updates: GitHub, Source code), a launch storm.
+
+| MiB, PSS + VRAM + GTT | GTK host (rel 140) | GTK-free host |
+| --- | --- | --- |
+| host | 49.1 (39.1 + 10.0 GPU) | 31.3 (no DRM device) |
+| plate / tooltip helpers | 19.3 / 21.5 | 18.3 / 20.2 |
+| libraries the host maps | about 129 | 9 |
+
+The dock through it (presshim, `[dock-frames]`, storm included): 19363
+hover frames, 119.1 fps, 0.88% late; icons 1.4% vblanks missed.
+
 ## What remains
 
 - The GTK `surfboard-plate` and `surfboard-tooltip` helpers keep gtk4 a
   dependency of the crate (and `src/gio_parity_tests.rs` uses it); both go
   when those helpers are replaced.
-- The live session was not touched: the early-exit launch watch's live test
-  (`real_launch_units`, ignored) starts units on the real user manager and
-  was not run; its D-Bus port is checked only by building and by the rig
-  (whose private bus has no systemd, as before). Settings' Open URL and the
-  activation token minting were not exercised by the rig scripts.
-- Release-build memory numbers.
+- The early-exit launch watch's own live test (`real_launch_units`,
+  ignored) still starts units on the real user manager and is left unrun;
+  the watch itself was exercised live (above).

@@ -6,7 +6,7 @@
 # git source array when publishing to the AUR.
 pkgname=surfboard
 pkgver=0.1.0
-pkgrel=141
+pkgrel=142
 pkgdesc="Dock for KDE Plasma (Wayland): Rust + QML"
 arch=(x86_64)
 url="https://github.com/Rudraksh88/surfboard"
@@ -38,11 +38,11 @@ check() {
 
 package() {
   cd "$startdir/.."
-  # One public binary; the seven companions live in libexec (src/paths.rs
+  # One public binary; the eight companions live in libexec (src/paths.rs
   # resolves siblings first for dev trees, then /usr/lib/surfboard).
   install -Dm755 target/release/surfboard "$pkgdir/usr/bin/surfboard"
   local helper
-  for helper in plate tooltip menu thumbnailer klauncher dialog stack-folder; do
+  for helper in plate tooltip menu thumbnailer klauncher dialog dialog-dim stack-folder; do
     install -Dm755 "target/release/surfboard-$helper" \
       "$pkgdir/usr/lib/surfboard/surfboard-$helper"
   done

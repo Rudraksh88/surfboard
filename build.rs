@@ -19,19 +19,22 @@ fn main() {
     // themselves (src/bin/surfboard-plate.rs, surfboard-tooltip.rs); the host
     // links no GTK (docs/gtk-free-host.md).
 
-    build_helper("menu", "surfboard-menu");
+    build_helper("menu", &["surfboard-menu"]);
     // The popup and the menu compile in the stacks' tooltip painter
     // (thumbnailer/CMakeLists.txt, menu/CMakeLists.txt).
     for shared in ["tooltippaint.h", "tooltippaint.cpp", "tooltipsurface.h", "tooltipsurface.cpp"] {
         println!("cargo:rerun-if-changed=stacks/native/{shared}");
     }
-    build_helper("thumbnailer", "surfboard-thumbnailer");
-    build_helper("klauncher", "surfboard-klauncher");
-    build_helper("dialog", "surfboard-dialog");
+    build_helper("thumbnailer", &["surfboard-thumbnailer"]);
+    build_helper("klauncher", &["surfboard-klauncher"]);
+    // The dialog card and its full-screen dim are two executables of one
+    // CMake project: the card starts the dim from its own directory.
+    build_helper("dialog", &["surfboard-dialog", "surfboard-dialog-dim"]);
 }
 
 /// CMake-build `<subdir>/` and copy its `<bin>` next to the cargo binaries.
-fn build_helper(subdir: &str, bin: &str) {
+fn build_helper(subdir: &str, bins: &[&str]) {
+    let bin = bins[0];
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let src = manifest.join(subdir);
     println!("cargo:rerun-if-changed={subdir}");
@@ -70,11 +73,13 @@ fn build_helper(subdir: &str, bin: &str) {
     // Stage + rename instead of copying onto the destination: a running dock
     // keeps helpers executing from target/, and overwriting a busy binary
     // fails with ETXTBSY while rename just swaps the directory entry.
-    let src_bin = build_dir.join(bin);
-    let staged = target_dir.join(format!(".{bin}.staged"));
-    let dst_bin = target_dir.join(bin);
-    let result = std::fs::copy(&src_bin, &staged).and_then(|_| std::fs::rename(&staged, &dst_bin));
-    if let Err(e) = result {
-        println!("cargo:warning={bin}: install {src_bin:?} -> {dst_bin:?} failed: {e}");
+    for bin in bins {
+        let src_bin = build_dir.join(bin);
+        let staged = target_dir.join(format!(".{bin}.staged"));
+        let dst_bin = target_dir.join(bin);
+        let result = std::fs::copy(&src_bin, &staged).and_then(|_| std::fs::rename(&staged, &dst_bin));
+        if let Err(e) = result {
+            println!("cargo:warning={bin}: install {src_bin:?} -> {dst_bin:?} failed: {e}");
+        }
     }
 }

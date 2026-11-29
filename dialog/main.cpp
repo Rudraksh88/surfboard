@@ -12,6 +12,7 @@
 #include <utility>
 
 #include <fcntl.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
 #include <QCoreApplication>
@@ -75,6 +76,14 @@ public:
         m_notifier = new QSocketNotifier(STDIN_FILENO, QSocketNotifier::Read, this);
         connect(m_notifier, &QSocketNotifier::activated, this,
                 [this]() { readAvailable(); });
+    }
+
+    /// Input not yet handled: bytes still in the pipe, or part of a line.
+    bool hasPending() const
+    {
+        int waiting = 0;
+        return !m_buffer.isEmpty()
+            || (::ioctl(STDIN_FILENO, FIONREAD, &waiting) == 0 && waiting > 0);
     }
 
 private:
@@ -163,6 +172,27 @@ public:
     explicit DialogBridge(QObject *parent = nullptr)
         : QObject(parent)
     {
+        // Idle exit. The helper starts lazily with the first dialog and used to
+        // stay resident afterwards, as the menu helper does; but a dialog is
+        // rare, and a resident card and its full-screen dim held ~440 MiB
+        // (most of it GPU memory) for the rest of the session after one
+        // rename. Some seconds after the last session closes it leaves; the
+        // host starts it again for the next dialog (~600 ms, as the first).
+        // SURFBOARD_DIALOG_IDLE_MS overrides the 20 s.
+        bool ok = false;
+        const int idleMs = qEnvironmentVariableIntValue("SURFBOARD_DIALOG_IDLE_MS", &ok);
+        m_idle.setSingleShot(true);
+        m_idle.setInterval(ok && idleMs >= 0 ? idleMs : 20000);
+        connect(&m_idle, &QTimer::timeout, this, [this]() {
+            if (m_session || m_queued)
+                return;
+            // A request on its way wins: stay up for it.
+            if (m_inputPending && m_inputPending()) {
+                m_idle.start();
+                return;
+            }
+            QCoreApplication::quit();
+        });
         connect(qApp, &QCoreApplication::aboutToQuit, this, [this]() {
             if (!m_dim)
                 return;
@@ -174,6 +204,8 @@ public:
             m_dim = nullptr;
         });
     }
+
+    void setInputPending(std::function<bool()> pending) { m_inputPending = std::move(pending); }
 
     void setRoot(QObject *root, QQuickWindow *window)
     {
@@ -359,6 +391,7 @@ private:
 
     void startSession(const QJsonObject &spec)
     {
+        m_idle.stop();
         const bool coldDim = ensureDim();
         sendDim("show\n");
 
@@ -433,8 +466,10 @@ private:
         if (!m_session || !m_session->closing)
             return;
         m_session.reset();
-        if (!m_queued)
+        if (!m_queued) {
+            m_idle.start();
             return;
+        }
         const QJsonObject next = *m_queued;
         m_queued.reset();
         QTimer::singleShot(0, this, [this, next]() { startSession(next); });
@@ -545,6 +580,8 @@ private:
     QRegion m_applied;
     bool m_everApplied = false;
     quint64 m_serial = 0;
+    QTimer m_idle;
+    std::function<bool()> m_inputPending;
 };
 
 #endif
@@ -608,6 +645,7 @@ int main(int argc, char **argv)
     StdinLines input(
         [&bridge](const QByteArray &line) { bridge.handleRequestLine(line); },
         [&app]() { app.quit(); }, &app);
+    bridge.setInputPending([&input]() { return input.hasPending(); });
 #endif
 
     return app.exec();

@@ -813,7 +813,9 @@ fn build_dock() {
     // The native edit dialog (rename / change icon, docs/unified-dialog.md).
     // Unlike the menu it is NOT spawned here: Qt/Kvantum init (~600ms) is
     // wasted on a session that never renames a pin, so the first EditPin pays
-    // it lazily and the helper then stays resident like the menu. `dialog_open`
+    // it lazily; the helper leaves on its own 20 s after its last dialog
+    // closes (its card and full-screen dim are heavy) and the next dialog
+    // starts it again. `dialog_open`
     // carries the flow (which pin, or which preset payload) alongside the token
     // because results never reach the frontend — the host validates and
     // persists them itself. It is separate from `DialogHost` below because the
@@ -3978,19 +3980,23 @@ fn apply_dialog_submit(
     apply_presentation(pins, resolver, pin_id, Some(name), icon_input, changed)
 }
 
-/// The resident dialog helper plus everything its flows validate against.
+/// The dialog helper plus everything its flows validate against.
 ///
 /// Bundled rather than passed around because two script-message closures open
 /// dialogs (the dock page edits pins, the settings page imports presets) and
 /// one reader thread has to serve every flow from a single place. The helper
 /// itself is lazy: Qt/Kvantum init (~600ms) is wasted on a session that never
-/// opens a dialog, so the first `present` pays it and the child then stays
-/// resident like the menu's.
+/// opens a dialog, so the first `present` pays it. It is not resident: it
+/// exits 20 s after its last dialog closes (dialog/main.cpp), and the next
+/// `present` starts it again.
 #[derive(Clone)]
 struct DialogHost(Rc<DialogHostInner>);
 
 struct DialogHostInner {
     helper: RefCell<Option<std::process::Child>>,
+    /// Numbers each spawn: a reader whose helper has since been replaced
+    /// must not clear the new helper's flow or take its child.
+    spawns: Cell<u64>,
     /// Shared with the visibility manager, which holds the dock open while a
     /// dialog is up.
     open: Rc<RefCell<Option<DialogFlow>>>,
@@ -4023,6 +4029,7 @@ impl DialogHost {
     ) -> Self {
         Self(Rc::new(DialogHostInner {
             helper: RefCell::new(None),
+            spawns: Cell::new(0),
             open,
             presets,
             webview,
@@ -4139,9 +4146,9 @@ impl DialogHost {
         lost();
     }
 
-    /// True when a live resident helper (existing or freshly spawned) holds the
-    /// slot. Unlike the menu, the helper's reports never reach the frontend:
-    /// they are validated and persisted here and answered on the same pipe.
+    /// True when a live helper (existing or freshly spawned) holds the slot.
+    /// Unlike the menu, the helper's reports never reach the frontend: they
+    /// are validated and persisted here and answered on the same pipe.
     fn ensure(&self) -> bool {
         use std::process::Stdio;
 
@@ -4180,6 +4187,8 @@ impl DialogHost {
             }
         };
 
+        let spawn = self.0.spawns.get() + 1;
+        self.0.spawns.set(spawn);
         let stdout = child.stdout.take();
         let (tx, rx) = async_channel::unbounded::<String>();
         std::thread::spawn(move || {
@@ -4199,8 +4208,21 @@ impl DialogHost {
                 while let Ok(line) = rx.recv().await {
                     host.handle_report(&line);
                 }
-                // helper gone (EOF): whatever dialog it showed died with it
+                // Helper gone (EOF: its idle exit, or a crash). A replaced
+                // helper's late EOF is no news: `present` already killed and
+                // reaped it, and the flow open now is its successor's.
+                if host.0.spawns.get() != spawn {
+                    return;
+                }
+                // Whatever dialog it showed died with it, and it is reaped
+                // now rather than left a zombie until the next dialog. Off
+                // the loop: its stdout closes just before it is gone.
                 *host.0.open.borrow_mut() = None;
+                if let Some(mut child) = host.0.helper.borrow_mut().take() {
+                    std::thread::spawn(move || {
+                        let _ = child.wait();
+                    });
+                }
             });
         }
         *self.0.helper.borrow_mut() = Some(child);

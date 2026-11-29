@@ -13,10 +13,18 @@ not fixed.
 
 ## Process model
 
-Lazy-resident helper: spawned on first `EditPin`, then stays for the session
-(menu helper pays Qt/Wayland/Kvantum init ~600ms at dock startup; the dialog
-is rare, so first-open pays it instead). Same health-check / respawn / retry
-shape as `ensure_menu_helper` (src/main.rs:3314). Stdin EOF ⇒ exit.
+Lazy helper with an idle exit: spawned on the first dialog (the menu helper
+pays Qt/Wayland/Kvantum init ~600ms at dock startup; the dialog is rare, so
+an open pays it instead), and gone 20 s after its last dialog closes
+(`SURFBOARD_DIALOG_IDLE_MS`). Resident, the card and its full-screen dim held
+about 440 MiB, most of it GPU memory, for the rest of the session after one
+rename (measured 2026-11-30). Before leaving it closes its stdin, unless a
+request is already in it: a request written after that fails at the host,
+whose one retry starts a fresh helper (`DialogHost::present`). The host takes
+an EOF only from the current helper (spawns are numbered): it clears that
+helper's open flow and reaps it, so a replaced helper's late EOF never drops
+its successor's dialog. Same health-check / respawn / retry shape as
+`ensure_menu_helper` otherwise. Stdin EOF ⇒ exit.
 
 ## Protocol (newline-delimited JSON, mirrors menu helper)
 
@@ -99,7 +107,7 @@ repo: **pure QtQuick/QML** (like `thumbnailer/`), no QtWidgets, no Kvantum.
 Full rendering inventory with file:line refs:
 `.frugal-fable/unified-dialog/macdialog-inventory.md`.
 
-**Two resident processes, one protocol.** `dialog/` builds two binaries
+**Two processes, one protocol.** `dialog/` builds two binaries
 (Better Blur DX keys blur rules on the resourceClass derived from the real
 executable path, so blurred card + unblurred backdrop cannot share a binary):
 - `surfboard-dialog` — the card. Speaks the exact stdin/stdout JSON protocol
@@ -107,8 +115,9 @@ executable path, so blurred card + unblurred backdrop cannot share a binary):
   the spec are accepted but ignored (kept for a future anchored variant).
 - `surfboard-dialog-dim` — fullscreen backdrop (macdialog `Dim.qml`: black
   ~60%, fade 220ms in / 180ms out OutCubic, `KeyboardInteractivityNone`).
-  Spawned and owned by the card process on first dialog; resident thereafter
-  so the dim always maps BEFORE the card with no cold-start lag. Card→dim
+  Spawned and owned by the card process on its first dialog, and kept while
+  the card runs, so the dim maps BEFORE the card with no cold-start lag
+  (`build.rs` copies it beside the card; the package installs both). Card→dim
   stdin lines: `show` / `hide`; dim→card stdout line `tap` when the backdrop
   is clicked (card treats it as cancel). Dim exits on stdin EOF.
 

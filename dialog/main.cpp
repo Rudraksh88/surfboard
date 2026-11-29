@@ -86,6 +86,14 @@ public:
             || (::ioctl(STDIN_FILENO, FIONREAD, &waiting) == 0 && waiting > 0);
     }
 
+    /// Stop reading and close the pipe: from here a write fails at the
+    /// writer, which retries on a fresh helper, instead of landing unread.
+    void close()
+    {
+        m_notifier->setEnabled(false);
+        ::close(STDIN_FILENO);
+    }
+
 private:
     void readAvailable()
     {
@@ -186,11 +194,17 @@ public:
         connect(&m_idle, &QTimer::timeout, this, [this]() {
             if (m_session || m_queued)
                 return;
-            // A request on its way wins: stay up for it.
+            // A request on its way wins: stay up for it. Otherwise the pipe
+            // closes at once, before the (slower) teardown: a request the
+            // host writes from here on fails there, and the host's one retry
+            // starts a fresh helper for it (DialogHost::present) instead of
+            // it reaching a process that will never read it.
             if (m_inputPending && m_inputPending()) {
                 m_idle.start();
                 return;
             }
+            if (m_closeInput)
+                m_closeInput();
             QCoreApplication::quit();
         });
         connect(qApp, &QCoreApplication::aboutToQuit, this, [this]() {
@@ -205,7 +219,11 @@ public:
         });
     }
 
-    void setInputPending(std::function<bool()> pending) { m_inputPending = std::move(pending); }
+    void setInput(std::function<bool()> pending, std::function<void()> close)
+    {
+        m_inputPending = std::move(pending);
+        m_closeInput = std::move(close);
+    }
 
     void setRoot(QObject *root, QQuickWindow *window)
     {
@@ -582,6 +600,7 @@ private:
     quint64 m_serial = 0;
     QTimer m_idle;
     std::function<bool()> m_inputPending;
+    std::function<void()> m_closeInput;
 };
 
 #endif
@@ -645,7 +664,7 @@ int main(int argc, char **argv)
     StdinLines input(
         [&bridge](const QByteArray &line) { bridge.handleRequestLine(line); },
         [&app]() { app.quit(); }, &app);
-    bridge.setInputPending([&input]() { return input.hasPending(); });
+    bridge.setInput([&input]() { return input.hasPending(); }, [&input]() { input.close(); });
 #endif
 
     return app.exec();

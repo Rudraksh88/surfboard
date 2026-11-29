@@ -32,7 +32,8 @@ fn main() {
     build_helper("dialog", &["surfboard-dialog", "surfboard-dialog-dim"]);
 }
 
-/// CMake-build `<subdir>/` and copy its `<bin>` next to the cargo binaries.
+/// CMake-build `<subdir>/` and copy its executables (`bins`) next to the
+/// cargo binaries. The first one names the helper in build warnings.
 fn build_helper(subdir: &str, bins: &[&str]) {
     let bin = bins[0];
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
@@ -73,13 +74,13 @@ fn build_helper(subdir: &str, bins: &[&str]) {
     // Stage + rename instead of copying onto the destination: a running dock
     // keeps helpers executing from target/, and overwriting a busy binary
     // fails with ETXTBSY while rename just swaps the directory entry.
-    for bin in bins {
-        let src_bin = build_dir.join(bin);
-        let staged = target_dir.join(format!(".{bin}.staged"));
-        let dst_bin = target_dir.join(bin);
+    for name in bins {
+        let src_bin = build_dir.join(name);
+        let staged = target_dir.join(format!(".{name}.staged"));
+        let dst_bin = target_dir.join(name);
         let result = std::fs::copy(&src_bin, &staged).and_then(|_| std::fs::rename(&staged, &dst_bin));
         if let Err(e) = result {
-            println!("cargo:warning={bin}: install {src_bin:?} -> {dst_bin:?} failed: {e}");
+            println!("cargo:warning={name}: install {src_bin:?} -> {dst_bin:?} failed: {e}");
         }
     }
 }

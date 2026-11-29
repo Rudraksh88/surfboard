@@ -6,8 +6,8 @@
 # git source array when publishing to the AUR.
 pkgname=surfboard
 pkgver=0.1.0
-pkgrel=140
-pkgdesc="Dock for KDE Plasma (Wayland): Rust + GTK4 layer-shell host, QML UI, KIO launching"
+pkgrel=141
+pkgdesc="Dock for KDE Plasma (Wayland): Rust + QML"
 arch=(x86_64)
 url="https://github.com/Rudraksh88/surfboard"
 # GPL for the dock; ISC and MIT for bundled Lucide icons and a shader
@@ -15,7 +15,7 @@ url="https://github.com/Rudraksh88/surfboard"
 license=('GPL-3.0-or-later' 'ISC' 'MIT')
 depends=(gtk4 gtk4-layer-shell qt6-base qt6-declarative
          qt6-wayland qt6-svg kio kservice kiconthemes karchive kwindowsystem layer-shell-qt kpipewire
-         'quickshell>=0.3.0' cairo wayland dav1d libjpeg-turbo)
+         'quickshell>=0.3.0' cairo wayland dav1d libjpeg-turbo fontconfig)
 makedepends=(rust cmake imagemagick qt6-shadertools wayland-protocols pkgconf)
 checkdepends=(nodejs)
 optdepends=('ffmpeg: video thumbnails in folder stacks (includes ffprobe)')

@@ -552,6 +552,11 @@ static QWidgetAction *createHeaderAction(QMenu *menu, const QString &label, cons
 // popup takes the keyboard/pointer grab, which deactivates THIS window — that
 // is browsing, not leaving, so the dismiss is suppressed while any submenu is
 // open and re-evaluated once the child closes (see submenu hooks in buildItems).
+static void publishRootInset(const PointedMenu::Frame &frame, qreal scale, bool wait = false);
+// The scale the root's inset was last published at: the window's own, once a
+// root has painted (DockMenu::paintPointedFrame), else 0.
+static qreal g_rootInsetScale = 0;
+
 class DockMenu : public DetailMenu
 {
 public:
@@ -825,6 +830,12 @@ public:
         const auto outer = bodyOutline();
         publishBodyRect();
         refreshFrameImages();
+        // The inset published at show time was rounded at the last root's
+        // scale; this one's is only known now that it paints. Waited for, as
+        // this paint's buffer is committed once it returns: the effect has the
+        // inset before the frame it shapes, not a frame after it.
+        if (m_frameScale != g_rootInsetScale)
+            publishRootInset(frame, m_frameScale, true);
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.save();
@@ -1119,24 +1130,42 @@ static void reportAndDestroy(MenuSession *s)
 // must keep their own mask: kind "inherit" leaves every mask kind alone.
 // Sent on every pointed show, without waiting, so a restarted effect (which
 // forgets published shapes) is caught up by the next menu.
+// `wait` blocks until KWin has taken the shape, for at most a quarter second
+// should it not answer; KWin never waits on this helper, so it can't deadlock.
+static void publishShape(const PointedMenu::Frame &frame, const QString &key, double inset,
+                         bool wait = false)
+{
+    QDBusMessage call = QDBusMessage::createMethodCall(
+        QStringLiteral("org.kde.KWin"), QStringLiteral("/org/kde/KWin/Effects/BetterBlurDX"),
+        QStringLiteral("org.kde.KWin.Effects.BetterBlurDX"), QStringLiteral("setSurfaceShape"));
+    call << key << QStringLiteral("inherit") << -1.0 << PointedMenu::squircleExponent(frame.k)
+         << -1.0 << inset;
+    if (wait)
+        QDBusConnection::sessionBus().call(call, QDBus::Block, 250);
+    else
+        QDBusConnection::sessionBus().send(call);
+}
+
+// The body's inset as the root paints it, on whole device pixels at `scale`
+// (DockMenu::deviceBox), so that the mask meets the ring exactly.
+static void publishRootInset(const PointedMenu::Frame &frame, qreal scale, bool wait)
+{
+    g_rootInsetScale = scale;
+    publishShape(frame, QStringLiteral("surfboard-menu@dock"),
+                 PointedMenu::surfaceBodyInset(frame.shadowDepth, scale), wait);
+}
+
 static void publishSurfaceShape(const PointedMenu::Frame &frame)
 {
-    const double exponent = PointedMenu::squircleExponent(frame.k);
-    const auto publish = [exponent](const QString &key, double inset) {
-        QDBusMessage call = QDBusMessage::createMethodCall(
-            QStringLiteral("org.kde.KWin"), QStringLiteral("/org/kde/KWin/Effects/BetterBlurDX"),
-            QStringLiteral("org.kde.KWin.Effects.BetterBlurDX"), QStringLiteral("setSurfaceShape"));
-        call << key << QStringLiteral("inherit") << -1.0 << exponent << -1.0 << inset;
-        QDBusConnection::sessionBus().send(call);
-    };
-    publish(QStringLiteral("surfboard-menu"), -1.0);
-    // The body's inset as the root paints it, on whole device pixels
-    // (DockMenu::deviceBox), so that the mask meets the ring exactly.
-    const qreal scale = QGuiApplication::primaryScreen()
-        ? QGuiApplication::primaryScreen()->devicePixelRatio() : 1.0;
-    publish(QStringLiteral("surfboard-menu@dock"),
-            qRound(frame.shadowDepth * scale) / scale
-                + std::max(1, qRound(PointedMenu::bodyInset * scale)) / scale);
+    publishShape(frame, QStringLiteral("surfboard-menu"), -1.0);
+    // At the scale the last root painted at, which the next one is all but
+    // certain to share; the screen's ratio is only a first guess, as on
+    // Wayland it is the output's whole scale and not the window's fractional
+    // one. A root painting at another scale publishes its own.
+    publishRootInset(frame, g_rootInsetScale > 0 ? g_rootInsetScale
+                            : QGuiApplication::primaryScreen()
+                                ? QGuiApplication::primaryScreen()->devicePixelRatio()
+                                : 1.0);
 }
 
 static void showMenu(const QJsonObject &spec)

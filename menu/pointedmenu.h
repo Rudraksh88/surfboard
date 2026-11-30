@@ -18,6 +18,17 @@ namespace PointedMenu {
 inline constexpr char property[] = "surfboardPointedMenu";
 inline constexpr int bodyInset = 1;
 
+// Where the root's body starts in its surface at `scale`, in logical pixels:
+// the shadow margin and the body's inset, each on whole device pixels, as the
+// root paints them (DockMenu::deviceBox). The blur effect's mask is measured
+// from the surface by this inset, so it must be rounded at the scale the root
+// is painted at -- the window's, which is fractional where the screen's is not
+// -- or the mask misses the ring by up to half a device pixel.
+inline qreal surfaceBodyInset(int shadowMargin, qreal scale)
+{
+    return (qRound(shadowMargin * scale) + std::max(1, qRound(bodyInset * scale))) / scale;
+}
+
 struct Arrow {
     qreal height = 8;
     qreal half = 6.3;

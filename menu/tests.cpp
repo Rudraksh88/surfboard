@@ -154,6 +154,9 @@ static void checkZoneReports()
 
 int main(int argc, char **argv)
 {
+    // The root publishes its shape to KWin's blur effect as it paints; a
+    // test run in a desktop session must not reshape the live dock menu.
+    qputenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/surfboard-menu-test");
     QApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
     g_noFocusDismiss = true;
@@ -194,6 +197,16 @@ int main(int argc, char **argv)
     const int m = frame.shadowDepth;
     check(root.shadowMargin() == m && root.bodyBox() == root.size().shrunkBy(QMargins(m, m, m, m)),
           "The root must reserve the theme's shadow margin round its body");
+    // The inset the effect's mask is measured by is where the root paints its
+    // body, at fractional scales too: a 74px shadow at 1.5 is 111 device
+    // pixels and the 1px inset 2 of them, so 113, not the 112.5 of 75.
+    for (qreal scale : {1.0, 1.25, 1.5, 1.75, 2.0}) {
+        const auto d = root.deviceBox(scale);
+        check(std::abs(PointedMenu::surfaceBodyInset(m, scale) - (d.margin + d.inset)) < 1e-9,
+              "The published body inset must be where the root paints its body");
+    }
+    check(std::abs(PointedMenu::surfaceBodyInset(74, 1.5) * 1.5 - 113.0) < 1e-9,
+          "The body inset must be rounded to device pixels at the window's scale");
     const qreal bodyBottom = root.height() - m - root.arrow.height - PointedMenu::bodyInset;
     check(firstRow.top() - PointedMenu::bodyInset - m == frame.padding
               && bodyBottom - (lastRow.y() + lastRow.height()) == frame.padding,

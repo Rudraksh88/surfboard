@@ -98,7 +98,16 @@ recognises that geometry only on non-popup `surfboard-menu` root surfaces.
 It expands the coarse region and applies the existing antialiased pointed
 mask, using the menu radius and an inset the helper publishes on every
 pointed show (`setSurfaceShape` on the `surfboard-menu@dock` key, which only
-the layer-shell root carries): the frame's 1px plus the shadow margin. It
+the layer-shell root carries): the frame's 1px plus the shadow margin, each
+on whole device pixels at the scale the root paints at
+(`PointedMenu::surfaceBodyInset`). That is the window's own ratio, 1.5 on a
+1.5 output, where the screen's is the rounded-up 2: rounded at 2, a 74px
+shadow gave 75 where the body starts at 113 / 1.5, and the mask reached half a
+device pixel past the ring, which the effect's refraction made visible. So
+the root republishes the inset when it first paints at a scale other than
+the one it was published at, and waits for KWin to take it before that
+paint's buffer is committed, so no frame is shaped by the old inset; a show
+publishes at the last root's scale. It
 publishes the corners' superellipse exponent too, for the root and (on the
 bare class key, kind `inherit`) its submenus. The body radius
 uses the effect's **Menu radius**, as native menus do; it should match the

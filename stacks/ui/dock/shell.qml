@@ -630,6 +630,7 @@ Scope {
             // shadows, the active dot's glow) get alpha / T of it.
             threshold: 0.12
             requiredCapability: "surface-key-dock"
+            exactRegion: true
             enabled: keyed && panel.iconGlass
             Component.onCompleted: {
                 appId = appId + "@dock";
@@ -660,6 +661,24 @@ Scope {
             y: 0
             width: Math.min(panel.width, dock.inputW + 16)
             height: panel.height
+            // A hole round each badge's shadows (DockTile.badgeHole): black
+            // and soft, by alpha alone they read as glass; the effect
+            // composites holes keyed, so they get none and translucent art
+            // under them keeps its own. Only once the effect keeps this
+            // region's holes (exact-region): an older one widens the region,
+            // and would re-blur every frame they move.
+            regions: iconGlassShape.regionExact ? panel.badgeHoles : []
+        }
+        // Every tile's hole region, kept with the tiles; a removed tile's
+        // leaves before it is destroyed.
+        property var badgeHoles: []
+        function syncBadgeHoles(removed) {
+            const holes = [];
+            for (let i = 0; i < tileRepeater.count; i++) {
+                const tile = tileRepeater.itemAt(i);
+                if (tile && tile !== removed) holes.push(tile.badgeHoleRegion);
+            }
+            badgeHoles = holes;
         }
 
         Item {
@@ -688,6 +707,8 @@ Scope {
                 Repeater {
                     id: tileRepeater
                     model: tileSet.model
+                    onItemAdded: panel.syncBadgeHoles(null)
+                    onItemRemoved: (index, item) => panel.syncBadgeHoles(item)
                     delegate: DockTile {
                         id: tileItem
                         required property string tileKey
@@ -751,6 +772,7 @@ Scope {
                         held: !startup.done && !startup.reveal
                         startupDone: startup.done
                         track: visibility.bounceOffset
+                        slide: visibility.offset
                         dragging: drag.dragKey === tileKey
                         dropMark: externalDrop.active
                         stackClose: group.kind === "folder" && popups.stackPin === group.id

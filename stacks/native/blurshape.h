@@ -31,8 +31,14 @@ class BlurShape : public QObject {
     Q_PROPERTY(QString requiredCapability READ requiredCapability WRITE setRequiredCapability NOTIFY changed)
     // True once the effect reported the alpha-threshold capability.
     Q_PROPERTY(bool supported READ supported NOTIFY stateChanged)
+    // Ask the effect to keep the window's blur region exact, holes included
+    // (capability "exact-region"), rather than widen it to its bounding rect.
+    Q_PROPERTY(bool exactRegion READ exactRegion WRITE setExactRegion NOTIFY changed)
     // True after the effect accepted the current shape.
     Q_PROPERTY(bool published READ published NOTIFY stateChanged)
+    // True after the effect also took the region as exact; until then (or
+    // with an effect without "exact-region") holes in it are not kept.
+    Q_PROPERTY(bool regionExact READ regionExact NOTIFY stateChanged)
     Q_PROPERTY(QString status READ status NOTIFY stateChanged)
 public:
     explicit BlurShape(QObject *parent = nullptr);
@@ -42,6 +48,9 @@ public:
     QString requiredCapability() const { return m_requiredCapability; }
     bool supported() const { return m_supported; }
     bool published() const { return m_published; }
+    bool exactRegion() const { return m_exactRegion; }
+    bool regionExact() const { return m_regionExact; }
+    void setExactRegion(bool exact);
     QString status() const { return m_status; }
     void setAppId(const QString &appId);
     void setThreshold(double threshold);
@@ -54,6 +63,7 @@ public:
     static QString defaultAppId();
     static constexpr const char *kKind = "alpha-threshold";
     static constexpr const char *kCapability = "alpha-threshold";
+    static constexpr const char *kExactCapability = "exact-region";
 
 signals:
     void changed();
@@ -64,7 +74,8 @@ private slots:
 private:
     void schedule(int delayMs);
     void publish();
-    void setState(bool supported, bool published, const QString &status);
+    void publishExact(quint64 generation);
+    void setState(bool supported, bool published, const QString &status, bool regionExact = false);
     QString m_service = QStringLiteral("org.kde.KWin");
     QString m_path = QStringLiteral("/org/kde/KWin/Effects/BetterBlurDX");
     QString m_interface = QStringLiteral("org.kde.KWin.Effects.BetterBlurDX");
@@ -74,6 +85,9 @@ private:
     bool m_enabled = false;
     bool m_supported = false;
     bool m_published = false;
+    bool m_exactRegion = false;
+    bool m_exactSupported = false;
+    bool m_regionExact = false;
     QString m_status;
     int m_attempts = 0;
     int m_backoffMs = 250;

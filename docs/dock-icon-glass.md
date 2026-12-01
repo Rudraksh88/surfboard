@@ -124,13 +124,82 @@ Kept on purpose (user, live): the blur's contrast and saturation make the
 dots and line richer. A dragged separator now casts almost no lift shadow,
 which is drawn from alpha.
 
+## Badge shadows (2026-12-01)
+
+The window-count badge's two black shadows (`Badge.BADGE_SHADOWS`: blur 3
+at 0.45 a px down, blur 1 at 0.35) read as glass by alpha, so the backdrop
+round each badge was frosted, most visibly above the plate while
+magnified. The dock now cuts a hole in the icon glass's region for each
+badge, which the effect composites keyed, and the shadows stay exactly as
+drawn:
+
+- **Hole.** `DockTile.badgeHole` is the badge grown by the shadows' reach
+  (`badgeShadowReach`: blur + offset + 1 = 5 px), mapped into the window
+  with `mapToItem` through every transform on the way (zoom, bounce,
+  enter/exit, the row's slide), out to whole logical px and with its
+  corners rounded a px inside the shadows' footprint (`badgeHoleRect`,
+  tested), so the icon's own edges round the badge keep their glass. Each
+  tile owns a `Subtract` `Region`; `shell.qml` puts them in the icon
+  glass's region.
+- **Same frame.** The binding names every transform it depends on, so it is
+  redone whenever one moves, during the animation tick or an input event,
+  before the frame's polish, where Quickshell sends the region
+  (`BackgroundEffect::onWindowPolished`). The region is committed with the
+  frame it belongs to.
+- **Effect.** Better Blur RX widens an alpha-masked window's region to its
+  bounding rect, which would close the holes. The dock asks for its region
+  kept exact (`BlurShape.exactRegion`, `setSurfaceRegionExact`, capability
+  `exact-region`). In a hole the effect counts only the paint that isn't
+  black shadow (the fork's "Exact region"): the shadows over transparency
+  get no blur, and translucent paint under them keeps its glass, as a
+  letter tile's white box at 0.14 does. When only holes move inside
+  unchanged bounds, the effect keeps its cached blur rather than
+  re-blurring each frame: the cache fills its whole bounding rect from
+  damage, not from the region.
+- **Fallback.** Without `exact-region` (`BlurShape.regionExact` false) the
+  dock sends no holes: an older effect would ignore them and re-blur every
+  frame they move. The badge then looks as before.
+- **Limit.** The key reads paint as white or grey: faint dark translucent
+  paint under a badge's ring gets somewhat less blur than round it. Denser
+  glass (the Trash's 0.63) saturates at T anyway. The first build left
+  holes unblurred, which cut a sharp patch out of a badged letter tile's
+  glass (user, live, 2026-12-01).
+
+Rig (`iconglass`, 1.5 scale, Falls; the three-window fixture's badge at
+rest, stared at, counts 2–9; runs `bh-base` installed effect, `bh-round`
+holes, `bh-off` glass off):
+
+- Against the installed effect, the holes change only pixels inside the
+  badge's box (51 at rest, 341 stared at, of 5.2 M), in every shot; the
+  Trash's glass and every other icon are unchanged.
+- Round the stared badge, the holes run matches glass off on the whole
+  shadow ring (no frost left); the icon's edges outside the hole keep their
+  glass. A rectangular hole (`bh-exact`) also cleared the icon's top and
+  right edges along its corners; the rounded one keeps them but for the
+  stubs under the shadow itself.
+- The installed effect (no `exact-region`) gets the shape alone and looks
+  as before (`… effect lacks exact-region`).
+- Keyed holes, a badged letter tile (step `letterbadge`: two windows of an
+  app with no icon; runs `lb-nohole`, `lb-zero`, `lb-key`, `lb-off`): the
+  tile's glass is identical to the run without holes, under the badge's
+  ring too, and round it over transparency the shadows match glass off.
+  Unkeyed (`lb-zero`) cut the sharp patch the user saw. On the Ghostty
+  badge the key also gives the icon's own edge pixels under the ring back
+  most of their blur (43 / 295 changed pixels at rest / stared, against
+  51 / 341 unkeyed).
+- Cost: KWin 600 vs 513 ms and the dock 413 vs 431 ms of CPU per sweep
+  (8 sweeps each, no holes vs holes), within run-to-run noise. Blur-cache
+  invalidations of the dock window over two sweeps: 382 without holes,
+  377 with (`Blur region changed` 144 vs 137, from the row's width), so
+  moving holes re-blur nothing. GPU time is not readable in the rig.
+
 ## Open
 
 - Live (user, 2026-11-05): the glass and the drag trade-off are accepted;
   other icons are almost always opaque, so the row going clear during a
   drag is rarely visible.
 - Shadows can't be told from glass by alpha, but they can by colour: the
-  lift shadow, badge shadows and 98–99 % of the soft pixels in the user's
+  lift shadow, badge shadows (now cut out, above) and 98–99 % of the soft pixels in the user's
   baked icon shadows are pure black (premultiplied rgb 0 at any alpha). A
   black key in the fork (the parked `no-blur-shadow` flag, 825547d, plus
   subtracting the local shadow alpha on mixed edge pixels) would keep the

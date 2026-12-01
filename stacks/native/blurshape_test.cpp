@@ -12,11 +12,16 @@ class FakeEffect : public QObject {
 public:
     QStringList caps;
     QStringList shapes;
+    QStringList exact;
 public slots:
     QStringList capabilities() { return caps; }
     bool setSurfaceShape(const QString &appId, const QString &kind, double radius, double, double, double) {
         shapes << QStringLiteral("%1 %2 %3").arg(appId, kind).arg(radius);
         return true;
+    }
+    bool setSurfaceRegionExact(const QString &appId, bool value) {
+        exact << QStringLiteral("%1 %2").arg(appId, value ? QStringLiteral("true") : QStringLiteral("false"));
+        return shapes.contains(QStringLiteral("%1 alpha-threshold 0.32").arg(appId));
     }
 };
 
@@ -98,6 +103,34 @@ private slots:
         shape.setAppId(QStringLiteral("stacks-test@dock"));
         QTRY_VERIFY_WITH_TIMEOUT(shape.published(), 3000);
         QCOMPARE(fake->shapes, QStringList{QStringLiteral("stacks-test@dock alpha-threshold 0.32")});
+    }
+    void exactRegionFollowsTheShape() {
+        BlurShape shape;
+        shape.setExactRegion(true);
+        auto fake = handshake({QStringLiteral("alpha-threshold"), QStringLiteral("alpha-mask-enabled"),
+                               QStringLiteral("exact-region")}, shape);
+        QTRY_VERIFY_WITH_TIMEOUT(shape.regionExact(), 3000);
+        QVERIFY(shape.published());
+        QCOMPARE(fake->shapes, QStringList{QStringLiteral("stacks-test alpha-threshold 0.32")});
+        QCOMPARE(fake->exact, QStringList{QStringLiteral("stacks-test true")});
+    }
+    void exactRegionWithoutTheCapabilityKeepsTheShape() {
+        BlurShape shape;
+        shape.setExactRegion(true);
+        auto fake = handshake({QStringLiteral("alpha-threshold"), QStringLiteral("alpha-mask-enabled")}, shape);
+        QTRY_VERIFY_WITH_TIMEOUT(shape.published(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(shape.status().contains(QStringLiteral("lacks exact-region")), 3000);
+        QVERIFY(!shape.regionExact());
+        QVERIFY(fake->exact.isEmpty());
+    }
+    void noExactRegionUnlessAsked() {
+        BlurShape shape;
+        auto fake = handshake({QStringLiteral("alpha-threshold"), QStringLiteral("alpha-mask-enabled"),
+                               QStringLiteral("exact-region")}, shape);
+        QTRY_VERIFY_WITH_TIMEOUT(shape.published(), 3000);
+        QTest::qWait(100);
+        QVERIFY(!shape.regionExact());
+        QVERIFY(fake->exact.isEmpty());
     }
 };
 

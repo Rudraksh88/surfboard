@@ -5,6 +5,7 @@
 // opacity, blur) → bounce or pin flash (press darkening) → the art.
 import QtQuick
 import QtQuick.Effects
+import Quickshell
 // Loads the native library that carries the shader resources.
 import Surfboard.Stacks.Native
 import "lib/counter-badge.mjs" as Badge
@@ -81,6 +82,39 @@ Item {
     // The raster is decoded (or there is none to wait for): the startup
     // reveal waits for every tile's, up to 90 ms.
     readonly property bool iconSettled: !group.icon || raster.painted || raster.status === Image.Error
+
+    // The row's slide (shell.qml's Translate, visibility.offset): it moves
+    // the tile in the window, not in the row's coordinates.
+    property real slide: 0
+    // The badge with its shadows in the window, on whole logical px, or null:
+    // the icon glass's hole for it (docs/dock-icon-glass.md), so the glass
+    // doesn't frost the shadows. Bound to every transform between the badge
+    // and the row, so it is redone whenever one moves, before the frame's
+    // polish sends the region with that frame; mapToItem applies them all.
+    readonly property var badgeHole: {
+        if (!badge.visible || !tile.parent) return null;
+        void [tile.x, tile.y, tile.slide, tile.enterPose, tile.hopPose, pill.radius,
+              faceFrame.x, faceFrame.y, faceFrame.width,
+              enterScale.xScale, enterScale.yScale, enterTranslate.y,
+              hopScale.xScale, hopScale.yScale, hopScale.origin, hopTranslate.y, trackTranslate.y,
+              art.x, art.y, art.scale, badge.x, badge.y, badge.width, badge.height];
+        const reach = Badge.badgeShadowReach();
+        const mapped = badge.mapToItem(tile.parent, -reach, -reach, badge.width + 2 * reach, badge.height + 2 * reach);
+        const scale = mapped.width / (badge.width + 2 * reach);
+        return Badge.badgeHoleRect(Qt.rect(mapped.x, mapped.y + tile.slide, mapped.width, mapped.height),
+                                   (pill.radius + reach) * scale);
+    }
+    // badgeHole as the region shell.qml cuts out of the icon glass.
+    readonly property var badgeHoleRegion: holeRegion
+    Region {
+        id: holeRegion
+        intersection: Intersection.Subtract
+        x: tile.badgeHole ? tile.badgeHole.x : 0
+        y: tile.badgeHole ? tile.badgeHole.y : 0
+        width: tile.badgeHole ? tile.badgeHole.width : 0
+        height: tile.badgeHole ? tile.badgeHole.height : 0
+        radius: tile.badgeHole ? tile.badgeHole.radius : 0
+    }
 
     width: boxWidth
     height: geometry.base * fit
@@ -341,18 +375,18 @@ Item {
                                     anchors.topMargin: -3
                                     anchors.rightMargin: -3
 
-                                    RectangularShadow {
-                                        anchors.fill: pill
-                                        radius: pill.radius
-                                        offset.y: 1
-                                        blur: 3
-                                        color: Qt.rgba(0, 0, 0, 0.45)
-                                    }
-                                    RectangularShadow {
-                                        anchors.fill: pill
-                                        radius: pill.radius
-                                        blur: 1
-                                        color: Qt.rgba(0, 0, 0, 0.35)
+                                    // Badge.BADGE_SHADOWS, which the icon glass's hole
+                                    // (badgeHole) is sized for.
+                                    Repeater {
+                                        model: Badge.BADGE_SHADOWS
+                                        RectangularShadow {
+                                            required property var modelData
+                                            anchors.fill: pill
+                                            radius: pill.radius
+                                            offset.y: modelData.offsetY
+                                            blur: modelData.blur
+                                            color: Qt.rgba(0, 0, 0, modelData.alpha)
+                                        }
                                     }
                                     Rectangle {
                                         id: pill

@@ -60,6 +60,13 @@ void BlurShape::setRequiredCapability(const QString &token) {
     if (m_enabled) schedule(0);
 }
 
+void BlurShape::setExactRegion(bool exact) {
+    if (exact == m_exactRegion) return;
+    m_exactRegion = exact;
+    emit changed();
+    if (m_enabled) schedule(0);
+}
+
 void BlurShape::setEnabled(bool enabled) {
     if (enabled == m_enabled) return;
     m_enabled = enabled;
@@ -74,9 +81,11 @@ void BlurShape::setEnabled(bool enabled) {
     }
 }
 
-void BlurShape::setState(bool supported, bool published, const QString &status) {
-    if (supported == m_supported && published == m_published && status == m_status) return;
-    m_supported = supported; m_published = published; m_status = status;
+void BlurShape::setState(bool supported, bool published, const QString &status, bool regionExact) {
+    if (supported == m_supported && published == m_published && status == m_status
+        && regionExact == m_regionExact)
+        return;
+    m_supported = supported; m_published = published; m_status = status; m_regionExact = regionExact;
     emit stateChanged();
 }
 
@@ -128,6 +137,7 @@ void BlurShape::probe() {
             }
         }
         m_supported = true;
+        m_exactSupported = tokens.contains(QLatin1String(kExactCapability));
         publish();
     });
 }
@@ -145,7 +155,28 @@ void BlurShape::publish() {
         QDBusPendingReply<bool> reply = *w;
         if (reply.isError()) { setState(true, false, QStringLiteral("publish failed: ") + reply.error().message()); return; }
         if (!reply.value()) { setState(true, false, QStringLiteral("effect rejected the shape")); return; }
-        setState(true, true, QStringLiteral("published ") + QLatin1String(kKind) + QStringLiteral(" for ") + m_appId
-                                 + QStringLiteral(" at ") + QString::number(m_threshold));
+        const QString status = QStringLiteral("published ") + QLatin1String(kKind) + QStringLiteral(" for ") + m_appId
+            + QStringLiteral(" at ") + QString::number(m_threshold);
+        if (!m_exactRegion) { setState(true, true, status); return; }
+        if (!m_exactSupported) { setState(true, true, status + QStringLiteral(", effect lacks exact-region")); return; }
+        setState(true, true, status);
+        publishExact(generation);
+    });
+}
+
+// After the shape: the flag lives on the effect's shape entry, and a new
+// entry (a reset, a restarted KWin) starts without it.
+void BlurShape::publishExact(quint64 generation) {
+    auto call = QDBusMessage::createMethodCall(m_service, m_path, m_interface, QStringLiteral("setSurfaceRegionExact"));
+    call << m_appId << true;
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call, 2000), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, generation](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        if (generation != m_generation) return;
+        QDBusPendingReply<bool> reply = *w;
+        const QString shape = m_status;
+        if (reply.isError()) { setState(true, true, shape + QStringLiteral(", exact region failed: ") + reply.error().message()); return; }
+        if (!reply.value()) { setState(true, true, shape + QStringLiteral(", effect rejected the exact region")); return; }
+        setState(true, true, shape + QStringLiteral(", region exact"), true);
     });
 }

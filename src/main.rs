@@ -1727,15 +1727,16 @@ fn build_dock() {
         let conn_apply = conn.clone();
         wl::spawn(conn, tx, anchor_tx);
 
-        // The wl thread publishes the mapped anchor surface once; store it and
-        // apply any geometry already known to the windows already present.
+        // The wl thread publishes the mapped anchor surface, and again each
+        // time it is made anew (its output went away); store it and apply the
+        // geometry already known to the windows present.
         {
             let anchor = anchor.clone();
             let proxies = proxies.clone();
             let min_geoms = min_geoms.clone();
             let conn = conn_apply.clone();
             rt::spawn(async move {
-                if let Ok(surface) = anchor_rx.recv().await {
+                while let Ok(surface) = anchor_rx.recv().await {
                     *anchor.borrow_mut() = Some(surface);
                     apply_min_geoms(
                         &anchor.borrow(),

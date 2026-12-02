@@ -11,6 +11,7 @@ use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::{
     wl_buffer::{self, WlBuffer},
     wl_compositor::{self, WlCompositor},
+    wl_output::WlOutput,
     wl_region::{self, WlRegion},
     wl_registry,
     wl_shm::{self, WlShm},
@@ -213,6 +214,20 @@ struct AppData {
     anchor_size: (i32, i32),
     anchor_configured: bool,
     anchor_tx: Option<Sender<WlSurface>>,
+    /// What makes the anchor anew after the compositor closed it.
+    anchor_parts: Option<AnchorParts>,
+    /// The compositor closed the anchor (its output went away, as a VT
+    /// switch takes them all). It is made anew once an output is up.
+    anchor_closed: bool,
+    /// The wl_output globals announced now (registry names).
+    outputs: Vec<u32>,
+}
+
+/// The anchor's layer-shell objects, kept to make it anew.
+struct AnchorParts {
+    compositor: WlCompositor,
+    layer_shell: ZwlrLayerShellV1,
+    layer: ZwlrLayerSurfaceV1,
 }
 
 /// Headless check: connect, bind the manager, roundtrip once. Returns the bound
@@ -239,6 +254,9 @@ pub fn check() -> Result<(u32, Vec<Task>, Vec<Desktop>), Box<dyn std::error::Err
         anchor_size: (0, 0),
         anchor_configured: false,
         anchor_tx: None,
+        anchor_parts: None,
+        anchor_closed: false,
+        outputs: Vec::new(),
     };
     // first roundtrip discovers windows; a few more let per-window
     // title/app_id/state events arrive.
@@ -285,12 +303,21 @@ fn run(
         anchor_size: (0, 0),
         anchor_configured: false,
         anchor_tx: Some(anchor_tx),
+        anchor_parts: None,
+        anchor_closed: false,
+        outputs: globals.contents().with_list(|list| {
+            list.iter()
+                .filter(|global| global.interface == WlOutput::interface().name)
+                .map(|global| global.name)
+                .collect()
+        }),
     };
 
     // Create the invisible full-width anchor surface (best-effort: if any of the
     // globals are missing the dock still runs, just without retargeted minimize
-    // animations). Kept as locals for the lifetime of this (infinitely looping) fn.
-    let _anchor_keepalive = setup_anchor(&globals, &qh, &mut state);
+    // animations). Its objects live in `state`, which makes it anew when the
+    // compositor closes it.
+    setup_anchor(&globals, &qh, &mut state);
 
     loop {
         queue.blocking_dispatch(&mut state)?;
@@ -386,17 +413,47 @@ fn snapshot(state: &AppData) -> Snapshot {
 /// Set up the invisible anchor layer-surface used as the minimize-geometry panel:
 /// a full-width, ANCHOR_H-tall surface anchored to the true screen bottom, fully
 /// click-through (empty input region) and transparent (zero-filled buffer attached
-/// on configure). Returns the proxies to keep alive; best-effort — if a global is
-/// missing it no-ops and the retargeting feature is simply inactive.
+/// on configure). Best-effort — if a global is missing it no-ops and the
+/// retargeting feature is simply inactive.
 fn setup_anchor(
     globals: &wayland_client::globals::GlobalList,
     qh: &QueueHandle<AppData>,
     state: &mut AppData,
-) -> Option<(WlCompositor, ZwlrLayerShellV1, ZwlrLayerSurfaceV1)> {
+) -> Option<()> {
     let compositor: WlCompositor = globals.bind(qh, 1..=6, ()).ok()?;
     let shm: WlShm = globals.bind(qh, 1..=1, ()).ok()?;
     let layer_shell: ZwlrLayerShellV1 = globals.bind(qh, 1..=4, ()).ok()?;
+    let (surface, layer) = map_anchor(&compositor, &layer_shell, qh);
+    state.shm = Some(shm);
+    state.anchor_surface = Some(surface);
+    state.anchor_parts = Some(AnchorParts { compositor, layer_shell, layer });
+    Some(())
+}
 
+/// The compositor closed the anchor: drop it (as the protocol asks of a
+/// closed surface) and map a new one, which the host is sent on its first
+/// configure, as it was the first. Windows keep their geometry until then.
+fn remake_anchor(state: &mut AppData, qh: &QueueHandle<AppData>) {
+    let Some(parts) = state.anchor_parts.as_mut() else { return };
+    parts.layer.destroy();
+    if let Some(surface) = state.anchor_surface.take() {
+        surface.destroy();
+    }
+    let (surface, layer) = map_anchor(&parts.compositor, &parts.layer_shell, qh);
+    parts.layer = layer;
+    state.anchor_surface = Some(surface);
+    state.anchor_size = (0, 0);
+    state.anchor_configured = false;
+    state.anchor_closed = false;
+    eprintln!("[wl] minimize anchor made anew");
+}
+
+/// A new anchor surface, committed for its first configure.
+fn map_anchor(
+    compositor: &WlCompositor,
+    layer_shell: &ZwlrLayerShellV1,
+    qh: &QueueHandle<AppData>,
+) -> (WlSurface, ZwlrLayerSurfaceV1) {
     let surface = compositor.create_surface(qh, ());
     let layer = layer_shell.get_layer_surface(
         &surface,
@@ -416,11 +473,9 @@ fn setup_anchor(
     layer.set_exclusive_zone(-1); // sit at the true screen edge, reserve nothing
     let region = compositor.create_region(qh, ()); // empty -> click-through
     surface.set_input_region(Some(&region));
+    region.destroy();
     surface.commit(); // triggers the first configure
-
-    state.shm = Some(shm);
-    state.anchor_surface = Some(surface);
-    Some((compositor, layer_shell, layer))
+    (surface, layer)
 }
 
 /// A zero-filled (fully transparent) ARGB8888 wl_buffer of w x h, backed by a
@@ -452,16 +507,27 @@ fn make_transparent_buffer(
     Some(buffer)
 }
 
-// registry_queue_init requires this; we don't track dynamic globals.
+// The outputs coming and going, for the anchor: a closed one is made anew
+// when the first output is back.
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for AppData {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         _: &wl_registry::WlRegistry,
-        _: wl_registry::Event,
+        event: wl_registry::Event,
         _: &GlobalListContents,
         _: &Connection,
-        _: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
     ) {
+        match event {
+            wl_registry::Event::Global { name, interface, .. } if interface == WlOutput::interface().name => {
+                state.outputs.push(name);
+                if state.anchor_closed {
+                    remake_anchor(state, qh);
+                }
+            }
+            wl_registry::Event::GlobalRemove { name } => state.outputs.retain(|output| *output != name),
+            _ => {}
+        }
     }
 }
 
@@ -695,6 +761,16 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for AppData {
         _: &Connection,
         qh: &QueueHandle<Self>,
     ) {
+        if let zwlr_layer_surface_v1::Event::Closed = event {
+            // The output went away. Make it anew on another output now, or
+            // once one is back (the registry's next wl_output).
+            eprintln!("[wl] the compositor closed the minimize anchor; it is made anew once an output is up");
+            state.anchor_closed = true;
+            if !state.outputs.is_empty() {
+                remake_anchor(state, qh);
+            }
+            return;
+        }
         if let zwlr_layer_surface_v1::Event::Configure {
             serial,
             width,

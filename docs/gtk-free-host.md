@@ -220,6 +220,18 @@ first disable; after, the strip is made anew on the other output, the dock
 answers and hovers. kscreen-doctor's disable does not always take in the
 rig (check `gone_outputs`). Losing every output is live only (a VT switch).
 
+The minimize anchor (`wl.rs`, the full-width surface windows name as their
+minimized geometry's panel) was closed the same way and never came back,
+since well before the GTK-free host: after a VT switch minimize and restore
+animated toward KWin's default target until the dock restarted. It is now
+made anew on the same terms on the window-management thread (registry
+outputs tracked there), and the host takes every anchor the thread
+publishes, re-sending each window's geometry against it. Rig trace: six
+`set_minimized_geometry` against the first anchor, then eighteen against the
+new one after `[wl] minimize anchor made anew`, none against the closed one.
+Both waits are on the Wayland socket, no timers: a VT round trip measured
+0-10 ms of host CPU live (rel 151).
+
 ## What remains
 
 - The GTK `surfboard-plate` and `surfboard-tooltip` helpers keep gtk4 a

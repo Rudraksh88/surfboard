@@ -177,6 +177,28 @@ Open URL (Updates: GitHub, Source code), a launch storm.
 The dock through it (presshim, `[dock-frames]`, storm included): 19363
 hover frames, 119.1 fps, 0.88% late; icons 1.4% vblanks missed.
 
+## Compositor loss (2026-12-02)
+
+GDK ended the GTK host when its display connection broke ("Lost connection
+to Wayland compositor", exit 1), so a KWin restart failed the unit and
+`Restart=on-failure` brought the whole service back on the new KWin. The
+GTK-free host missed that: the edge strip's socket hung up, stayed readable,
+and the level-triggered watch re-read it forever (one wayland-backend
+`Io error: Broken pipe` line per read, about 500k lines/s at one full core;
+journald suppressed 1.9M lines on 2026-12-01). The plate, tooltip, menu and
+launcher helpers died with KWin, the host only respawned the QML dock, and
+that dock came back on the new KWin without its plate.
+
+The strip now treats a failed read (anything but would-block) as the end of
+the connection: it sends `edge::Event::Lost` once and stops watching the
+socket, and the host exits 1 so systemd restarts the service, as before.
+The window-management thread's connection breaks at the same time and
+stays as it was (it logs and ends). Rig: `surfboard-grid-rig/kwinloss`
+(a private headless KWin, then SIGTERM or SIGKILL to it and a second KWin on
+the same socket). Before: the host was still alive at 3 s, 297 CPU ticks
+spent, 1.57M log lines, four helpers defunct. After: exit status 1 right
+after the loss, three error lines, no process left.
+
 ## What remains
 
 - The GTK `surfboard-plate` and `surfboard-tooltip` helpers keep gtk4 a

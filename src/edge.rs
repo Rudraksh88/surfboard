@@ -70,6 +70,9 @@ pub enum Event {
     Resize,
     /// The compositor closed the strip (gtk4-layer-shell closed the window).
     Closed,
+    /// The Wayland connection broke: the compositor quit, crashed or
+    /// restarted. Sent once; the strip stops reading its socket.
+    Lost,
 }
 
 /// A rectangle in surface coordinates.
@@ -299,28 +302,37 @@ impl EdgeTrigger {
         let weak = Rc::downgrade(&self.0);
         crate::rt::handle()
             .insert_source(Generic::new(fd, Interest::READ, Mode::Level), move |_, _, _| {
-                match weak.upgrade() {
-                    Some(inner) => {
-                        EdgeTrigger(inner).pump();
-                        Ok(PostAction::Continue)
-                    }
-                    None => Ok(PostAction::Remove),
-                }
+                // A dead socket stays readable (hang-up): stop watching it,
+                // or the loop spins on it.
+                let alive = weak.upgrade().is_some_and(|inner| EdgeTrigger(inner).pump());
+                Ok(if alive { PostAction::Continue } else { PostAction::Remove })
             })
             .expect("the Wayland socket can be watched");
     }
 
     /// Read and dispatch what the compositor sent, then hand the strip's
-    /// events to the host, outside any borrow of the Wayland state.
-    fn pump(&self) {
-        let events = {
+    /// events to the host, outside any borrow of the Wayland state. False
+    /// once the connection is lost (`Event::Lost` was the last event).
+    fn pump(&self) -> bool {
+        let (events, lost) = {
             let mut queue = self.0.queue.borrow_mut();
+            let mut lost = false;
             if let Some(guard) = self.0.conn.prepare_read() {
-                let _ = guard.read();
+                if let Err(error) = guard.read() {
+                    if connection_lost(&error) {
+                        eprintln!("[edge] the Wayland connection is lost: {error}");
+                        lost = true;
+                    }
+                }
             }
             let mut state = self.0.state.borrow_mut();
-            let _ = queue.dispatch_pending(&mut state);
-            std::mem::take(&mut state.events)
+            if lost {
+                state.events.clear();
+                state.events.push(Event::Lost);
+            } else {
+                let _ = queue.dispatch_pending(&mut state);
+            }
+            (std::mem::take(&mut state.events), lost)
         };
         let frame_done = std::mem::take(&mut self.0.state.borrow_mut().frame_done);
         // GTK compresses a run of motion events into its last one.
@@ -340,10 +352,14 @@ impl EdgeTrigger {
                 handler(event);
             }
         }
+        if lost {
+            return false;
+        }
         if frame_done && (self.0.frame_wanted.replace(false) || !self.0.ticks.borrow().is_empty()) {
             self.schedule_frame();
         }
         let _ = self.0.conn.flush();
+        true
     }
 
     /// Receive the strip's events (`Event`).
@@ -599,6 +615,13 @@ impl State {
         self.buffers.push(Buffer { wl: wl.clone(), busy: true });
         Some(wl)
     }
+}
+
+/// A failed read that ends the connection: the compositor hung up (it quit,
+/// crashed or restarted) or ended it over a protocol error. Only a spurious
+/// wakeup, which would block, leaves it usable.
+fn connection_lost(error: &wayland_client::backend::WaylandError) -> bool {
+    !matches!(error, wayland_client::backend::WaylandError::Io(e) if e.kind() == std::io::ErrorKind::WouldBlock)
 }
 
 /// The hint in a `width` x `height` buffer for a `size` strip: a white
@@ -889,6 +912,21 @@ mod tests {
         assert!(!region.contains(45, 5));
         assert!(region.contains(60, 5));
         assert!(!region.contains(100, 5));
+    }
+
+    #[test]
+    fn only_a_read_that_would_block_keeps_the_connection() {
+        use std::io::{Error, ErrorKind};
+        use wayland_client::backend::{protocol::ProtocolError, WaylandError};
+        assert!(!connection_lost(&WaylandError::Io(Error::from(ErrorKind::WouldBlock))));
+        assert!(connection_lost(&WaylandError::Io(Error::from(ErrorKind::BrokenPipe))));
+        assert!(connection_lost(&WaylandError::Io(Error::from(ErrorKind::ConnectionReset))));
+        assert!(connection_lost(&WaylandError::Protocol(ProtocolError {
+            code: 0,
+            object_id: 1,
+            object_interface: "wl_display".into(),
+            message: String::new(),
+        })));
     }
 
     #[test]

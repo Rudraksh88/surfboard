@@ -934,6 +934,14 @@ fn build_dock() {
                 stacks.shutdown();
                 rt::quit();
             }
+            // The compositor went away (it crashed or restarted). Fail, as
+            // the GTK host did when GDK lost its display: the service then
+            // restarts the host and every helper on the next compositor.
+            // Carrying on left the QML dock respawning without its plate.
+            edge::Event::Lost => {
+                eprintln!("[dock] the compositor is gone; exiting so the service restarts");
+                std::process::exit(1);
+            }
         });
     }
     {

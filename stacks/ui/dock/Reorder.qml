@@ -5,6 +5,7 @@
 // commit spring. The springs are the page's keyframes (the damped response
 // sampled at fixed steps, played linearly between them).
 import QtQuick
+import "lib/spring-settle.mjs" as Settle
 
 Item {
     id: drag
@@ -47,6 +48,9 @@ Item {
     property real skew: 0
     // The lift shadow's strength (1 lifted, 0 landed).
     property real liftShadow: 1
+    // How much the landing spring still moves (lib/spring-settle.mjs), set on
+    // its frames: a dragged separator stays lit until it settles.
+    property real settling: 0
 
     function base() { return dock.geometry.base; }
     function homeY() { return dock.panelHeight - dock.geometry.padBottom - dock.bottomFill - base() / 2; }
@@ -237,6 +241,8 @@ Item {
     }
 
     function run(next) {
+        next.extent = Settle.landingExtent(next.startX, next.startY, next.endX, next.endY,
+                                           next.startScale, restScale, base());
         spring = next;
         // The lift shadow fades as the follower lands (340 ms ease-in).
         lift.restart();
@@ -256,6 +262,7 @@ Item {
         stretchX = 1 + stretch;
         stretchY = 1 - 0.72 * stretch;
         skew = s.skew * resp;
+        settling = Settle.settleLevel(elapsed, s);
         if (elapsed >= s.duration) {
             frames.stop();
             spring = null;
@@ -280,6 +287,7 @@ Item {
     function finish() {
         frames.stop();
         spring = null;
+        settling = 0;
         const key = dragKey;
         dragKey = "";
         icon = null;

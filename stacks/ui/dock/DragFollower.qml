@@ -20,9 +20,10 @@ Item {
     // the window's alpha and cannot tell this shadow from translucent glass.
     readonly property bool shadowShown: visible && liftShadow && lifted > 0
     // A dragged separator lights up (SeparatorLine): in over 220 ms as it
-    // lifts, out with the landing (the lift shadow's ease).
+    // lifts, out with the landing: with the lift shadow's ease, or as the
+    // spring settles when it swings on longer (a far drag).
     property real appear: 0
-    readonly property real separatorLit: separator ? appear * lifted : 0
+    readonly property real separatorLit: separator ? appear * Math.max(lifted, drag.settling) : 0
     onSeparatorChanged: {
         appearIn.stop();
         appear = 0;

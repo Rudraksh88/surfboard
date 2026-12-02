@@ -186,7 +186,7 @@ QtObject {
             if (g.exiting) return;
             const shifted = modifiers & Qt.ShiftModifier;
             if (!shifted || !newWindow(g)) primary(g);
-        } else if (button === Qt.MiddleButton && !press.strip && !tileSet.isSeparator(g)) {
+        } else if (button === Qt.MiddleButton && !tileSet.isSeparator(g)) {
             newWindow(g);
         }
     }

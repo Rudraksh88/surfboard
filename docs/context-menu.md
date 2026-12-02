@@ -449,8 +449,9 @@ Desktop (`windownewdesktop`, the latter with `leave`: the new desktop is
 entered first, then the window's others are left).
 
 **Show in Activities** follows it, as in KWin only while two or more
-activities run: All Activities ✓, then a checkbox per running activity with
-its icon. A window with no activity is on all of them (protocol). Per-window
+activities run: All Activities ✓, a checkbox per running activity with its
+icon, then "Move to *name*" per activity but the one the window is alone on
+(`windowmoveactivity`: enter it, then leave the others; added 2026-12-03). A window with no activity is on all of them (protocol). Per-window
 activities come from `activity_entered`/`activity_left` (`wl::Task.activities`,
 `TaskDto.activities`); `windowactivity` enters or leaves one,
 `windowallactivities` leaves them all (on) or enters the current one (off),

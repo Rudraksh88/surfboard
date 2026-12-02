@@ -266,6 +266,15 @@ pub enum Command {
         activity: String,
         on: bool,
     },
+    /// Put the window on `activity` alone: enter it, then leave every one in
+    /// `leave` (the window's others). Entered first, so it is never on none,
+    /// which would put it on all.
+    WindowMoveActivity {
+        uuid: String,
+        activity: String,
+        #[serde(default)]
+        leave: Vec<String>,
+    },
     /// Put the window on all activities (leave every one in `leave`, the
     /// window's activities), or only on `activity` (the current one).
     WindowAllActivities {
@@ -619,6 +628,14 @@ pub fn control(cmd: &Command, proxies: &HashMap<String, OrgKdePlasmaWindow>, con
                 }
             }
         }
+        Command::WindowMoveActivity { uuid, activity, leave } => {
+            if let Some(w) = proxies.get(uuid).filter(|w| w.version() >= ACTIVITIES_SINCE) {
+                w.request_enter_activity(activity.clone());
+                for id in leave.iter().filter(|id| *id != activity) {
+                    w.request_leave_activity(id.clone());
+                }
+            }
+        }
         Command::WindowAllActivities {
             uuid,
             on,
@@ -966,6 +983,10 @@ mod tests {
         assert!(matches!(
             parse(r#"{"type":"windowactivity","uuid":"w","activity":"a","on":true}"#),
             Some(Command::WindowActivity { activity, on: true, .. }) if activity == "a"
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"windowmoveactivity","uuid":"w","activity":"b","leave":["a"]}"#),
+            Some(Command::WindowMoveActivity { activity, leave, .. }) if activity == "b" && leave == ["a"]
         ));
         assert!(matches!(
             parse(r#"{"type":"windowallactivities","uuid":"w","on":true,"leave":["a","b"]}"#),

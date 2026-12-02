@@ -271,11 +271,15 @@ function windowSection(g, ctx) {
     });
   }
 
-  // KWin's Show in Activities, there only while two or more are running. A
-  // window on no activity is on all of them.
+  // KWin's Show in Activities, there only while two or more are running: the
+  // activities the window is on as checkboxes, then a move to each (onto that
+  // one alone) but the one it is alone on already. A window on no activity is
+  // on all of them.
   const activities = ctx?.activities ?? [];
   if (activities.length > 1) {
     const on = new Set(w.activities ?? []);
+    const name = (a) => a.name || 'Activity';
+    const moves = activities.filter((a) => !(on.size === 1 && on.has(a.id)));
     items.push({
       label: 'Show in Activities',
       items: [
@@ -283,11 +287,13 @@ function windowSection(g, ctx) {
         { type: 'sep' },
         ...activities.map((a) => ({
           id: `act:on:${a.id}`,
-          label: a.name || 'Activity',
+          label: name(a),
           icon: a.icon || undefined,
           checkable: true,
           checked: on.has(a.id),
         })),
+        ...(moves.length ? [{ type: 'sep' }] : []),
+        ...moves.map((a) => ({ id: `act:to:${a.id}`, label: `Move to ${name(a)}` })),
       ],
     });
   }

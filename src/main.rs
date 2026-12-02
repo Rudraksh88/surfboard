@@ -1642,6 +1642,7 @@ fn build_dock() {
                 | bridge::Command::WindowNewDesktop { .. }
                 | bridge::Command::WindowToggleDesktop { .. }
                 | bridge::Command::WindowActivity { .. }
+                | bridge::Command::WindowMoveActivity { .. }
                 | bridge::Command::WindowAllActivities { .. } => {
                     dismiss_native_menu(&menu_helper);
                     if let Some(conn) = &conn {

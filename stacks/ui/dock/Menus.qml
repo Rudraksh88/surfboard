@@ -293,6 +293,10 @@ QtObject {
             const activities = w.activities || [];
             send({ type: "windowallactivities", uuid: w.uuid, on: activities.length > 0,
                    activity: current ? current.id : null, leave: activities });
+        } else if (id.startsWith("act:to:")) {
+            const activity = id.slice("act:to:".length);
+            send({ type: "windowmoveactivity", uuid: w.uuid, activity: activity,
+                   leave: (w.activities || []).filter(a => a !== activity) });
         } else if (id.startsWith("act:on:")) {
             const activity = id.slice("act:on:".length);
             send({ type: "windowactivity", uuid: w.uuid, activity: activity, on: !(w.activities || []).includes(activity) });

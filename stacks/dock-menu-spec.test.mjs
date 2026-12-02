@@ -425,11 +425,25 @@ test('Show in Activities follows Desktops, with the window\'s activities checked
       ['sep', undefined, undefined],
       ['act:on:a1', 'Default', false],
       ['act:on:a2', 'Demo', true],
+      ['sep', undefined, undefined],
+      // no move to Demo: the window is on Demo alone already
+      ['act:to:a1', 'Move to Default', undefined],
     ],
   );
   assert.equal(sub.find((i) => i.id === 'act:on:a1').icon, 'preferences-desktop-activities');
   assert.equal(sub.find((i) => i.id === 'act:on:a2').icon, undefined);
-  assert.ok(sub.filter((i) => i.id?.startsWith('act:')).every((i) => i.checkable));
+  assert.ok(sub.filter((i) => i.id === 'act:all' || i.id?.startsWith('act:on:')).every((i) => i.checkable));
+  assert.ok(sub.filter((i) => i.id?.startsWith('act:to:')).every((i) => !i.checkable));
+});
+
+test('a window on several activities, or all, can move to each', () => {
+  const moves = (activities) =>
+    findSub(appMenuItems(group({ windows: [ctlWin({ activities })] }), activitiesCtx), 'Show in Activities')
+      .items.filter((i) => i.id?.startsWith('act:to:'))
+      .map((i) => i.id);
+  assert.deepEqual(moves(['a1', 'a2']), ['act:to:a1', 'act:to:a2']);
+  assert.deepEqual(moves([]), ['act:to:a1', 'act:to:a2']);
+  assert.deepEqual(moves(['a1']), ['act:to:a2']);
 });
 
 test('a window on no activity is on all of them', () => {

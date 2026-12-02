@@ -357,7 +357,7 @@ export function dockMenuItems({
     { id: 'dev:bounce:c', label: 'Elastic', radio: 'bounce', checked: bounceVariant === 'c' },
     { id: 'dev:bounce:m', label: 'macOS', radio: 'bounce', checked: bounceVariant === 'm' },
     { type: 'sep' },
-    { type: 'section', label: 'Dev Tools' },
+    { type: 'section', label: 'Manage' },
     { id: 'dev:reload', label: 'Reload Dock UI' },
     { id: 'dev:restart', label: 'Restart Surfboard' },
     { type: 'sep' },

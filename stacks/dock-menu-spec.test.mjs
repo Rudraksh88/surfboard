@@ -600,7 +600,7 @@ test('dock menu keeps its user controls, settings, and developer tools in distin
       ['dev:bounce:c', 'Elastic'],
       ['dev:bounce:m', 'macOS'],
       ['sep', undefined],
-      ['section', 'Dev Tools'],
+      ['section', 'Manage'],
       ['dev:reload', 'Reload Dock UI'],
       ['dev:restart', 'Restart Surfboard'],
       ['sep', undefined],

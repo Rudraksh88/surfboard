@@ -195,6 +195,7 @@ QtObject {
             return;
         case "dev:reload": send({ type: "reloaddock" }); return;
         case "dev:restart": send({ type: "restartsurfboard" }); return;
+        case "dev:quit": send({ type: "quitsurfboard" }); return;
         case "dev:bounce:a": case "dev:bounce:c": case "dev:bounce:m":
             send({ type: "setbehaviorsettings", settings: Object.assign({}, dock.behaviorSettings, { launch_animation: id.slice(-1) }) });
             return;

@@ -1367,6 +1367,9 @@ fn build_dock() {
                 bridge::Command::RestartSurfboard => {
                     restart_surfboard_service();
                 }
+                bridge::Command::QuitSurfboard => {
+                    quit_surfboard_service();
+                }
                 bridge::Command::OpenSettings => {
                     open_settings(
                         &webview,
@@ -3483,9 +3486,9 @@ fn reload_dock_webview(
     webview.reload();
 }
 
-fn restart_service_command() -> std::process::Command {
+fn service_command(verb: &str) -> std::process::Command {
     let mut command = std::process::Command::new("systemctl");
-    command.args(["--user", "--no-block", "restart", "surfboard.service"]);
+    command.args(["--user", "--no-block", verb, "surfboard.service"]);
     command
 }
 
@@ -3493,15 +3496,26 @@ fn restart_service_command() -> std::process::Command {
 /// control-group kill mode replaces the host and every resident helper as one
 /// lifecycle, while --no-block avoids waiting on the very service being stopped.
 fn restart_surfboard_service() {
-    std::thread::spawn(|| {
-        let error = match restart_service_command().status() {
+    run_service_command("restart", "Couldn't restart Surfboard");
+}
+
+/// Quit Dock: stop the whole service (host and helpers, as a restart does).
+/// Exiting the host alone would not do: the unit restarts on failure. The
+/// graphical session starts it again at the next login.
+fn quit_surfboard_service() {
+    run_service_command("stop", "Couldn't quit Surfboard");
+}
+
+fn run_service_command(verb: &'static str, summary: &'static str) {
+    std::thread::spawn(move || {
+        let error = match service_command(verb).status() {
             Ok(status) if status.success() => return,
             Ok(status) => format!("systemctl exited with {status}."),
             Err(error) => format!("systemctl could not run: {error}."),
         };
-        eprintln!("[restart] {error}");
+        eprintln!("[{verb}] {error}");
         rt::invoke(move || {
-            notify::action_error("Couldn't restart Surfboard", &error);
+            notify::action_error(summary, &error);
         });
     });
 }
@@ -3558,15 +3572,25 @@ mod folder_presentation_tests {
 
 #[cfg(test)]
 mod maintenance_action_tests {
-    use super::restart_service_command;
+    use super::service_command;
 
     #[test]
     fn restart_targets_the_complete_user_service_without_blocking() {
-        let command = restart_service_command();
+        let command = service_command("restart");
         assert_eq!(command.get_program(), "systemctl");
         assert_eq!(
             command.get_args().collect::<Vec<_>>(),
             ["--user", "--no-block", "restart", "surfboard.service"]
+        );
+    }
+
+    #[test]
+    fn quit_stops_the_complete_user_service_without_blocking() {
+        let command = service_command("stop");
+        assert_eq!(command.get_program(), "systemctl");
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["--user", "--no-block", "stop", "surfboard.service"]
         );
     }
 }

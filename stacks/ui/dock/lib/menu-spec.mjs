@@ -360,6 +360,7 @@ export function dockMenuItems({
     { type: 'section', label: 'Manage' },
     { id: 'dev:reload', label: 'Reload Dock UI' },
     { id: 'dev:restart', label: 'Restart Surfboard' },
+    { id: 'dev:quit', label: 'Quit Dock' },
     { type: 'sep' },
     { id: 'dock:settings', label: 'Settings…' },
   ];

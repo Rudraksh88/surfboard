@@ -603,6 +603,7 @@ test('dock menu keeps its user controls, settings, and developer tools in distin
       ['section', 'Manage'],
       ['dev:reload', 'Reload Dock UI'],
       ['dev:restart', 'Restart Surfboard'],
+      ['dev:quit', 'Quit Dock'],
       ['sep', undefined],
       ['dock:settings', 'Settings…'],
     ],

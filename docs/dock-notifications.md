@@ -57,6 +57,7 @@ journal.
 | Rename, icon or stack setting from the dock's menus | Couldn't change the pin's name or icon (and two others) | action |
 | Menu or dialog helper missing or unreachable | Couldn't show the menu / Couldn't open the dialog | action |
 | Restart Surfboard (dock menu or Settings): `systemctl` fails | Couldn't restart Surfboard | action |
+| Quit Dock (dock menu): `systemctl` fails | Couldn't quit Surfboard | action |
 | Saving `pins.json` fails | Couldn't save the Dock's pins | action |
 | `pins.json` unreadable at startup (moved aside) | The Dock's pins couldn't be read | background |
 | Window previews switch off for the session | Window previews are off | background |

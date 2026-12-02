@@ -184,6 +184,9 @@ pub enum Command {
     /// Ask the user service manager to replace the complete Surfboard service,
     /// including every native helper process in its control group.
     RestartSurfboard,
+    /// Ask the user service manager to stop the Surfboard service until the
+    /// next graphical session starts it again (the dock menu's Quit Dock).
+    QuitSurfboard,
     /// Open or raise the Settings window (its own process).
     OpenSettings,
     /// Dock float mode (ZPR-9). Forwarded to the plate so it repositions
@@ -873,6 +876,10 @@ mod tests {
         assert!(matches!(
             parse(r#"{"type":"restartsurfboard"}"#),
             Some(Command::RestartSurfboard)
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"quitsurfboard"}"#),
+            Some(Command::QuitSurfboard)
         ));
         assert!(matches!(
             parse_settings(r#"{"type":"openurl","url":"https://example.com"}"#),

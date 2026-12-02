@@ -1,0 +1,19 @@
+[Desktop Entry]
+# Surfboard in the app launcher: starts the dock again after Quit Dock (the
+# dock menu's Manage section), as the next login would. It starts the user
+# service, which owns the host and every helper; launching /usr/bin/surfboard
+# here would run the host outside it. It must not run /usr/bin/surfboard
+# anyway: KWin grants restricted Wayland protocols from the FIRST application
+# entry whose Exec resolves to a client's executable, and a second entry on it
+# would shadow dock.surfboard.app.desktop's window-management grant.
+# Starting a running service does nothing.
+Type=Application
+Name=Surfboard
+GenericName=Dock
+Comment=Start the dock
+Exec=systemctl --user start surfboard.service
+Icon=surfboard
+Terminal=false
+StartupNotify=false
+Categories=Utility;
+Keywords=taskbar;launcher;panel;

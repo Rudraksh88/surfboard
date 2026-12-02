@@ -60,5 +60,11 @@ mod tests {
         assert_eq!(seen.get("/usr/bin/surfboard").map(String::as_str), Some("dock.surfboard.app.desktop"));
         let dock = std::fs::read_to_string(packaging.join("dock.surfboard.app.desktop")).unwrap();
         assert!(dock.contains("X-KDE-Wayland-Interfaces=org_kde_plasma_window_management"));
+        // The launcher's Surfboard (back after Quit Dock) starts the service,
+        // never the host itself.
+        assert_eq!(seen.get("systemctl").map(String::as_str), Some("dock.surfboard.start.desktop"));
+        let start = std::fs::read_to_string(packaging.join("dock.surfboard.start.desktop")).unwrap();
+        assert!(start.lines().any(|line| line == "Exec=systemctl --user start surfboard.service"));
+        assert!(!start.contains("NoDisplay=true"));
     }
 }

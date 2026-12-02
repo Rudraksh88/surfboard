@@ -6,7 +6,7 @@
 # git source array when publishing to the AUR.
 pkgname=surfboard
 pkgver=0.1.0
-pkgrel=146
+pkgrel=147
 pkgdesc="Dock for KDE Plasma (Wayland): Rust + QML"
 arch=(x86_64)
 url="https://github.com/Rudraksh88/surfboard"
@@ -60,6 +60,9 @@ package() {
     "$pkgdir/usr/share/applications/surfboard-stacks.desktop"
   install -Dm644 packaging/surfboard-settings-surface.desktop \
     "$pkgdir/usr/share/applications/surfboard-settings-surface.desktop"
+  # Surfboard in the app launcher: starts the user service after Quit Dock.
+  install -Dm644 packaging/dock.surfboard.start.desktop \
+    "$pkgdir/usr/share/applications/dock.surfboard.start.desktop"
 
   # KWin restricted-protocol grants: Exec paths here MUST match the installed
   # binary paths above (KWin compares against /proc/PID/exe).

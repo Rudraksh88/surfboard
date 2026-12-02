@@ -199,6 +199,27 @@ the same socket). Before: the host was still alive at 3 s, 297 CPU ticks
 spent, 1.57M log lines, four helpers defunct. After: exit status 1 right
 after the loss, three error lines, no process left.
 
+## Output loss (2026-12-02)
+
+A VT switch takes every output away; KWin then closes each layer surface
+(`zwlr_layer_surface_v1.closed`). gtk4-layer-shell had re-created the GTK
+strip on its own, so the GTK host lived through it (rel 136 made the plate,
+tooltip and icon window come back too). The GTK-free strip turned `closed`
+into a quit: the host exited 0 and `Restart=on-failure` left the dock gone
+(live, 2026-12-02 20:42:52, on a switch to VT 3).
+
+Now the strip makes itself anew instead (`edge.rs`): on `closed` it ends any
+pointer or drag over it, and once an output is up (another one at once, or
+the first to come back) it destroys the old surface and maps a new one at
+the size last asked for. Its first configure arrives as `Event::Resize`, on
+which the host sends the input region again. The host no longer quits on
+anything the strip reports (`rt::quit` is gone). Rig `iconglass` step
+`outputloss` with `RIG_KWIN_ARGS="--output-count 2"` now records the host's
+exit and the outputs while one is off: before, `host exited 0` after the
+first disable; after, the strip is made anew on the other output, the dock
+answers and hovers. kscreen-doctor's disable does not always take in the
+rig (check `gone_outputs`). Losing every output is live only (a VT switch).
+
 ## What remains
 
 - The GTK `surfboard-plate` and `surfboard-tooltip` helpers keep gtk4 a

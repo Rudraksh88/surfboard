@@ -921,9 +921,9 @@ fn build_dock() {
         // What GTK's controllers on the strip reported (src/edge.rs). A drag
         // never produces pointer crossings, so dwell at the strip reveals the
         // dock through the drag events; the surface reports a drag over
-        // itself (`surfacedrag`).
+        // itself (`surfacedrag`). A strip whose output went away (a VT
+        // switch) is made anew inside src/edge.rs; the host carries on.
         let manager = visibility_manager.clone();
-        let stacks = stacks.clone();
         edge.connect(move |event| match event {
             edge::Event::Enter(x, y) => manager.edge_enter(x, y),
             edge::Event::Motion(x, y) => manager.edge_motion(x, y),
@@ -931,13 +931,6 @@ fn build_dock() {
             edge::Event::DragEnter(x, y) => manager.drag_strip_enter(x, y),
             edge::Event::DragLeave => manager.drag_strip_leave(),
             edge::Event::Resize => manager.sync_edge_input(),
-            // The compositor closed the strip (its output went away): GTK
-            // closed the window, and with its last window GApplication shut
-            // down and left run.
-            edge::Event::Closed => {
-                stacks.shutdown();
-                rt::quit();
-            }
             // The compositor went away (it crashed or restarted). Fail, as
             // the GTK host did when GDK lost its display: the service then
             // restarts the host and every helper on the next compositor.

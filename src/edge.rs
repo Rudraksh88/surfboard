@@ -66,10 +66,9 @@ pub enum Event {
     Leave,
     DragEnter(f64, f64),
     DragLeave,
-    /// The strip's size changed (the DrawingArea's `resize`).
+    /// The strip's size changed (the DrawingArea's `resize`); also the
+    /// first configure of a strip made anew after its output went away.
     Resize,
-    /// The compositor closed the strip (gtk4-layer-shell closed the window).
-    Closed,
     /// The Wayland connection broke: the compositor quit, crashed or
     /// restarted. Sent once; the strip stops reading its socket.
     Lost,
@@ -174,6 +173,11 @@ struct Buffer {
 
 struct State {
     compositor: WlCompositor,
+    layer_shell: ZwlrLayerShellV1,
+    viewporter: Option<WpViewporter>,
+    fractional_manager: Option<WpFractionalScaleManagerV1>,
+    /// The size last asked for, which a strip made anew asks for again.
+    want: (i32, i32),
     shm: WlShm,
     seat: Option<WlSeat>,
     data_device_manager: Option<WlDataDeviceManager>,
@@ -193,6 +197,7 @@ struct State {
     events: Vec<Event>,
     pointer: Option<WlPointer>,
     touch: Option<WlTouch>,
+    pointer_inside: bool,
     /// The last button or touch press on the strip (GDK's implicit grab
     /// serial, which activation tokens carry).
     press_serial: u32,
@@ -202,6 +207,9 @@ struct State {
     frame_callback: Option<WlCallback>,
     frame_done: bool,
     buffers: Vec<Buffer>,
+    /// The compositor closed the strip (its output went away). It is made
+    /// anew once an output is up, as gtk4-layer-shell re-created the GTK
+    /// strip; the host carries on meanwhile.
     closed: bool,
 }
 
@@ -228,17 +236,14 @@ impl EdgeTrigger {
                 .collect::<Vec<_>>()
         });
         let registry = globals.registry();
-        let surface = compositor.create_surface(&qh, ());
-        let viewport = viewporter.as_ref().map(|viewporter| viewporter.get_viewport(&surface, &qh, ()));
-        let fractional = fractional_manager.as_ref().map(|manager| manager.get_fractional_scale(&surface, &qh, ()));
-        let layer = layer_shell.get_layer_surface(&surface, None, Layer::Overlay, "dock".to_string(), &qh, ());
-        layer.set_anchor(Anchor::Bottom);
-        layer.set_exclusive_zone(-1);
-        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-        layer.set_size(size.0.max(1) as u32, size.1.max(1) as u32);
-        surface.commit();
+        let (surface, viewport, fractional, layer) =
+            create_strip(&compositor, &layer_shell, viewporter.as_ref(), fractional_manager.as_ref(), size, &qh);
         let mut state = State {
             compositor,
+            layer_shell,
+            viewporter,
+            fractional_manager,
+            want: size,
             shm,
             seat,
             data_device_manager,
@@ -257,6 +262,7 @@ impl EdgeTrigger {
             events: Vec::new(),
             pointer: None,
             touch: None,
+            pointer_inside: false,
             press_serial: 0,
             drag_offer: None,
             drag_serial: 0,
@@ -331,6 +337,14 @@ impl EdgeTrigger {
                 state.events.push(Event::Lost);
             } else {
                 let _ = queue.dispatch_pending(&mut state);
+                // Closed with an output up (another one, or one back): make
+                // the strip anew. Its first configure reports a Resize, on
+                // which the host sends the input region again.
+                if state.closed && !state.outputs.is_empty() {
+                    state.remap(&queue.handle());
+                    self.0.shown.set(None);
+                    eprintln!("[edge] strip made anew");
+                }
             }
             (std::mem::take(&mut state.events), lost)
         };
@@ -382,7 +396,11 @@ impl EdgeTrigger {
 
     /// Ask for a new size; `Event::Resize` follows once the compositor agrees.
     pub fn set_size(&self, width: i32, height: i32) {
-        let state = self.0.state.borrow();
+        let mut state = self.0.state.borrow_mut();
+        state.want = (width, height);
+        if state.closed {
+            return; // asked for again when the strip is made anew
+        }
         state.layer.set_size(width.max(1) as u32, height.max(1) as u32);
         state.surface.commit();
         drop(state);
@@ -547,6 +565,41 @@ impl EdgeTrigger {
 }
 
 impl State {
+    /// Make the closed strip anew with the size last asked for: the old
+    /// surface goes (as the protocol asks of a closed one) and the new one
+    /// waits for its first configure. Outputs, seat and pointer stay.
+    fn remap(&mut self, qh: &QueueHandle<State>) {
+        self.layer.destroy();
+        if let Some(viewport) = self.viewport.take() {
+            viewport.destroy();
+        }
+        if let Some(fractional) = self.fractional.take() {
+            fractional.destroy();
+        }
+        self.surface.destroy();
+        for buffer in self.buffers.drain(..) {
+            buffer.wl.destroy();
+        }
+        let (surface, viewport, fractional, layer) = create_strip(
+            &self.compositor,
+            &self.layer_shell,
+            self.viewporter.as_ref(),
+            self.fractional_manager.as_ref(),
+            self.want,
+            qh,
+        );
+        self.surface = surface;
+        self.viewport = viewport;
+        self.fractional = fractional;
+        self.layer = layer;
+        self.entered.clear();
+        self.configured = false;
+        self.size = (0, 0);
+        self.frame_callback = None;
+        self.frame_done = false;
+        self.closed = false;
+    }
+
     fn add_output(&mut self, registry: &WlRegistry, name: u32, version: u32, qh: &QueueHandle<State>) {
         let wl: WlOutput = registry.bind(name, version.min(4), qh, ());
         if let Some(manager) = &self.xdg_output_manager {
@@ -615,6 +668,29 @@ impl State {
         self.buffers.push(Buffer { wl: wl.clone(), busy: true });
         Some(wl)
     }
+}
+
+/// A strip: its surface, viewport and fractional scale where the compositor
+/// has them, and its layer surface (GTK's layer, anchor, exclusive zone,
+/// keyboard mode and namespace) at `size`, committed for its first configure.
+fn create_strip(
+    compositor: &WlCompositor,
+    layer_shell: &ZwlrLayerShellV1,
+    viewporter: Option<&WpViewporter>,
+    fractional_manager: Option<&WpFractionalScaleManagerV1>,
+    size: (i32, i32),
+    qh: &QueueHandle<State>,
+) -> (WlSurface, Option<WpViewport>, Option<WpFractionalScaleV1>, ZwlrLayerSurfaceV1) {
+    let surface = compositor.create_surface(qh, ());
+    let viewport = viewporter.map(|viewporter| viewporter.get_viewport(&surface, qh, ()));
+    let fractional = fractional_manager.map(|manager| manager.get_fractional_scale(&surface, qh, ()));
+    let layer = layer_shell.get_layer_surface(&surface, None, Layer::Overlay, "dock".to_string(), qh, ());
+    layer.set_anchor(Anchor::Bottom);
+    layer.set_exclusive_zone(-1);
+    layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+    layer.set_size(size.0.max(1) as u32, size.1.max(1) as u32);
+    surface.commit();
+    (surface, viewport, fractional, layer)
 }
 
 /// A failed read that ends the connection: the compositor hung up (it quit,
@@ -758,9 +834,19 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for State {
                     state.events.push(Event::Resize);
                 }
             }
+            // The output went away (a VT switch takes them all). The host
+            // carries on; pump() makes the strip anew once an output is up.
+            // A pointer or drag over the old one has left it.
             zwlr_layer_surface_v1::Event::Closed => {
+                eprintln!("[edge] the compositor closed the strip; it is made anew once an output is up");
                 state.closed = true;
-                state.events.push(Event::Closed);
+                state.configured = false;
+                if std::mem::take(&mut state.pointer_inside) {
+                    state.events.push(Event::Leave);
+                }
+                if std::mem::take(&mut state.drag_inside) {
+                    state.events.push(Event::DragLeave);
+                }
             }
             _ => {}
         }
@@ -805,9 +891,13 @@ impl Dispatch<WlPointer, ()> for State {
     fn event(state: &mut Self, _: &WlPointer, event: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match event {
             wl_pointer::Event::Enter { surface, surface_x, surface_y, .. } if surface == state.surface => {
+                state.pointer_inside = true;
                 state.events.push(Event::Enter(surface_x, surface_y));
             }
-            wl_pointer::Event::Leave { surface, .. } if surface == state.surface => state.events.push(Event::Leave),
+            wl_pointer::Event::Leave { surface, .. } if surface == state.surface => {
+                state.pointer_inside = false;
+                state.events.push(Event::Leave);
+            }
             wl_pointer::Event::Motion { surface_x, surface_y, .. } => state.events.push(Event::Motion(surface_x, surface_y)),
             wl_pointer::Event::Button { serial, state: WEnum::Value(wl_pointer::ButtonState::Pressed), .. } => {
                 state.press_serial = serial;

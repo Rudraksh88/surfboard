@@ -29,14 +29,13 @@ use std::time::Duration;
 use calloop::futures::Scheduler;
 use calloop::ping::Ping;
 use calloop::timer::{TimeoutAction, Timer};
-use calloop::{EventLoop, LoopHandle, LoopSignal, RegistrationToken};
+use calloop::{EventLoop, LoopHandle, RegistrationToken};
 
 type Invoked = Box<dyn FnOnce() + Send>;
 
 struct Runtime {
     handle: LoopHandle<'static, ()>,
     scheduler: Scheduler<()>,
-    signal: LoopSignal,
 }
 
 thread_local! {
@@ -52,7 +51,7 @@ struct Invoker {
 static INVOKER: Mutex<Option<Arc<Invoker>>> = Mutex::new(None);
 
 /// Run the main loop on this thread: `init` first (inside the loop, so it can
-/// spawn and arm timers), then events until [`quit`].
+/// spawn and arm timers), then events for the rest of the process's life.
 pub fn run(init: impl FnOnce()) {
     let mut event_loop: EventLoop<'static, ()> = EventLoop::try_new().expect("the main loop can start");
     install(&event_loop);
@@ -80,18 +79,7 @@ fn install(event_loop: &EventLoop<'static, ()>) {
         })
         .expect("the wake source can be inserted");
     *INVOKER.lock().unwrap() = Some(invoker);
-    let signal = event_loop.get_signal();
-    RUNTIME.with(|runtime| *runtime.borrow_mut() = Some(Runtime { handle, scheduler, signal }));
-}
-
-/// Stop [`run`] after the current iteration.
-pub fn quit() {
-    RUNTIME.with(|runtime| {
-        if let Some(runtime) = runtime.borrow().as_ref() {
-            runtime.signal.stop();
-            runtime.signal.wakeup();
-        }
-    });
+    RUNTIME.with(|runtime| *runtime.borrow_mut() = Some(Runtime { handle, scheduler }));
 }
 
 /// The loop's handle, for sources of the host's own (the edge surface's

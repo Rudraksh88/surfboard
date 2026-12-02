@@ -1,12 +1,9 @@
 // The tile being dragged (docs/qml-dock-parity.md section 15b): its icon (or
-// letter, or a separator's line) centred on the drag point, lifted to 1.25
-// and springing into place with the commit's stretch and skew. While icon
+// letter, or a separator's line, lit while lifted) centred on the drag point,
+// lifted to 1.25 and springing into place with the commit's stretch and skew. While icon
 // shadows are off it carries the page's lift shadow, drop-shadow(0 10px 18px
 // rgba(0, 0, 0, 0.5)), which fades out as it lands.
 import QtQuick
-// VibrantRect.
-import Surfboard.Stacks.Native
-import "lib/vibrancy.mjs" as Vibrancy
 
 Item {
     id: follower
@@ -22,6 +19,24 @@ Item {
     // dock drops its icon glass meanwhile: the compositor shapes that blur by
     // the window's alpha and cannot tell this shadow from translucent glass.
     readonly property bool shadowShown: visible && liftShadow && lifted > 0
+    // A dragged separator lights up (SeparatorLine): in over 220 ms as it
+    // lifts, out with the landing (the lift shadow's ease).
+    property real appear: 0
+    readonly property real separatorLit: separator ? appear * lifted : 0
+    onSeparatorChanged: {
+        appearIn.stop();
+        appear = 0;
+        if (separator) appearIn.start();
+    }
+    NumberAnimation {
+        id: appearIn
+        target: follower
+        property: "appear"
+        to: 1
+        duration: 220
+        easing.type: Easing.Bezier
+        easing.bezierCurve: [0.25, 0.1, 0.25, 1, 1, 1]
+    }
 
     visible: icon !== null
     z: 60
@@ -45,19 +60,16 @@ Item {
     }
 
     component Art: Item {
+        id: art
+        // How lit a separator's line is (the shadow's copy stays unlit: the
+        // glow adds light, which casts no shadow).
+        property real lit: 0
         // The separator's vibrant line (DockTile).
-        Item {
-            id: separatorLine
+        SeparatorLine {
             visible: follower.separator
             anchors.centerIn: parent
-            width: 2
             height: follower.dock.geometry.base * 0.8
-            VibrantRect {
-                rectWidth: separatorLine.width
-                rectHeight: separatorLine.height
-                cornerRadius: separatorLine.width / 2
-                lift: Vibrancy.vibrantLift(0.22)
-            }
+            lit: art.lit
         }
         IconImage {
             id: image
@@ -110,5 +122,6 @@ Item {
     }
     Art {
         anchors.fill: parent
+        lit: follower.separatorLit
     }
 }

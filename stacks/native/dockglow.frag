@@ -5,6 +5,8 @@
 // of standard deviation `sigma`, integrated per fragment. Strips across the
 // disk (x = R sin t, half height R cos t, so the integrand stays smooth at the
 // rim) each contribute the Gaussian along x times the erf band along y.
+// `halfLength` stretches the disk into an upright capsule (a lit separator's
+// line): each strip's band grows by it, the disk at 0.
 // Exact up to the erf approximation (1.5e-7), and round at any blur:
 // Qt's RectangularShadow streaked through the dot at this blur-to-size ratio.
 // The glow adds light: premultiplied colour at alpha 0 (plus-lighter), so the
@@ -20,6 +22,7 @@ layout(std140, binding = 0) uniform buf {
     float sigma;       // CSS blur / 2
     float strength;    // light added at full coverage
     vec4 color;        // premultiplied, as ShaderEffect passes colours
+    float halfLength;  // the capsule's straight half length; 0 for a disk
 };
 
 const float PI = 3.14159265;
@@ -36,17 +39,18 @@ float erfApprox(float x) {
 }
 
 void main() {
-    vec2 p = (qt_TexCoord0 - 0.5) * (2.0 * reach);
+    vec2 p = (qt_TexCoord0 - 0.5) * (2.0 * vec2(reach, reach + halfLength));
     float inv = 1.0 / max(sigma, 1e-3);
     float value = 0.0;
     for (int i = 0; i < STRIPS; ++i) {
         float t = ((float(i) + 0.5) / float(STRIPS) - 0.5) * PI;
         float x = diskRadius * sin(t);
-        float h = diskRadius * cos(t);
+        float w = diskRadius * cos(t);   // the strip's width, dx = R cos t dt
+        float h = w + halfLength;
         float dx = (x - p.x) * inv;
         float across = exp(-0.5 * dx * dx) * inv * 0.39894228;
         float band = 0.5 * (erfApprox((h - p.y) * inv * 0.70710678) - erfApprox((-h - p.y) * inv * 0.70710678));
-        value += across * band * h;
+        value += across * band * w;
     }
     value *= PI / float(STRIPS);
     fragColor = vec4(color.rgb * (strength * clamp(value, 0.0, 1.0)), 0.0) * qt_Opacity;

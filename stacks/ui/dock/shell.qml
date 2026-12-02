@@ -774,6 +774,8 @@ Scope {
                         track: visibility.bounceOffset
                         slide: visibility.offset
                         dragging: drag.dragKey === tileKey
+                        // The separator a dock menu was opened on, while it is open.
+                        lit: group.kind === "separator" && menus.menu !== null && menus.menu.sepId === group.id
                         dropMark: externalDrop.active
                         stackClose: group.kind === "folder" && popups.stackPin === group.id
                         probe: backdropProbe

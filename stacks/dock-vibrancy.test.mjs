@@ -3,7 +3,7 @@ import test from 'node:test';
 import {
   BACKDROP_STEP, DARK_FROM, DARK_INACTIVE, LIGHT_BELOW, LIGHT_PER_ALPHA, REFERENCE_BACKDROP, darkDotAlpha,
   nextBackdrop, nextDark,
-  plusDarkerAlpha, vibrantLift,
+  plusDarkerAlpha, separatorLift, vibrantLift,
 } from './ui/dock/lib/vibrancy.mjs';
 
 const over = (white, d) => white + d * (1 - white);
@@ -14,6 +14,14 @@ test('each vibrant element matches its old white at the reference plate', () => 
     const lift = vibrantLift(white);
     assert.ok(Math.abs(vibrant(lift, REFERENCE_BACKDROP) - over(white, REFERENCE_BACKDROP)) < 1e-12);
   }
+});
+
+test('a lit separator brightens from its rest white to the active dot\'s', () => {
+  assert.equal(separatorLift(0), vibrantLift(0.22));
+  assert.equal(separatorLift(1), vibrantLift(1));
+  assert.ok(separatorLift(0.5) > separatorLift(0) && separatorLift(0.5) < separatorLift(1));
+  assert.equal(separatorLift(undefined), separatorLift(0));
+  assert.equal(separatorLift(3), separatorLift(1));
 });
 
 test('vibrancy lets the backdrop through: brighter over light, dimmer over dark', () => {

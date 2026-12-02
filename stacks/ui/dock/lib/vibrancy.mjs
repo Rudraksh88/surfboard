@@ -20,6 +20,16 @@ export function vibrantLift(white, backdrop = REFERENCE_BACKDROP) {
   return w * (1 - d) / (1 - d / LIGHT_PER_ALPHA);
 }
 
+// The separator's line: as bright as white at 0.22 at rest, and lit (`lit`
+// 0..1, while its menu is open or it is dragged) to the active dot's white.
+export const SEPARATOR_WHITE = 0.22;
+export const SEPARATOR_LIT_WHITE = 1;
+
+export function separatorLift(lit) {
+  const t = Math.min(1, Math.max(0, Number(lit) || 0));
+  return vibrantLift(SEPARATOR_WHITE + t * (SEPARATOR_LIT_WHITE - SEPARATOR_WHITE));
+}
+
 // Over a light backdrop the dots and separator turn plus-darker instead
 // (docs/adaptive-dots.md). Better Blur DX's backdrop probe reads the blurred
 // plate behind them as luma 0..1. At 0.5 the active dot's light and dark

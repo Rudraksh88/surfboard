@@ -56,6 +56,11 @@ Item {
         restingRaster = growth <= (restingRaster ? 1 : 0.5);
     }
     readonly property bool separator: group.kind === "separator"
+    // A separator whose dock menu is open lights up (SeparatorLine), easing
+    // as the active dot's colour does.
+    property bool lit: false
+    property real litness: lit ? 1 : 0
+    Behavior on litness { enabled: tile.startupDone; NumberAnimation { duration: 220; easing.type: Easing.Bezier; easing.bezierCurve: [0.25, 0.1, 0.25, 1, 1, 1] } }
     // An external drop's slot (no art; its mark while the drag is over).
     readonly property bool placeholder: Boolean(group.placeholder)
     property bool dropMark: false
@@ -132,20 +137,14 @@ Item {
     // Separator: a 2 px line, 0.8 of BASE, centred in the box. It springs in
     // at startup with the icons, about its centre. Vibrant light, as bright as
     // the white at 0.22 it replaces over the reference plate (lib/vibrancy.mjs).
-    Item {
+    SeparatorLine {
         id: line
         visible: tile.separator && !tile.dragging
         anchors.centerIn: parent
-        width: 2
         height: tile.geometry.base * tile.fit * 0.8
-        VibrantRect {
-            rectWidth: line.width
-            rectHeight: line.height
-            cornerRadius: line.width / 2
-            lift: Vibrancy.vibrantLift(0.22)
-            darkness: lineMark.darkness
-            darkAlpha: Vibrancy.plusDarkerAlpha(lift, lineMark.backdrop)
-        }
+        lit: tile.litness
+        darkness: lineMark.darkness
+        backdrop: lineMark.backdrop
         BackdropMark {
             id: lineMark
             probe: tile.separator ? tile.probe : null

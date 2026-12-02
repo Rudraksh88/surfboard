@@ -21,6 +21,8 @@ Scope {
     property var tasks: []
     property var appMeta: ({})
     property var desktops: []
+    // Running activities (src/activities.rs): { id, name, icon, current }.
+    property var activities: []
     property var layoutSettings: ({})
     property var surfaceSettings: ({})
     property var behaviorSettings: ({})
@@ -278,6 +280,7 @@ Scope {
         setTasks: list => { dock.tasks = list || []; },
         setAppMeta: meta => { dock.appMeta = Object.assign({}, dock.appMeta, meta || {}); },
         setDesktops: list => { dock.desktops = Array.isArray(list) ? list : []; },
+        setActivities: list => { dock.activities = Array.isArray(list) ? list : []; },
         setPlayers: list => { menus.players = Array.isArray(list) ? list : []; },
         setPlaces: list => { menus.places = Array.isArray(list) ? list : []; },
         setLayoutSettings: settings => { dock.layoutSettings = settings || {}; dock.layoutReceived = true; },

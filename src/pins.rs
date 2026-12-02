@@ -256,6 +256,8 @@ pub struct TaskDto<'a> {
     pub vd_changeable: bool,
     /// Virtual-desktop ids the window is on (empty = all desktops).
     pub desktops: &'a [String],
+    /// Activity ids the window is on (empty = all activities).
+    pub activities: &'a [String],
     pub matched_pin_id: Option<&'a str>,
 }
 
@@ -293,6 +295,7 @@ impl<'a> TaskDto<'a> {
             resizable: has(STATE_RESIZABLE),
             vd_changeable: has(STATE_VD_CHANGEABLE),
             desktops: &task.desktops,
+            activities: &task.activities,
             matched_pin_id: matcher.matched_pin_id(task),
         }
     }
@@ -1080,6 +1083,7 @@ mod tests {
             fullscreen_above_dock: false,
             state: 0,
             desktops: Vec::new(),
+            activities: Vec::new(),
             geometry: crate::wl::WindowGeometry::default(),
         }
     }

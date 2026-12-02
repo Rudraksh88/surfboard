@@ -159,6 +159,7 @@ mod tests {
             fullscreen_above_dock: false,
             state: 0,
             desktops: Vec::new(),
+            activities: Vec::new(),
             geometry: WindowGeometry {
                 x: rect.x,
                 y: rect.y,

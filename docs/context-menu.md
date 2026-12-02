@@ -438,6 +438,31 @@ render only for single-window tiles (group-ambiguity decision).
   `virtual_desktop_left` argument `is` (typo), so the generated Rust event field
   may not be called `id`. Match the generated binding, not the intended spelling.
 
+## Desktops and Show in Activities, as KWin's titlebar menu (2026-12-02)
+
+The user asked for the titlebar menu's options (KWin `useractions.cpp`), so
+"Move to Desktop" became **Desktops**: All Desktops ✓, a checkbox per desktop
+the window is on (`windowtoggledesktop`: enter or leave that one; off its last
+desktop KWin puts it on all), "Move to *name*" per desktop (the old
+exclusive move, `windowdesktop`), then Add to New Desktop and Move to New
+Desktop (`windownewdesktop`, the latter with `leave`: the new desktop is
+entered first, then the window's others are left).
+
+**Show in Activities** follows it, as in KWin only while two or more
+activities run: All Activities ✓, then a checkbox per running activity with
+its icon. A window with no activity is on all of them (protocol). Per-window
+activities come from `activity_entered`/`activity_left` (`wl::Task.activities`,
+`TaskDto.activities`); `windowactivity` enters or leaves one,
+`windowallactivities` leaves them all (on) or enters the current one (off),
+both only on window objects of version 14 or later. The list of activities
+is not in the Wayland protocol: `src/activities.rs` reads kactivitymanagerd
+(`org.kde.ActivityManager`, `/ActivityManager/Activities`,
+`ListActivitiesWithInformation` + `CurrentActivity`) on its own session-bus
+thread and re-reads on any of its signals or a restart of the service;
+running ones only (state 2), pushed as `setActivities` and resent on Ready.
+Its reply is `a(ssssi)` on Plasma 6.8 although introspection says
+`a(ssssii)`; both decode.
+
 ## Slice 3 — MPRIS media controls ✅ DONE (2026-07-10, live-verified on real players)
 
 Shipped as designed below (first new Rust dep: `zbus` 5, blocking API).
@@ -699,7 +724,8 @@ joined `sameDisplayTile` so a late meta arrival can't strand a stale tile.
 - **Shade** (X11-only; plasmoid hides it on Wayland too).
 - **No Titlebar / Hide from Screencast** (state bits beyond our bound protocol
   version's XML; revisit on a protocol bump).
-- **Activities** (protocol supports since 14; niche — add only on demand).
+- ~~**Activities**~~ — added on demand 2026-12-02 (below, "Desktops and
+  Show in Activities").
 - **Allow grouping** (grouping is our own model, not KWin's).
 - **Menu as xdg-popup** — decided against (ROADMAP Notes): stays a
   layer-window helper.

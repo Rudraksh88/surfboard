@@ -80,7 +80,7 @@ QtObject {
                 arrowOffsetX: Number.isFinite(live) ? live : anchor.offsetX,
                 name: current.name,
                 items: MenuSpec.appMenuItems(current, {
-                    desktops: dock.desktops, players: players, places: places, recents: recents,
+                    desktops: dock.desktops, activities: dock.activities, players: players, places: places, recents: recents,
                     menuSettings: menuSettings, stackDefaults: stackDefaults
                 })
             }) });
@@ -250,7 +250,7 @@ QtObject {
             for (const w of currentWindows) if (!w.minimized && w.minimizable !== false) send({ type: "minimize", uuid: w.uuid });
         } else if (id === "close") {
             for (const w of currentWindows) if (w.closeable !== false) send({ type: "close", uuid: w.uuid });
-        } else if (id.startsWith("vd:") || id.startsWith("win:")) {
+        } else if (id.startsWith("vd:") || id.startsWith("act:") || id.startsWith("win:")) {
             windowControl(id, currentWindow);
         } else if (id === "pin:rename" || id === "pin:icon") {
             if (currentPin) {
@@ -270,20 +270,32 @@ QtObject {
         }
     }
 
-    // Single-window controls and Move to Desktop, on the window the menu was
-    // composed for.
+    // Single-window controls, Desktops and Show in Activities, on the window
+    // the menu was composed for.
     function windowControl(id, w) {
         if (!w) return;
         const send = message => dock.send(message);
+        const desktops = w.on_all_desktops ? [] : w.desktops || [];
         if (id === "vd:all") {
             const current = dock.desktops.find(d => d.current);
             send({ type: "windowalldesktops", uuid: w.uuid, on: !w.on_all_desktops,
                    desktop: current ? current.id : null, leave: w.desktops || [] });
-        } else if (id === "vd:new") {
-            send({ type: "windownewdesktop", uuid: w.uuid });
-        } else if (id.startsWith("vd:")) {
-            const desktop = id.slice("vd:".length);
+        } else if (id === "vd:addnew" || id === "vd:movenew") {
+            send({ type: "windownewdesktop", uuid: w.uuid, leave: id === "vd:movenew" ? desktops : [] });
+        } else if (id.startsWith("vd:on:")) {
+            const desktop = id.slice("vd:on:".length);
+            send({ type: "windowtoggledesktop", uuid: w.uuid, desktop: desktop, on: !desktops.includes(desktop) });
+        } else if (id.startsWith("vd:to:")) {
+            const desktop = id.slice("vd:to:".length);
             send({ type: "windowdesktop", uuid: w.uuid, desktop: desktop, leave: (w.desktops || []).filter(d => d !== desktop) });
+        } else if (id === "act:all") {
+            const current = dock.activities.find(a => a.current);
+            const activities = w.activities || [];
+            send({ type: "windowallactivities", uuid: w.uuid, on: activities.length > 0,
+                   activity: current ? current.id : null, leave: activities });
+        } else if (id.startsWith("act:on:")) {
+            const activity = id.slice("act:on:".length);
+            send({ type: "windowactivity", uuid: w.uuid, activity: activity, on: !(w.activities || []).includes(activity) });
         } else if (id === "win:move") {
             send({ type: "windowmove", uuid: w.uuid });
         } else if (id === "win:resize") {

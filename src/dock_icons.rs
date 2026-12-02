@@ -400,6 +400,7 @@ pub(crate) mod tests {
                     fullscreen_above_dock: false,
                     state: 0,
                     desktops: Vec::new(),
+                    activities: Vec::new(),
                     geometry: crate::wl::WindowGeometry::default(),
                 };
                 resolver.enrich(&task).icon

@@ -1,3 +1,4 @@
+mod activities;
 mod apps;
 mod bridge;
 mod config;
@@ -343,6 +344,7 @@ fn main() -> ExitCode {
                 fullscreen_above_dock: false,
                 state: 0,
                 desktops: Vec::new(),
+                activities: Vec::new(),
                 geometry: wl::WindowGeometry::default(),
             };
             let u = r.enrich(&t);
@@ -724,6 +726,8 @@ fn build_dock() {
     // (change-only pushes are lost if they land before window.__dock exists).
     let mpris_conn = mpris::connect();
     let last_players_json: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    // Running activities for Show in Activities (src/activities.rs), resent on Ready.
+    let last_activities_json: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
     // Places/Devices (slice 4): global list, change-driven (xbel file monitor +
     // mount signals), resent on Ready like desktops/players.
     let last_places_json: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
@@ -1020,6 +1024,7 @@ fn build_dock() {
         let surface_preview_tx = surface_preview_tx.clone();
         let mpris_conn = mpris_conn.clone();
         let last_players_json = last_players_json.clone();
+        let last_activities_json = last_activities_json.clone();
         let last_places_json = last_places_json.clone();
         let recent_request_tx = recent_request_tx.clone();
         let visibility_manager = visibility_manager.clone();
@@ -1128,6 +1133,10 @@ fn build_dock() {
                     let players_json = last_players_json.borrow();
                     if !players_json.is_empty() {
                         push_players(&webview, &players_json);
+                    }
+                    let activities_json = last_activities_json.borrow();
+                    if !activities_json.is_empty() {
+                        push_activities(&webview, &activities_json);
                     }
                     let places_json = last_places_json.borrow();
                     if !places_json.is_empty() {
@@ -1637,7 +1646,10 @@ fn build_dock() {
                 | bridge::Command::WindowResize { .. }
                 | bridge::Command::WindowDesktop { .. }
                 | bridge::Command::WindowAllDesktops { .. }
-                | bridge::Command::WindowNewDesktop { .. } => {
+                | bridge::Command::WindowNewDesktop { .. }
+                | bridge::Command::WindowToggleDesktop { .. }
+                | bridge::Command::WindowActivity { .. }
+                | bridge::Command::WindowAllActivities { .. } => {
                     dismiss_native_menu(&menu_helper);
                     if let Some(conn) = &conn {
                         bridge::control(&cmd, &proxies.borrow(), conn);
@@ -1673,6 +1685,23 @@ fn build_dock() {
         refresh();
         // process-lifetime monitors; dropping them would silence the watch
         std::mem::forget(places::watch(refresh));
+    }
+
+    // Rust -> dock: the running activities, pushed when they change.
+    {
+        let (atx, arx) = async_channel::unbounded::<Vec<activities::Activity>>();
+        activities::spawn(atx);
+        let webview = webview.clone();
+        let last_activities_json = last_activities_json.clone();
+        rt::spawn(async move {
+            while let Ok(list) = arx.recv().await {
+                let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
+                if *last_activities_json.borrow() != json {
+                    *last_activities_json.borrow_mut() = json.clone();
+                    push_activities(&webview, &json);
+                }
+            }
+        });
     }
 
     // Rust -> dock: stream MPRIS player snapshots from the D-Bus thread. The
@@ -1760,7 +1789,7 @@ fn build_dock() {
                     .collect();
                 drop(map);
 
-                // Virtual-desktop list for the menu's "Move to Desktop" —
+                // Virtual-desktop list for the menu's Desktops submenu —
                 // pushed only when it actually changes (rename/add/remove/switch).
                 let desktops_json =
                     serde_json::to_string(&snapshot.desktops).unwrap_or_else(|_| "[]".into());
@@ -1916,6 +1945,11 @@ fn push_tasks(webview: &DockView, json: &str) {
 /// Push the virtual-desktop list used by the context menu's Move-to-Desktop section.
 fn push_desktops(webview: &DockView, json: &str) {
     webview.call("setDesktops", &json);
+}
+
+/// Push the running activities used by the context menu's Show in Activities.
+fn push_activities(webview: &DockView, json: &str) {
+    webview.call("setActivities", &json);
 }
 
 /// Push the MPRIS player list used by the context menu's media section.

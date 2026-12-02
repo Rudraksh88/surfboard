@@ -330,14 +330,14 @@ const findSub = (items, label) => items.find((i) => i.label === label && i.items
 test('window controls appear only for single-window tiles', () => {
   const single = appMenuItems(group({ windows: [ctlWin()] }), desktopsCtx);
   assert.ok(findSub(single, 'More'));
-  assert.ok(findSub(single, 'Move to Desktop'));
+  assert.ok(findSub(single, 'Desktops'));
 
   const multi = appMenuItems(
     group({ windows: [ctlWin(), ctlWin({ uuid: 'w2' })] }),
     desktopsCtx,
   );
   assert.ok(!findSub(multi, 'More'));
-  assert.ok(!findSub(multi, 'Move to Desktop'));
+  assert.ok(!findSub(multi, 'Desktops'));
 });
 
 test('More submenu reflects state and gates on capabilities', () => {
@@ -349,38 +349,101 @@ test('More submenu reflects state and gates on capabilities', () => {
   assert.ok(by('win:resize').disabled);
 });
 
-test('Move to Desktop lists desktops with the current one radioed', () => {
-  const sub = findSub(
-    appMenuItems(group({ windows: [ctlWin()] }), desktopsCtx),
-    'Move to Desktop',
-  ).items;
+test('Desktops is laid out as KWin\'s titlebar menu', () => {
+  const sub = findSub(appMenuItems(group({ windows: [ctlWin()] }), desktopsCtx), 'Desktops').items;
+  assert.deepEqual(
+    sub.map((i) => [i.type ?? i.id, i.label]),
+    [
+      ['vd:all', 'All Desktops'],
+      ['sep', undefined],
+      ['vd:on:d1', 'Desktop 1'],
+      ['vd:on:d2', 'Desktop 2'], // unnamed -> positional fallback
+      ['sep', undefined],
+      ['vd:to:d1', 'Move to Desktop 1'],
+      ['vd:to:d2', 'Move to Desktop 2'],
+      ['sep', undefined],
+      ['vd:addnew', 'Add to New Desktop'],
+      ['vd:movenew', 'Move to New Desktop'],
+    ],
+  );
   const by = (id) => sub.find((i) => i.id === id);
   assert.equal(by('vd:all').checked, false);
-  assert.equal(by('vd:d1').checked, false);
-  assert.equal(by('vd:d2').checked, true); // window is on d2
-  assert.equal(by('vd:d2').label, 'Desktop 2'); // unnamed -> positional fallback
-  assert.ok(by('vd:new'));
+  // checkboxes, one per desktop the window is on
+  assert.ok(sub.filter((i) => i.id?.startsWith('vd:on:')).every((i) => i.checkable && !i.radio));
+  assert.equal(by('vd:on:d1').checked, false);
+  assert.equal(by('vd:on:d2').checked, true); // window is on d2
+  assert.ok(sub.filter((i) => i.id?.startsWith('vd:to:')).every((i) => !i.checkable));
 });
 
-test('on-all-desktops window: All Desktops checked, no per-desktop radio checked', () => {
+test('a window on several desktops has each of them checked', () => {
+  const sub = findSub(
+    appMenuItems(group({ windows: [ctlWin({ desktops: ['d1', 'd2'] })] }), desktopsCtx),
+    'Desktops',
+  ).items;
+  assert.ok(sub.find((i) => i.id === 'vd:on:d1').checked);
+  assert.ok(sub.find((i) => i.id === 'vd:on:d2').checked);
+});
+
+test('on-all-desktops window: All Desktops checked, no desktop checked', () => {
   const sub = findSub(
     appMenuItems(group({ windows: [ctlWin({ on_all_desktops: true, desktops: [] })] }), desktopsCtx),
-    'Move to Desktop',
+    'Desktops',
   ).items;
   assert.equal(sub.find((i) => i.id === 'vd:all').checked, true);
-  assert.ok(sub.filter((i) => i.radio === 'vd').every((i) => !i.checked));
+  assert.ok(sub.filter((i) => i.id?.startsWith('vd:on:')).every((i) => !i.checked));
 });
 
-test('Move to Desktop hidden without capability or desktop list', () => {
+test('Desktops hidden without capability or desktop list', () => {
   const noCap = appMenuItems(
     group({ windows: [ctlWin({ vd_changeable: false })] }),
     desktopsCtx,
   );
-  assert.ok(!findSub(noCap, 'Move to Desktop'));
+  assert.ok(!findSub(noCap, 'Desktops'));
   assert.ok(findSub(noCap, 'More')); // More still there
 
   const noList = appMenuItems(group({ windows: [ctlWin()] }), { desktops: [] });
-  assert.ok(!findSub(noList, 'Move to Desktop'));
+  assert.ok(!findSub(noList, 'Desktops'));
+});
+
+const activitiesCtx = {
+  ...desktopsCtx,
+  activities: [
+    { id: 'a1', name: 'Default', icon: 'preferences-desktop-activities', current: true },
+    { id: 'a2', name: 'Demo', icon: '', current: false },
+  ],
+};
+
+test('Show in Activities follows Desktops, with the window\'s activities checked', () => {
+  const items = appMenuItems(group({ windows: [ctlWin({ activities: ['a2'] })] }), activitiesCtx);
+  const labels = items.filter((i) => i.items).map((i) => i.label);
+  assert.deepEqual(labels.slice(labels.indexOf('Desktops'), labels.indexOf('Desktops') + 2), ['Desktops', 'Show in Activities']);
+  const sub = findSub(items, 'Show in Activities').items;
+  assert.deepEqual(
+    sub.map((i) => [i.type ?? i.id, i.label, i.checked]),
+    [
+      ['act:all', 'All Activities', false],
+      ['sep', undefined, undefined],
+      ['act:on:a1', 'Default', false],
+      ['act:on:a2', 'Demo', true],
+    ],
+  );
+  assert.equal(sub.find((i) => i.id === 'act:on:a1').icon, 'preferences-desktop-activities');
+  assert.equal(sub.find((i) => i.id === 'act:on:a2').icon, undefined);
+  assert.ok(sub.filter((i) => i.id?.startsWith('act:')).every((i) => i.checkable));
+});
+
+test('a window on no activity is on all of them', () => {
+  const sub = findSub(appMenuItems(group({ windows: [ctlWin({ activities: [] })] }), activitiesCtx), 'Show in Activities').items;
+  assert.equal(sub.find((i) => i.id === 'act:all').checked, true);
+  assert.ok(sub.filter((i) => i.id?.startsWith('act:on:')).every((i) => !i.checked));
+});
+
+test('Show in Activities only with two or more running activities', () => {
+  const one = { ...desktopsCtx, activities: activitiesCtx.activities.slice(0, 1) };
+  assert.ok(!findSub(appMenuItems(group({ windows: [ctlWin()] }), one), 'Show in Activities'));
+  assert.ok(!findSub(appMenuItems(group({ windows: [ctlWin()] }), desktopsCtx), 'Show in Activities'));
+  const multi = group({ windows: [ctlWin(), ctlWin({ uuid: 'w2' })] });
+  assert.ok(!findSub(appMenuItems(multi, activitiesCtx), 'Show in Activities'));
 });
 
 // --- MPRIS media controls (slice 3) ---

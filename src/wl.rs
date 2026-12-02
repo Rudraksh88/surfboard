@@ -128,6 +128,8 @@ pub struct Task {
     pub state: u32,
     /// Virtual-desktop ids the window is on (protocol: empty = all desktops).
     pub desktops: Vec<String>,
+    /// Activity ids the window is on (protocol: empty = all activities).
+    pub activities: Vec<String>,
     /// Decoration-inclusive compositor geometry in global logical pixels.
     pub geometry: WindowGeometry,
 }
@@ -141,7 +143,7 @@ pub struct WindowGeometry {
 }
 
 /// A virtual desktop (org_kde_plasma_virtual_desktop_management), for the
-/// context menu's "Move to Desktop" list.
+/// context menu's Desktops submenu.
 #[derive(Clone, serde::Serialize)]
 pub struct Desktop {
     pub id: String,
@@ -170,6 +172,7 @@ struct WinEntry {
     process: crate::process::Identity,
     state: u32,
     desktops: Vec<String>,
+    activities: Vec<String>,
     geometry: WindowGeometry,
     parent_uuid: Option<String>,
     // AppIdChanged can arrive before StateChanged. Until the state is known, a
@@ -267,7 +270,7 @@ fn run(
     // v13+ gives get_window_by_uuid + window_with_uuid
     let _mgmt: OrgKdePlasmaWindowManagement = globals.bind(&qh, 13..=18, ())?;
     // Best-effort: without it the desktop list stays empty and the menu's
-    // "Move to Desktop" section is simply absent.
+    // Desktops submenu is simply absent.
     let _vd_mgmt: Option<OrgKdePlasmaVirtualDesktopManagement> = globals.bind(&qh, 1..=2, ()).ok();
 
     let mut state = AppData {
@@ -356,6 +359,7 @@ fn snapshot(state: &AppData) -> Snapshot {
                     ),
                     state: e.state,
                     desktops: e.desktops.clone(),
+                    activities: e.activities.clone(),
                     geometry: e.geometry,
                 },
                 e.proxy.clone(),
@@ -492,6 +496,7 @@ impl Dispatch<OrgKdePlasmaWindowManagement, ()> for AppData {
                     process: crate::process::Identity::default(),
                     state: 0,
                     desktops: Vec::new(),
+                    activities: Vec::new(),
                     geometry: WindowGeometry::default(),
                     parent_uuid: None,
                     state_known: false,
@@ -561,6 +566,18 @@ impl Dispatch<OrgKdePlasmaWindow, WinUData> for AppData {
                     e.desktops.retain(|d| d != &is);
                 }
             }
+            Event::ActivityEntered { id } => {
+                if let Some(e) = state.map.get_mut(&data.uuid) {
+                    if !e.activities.contains(&id) {
+                        e.activities.push(id);
+                    }
+                }
+            }
+            Event::ActivityLeft { id } => {
+                if let Some(e) = state.map.get_mut(&data.uuid) {
+                    e.activities.retain(|a| a != &id);
+                }
+            }
             Event::Geometry {
                 x,
                 y,
@@ -588,7 +605,7 @@ impl Dispatch<OrgKdePlasmaWindow, WinUData> for AppData {
 
 // --- virtual desktops: the management global announces desktops; each desktop
 // object then streams its id/name/active state. Feeds the snapshot's desktop
-// list for the context menu's "Move to Desktop". ---
+// list for the context menu's Desktops submenu. ---
 impl Dispatch<OrgKdePlasmaVirtualDesktopManagement, ()> for AppData {
     fn event(
         state: &mut Self,

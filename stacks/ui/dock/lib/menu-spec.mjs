@@ -239,33 +239,57 @@ function pinSection(g) {
   return [...items, ...presentationItems(g)];
 }
 
-// Window controls + Move to Desktop (context-menu slice 2). Per-window
-// sections, so single-window tiles only — multi-window groups keep bulk
-// actions until the task-thumbnail popup gives per-window control
+// Window controls, Desktops and Show in Activities (context-menu slice 2).
+// Per-window sections, so single-window tiles only — multi-window groups keep
+// bulk actions until the task-thumbnail popup gives per-window control
 // (docs/context-menu.md, group-ambiguity decision).
 function windowSection(g, ctx) {
   if (g.windows.length !== 1) return [];
   const w = g.windows[0];
   const items = [];
 
+  // As KWin's titlebar menu: the desktops the window is on as checkboxes,
+  // then a move to each (onto that one alone), then a new desktop to add it
+  // to or move it to.
   const desktops = ctx?.desktops ?? [];
   if (w.vd_changeable && desktops.length > 0) {
-    const sub = [
-      { id: 'vd:all', label: 'All Desktops', checkable: true, checked: Boolean(w.on_all_desktops) },
-      { type: 'sep' },
-    ];
-    for (let i = 0; i < desktops.length; i++) {
-      const d = desktops[i];
-      sub.push({
-        id: `vd:${d.id}`,
-        label: d.name || `Desktop ${i + 1}`,
-        radio: 'vd',
-        checked: !w.on_all_desktops && (w.desktops ?? []).includes(d.id),
-      });
-    }
-    sub.push({ type: 'sep' });
-    sub.push({ id: 'vd:new', label: 'New Desktop' });
-    items.push({ label: 'Move to Desktop', items: sub });
+    const onAll = Boolean(w.on_all_desktops);
+    const on = new Set(onAll ? [] : w.desktops ?? []);
+    const name = (d, i) => d.name || `Desktop ${i + 1}`;
+    items.push({
+      label: 'Desktops',
+      items: [
+        { id: 'vd:all', label: 'All Desktops', checkable: true, checked: onAll },
+        { type: 'sep' },
+        ...desktops.map((d, i) => ({ id: `vd:on:${d.id}`, label: name(d, i), checkable: true, checked: on.has(d.id) })),
+        { type: 'sep' },
+        ...desktops.map((d, i) => ({ id: `vd:to:${d.id}`, label: `Move to ${name(d, i)}` })),
+        { type: 'sep' },
+        { id: 'vd:addnew', label: 'Add to New Desktop' },
+        { id: 'vd:movenew', label: 'Move to New Desktop' },
+      ],
+    });
+  }
+
+  // KWin's Show in Activities, there only while two or more are running. A
+  // window on no activity is on all of them.
+  const activities = ctx?.activities ?? [];
+  if (activities.length > 1) {
+    const on = new Set(w.activities ?? []);
+    items.push({
+      label: 'Show in Activities',
+      items: [
+        { id: 'act:all', label: 'All Activities', checkable: true, checked: on.size === 0 },
+        { type: 'sep' },
+        ...activities.map((a) => ({
+          id: `act:on:${a.id}`,
+          label: a.name || 'Activity',
+          icon: a.icon || undefined,
+          checkable: true,
+          checked: on.has(a.id),
+        })),
+      ],
+    });
   }
 
   // capability-gated like the plasmoid (IsMovable/IsResizable/...); states the
@@ -306,7 +330,7 @@ function bulkSection(g) {
 // where sections overlap: windows, media, launch, places, recents,
 // pin management, window controls, bulk actions.
 // `ctx` carries provider-fed data from App.svelte:
-// { desktops, players, places, recents, menuSettings, stackDefaults }.
+// { desktops, activities, players, places, recents, menuSettings, stackDefaults }.
 export function appMenuItems(g, ctx = {}) {
   if (g.kind === 'folder') return folderMenuItems(g, ctx.stackDefaults, presentationItems(g));
   const sections = [

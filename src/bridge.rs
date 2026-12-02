@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use wayland_client::Connection;
+use wayland_client::{Connection, Proxy};
 use wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_window::OrgKdePlasmaWindow;
 
 use crate::wl::{
@@ -245,9 +245,36 @@ pub enum Command {
         #[serde(default)]
         leave: Vec<String>,
     },
-    /// Create a new virtual desktop and move the window to it (KWin consents).
+    /// Create a new virtual desktop and add the window to it (KWin consents);
+    /// with `leave` (the window's other desktops) it moves there instead.
     WindowNewDesktop {
         uuid: String,
+        #[serde(default)]
+        leave: Vec<String>,
+    },
+    /// Add the window to `desktop` or take it off (the titlebar menu's
+    /// per-desktop checkbox). Off its last desktop, KWin puts it on all.
+    WindowToggleDesktop {
+        uuid: String,
+        desktop: String,
+        on: bool,
+    },
+    /// Put the window on `activity` or take it off (Show in Activities). Off
+    /// its last activity, the window is on all of them.
+    WindowActivity {
+        uuid: String,
+        activity: String,
+        on: bool,
+    },
+    /// Put the window on all activities (leave every one in `leave`, the
+    /// window's activities), or only on `activity` (the current one).
+    WindowAllActivities {
+        uuid: String,
+        on: bool,
+        #[serde(default)]
+        activity: Option<String>,
+        #[serde(default)]
+        leave: Vec<String>,
     },
     /// Media verb for an MPRIS player (context-menu slice 3): `player` is the
     /// well-known org.mpris.MediaPlayer2.* bus name from the setPlayers push,
@@ -481,6 +508,9 @@ pub fn parse_settings(raw: &str) -> Option<SettingsCommand> {
     }
 }
 
+/// org_kde_plasma_window's first version with activity requests and events.
+const ACTIVITIES_SINCE: u32 = 14;
+
 /// Apply a window-control command against the live proxies, then flush.
 pub fn control(cmd: &Command, proxies: &HashMap<String, OrgKdePlasmaWindow>, conn: &Connection) {
     match cmd {
@@ -559,10 +589,50 @@ pub fn control(cmd: &Command, proxies: &HashMap<String, OrgKdePlasmaWindow>, con
                 }
             }
         }
-        Command::WindowNewDesktop { uuid } => {
+        Command::WindowNewDesktop { uuid, leave } => {
             if let Some(w) = proxies.get(uuid) {
                 w.set_state(STATE_ON_ALL_DESKTOPS, 0);
                 w.request_enter_new_virtual_desktop();
+                // Entered first, so the window never runs out of desktops.
+                for id in leave {
+                    w.request_leave_virtual_desktop(id.clone());
+                }
+            }
+        }
+        Command::WindowToggleDesktop { uuid, desktop, on } => {
+            if let Some(w) = proxies.get(uuid) {
+                if *on {
+                    w.set_state(STATE_ON_ALL_DESKTOPS, 0);
+                    w.request_enter_virtual_desktop(desktop.clone());
+                } else {
+                    w.request_leave_virtual_desktop(desktop.clone());
+                }
+            }
+        }
+        // Activity requests came with version 14 of the window interface.
+        Command::WindowActivity { uuid, activity, on } => {
+            if let Some(w) = proxies.get(uuid).filter(|w| w.version() >= ACTIVITIES_SINCE) {
+                if *on {
+                    w.request_enter_activity(activity.clone());
+                } else {
+                    w.request_leave_activity(activity.clone());
+                }
+            }
+        }
+        Command::WindowAllActivities {
+            uuid,
+            on,
+            activity,
+            leave,
+        } => {
+            if let Some(w) = proxies.get(uuid).filter(|w| w.version() >= ACTIVITIES_SINCE) {
+                if *on {
+                    for id in leave {
+                        w.request_leave_activity(id.clone());
+                    }
+                } else if let Some(id) = activity {
+                    w.request_enter_activity(id.clone());
+                }
             }
         }
         _ => {}
@@ -880,6 +950,26 @@ mod tests {
         assert!(matches!(
             parse(r#"{"type":"quitsurfboard"}"#),
             Some(Command::QuitSurfboard)
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"windownewdesktop","uuid":"w"}"#),
+            Some(Command::WindowNewDesktop { uuid, leave }) if uuid == "w" && leave.is_empty()
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"windownewdesktop","uuid":"w","leave":["d1"]}"#),
+            Some(Command::WindowNewDesktop { leave, .. }) if leave == ["d1"]
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"windowtoggledesktop","uuid":"w","desktop":"d2","on":false}"#),
+            Some(Command::WindowToggleDesktop { desktop, on: false, .. }) if desktop == "d2"
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"windowactivity","uuid":"w","activity":"a","on":true}"#),
+            Some(Command::WindowActivity { activity, on: true, .. }) if activity == "a"
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"windowallactivities","uuid":"w","on":true,"leave":["a","b"]}"#),
+            Some(Command::WindowAllActivities { on: true, activity: None, leave, .. }) if leave == ["a", "b"]
         ));
         assert!(matches!(
             parse_settings(r#"{"type":"openurl","url":"https://example.com"}"#),

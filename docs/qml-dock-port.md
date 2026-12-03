@@ -3032,6 +3032,41 @@ Each tile's size reverses once in the enter-and-exit trace (shrink, then
 grow), where it reversed twice before. Tile motion and held shots are as
 before. Live, release 158 (user, 2026-12-03): the ease feels as before.
 
+## The fallback letter shook under the zoom — 2026-12-03
+
+User nit: an app with no icon gets the fallback tile, a translucent rounded
+square with the name's initial. While the zoom moved it, the initial
+visibly shook. As on the page, the square grew with the face and the letter
+kept its 20 px.
+
+**Measured** (parity rig step `letterzoom`, `VARIANT` `layout.max_zoom=2.2`,
+a window of an app with no icon; a temp diag logged the letter's and its
+square's centres in device px; run `letter-base1`): through a slow scrub,
+the letter's centre sat 0 to 1.5 device px off the square's centre, and it
+moved by up to 1.4 px (0.45 on average) between frames.
+
+**Cause:** the letter was centred with `anchors.centerIn`, which rounds to
+whole logical px (1.5 device px at 1.5). The square grows up from its
+bottom, so its centre moves smoothly, and the letter followed it in whole-px
+steps. It was also drawn with `NativeRendering`, which snaps glyphs to
+pixels.
+
+**Fix** (`DockTile.qml`): the letter tile is now drawn in the art, so the
+zoom scales it as it scales icon art: square, 12 px corners and letter. The
+user chose this over keeping the letter's size. The letter is centred
+explicitly, without rounding. It is drawn as outlines (`CurveRendering`,
+unhinted), as the badge's count is, so the scale keeps it sharp. It fades
+with the art when a stack opens. The cost is one glyph's outline geometry,
+built when the text changes. The zoom is a GPU transform, with no layout or
+glyph work per frame.
+
+**Measured after** (`letter-fix1`): the letter's centre is on the square's
+centre in every frame (0.00 device px), and the letter stays 0.225 of the
+square's width at every zoom. At rest the tile looks as before. At peak
+zoom the letter and the corners are scaled.
+
+**Live, release 159 (user, 2026-12-03):** "Perfect. On point."
+
 ## Risks and open questions
 
 - **SVG rasterizer differences** (resvg vs WebKit's Skia). The 512 px → 100–180 px

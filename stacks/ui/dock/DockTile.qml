@@ -264,26 +264,6 @@ Item {
                             width: hop.width
                             height: hop.height
 
-                            // No icon: a letter; its box grows with the face, its text not.
-                            Rectangle {
-                                anchors.fill: parent
-                                // Only without a usable icon, as the page's.
-                                visible: !tile.group.icon || raster.status === Image.Error
-                                opacity: tile.stackClose ? 0 : 1
-                                Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.Bezier; easing.bezierCurve: [0, 0, 0.58, 1, 1, 1] } }
-                                radius: 12
-                                color: Qt.rgba(1, 1, 1, 0.14)
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: ((tile.group.name || "").trim()[0] || "?").toUpperCase()
-                                    color: "white"
-                                    font.family: tile.fontFamily
-                                    font.pixelSize: 20
-                                    font.weight: Font.DemiBold
-                                    renderType: Text.NativeRendering
-                                }
-                            }
-
                             // Outside the art's scale so it maps 1:1: left edge on the device
                             // grid, bottom on the face's (already a device row).
                             Image {
@@ -318,6 +298,32 @@ Item {
                                     opacity: tile.stackClose ? 0 : 1
                                     Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.Bezier; easing.bezierCurve: [0, 0, 0.58, 1, 1, 1] } }
 
+                                    // No icon: a letter tile, scaled with the zoom as
+                                    // icon art is (the page grew its box and kept the
+                                    // letter's size; the anchored letter stepped by
+                                    // whole px as the box grew, and shook).
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        // Only without a usable icon, as the page's.
+                                        visible: !tile.group.icon || raster.status === Image.Error
+                                        radius: 12
+                                        color: Qt.rgba(1, 1, 1, 0.14)
+                                        // Explicit, not anchored: a centring anchor rounds
+                                        // to whole px. Drawn as outlines, so the zoom's
+                                        // scale keeps it sharp (as the badge's count);
+                                        // unhinted, so the metrics match the outlines.
+                                        Text {
+                                            x: (parent.width - width) / 2
+                                            y: (parent.height - height) / 2
+                                            text: ((tile.group.name || "").trim()[0] || "?").toUpperCase()
+                                            color: "white"
+                                            font.family: tile.fontFamily
+                                            font.pixelSize: 20
+                                            font.weight: Font.DemiBold
+                                            font.hintingPreference: Font.PreferNoHinting
+                                            renderType: Text.CurveRendering
+                                        }
+                                    }
                                     IconImage {
                                         id: raster
                                         anchors.fill: parent

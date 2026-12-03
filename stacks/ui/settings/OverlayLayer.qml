@@ -4,6 +4,9 @@ import "lib/window-frame.mjs" as Frame
 // Menus and the picker open above this dismissal catcher. Outside presses
 // still reach the content, except on the active anchor (which would reopen
 // its overlay on release) or where they would move or resize the window.
+// The catcher exists only while an overlay is open: a MouseArea carries a
+// cursor (the arrow), and even disabled it hid every cursor under it, the
+// resize edges' among them (2026-12-03, rig settingsresize bisect).
 Item {
     id: layer
 
@@ -12,7 +15,7 @@ Item {
 
     MouseArea {
         anchors.fill: parent
-        enabled: Overlays.open
+        visible: Overlays.open
         acceptedButtons: Qt.AllButtons
         onPressed: mouse => {
             const anchor = Overlays.current.anchor;

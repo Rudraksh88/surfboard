@@ -277,6 +277,15 @@ and tooltip.
 The dock remains visible while Settings is open so every change can be judged
 against the real surface immediately.
 
+### Window chrome notes (2026-12-03)
+
+- **Cursors:** a MouseArea carries a cursor (the arrow) even disabled, so a
+  full-window one on top hid the resize edges' cursors, the header's open hand
+  and the picker's crosshair; presses still resized. FocusKeeper's press
+  catcher is a PointHandler and OverlayLayer's exists only while an overlay is
+  open. Rig: iconglass step `settingsresize` (WAYLAND_DEBUG shows the shapes);
+  `surfboard-grid-rig/cursorprobe` is the minimal repro.
+
 ## Source of truth and reactive state flow
 
 The Rust host remains the only authoritative owner of persisted settings. The

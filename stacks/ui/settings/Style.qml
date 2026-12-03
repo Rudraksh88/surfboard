@@ -26,7 +26,8 @@ QtObject {
     readonly property color changed: "#5ac8fa"
 
     // Window
-    readonly property real windowRadius: 20
+    // a squircle at the dock plate's k (SettingsWindow.cornerK, src/settings_surface.rs)
+    readonly property real windowRadius: 22
     readonly property color shellFill: Qt.rgba(9 / 255, 10 / 255, 13 / 255, 0.46)
     readonly property real sidebarWidth: 250
     readonly property real topbarHeight: 76

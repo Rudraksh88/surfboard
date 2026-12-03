@@ -3,10 +3,11 @@ import Quickshell
 import "controls"
 import "sections"
 import "lib/settings-baseline.mjs" as Baseline
+import "lib/squircle.mjs" as Squircle
 
 // The Settings window (docs/qml-dock-port.md, slice 7): an undecorated
 // xdg-toplevel with the app id surfboard-settings-surface (the shell's
-// QS_APP_ID; Better Blur blurs it), rounded click-through corners, our own
+// QS_APP_ID; Better Blur blurs it), squircle click-through corners, our own
 // frame, and the page's layout. Size: the host's remembered one fitted to the
 // screen; only resizes begun from our frame are kept (zoom and maximize never
 // replace the restore size).
@@ -60,18 +61,58 @@ FloatingWindow {
     // already is. The zoom (vertical maximize) and tiles stay rounded.
     readonly property bool squared: maximized || fullscreen
     readonly property real cornerRadius: squared ? 0 : Style.windowRadius
+    // The corners are the dock plate's squircle: Better Blur RX masks this
+    // window's blur with the superellipse it matches to the plate's k (the
+    // host's override row, src/main.rs update_dock_blur_overrides).
+    readonly property real cornerK: {
+        const plate = config && config.surfaces ? config.surfaces.plate : null;
+        const k = plate ? Number(plate.k) : NaN;
+        return Number.isFinite(k) ? Math.max(Squircle.CIRCLE_K, Math.min(0.95, k)) : 0.8;
+    }
 
-    // the rounded input mask: corners click through (a full rect when square)
+    // The squircle input mask: corners click through (a full rect when
+    // square). Two straight bands and each corner's scanned rows
+    // (lib/squircle.mjs), mirrored; a resize moves them, a new radius or k
+    // makes them anew.
     mask: Region {
-        Region { x: window.cornerRadius; width: window.width - 2 * window.cornerRadius; height: window.height }
-        Region { y: window.cornerRadius; width: window.width; height: window.height - 2 * window.cornerRadius }
-        Region { shape: RegionShape.Ellipse; width: 2 * window.cornerRadius; height: 2 * window.cornerRadius }
-        Region { shape: RegionShape.Ellipse; x: window.width - 2 * window.cornerRadius
-            width: 2 * window.cornerRadius; height: 2 * window.cornerRadius }
-        Region { shape: RegionShape.Ellipse; y: window.height - 2 * window.cornerRadius
-            width: 2 * window.cornerRadius; height: 2 * window.cornerRadius }
-        Region { shape: RegionShape.Ellipse; x: window.width - 2 * window.cornerRadius
-            y: window.height - 2 * window.cornerRadius; width: 2 * window.cornerRadius; height: 2 * window.cornerRadius }
+        regions: [maskAcross, maskDown].concat(window.cornerRegions)
+    }
+    property Region maskAcross: Region {
+        x: window.cornerRadius
+        width: window.width - 2 * window.cornerRadius
+        height: window.height
+    }
+    property Region maskDown: Region {
+        y: window.cornerRadius
+        width: window.width
+        height: window.height - 2 * window.cornerRadius
+    }
+    property var cornerRegions: []
+    Instantiator {
+        model: {
+            const rows = Squircle.cornerSpans(window.cornerRadius, window.cornerK);
+            const out = [];
+            for (const corner of ["tl", "tr", "bl", "br"])
+                for (const row of rows) out.push({ corner: corner, x: row.x, y: row.y, w: row.width, h: row.height });
+            return out;
+        }
+        delegate: Region {
+            required property var modelData
+            readonly property bool east: modelData.corner === "tr" || modelData.corner === "br"
+            readonly property bool south: modelData.corner === "bl" || modelData.corner === "br"
+            x: east ? window.width - modelData.x - modelData.w : modelData.x
+            y: south ? window.height - modelData.y - modelData.h : modelData.y
+            width: modelData.w
+            height: modelData.h
+        }
+        onObjectAdded: (index, object) => {
+            const list = window.cornerRegions.slice();
+            list.splice(index, 0, object);
+            window.cornerRegions = list;
+        }
+        onObjectRemoved: (index, object) => {
+            window.cornerRegions = window.cornerRegions.filter(region => region !== object);
+        }
     }
 
     // user resizes: kept, and sent 300 ms after the last change
@@ -169,10 +210,11 @@ FloatingWindow {
             onPressedChanged: if (pressed) shell.forceActiveFocus()
         }
 
-        Rectangle {
+        SquircleShape {
             anchors.fill: parent
             radius: window.cornerRadius
-            color: Style.shellFill
+            k: window.cornerK
+            fillColor: Style.shellFill
         }
 
         Sidebar {
@@ -180,6 +222,7 @@ FloatingWindow {
             width: Style.sidebarWidth
             height: parent.height
             radius: window.cornerRadius
+            cornerK: window.cornerK
             selected: window.section
             changes: window.changes
             connected: window.host.snapshot !== null
@@ -195,6 +238,7 @@ FloatingWindow {
             width: parent.width - x
             height: parent.height
             radius: window.cornerRadius
+            cornerK: window.cornerK
             title: window.titles[window.section] || "Settings"
             connected: window.connected
             section: ({ appearance: appearance, layout: layoutPage, behavior: behaviorPage,
@@ -203,21 +247,21 @@ FloatingWindow {
         }
 
         // the double outline: a dark outer ring over a light inner hairline
-        Rectangle {
+        SquircleShape {
             visible: !window.squared
             anchors.fill: parent
             radius: Style.windowRadius
-            color: "transparent"
-            border.width: 2
-            border.color: Qt.rgba(1, 1, 1, 0.14)
+            k: window.cornerK
+            strokeWidth: 2
+            strokeColor: Qt.rgba(1, 1, 1, 0.14)
         }
-        Rectangle {
+        SquircleShape {
             visible: !window.squared
             anchors.fill: parent
             radius: Style.windowRadius
-            color: "transparent"
-            border.width: 1
-            border.color: Qt.rgba(0, 0, 0, 0.55)
+            k: window.cornerK
+            strokeWidth: 1
+            strokeColor: Qt.rgba(0, 0, 0, 0.55)
         }
 
         WindowFrame {

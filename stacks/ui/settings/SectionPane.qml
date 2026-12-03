@@ -16,8 +16,9 @@ Item {
     property string title
     property Component section
     property bool connected: false
-    // the window's corner radius (0 while maximized)
+    // the window's corner radius (0 while maximized) and squircle k
     property real radius: Style.windowRadius
+    property real cornerK: 0.8
     readonly property alias flickable: scroller
     readonly property Item page: loader.item
 
@@ -65,11 +66,13 @@ Item {
         }
     }
 
-    Rectangle {
+    SquircleShape {
         anchors.fill: parent
-        topRightRadius: pane.radius
-        bottomRightRadius: pane.radius
-        color: Qt.rgba(0, 0, 0, 0.5)
+        radius: pane.radius
+        k: pane.cornerK
+        topLeft: false
+        bottomLeft: false
+        fillColor: Qt.rgba(0, 0, 0, 0.5)
     }
 
     UiText {

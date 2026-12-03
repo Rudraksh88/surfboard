@@ -2777,7 +2777,7 @@ fn settings_snapshot_json(
             "min_width": settings_surface::MIN_WIDTH,
             "min_height": settings_surface::MIN_HEIGHT,
             "radius": settings_surface::RADIUS,
-            "cubic_k": settings_surface::CIRCLE_K,
+            "cubic_k": plate.k,
         },
         "surface_contract": {
             "plate": {
@@ -2806,7 +2806,7 @@ fn settings_snapshot_json(
                 "width": config.settings_window.width,
                 "height": config.settings_window.height,
                 "radius": settings_surface::RADIUS,
-                "cubic_k": settings_surface::CIRCLE_K,
+                "cubic_k": plate.k,
             },
         },
     });
@@ -7888,9 +7888,10 @@ fn update_dock_blur_overrides(current: &str, radius: f64, popup_radius: f64, doc
                 Some("surfboard-settings-surface") => {
                     fields.resize(6, String::new());
                     fields[1] = settings_surface::RADIUS.to_string();
-                    // Settings uses a circular rounded rectangle rather than
-                    // the dock plate's superellipse.
-                    fields[5].clear();
+                    // Settings is the dock plate's squircle: Better Blur masks
+                    // it with the plate's superellipse (SquircleExponent),
+                    // with no inset (the plate's PlateMaskInset is its own).
+                    fields[5] = "squircle".to_string();
                     settings_found = true;
                 }
                 Some("surfboard-thumbnailer") => {
@@ -7909,7 +7910,7 @@ fn update_dock_blur_overrides(current: &str, radius: f64, popup_radius: f64, doc
     }
     if !settings_found {
         lines.push(format!(
-            "surfboard-settings-surface\t{}\t\t\t\t",
+            "surfboard-settings-surface\t{}\t\t\t\tsquircle",
             settings_surface::RADIUS
         ));
     }
@@ -7949,19 +7950,19 @@ surfboard-tooltip\t\t\t\t\t";
             "zed-editor\t10\t84\t\t\n\
 surfboard-plate\t27.5\t\t130\t\tsquircle\n\
 surfboard-tooltip\t\t\t\t\t\n\
-surfboard-settings-surface\t20\t\t\t\t\n\
+surfboard-settings-surface\t22\t\t\t\tsquircle\n\
 surfboard-thumbnailer\t10\t\t\t\tpointed"
         );
     }
 
     #[test]
     fn settings_override_is_normalized_without_touching_other_fields() {
-        let current = "surfboard-settings-surface\t7\t91\t88\t77\tsquircle\n\
+        let current = "surfboard-settings-surface\t7\t91\t88\t77\t\n\
 surfboard-plate\t32\t\t\t\tsquircle";
         let updated = update_dock_blur_overrides(current, 30.0, 10.0, false);
         assert_eq!(
             updated,
-            "surfboard-settings-surface\t20\t91\t88\t77\t\n\
+            "surfboard-settings-surface\t22\t91\t88\t77\tsquircle\n\
 surfboard-plate\t30\t\t\t\tsquircle\n\
 surfboard-thumbnailer\t10\t\t\t\tpointed"
         );

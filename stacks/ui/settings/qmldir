@@ -9,3 +9,4 @@ SectionPane 1.0 SectionPane.qml
 FocusKeeper 1.0 FocusKeeper.qml
 TrafficLights 1.0 TrafficLights.qml
 WindowFrame 1.0 WindowFrame.qml
+SquircleShape 1.0 SquircleShape.qml

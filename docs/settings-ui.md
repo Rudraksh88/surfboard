@@ -279,6 +279,13 @@ against the real surface immediately.
 
 ### Window chrome notes (2026-12-03)
 
+- **Shape:** the window is the dock plate's squircle at radius 22
+  (`settings_surface::RADIUS`, `Style.windowRadius`): `lib/squircle.mjs` gives
+  the fill, the sidebar and pane halves, the outline rings (`SquircleShape`)
+  and the input mask (straight bands plus each corner's scanned rows,
+  mirrored), at the plate's k. Better Blur RX masks the blur with the plate's
+  superellipse through the `surfboard-settings-surface` override row
+  (`squircle`, no inset). A plate k change reshapes Settings with it.
 - **Cursors:** a MouseArea carries a cursor (the arrow) even disabled, so a
   full-window one on top hid the resize edges' cursors, the header's open hand
   and the picker's crosshair; presses still resized. FocusKeeper's press

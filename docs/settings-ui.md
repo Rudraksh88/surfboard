@@ -292,6 +292,19 @@ against the real surface immediately.
   catcher is a PointHandler and OverlayLayer's exists only while an overlay is
   open. Rig: iconglass step `settingsresize` (WAYLAND_DEBUG shows the shapes);
   `surfboard-grid-rig/cursorprobe` is the minimal repro.
+- **Traffic lights:** with the plate's Glass outline style they are the
+  KustomSierraBreeze glass, as Ghostty's and Obsidian's (`GlassLight`,
+  `lib/glass-lights.mjs`): `scripts/glassgen.py`'s baked layers ported to
+  gradient-filled vector circles drawn at the window's scale. Rastered SVGs
+  (the first try) resampled at 1.5 into pointy, over-sharp circles, and
+  cross-faded pictures flickered; here hover and press are amounts eased over
+  150 ms through the same layers (test: the port equals the generator's SVGs
+  in `stacks/fixtures/glass` at every look). An inactive window shows the
+  muted white glass and white glyphs at 0.6 (Ghostty's), drawn as one layer
+  so the close glyph's crossing strokes do not add up; focus changes fade the
+  two looks over 150 ms. While maximized the zoom glyph turns inward
+  (Obsidian's restore glyph, at 14.5 px against the outward glyph's 13). The
+  vertical zoom keeps the outward glyph: Settings does not learn of it.
 
 ## Source of truth and reactive state flow
 

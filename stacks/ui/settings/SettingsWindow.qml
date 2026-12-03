@@ -223,6 +223,8 @@ FloatingWindow {
             height: parent.height
             radius: window.cornerRadius
             cornerK: window.cornerK
+            glassLights: window.config !== null && window.config.surfaces.plate.outline_style === "glass"
+            maximized: window.maximized
             selected: window.section
             changes: window.changes
             connected: window.host.snapshot !== null

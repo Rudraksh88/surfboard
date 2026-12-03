@@ -16,6 +16,10 @@ Item {
     // the window's corner radius (0 while maximized) and squircle k
     property real radius: Style.windowRadius
     property real cornerK: 0.8
+    // the dock's Glass outline style: the traffic lights are glass too
+    property bool glassLights: false
+    // the window is maximized: the zoom light restores
+    property bool maximized: false
     // The first snapshot puts its dots up at once, as the page drew them
     // with the window; changes after it fade.
     property bool settled: false
@@ -60,6 +64,8 @@ Item {
         id: lights
         x: 15 + 10
         y: 23
+        glass: sidebar.glassLights
+        restore: sidebar.maximized
         onClose: sidebar.closeRequested()
         onMinimize: sidebar.minimizeRequested()
         onZoom: sidebar.zoomRequested()

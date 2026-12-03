@@ -11,10 +11,20 @@ import "controls"
 // px left and a quarter low at 1.5 (WebKit's too, measured in the rig). The
 // page's black at 50 % is drawn as that black over the dot, opaque: the
 // close glyph's two strokes overlap, and Qt blends each one on its own.
+// With the dock in the Glass outline style (`glass`) the dots are the
+// KustomSierraBreeze decoration's glass, as Ghostty's and Obsidian's are
+// (GlassLight, lib/glass-lights.mjs after scripts/glassgen.py): each eases
+// lighter while the pointer is over it and darker while pressed, and an
+// inactive window shows the muted white glass and white glyphs at 0.6, as
+// Ghostty's, the two looks fading into each other with the window's focus.
+// While the window is maximized (`restore`) the zoom glyph turns inward, as
+// Obsidian's restore, a little larger than the outward one.
 Row {
     id: lights
 
     property bool hovered: false
+    property bool glass: false
+    property bool restore: false
     signal close()
     signal minimize()
     signal zoom()
@@ -38,6 +48,9 @@ Row {
             { action: "minimize", tip: "Minimize", fill: "#ffbd44", size: 15, box: 10, stroke: 1.5, round: false,
               path: "M2.3 5h5.4" },
             { action: "zoom", tip: "Zoom", fill: "#00ca4e", size: 13, box: 143, stroke: 0, round: false,
+              // inward (Obsidian's restore glyph, mirrored as its glass snippet bakes it)
+              restoreBox: 12, restoreSize: 14.5,
+              restorePath: "M 2.82 5.18 L 5.18 2.82 A 0.48 0.48 0 0 1 6 3.16 L 6 5.52 C 6 5.79 5.78 6 5.52 6 L 3.16 6 A 0.48 0.48 0 0 1 2.82 5.18 Z M 9.18 6.82 L 6.82 9.18 A 0.48 0.48 0 0 1 6 8.84 L 6 6.48 A 0.48 0.48 0 0 1 6.48 6 L 8.84 6 A 0.48 0.48 0 0 1 9.18 6.82 Z",
               path: "M 34.758 32.8833 C 34.203 32.8817 33.753 33.3317 33.755 33.8862 L 33.908 87.5891 C 33.91 88.4786 34.986 88.9223 35.615 88.2933 L 89.1649 34.7432 C 89.7939 34.1142 89.3502 33.0387 88.4606 33.0361 L 34.758 32.8833 Z M 109.114 109.245 C 109.668 109.247 110.118 108.797 110.117 108.242 L 109.964 54.5394 C 109.961 53.6499 108.886 53.2061 108.257 53.8351 L 54.7067 107.385 C 54.0777 108.014 54.5214 109.09 55.4109 109.092 L 109.114 109.245 Z" },
         ]
         Item {
@@ -45,33 +58,83 @@ Row {
             required property var modelData
             width: 15
             height: 15
+            readonly property string hue: ({ close: "red", minimize: "yellow", zoom: "green" })[modelData.action]
+            readonly property bool restoring: lights.restore && modelData.restorePath !== undefined
+            readonly property real glyphBox: restoring ? modelData.restoreBox : modelData.box
+            readonly property real glyphSize: restoring ? modelData.restoreSize : modelData.size
+            // eased amounts, 150 ms linear as the stylesheets' transition
+            property real hoverAmount: press.containsMouse ? 1 : 0
+            property real pressAmount: press.pressed ? 1 : 0
+            // the glass look of an inactive window
+            property real unfocus: lights.glass && !Window.active ? 1 : 0
+            Behavior on hoverAmount { NumberAnimation { duration: 150 } }
+            Behavior on pressAmount { NumberAnimation { duration: 150 } }
+            Behavior on unfocus { NumberAnimation { duration: 150 } }
+            // the glyphs, shown while the cluster is hovered
+            property real glyphs: lights.hovered ? 1 : 0
+            Behavior on glyphs { NumberAnimation { duration: 200; easing.type: Easing.BezierSpline; easing.bezierCurve: Style.cssEaseOut } }
             Rectangle {
+                visible: !lights.glass
                 anchors.fill: parent
                 radius: 7.5
                 color: light.modelData.fill
             }
-            Shape {
-                x: (light.width - light.modelData.size) / 2
-                y: (light.height - light.modelData.size) / 2
-                width: light.modelData.box
-                height: light.modelData.box
-                scale: light.modelData.size / light.modelData.box
-                transformOrigin: Item.TopLeft
-                preferredRendererType: Shape.CurveRenderer
-                opacity: lights.hovered ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.BezierSpline; easing.bezierCurve: Style.cssEaseOut } }
-                ShapePath {
-                    readonly property color ink: Qt.darker(light.modelData.fill, 2)
-                    strokeColor: light.modelData.stroke > 0 ? ink : "transparent"
-                    strokeWidth: light.modelData.stroke > 0 ? light.modelData.stroke : -1
-                    fillColor: light.modelData.stroke > 0 ? "transparent" : ink
-                    capStyle: light.modelData.round ? ShapePath.RoundCap : ShapePath.FlatCap
-                    joinStyle: light.modelData.round ? ShapePath.RoundJoin : ShapePath.MiterJoin
-                    PathSvg { path: light.modelData.path }
+            // focused and inactive glass, crossing over with the focus
+            GlassLight {
+                visible: lights.glass && opacity > 0
+                opacity: 1 - light.unfocus
+                anchors.fill: parent
+                hue: light.hue
+                hover: light.hoverAmount
+                press: light.pressAmount
+                dpr: light.Window.window ? light.Window.window.devicePixelRatio : 1
+            }
+            GlassLight {
+                visible: lights.glass && opacity > 0
+                opacity: light.unfocus
+                anchors.fill: parent
+                muted: true
+                hover: light.hoverAmount
+                press: light.pressAmount
+                dpr: light.Window.window ? light.Window.window.devicePixelRatio : 1
+            }
+            // the glyph: dark on the coloured glass, and for an inactive
+            // window white at 0.6, as one layer so the close glyph's
+            // crossing strokes do not add up where they overlap
+            Repeater {
+                model: [
+                    { ink: Qt.darker(light.modelData.fill, 2), inactive: false },
+                    { ink: Qt.color("white"), inactive: true },
+                ]
+                Shape {
+                    id: glyph
+                    required property var modelData
+                    readonly property bool stroked: light.modelData.stroke > 0 && !light.restoring
+                    x: (light.width - light.glyphSize) / 2
+                    y: (light.height - light.glyphSize) / 2
+                    width: light.glyphBox
+                    height: light.glyphBox
+                    scale: light.glyphSize / light.glyphBox
+                    transformOrigin: Item.TopLeft
+                    preferredRendererType: Shape.CurveRenderer
+                    visible: opacity > 0
+                    opacity: modelData.inactive ? 0.6 * light.glyphs * light.unfocus : light.glyphs * (1 - light.unfocus)
+                    layer.enabled: modelData.inactive && visible
+                    layer.smooth: true
+                    ShapePath {
+                        strokeColor: glyph.stroked ? glyph.modelData.ink : "transparent"
+                        strokeWidth: glyph.stroked ? light.modelData.stroke : -1
+                        fillColor: glyph.stroked ? "transparent" : glyph.modelData.ink
+                        capStyle: light.modelData.round ? ShapePath.RoundCap : ShapePath.FlatCap
+                        joinStyle: light.modelData.round ? ShapePath.RoundJoin : ShapePath.MiterJoin
+                        PathSvg { path: light.restoring ? light.modelData.restorePath : light.modelData.path }
+                    }
                 }
             }
             MouseArea {
+                id: press
                 anchors.fill: parent
+                hoverEnabled: lights.glass
                 onClicked: lights[light.modelData.action]()
                 Tip { text: light.modelData.tip }
             }

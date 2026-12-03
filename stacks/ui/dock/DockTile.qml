@@ -25,6 +25,9 @@ Item {
     // Drawn size over the fitted size, below 1 or above while an auto-fit
     // change eases (the rasters stay at the fitted size).
     property real fit: 1
+    // The same for the face, which starts the ease at the size drawn before
+    // the change (shell.qml faceFit); the box follows `fit`.
+    property real faceFit: 1
     // Keyframe animations sampled this frame (Motion.pose): { enter, exit,
     // bounce, flash }, or null.
     property var pose: null
@@ -181,7 +184,7 @@ Item {
         id: faceFrame
         visible: !tile.separator && !tile.placeholder
         opacity: tile.dragging ? 0 : 1
-        width: tile.face * tile.zoom * tile.fit
+        width: tile.face * tile.zoom * tile.faceFit
         height: width
         x: (tile.width - width) / 2
         y: tile.height - height
@@ -307,7 +310,7 @@ Item {
                                 x: (face.width - width) / 2
                                 y: face.height - height
                                 transformOrigin: Item.Bottom
-                                scale: tile.zoom * tile.fit
+                                scale: tile.zoom * tile.faceFit
 
                                 Item {
                                     id: base

@@ -111,10 +111,32 @@ Scope {
         const progress = Math.min(1, Math.max(0, (shownBase - fitFromBase) / (geometry.base - fitFromBase)));
         return fitFromPlate + (targetPlateWidth - fitFromPlate) * progress;
     }
+    // The face over its BASE box (DockTile `face`): above 1 where the base is
+    // not a whole number of device px, as the face rounds to the device grid
+    // (61 at 1.5 is 91.5 device px, drawn 92). Across the ease it goes from the
+    // ratio drawn before the change to the fitted size's on the same progress,
+    // so the ease starts from the face as drawn, not half a device px off it.
+    property real faceRatioFrom: 1
+    function faceRatioOf(base) {
+        const device = base * content.dpr;
+        return device > 0 ? Math.round(device) / device : 1;
+    }
+    function easedFaceRatio(fromBase, fromRatio, toBase) {
+        if (isNaN(fromBase) || toBase === fromBase) return faceRatioOf(toBase);
+        const progress = Math.min(1, Math.max(0, (shownBase - fromBase) / (toBase - fromBase)));
+        return fromRatio + (faceRatioOf(toBase) - fromRatio) * progress;
+    }
+    // The drawn face over the fitted one (DockTile `faceFit`); 1 at rest.
+    readonly property real faceFit: fitEasing
+        ? shownBase * easedFaceRatio(fitFromBase, faceRatioFrom, geometry.base) / (geometry.base * faceRatioOf(geometry.base))
+        : 1
     onGeometryChanged: {
         Qt.callLater(structureChanged);
         if (geometry.base === lastFitBase) return;
         if (slideReady && !isNaN(lastFitBase)) {
+            // The ratio drawn now, from the ease being replaced (if any).
+            faceRatioFrom = Math.abs(shownBase - lastFitBase) > 1e-6
+                ? easedFaceRatio(fitFromBase, faceRatioFrom, lastFitBase) : faceRatioOf(lastFitBase);
             fitFromBase = shownBase;
             fitFromPlate = restPlateShown;
         }
@@ -763,6 +785,7 @@ Scope {
                         }
                         geometry: dock.geometry
                         fit: dock.layoutGeometry.base / dock.geometry.base
+                        faceFit: dock.faceFit
                         badgeSettings: dock.surfaceSettings.counter_badge || {}
                         fontFamily: dock.systemFont || Qt.application.font.family
                         dpr: content.dpr

@@ -3015,11 +3015,22 @@ Loose app; frames from the scrub through 1.5 s after. Apply
 (`d`: stare, zoomed or rest raster, device px) to the frame log; revert it
 with `git apply -R`.
 
-**Not changed:** at the first frame of an auto-fit ease, the face is drawn
-from the new fitted size's `faceDevice` times `fit`. At an odd size it is
-off by half a device px for that frame. This was already so on master.
-
 **Live, release 157 (user, 2026-12-03):** "All fixed."
+
+**Follow-up, the ease's first frame (release 158).** Through an auto-fit
+ease the face was drawn as the new size's face times `fit` (the eased base
+over the new base). Where the old or new size is odd at 1.5, the first frame
+was half a device px off the face drawn at rest. 64 to 61 went 96, 96.52,
+95.15 … 92, and 61 to 64 went 92, 91.5, 92.87 … 96. This was so before
+release 157 too. `shell.qml` `faceFit` now takes the face's ratio to its box
+from the ratio drawn before the change to the new size's, on the ease's
+progress, as the plate's width does. A change during an ease starts from the
+ratio drawn at that moment. The tile's box still follows `fit`. Measured
+(`easeface-fix1` against `settle-fixfit1`, with `peak-settle-diag.patch`):
+64 to 61 now goes 96, 94.79, 93.79 … 92, and 61 to 64 goes 92, 93.22 … 96.
+Each tile's size reverses once in the enter-and-exit trace (shrink, then
+grow), where it reversed twice before. Tile motion and held shots are as
+before. Live, release 158 (user, 2026-12-03): the ease feels as before.
 
 ## Risks and open questions
 

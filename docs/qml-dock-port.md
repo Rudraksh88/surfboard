@@ -2955,6 +2955,72 @@ kind, as `dock.widths` computes it).
   another bounce phase (live motion). Zoom ramp within 2 px; all 22
   tooltips equal.
 
+## Peak zoom shrank as it settled at auto-fit capacity — 2026-12-03
+
+User nit: with auto-fit on and the dock at capacity, scrub along the icons
+and stop on one at peak zoom. A moment later the icons shrink by a px or
+two.
+
+**Measured** (parity rig step `peaksettle`, below; `VARIANT`
+`layout.auto_fit_icons=true;layout.icon_size=96;layout.max_zoom=2.2` at 1.5,
+which fits 64 without the Loose app and 61 with it; run
+`peaksettle-base1`). Each tile's drawn raster rect was logged in device px
+on every frame, across the settle.
+- At 61 the hovered icon drew 202.4 device px while moving, then the stare
+  raster swapped in at 201. It lost 1.4 px, all off its top (the bottom
+  holds). Every magnified tile shrank, by 0.23 to 1.4 px. At 64 the change was
+  −0.2 to +0.64 px, which is rounding.
+- At 61 every raster's bottom sat on a half device row (450.5), at rest and
+  in the stare.
+
+**Cause.** At 1.5, an odd base is not a whole number of device px (61 is
+91.5). The face is drawn from the rest raster's size, `round(base × dpr)`
+(92), times the zoom. The stare was sized `round(base × zoom × dpr)`, which is
+smaller by half a device px times the zoom. The handoff's leads did not hold:
+`fit` is exactly 1 at rest, and the base is already the fitted size. The
+same half px put the faces off the grid. The rest snap put the BASE box's
+top and left on whole device px, so a 92 px face in a 91.5 px box hung a
+quarter px left and a half px below the grid. Rest and stare icons were soft
+at odd fitted sizes.
+
+**Fix.**
+- `DockTile.qml`: the stare is `round(faceDevice × zoom)`, the drawn face's
+  size. The full-zoom mipmapped raster is sized from `faceDevice` too.
+- `shell.qml`: the rest snap puts the face's left edge and bottom on whole
+  device px, not the box's top and left (`faceInset`). Where the base is a
+  whole number of device px the two are the same, so even sizes at 1.5, and
+  every size at whole scales, are unchanged. The user chose this as part of
+  the slice.
+
+**Measured after** (`peaksettle-grid1`):
+- At 61 the settle changes the size by −0.44 to +0.43 px. At 64 it is
+  unchanged.
+- Rest rasters at 61 are 92 px wide, with the left edge, top and bottom on
+  whole device px. The stares are on whole device px, and the bottom does
+  not move at the settle.
+- Through the auto-fit ease to 61 and back (`settle-fixfit1`), the icons'
+  bottom stays on its device row.
+- Against master, default snapshot config (`settle-base1` / `settle-fix1`:
+  rest, every stare, enter, exit and zoomenter): shots equal, max 2 levels.
+  The sweep's trace differences are timing; the code is the same at this
+  size.
+- Auto-fit `fitcap` (`settle-basefit1` / `settle-fixfit1`): held shots
+  equal. Reversals over 0.34 px per tile: enter at rest 0 and 0, enter
+  zoomed 14 and 13, end sweeps 21/1 and 21/2.
+
+**Rig:** `parity/drive.py` step `peaksettle` (explicit only): scrub at
+400 px/s and stop on a middle and a near-end tile, without and with the
+Loose app; frames from the scrub through 1.5 s after. Apply
+`parity/peak-settle-diag.patch` to add each tile's drawn raster rect
+(`d`: stare, zoomed or rest raster, device px) to the frame log; revert it
+with `git apply -R`.
+
+**Not changed:** at the first frame of an auto-fit ease, the face is drawn
+from the new fitted size's `faceDevice` times `fit`. At an odd size it is
+off by half a device px for that frame. This was already so on master.
+
+**Live, release 157 (user, 2026-12-03):** "All fixed."
+
 ## Risks and open questions
 
 - **SVG rasterizer differences** (resvg vs WebKit's Skia). The 512 px → 100–180 px

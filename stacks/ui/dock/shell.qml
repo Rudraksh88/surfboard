@@ -786,10 +786,15 @@ Scope {
                         pose: motion.active(tileKey)
                             ? (motion.tick, motion.pose(tileKey, { rise: Geometry.launchBounceRise(zoom), size: dock.geometry.base * zoom }))
                             : null
-                        // Rest snap: the BASE box on whole device px, carried through
+                        // Rest snap: the face on whole device px, carried through
                         // the zoom, the row slide and a flip unchanged (parity 14);
-                        // the spread adds to it.
+                        // the spread adds to it. The face is the BASE box unless the
+                        // base is not a whole number of device px (an odd fitted
+                        // size at 1.5): then the face rounds up and overhangs the
+                        // box by half a device px, and its left edge and bottom
+                        // snap, not the box's.
                         readonly property real restX: dock.rowCx + restLeft
+                        readonly property real faceInset: group.kind === "separator" ? 0 : (dock.geometry.base - face) / 2
                         // The spread and a drag's neighbour shift, eased 110 ms
                         // ease-out except while the zoom drives the spread per frame
                         // or a release hands the shifted row over (the page's .icon
@@ -802,9 +807,10 @@ Scope {
                         }
                         // No device snap while an auto-fit ease moves the rest
                         // box every frame (it stepped the icons by a device px).
-                        x: dock.rowX + restLeft + (dock.fitEasing ? 0 : Math.round(restX * content.dpr) / content.dpr - restX) + flip + shift
-                        y: Math.round((content.height - dock.geometry.padBottom - dock.bottomFill - dock.geometry.base) * content.dpr) / content.dpr
-                            + dock.geometry.base - dock.layoutGeometry.base
+                        x: dock.rowX + restLeft + flip + shift
+                            + (dock.fitEasing ? 0 : Math.round((restX + faceInset) * content.dpr) / content.dpr - restX - faceInset)
+                        y: Math.round((content.height - dock.geometry.padBottom - dock.bottomFill) * content.dpr) / content.dpr
+                            - dock.layoutGeometry.base
                     }
                 }
             }

@@ -50,7 +50,11 @@ Item {
     property bool settled: false
     readonly property bool animated: pose !== null || pressed
     readonly property bool stareWanted: settled && !restingRaster && !animated && !stackClose && fit === 1
-    readonly property int stareDevice: Math.round(geometry.base * zoom * dpr)
+    // The drawn face's size (the rest raster's, zoomed), not the base's: where
+    // the base is not a whole number of device px (an odd fitted size at 1.5),
+    // the two differ by half a device px times the zoom, and the icons shrank
+    // as the stare swapped in.
+    readonly property int stareDevice: Math.round(faceDevice * zoom)
     onZoomChanged: {
         const growth = geometry.base * (zoom - 1) * dpr;
         restingRaster = growth <= (restingRaster ? 1 : 0.5);
@@ -73,7 +77,8 @@ Item {
     readonly property bool exiting: Boolean(group.exiting)
     readonly property real faceDevice: Math.round(geometry.base * dpr)
     readonly property real face: faceDevice / dpr
-    readonly property int fullDevice: Math.round(geometry.base * (1 + geometry.zoomBump) * dpr)
+    // The face at full zoom, as the stare sizes it.
+    readonly property int fullDevice: Math.round(faceDevice * (1 + geometry.zoomBump))
     readonly property string badgeLabel: {
         const label = Badge.counterBadgeLabel(windows.length, badgeSettings);
         return label === null ? "\u0000" : label;

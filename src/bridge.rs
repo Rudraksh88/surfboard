@@ -502,7 +502,6 @@ pub enum SettingsCommand {
 pub enum SurfaceTarget {
     Plate,
     Tooltip,
-    IconShadow,
     CounterBadge,
     All,
 }

@@ -2,14 +2,14 @@ import QtQuick
 import "../controls"
 import "../lib/settings-baseline.mjs" as Baseline
 
-// Appearance (AppearanceSection.svelte): the dock plate, icon shadows,
-// counter badges and the tooltip, each group with its own reset.
+// Appearance (AppearanceSection.svelte): the dock plate, counter badges and
+// the tooltip, each group with its own reset.
 Column {
     id: section
 
     // empty until the window's bindings land (they evaluate after ours)
-    property var surface: ({ plate: {}, tooltip: {}, icon_shadow: {}, counter_badge: {} })
-    property var base: ({ plate: {}, tooltip: {}, icon_shadow: {}, counter_badge: {} })
+    property var surface: ({ plate: {}, tooltip: {}, counter_badge: {} })
+    property var base: ({ plate: {}, tooltip: {}, counter_badge: {} })
     property var channel
     property var behavior: ({})
     property var behaviorBaseline: ({})
@@ -17,7 +17,6 @@ Column {
 
     readonly property var plate: surface.plate
     readonly property var tooltip: surface.tooltip
-    readonly property var iconShadow: surface.icon_shadow
     readonly property var badge: surface.counter_badge
     readonly property bool tooltipBehaviorChanged: behavior.tooltip_enabled !== behaviorBaseline.tooltip_enabled
         || behavior.tooltip_offset_px !== behaviorBaseline.tooltip_offset_px
@@ -39,30 +38,6 @@ Column {
             channel: section.channel
             path: ["plate"]
         }
-    }
-
-    GroupBlock {
-        width: section.width
-        title: "Icon shadows"
-        resettable: !Baseline.settingsEqual(section.iconShadow, section.base.icon_shadow)
-        resetTip: resettable ? "Restore icon shadow baseline" : "Icon shadows match the preset baseline"
-        onReset: section.channel.reset({ target: "iconshadow" })
-        ToggleRow { source: section.iconShadow; base: section.base.icon_shadow; channel: section.channel; path: ["icon_shadow"]
-            key: "enabled"; label: "Icon shadows"; hint: "Add depth beneath application icons" }
-        ColorRow { source: section.iconShadow; base: section.base.icon_shadow; channel: section.channel; path: ["icon_shadow"]
-            key: "color"; label: "Shadow color"; hint: "Shared tint for both shadow layers" }
-        SliderRow { source: section.iconShadow; base: section.base.icon_shadow; channel: section.channel; path: ["icon_shadow"]
-            key: "key_offset_y"; label: "Key offset"; hint: "Vertical position of the main shadow"; min: -16; max: 24; unit: "px" }
-        SliderRow { source: section.iconShadow; base: section.base.icon_shadow; channel: section.channel; path: ["icon_shadow"]
-            key: "key_blur"; label: "Key blur"; hint: "Softness of the main shadow"; min: 0; max: 32; unit: "px" }
-        SliderRow { source: section.iconShadow; base: section.base.icon_shadow; channel: section.channel; path: ["icon_shadow"]
-            key: "key_opacity"; label: "Key opacity"; hint: "Strength of the main shadow"; min: 0; max: 1; step: 0.01 }
-        SliderRow { source: section.iconShadow; base: section.base.icon_shadow; channel: section.channel; path: ["icon_shadow"]
-            key: "ambient_offset_y"; label: "Ambient offset"; hint: "Vertical position of the close shadow"; min: -16; max: 24; unit: "px" }
-        SliderRow { source: section.iconShadow; base: section.base.icon_shadow; channel: section.channel; path: ["icon_shadow"]
-            key: "ambient_blur"; label: "Ambient blur"; hint: "Softness of the close shadow"; min: 0; max: 32; unit: "px" }
-        SliderRow { source: section.iconShadow; base: section.base.icon_shadow; channel: section.channel; path: ["icon_shadow"]
-            key: "ambient_opacity"; label: "Ambient opacity"; hint: "Strength of the close shadow"; min: 0; max: 1; step: 0.01 }
     }
 
     GroupBlock {

@@ -2167,9 +2167,6 @@ fn open_settings(
                     match target {
                         bridge::SurfaceTarget::Plate => next.plate = baseline.plate,
                         bridge::SurfaceTarget::Tooltip => next.tooltip = baseline.tooltip,
-                        bridge::SurfaceTarget::IconShadow => {
-                            next.icon_shadow = baseline.icon_shadow
-                        }
                         bridge::SurfaceTarget::CounterBadge => {
                             next.counter_badge = baseline.counter_badge
                         }
@@ -4917,7 +4914,7 @@ struct PopupStyle {
     session: ThumbSession,
     blur: plate_blur::PlateBlur,
     /// The paint last applied, so a change to anything else (a tooltip or
-    /// icon-shadow slider) neither restyles nor republishes the popup.
+    /// badge slider) neither restyles nor republishes the popup.
     last: RefCell<serde_json::Value>,
 }
 

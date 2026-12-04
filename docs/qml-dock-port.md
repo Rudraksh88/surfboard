@@ -1001,7 +1001,13 @@ causes, user-verified ("Now it feels correct").
   `src/surface_alpha.rs`, `docs/settings-opening.md`, `stash@{0}`) stays
   parked. WebKit Settings retires in slice 7: Settings moves to
   Quickshell/QML, so the WebKit window is not optimized further.
-- Icon shadows: the QML dock leaves the setting unimplemented.
+- Icon shadows: the QML dock leaves the setting unimplemented. Removed for
+  the release (2026-12-05): the Settings group, the config and patch fields,
+  and the reset target. Configs and presets that still carry `icon_shadow`
+  load as before, and the key drops out at the next save. The drag's lift
+  shadow showed only while the setting was off (the page's rule). It now
+  always shows, which matches what the QML dock draws. User-verified live,
+  release 160.
 - The QML dock menu leaves out Open Web Inspector and Show Layout Bounds
   Overlay. Settings' Advanced section hides its Open Web Inspector button the
   same way (it opened the dock page's inspector).

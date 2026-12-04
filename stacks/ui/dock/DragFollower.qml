@@ -1,8 +1,9 @@
 // The tile being dragged (docs/qml-dock-parity.md section 15b): its icon (or
 // letter, or a separator's line, lit while lifted) centred on the drag point,
-// lifted to 1.25 and springing into place with the commit's stretch and skew. While icon
-// shadows are off it carries the page's lift shadow, drop-shadow(0 10px 18px
-// rgba(0, 0, 0, 0.5)), which fades out as it lands.
+// lifted to 1.25 and springing into place with the commit's stretch and skew. It
+// carries the page's lift shadow, drop-shadow(0 10px 18px rgba(0, 0, 0, 0.5)),
+// which fades out as it lands (the page's while icon shadows were off; the QML
+// dock draws none, and that setting is gone).
 import QtQuick
 
 Item {
@@ -14,11 +15,10 @@ Item {
     readonly property var icon: drag.icon
     readonly property bool separator: Boolean(icon && icon.separator)
     readonly property real lifted: drag.liftShadow
-    readonly property bool liftShadow: !((dock.surfaceSettings.icon_shadow || {}).enabled)
     // The lift shadow is on screen (lift to the end of its landing fade). The
     // dock drops its icon glass meanwhile: the compositor shapes that blur by
     // the window's alpha and cannot tell this shadow from translucent glass.
-    readonly property bool shadowShown: visible && liftShadow && lifted > 0
+    readonly property bool shadowShown: visible && lifted > 0
     // A dragged separator lights up (SeparatorLine): in over 220 ms as it
     // lifts, out with the landing: with the lift shadow's ease, or as the
     // spring settles when it swings on longer (a far drag).
@@ -103,7 +103,7 @@ Item {
     // The lift shadow: the art's silhouette, blurred (σ 9) and dropped 10 px,
     // all three easing to nothing with the landing. Padded 3σ plus the drop.
     Item {
-        visible: follower.liftShadow && follower.lifted > 0
+        visible: follower.lifted > 0
         x: -40
         y: -40 + 10 * follower.lifted
         width: follower.width + 80

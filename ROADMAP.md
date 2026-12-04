@@ -88,7 +88,8 @@ commit when you do.
     every close (about 200 MiB per open, measured), now none remain. The
     asterisk badge draws the page's glyph; the QML dock menu and Settings
     leave out the web-only developer tools; icon shadows stay unimplemented
-    in QML (user decision). Release 84 draws the badge count sharp and
+    in QML (user decision), and the dead setting was removed for the release
+    (2026-12-05). Release 84 draws the badge count sharp and
     centred (user-verified).
 - **In progress.** Slice 7 moves Settings to Quickshell/QML, in its own
   process, section by section behind `SURFBOARD_SETTINGS_FRONTEND=qml`

@@ -217,14 +217,14 @@ pub struct Config {
     pub active_preset: Option<String>,
 }
 
+/// Configs and presets from before the QML dock may still carry
+/// `icon_shadow`, a setting the QML dock never drew; serde ignores it.
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
 pub struct SurfaceSettings {
     #[serde(default)]
     pub plate: PlateShapeSettings,
     #[serde(default)]
     pub tooltip: TooltipShapeSettings,
-    #[serde(default)]
-    pub icon_shadow: IconShadowSettings,
     #[serde(default)]
     pub counter_badge: CounterBadgeSettings,
 }
@@ -330,26 +330,6 @@ pub struct TooltipShapeSettings {
     pub padding_x: f64,
     #[serde(default = "default_tooltip_padding_y")]
     pub padding_y: f64,
-}
-
-#[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
-pub struct IconShadowSettings {
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    #[serde(default = "default_icon_shadow_color")]
-    pub color: String,
-    #[serde(default = "default_icon_shadow_key_offset_y")]
-    pub key_offset_y: f64,
-    #[serde(default = "default_icon_shadow_key_blur")]
-    pub key_blur: f64,
-    #[serde(default = "default_icon_shadow_key_opacity")]
-    pub key_opacity: f64,
-    #[serde(default = "default_icon_shadow_ambient_offset_y")]
-    pub ambient_offset_y: f64,
-    #[serde(default = "default_icon_shadow_ambient_blur")]
-    pub ambient_blur: f64,
-    #[serde(default = "default_icon_shadow_ambient_opacity")]
-    pub ambient_opacity: f64,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
@@ -672,8 +652,6 @@ pub struct SurfaceSettingsPatch {
     #[serde(default)]
     pub tooltip: Option<TooltipShapePatch>,
     #[serde(default)]
-    pub icon_shadow: Option<IconShadowPatch>,
-    #[serde(default)]
     pub counter_badge: Option<CounterBadgePatch>,
 }
 
@@ -773,27 +751,6 @@ pub struct TooltipShapePatch {
 
 #[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct IconShadowPatch {
-    #[serde(default)]
-    pub enabled: Option<bool>,
-    #[serde(default)]
-    pub color: Option<String>,
-    #[serde(default)]
-    pub key_offset_y: Option<f64>,
-    #[serde(default)]
-    pub key_blur: Option<f64>,
-    #[serde(default)]
-    pub key_opacity: Option<f64>,
-    #[serde(default)]
-    pub ambient_offset_y: Option<f64>,
-    #[serde(default)]
-    pub ambient_blur: Option<f64>,
-    #[serde(default)]
-    pub ambient_opacity: Option<f64>,
-}
-
-#[derive(Clone, serde::Deserialize, Debug, Default, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct CounterBadgePatch {
     #[serde(default)]
     pub enabled: Option<bool>,
@@ -817,7 +774,6 @@ impl SurfaceSettings {
     pub fn normalize(&mut self) {
         self.plate.normalize();
         self.tooltip.normalize();
-        self.icon_shadow.normalize();
         self.counter_badge.normalize();
     }
 
@@ -901,9 +857,6 @@ impl SurfaceSettings {
             if let Some(value) = tooltip.padding_y {
                 self.tooltip.padding_y = value;
             }
-        }
-        if let Some(icon_shadow) = &patch.icon_shadow {
-            self.icon_shadow.apply_patch(icon_shadow);
         }
         if let Some(counter_badge) = &patch.counter_badge {
             self.counter_badge.apply_patch(counter_badge);
@@ -1151,63 +1104,6 @@ impl TooltipShapeSettings {
 
     pub fn inner_outline_rgb(&self) -> (f64, f64, f64) {
         color_rgb(&self.inner_outline_color).unwrap_or((1.0, 1.0, 1.0))
-    }
-}
-
-impl IconShadowSettings {
-    pub fn normalize(&mut self) {
-        self.color = normalize_hex_color(&self.color, &default_icon_shadow_color());
-        self.key_offset_y = pixel_metric(
-            self.key_offset_y,
-            default_icon_shadow_key_offset_y(),
-            -16.0,
-            24.0,
-        );
-        self.key_blur = pixel_metric(self.key_blur, default_icon_shadow_key_blur(), 0.0, 32.0);
-        self.key_opacity =
-            finite_or(self.key_opacity, default_icon_shadow_key_opacity()).clamp(0.0, 1.0);
-        self.ambient_offset_y = pixel_metric(
-            self.ambient_offset_y,
-            default_icon_shadow_ambient_offset_y(),
-            -16.0,
-            24.0,
-        );
-        self.ambient_blur = pixel_metric(
-            self.ambient_blur,
-            default_icon_shadow_ambient_blur(),
-            0.0,
-            32.0,
-        );
-        self.ambient_opacity =
-            finite_or(self.ambient_opacity, default_icon_shadow_ambient_opacity()).clamp(0.0, 1.0);
-    }
-
-    pub fn apply_patch(&mut self, patch: &IconShadowPatch) {
-        if let Some(value) = patch.enabled {
-            self.enabled = value;
-        }
-        if let Some(value) = &patch.color {
-            self.color = value.clone();
-        }
-        if let Some(value) = patch.key_offset_y {
-            self.key_offset_y = value;
-        }
-        if let Some(value) = patch.key_blur {
-            self.key_blur = value;
-        }
-        if let Some(value) = patch.key_opacity {
-            self.key_opacity = value;
-        }
-        if let Some(value) = patch.ambient_offset_y {
-            self.ambient_offset_y = value;
-        }
-        if let Some(value) = patch.ambient_blur {
-            self.ambient_blur = value;
-        }
-        if let Some(value) = patch.ambient_opacity {
-            self.ambient_opacity = value;
-        }
-        self.normalize();
     }
 }
 
@@ -1541,7 +1437,6 @@ impl Default for SurfaceSettings {
         Self {
             plate: PlateShapeSettings::default(),
             tooltip: TooltipShapeSettings::default(),
-            icon_shadow: IconShadowSettings::default(),
             counter_badge: CounterBadgeSettings::default(),
         }
     }
@@ -1599,21 +1494,6 @@ impl Default for TooltipShapeSettings {
             feather: default_tooltip_feather(),
             padding_x: default_tooltip_padding_x(),
             padding_y: default_tooltip_padding_y(),
-        }
-    }
-}
-
-impl Default for IconShadowSettings {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            color: default_icon_shadow_color(),
-            key_offset_y: default_icon_shadow_key_offset_y(),
-            key_blur: default_icon_shadow_key_blur(),
-            key_opacity: default_icon_shadow_key_opacity(),
-            ambient_offset_y: default_icon_shadow_ambient_offset_y(),
-            ambient_blur: default_icon_shadow_ambient_blur(),
-            ambient_opacity: default_icon_shadow_ambient_opacity(),
         }
     }
 }
@@ -2100,28 +1980,6 @@ fn default_tooltip_padding_y() -> f64 {
     6.0
 }
 
-fn default_icon_shadow_color() -> String {
-    "#000000".to_string()
-}
-fn default_icon_shadow_key_offset_y() -> f64 {
-    7.0
-}
-fn default_icon_shadow_key_blur() -> f64 {
-    10.0
-}
-fn default_icon_shadow_key_opacity() -> f64 {
-    0.46
-}
-fn default_icon_shadow_ambient_offset_y() -> f64 {
-    2.0
-}
-fn default_icon_shadow_ambient_blur() -> f64 {
-    3.0
-}
-fn default_icon_shadow_ambient_opacity() -> f64 {
-    0.2
-}
-
 fn default_counter_badge_size() -> f64 {
     22.0
 }
@@ -2428,7 +2286,6 @@ mod tests {
                 padding_x: 99.0,
                 padding_y: -2.0,
             },
-            icon_shadow: IconShadowSettings::default(),
             counter_badge: CounterBadgeSettings {
                 size: 99.0,
                 font_size: 99.0,
@@ -2486,6 +2343,17 @@ mod tests {
         assert_eq!(settings.counter_badge.background_color, "#000000");
         assert_eq!(settings.counter_badge.text_color, "#ABCDEF");
         assert_eq!(settings.counter_badge.outline_color, "#585858");
+    }
+
+    #[test]
+    fn configs_and_presets_with_the_removed_icon_shadow_still_load() {
+        let legacy = r##"{"surfaces":{"icon_shadow":{"enabled":true,"color":"#000000","key_blur":10},"counter_badge":{"size":28}}}"##;
+        let config: Config = serde_json::from_str(legacy).unwrap();
+        assert_eq!(config.surfaces.counter_badge.size, 28.0);
+        let preset: DockSettings = serde_json::from_str(legacy).unwrap();
+        assert_eq!(preset.surfaces.counter_badge.size, 28.0);
+        let saved = serde_json::to_value(&config).unwrap();
+        assert!(saved["surfaces"].get("icon_shadow").is_none());
     }
 
     #[test]
@@ -2874,7 +2742,7 @@ mod tests {
     fn presets_capture_full_dock_state_and_become_the_baseline() {
         let mut config = Config::default();
         config.layout.icon_size = 72.0;
-        config.surfaces.icon_shadow.enabled = false;
+        config.surfaces.tooltip.padding_x = 13.0;
         config
             .recent_files
             .app_overrides

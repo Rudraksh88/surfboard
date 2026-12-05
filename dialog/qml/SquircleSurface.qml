@@ -14,7 +14,12 @@ Item {
     // (tooltippaint.cpp paintPlusDarkerOuterRing, plate rules): full opacity
     // within radius × outlineCornerReach + 1 px of each side. A centre
     // strength of 1 is the flat outline.
-    property color outlineColor: Qt.rgba(0, 0, 0, 0.5)
+    // Near black, not black: Better Blur DX reads this window's alpha
+    // shadow-keyed (kind alpha-keyed, src/plate_blur.rs), where pure black is
+    // shadow and gets no blur. A black outline left the backdrop sharp under
+    // its outer half, specks of bright backdrop along the rim. At 0.08 its
+    // faintest stretch (top and bottom middle) still keys as glass.
+    property color outlineColor: Qt.rgba(0.08, 0.08, 0.08, 0.5)
     property real outlineCenterStrength: 0.45
     property real outlineCornerReach: 0.3
     property color rimColor: Qt.rgba(1, 1, 1, 0.2)

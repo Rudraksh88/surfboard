@@ -3,8 +3,8 @@ import Surfboard.Stacks.Native
 import "controls"
 
 // The sidebar's search field (docs/settings-search.md): a pill under the
-// wordmark, 28 px tall as macOS's sidebar field is (its rows are Settings'
-// 32), with its magnifier, placeholder and clear button where macOS puts
+// wordmark, as tall as the sidebar's rows (32; macOS's is 28, which read thin:
+// user), with its magnifier, placeholder and clear button where macOS puts
 // them. One shader draws either look (GlassCapsule, glassblob.frag), on caps
 // fitted to the user's macOS 26 reference shots (n 2.03, reach 1.18, junction
 // 2.44: within 0.06 device px of the Grid pill's):
@@ -30,7 +30,7 @@ Item {
     signal leave()
 
     implicitWidth: 219
-    implicitHeight: 28
+    implicitHeight: 32
 
     function focusField() {
         input.forceActiveFocus(Qt.ShortcutFocusReason);
@@ -120,18 +120,22 @@ Item {
         cornerExponent: 2.03
         capReach: 1.18
         capJunctionExponent: 2.44
-        fillColor: field.glass ? Qt.rgba(1, 1, 1, 0.1) : Qt.rgba(1, 1, 1, 0.22)
+        // Plain: macOS's 22 % white read washed out over Settings' darker
+        // sidebar (user); fill and light are scaled back together.
+        fillColor: field.glass ? Qt.rgba(1, 1, 1, 0.1) : Qt.rgba(1, 1, 1, 0.13)
         // Glass: GridStyle's pill glass, its glow reach scaled to this
         // height (8 of 44 px there), with glass-light's bell.
         bellRim: field.glass ? 1 : 0
         bellSpan: 1
-        bellEnds: 0.45
+        // the light where the caps begin, a little up from glass-light's
+        // 0.45 (user)
+        bellEnds: 0.55
         bellPeak: 1.15
         bellFalloff: 3.5
         rimDepth: field.glass ? 0.8 : 1
-        rimLight: field.glass ? 0.24 : 0.26
+        rimLight: field.glass ? 0.24 : 0.2
         deepDepth: 5
-        deepLight: field.glass ? 0.07 : 0.04
+        deepLight: field.glass ? 0.07 : 0.03
         outerWidth: field.glass ? 0.75 : 2 / 3
         outerOpacity: field.glass ? 0.4 : 0.6
         outerCenterStrength: field.glass ? 0.34 : 0
@@ -148,8 +152,9 @@ Item {
                             Style.accentSoft.a * field.focusShown)
     }
 
-    // macOS's magnifier: 12.5 px of ink 10 px in, centred (the glyph's 20 px
-    // box holds 15.5 px of ink, stroke included, from 2.25 px in). Drawn
+    // macOS's magnifier: 12.5 px of ink 10 px in, centred as macOS centres
+    // it in its 28 px field (the glyph's 20 px box holds 15.5 px of ink,
+    // stroke included, from 2.25 px in). Drawn
     // opaque in a layer on the device grid and faded as a whole: its ring
     // and handle are two strokes, which Qt blends each on its own where they
     // meet.
@@ -157,7 +162,7 @@ Item {
         kind: "search"
         width: 16; height: 16
         x: field.snap(10 - 1.8)
-        y: field.snap(8.25 - 1.8)
+        y: field.snap((field.height - 28) / 2 + 8.25 - 1.8)
         color: "white"
         opacity: field.glass ? 0.6 : 0.55
         layer.enabled: true
@@ -166,8 +171,9 @@ Item {
     TextInput {
         id: input
         x: 28
-        // the reference's baseline, 19 px down
-        y: field.snap(19.1 - baselineOffset)
+        // capitals centred (macOS sets them a little low, which read low:
+        // user), on a whole device px
+        y: field.snap(field.height / 2 + Style.searchCapHeight / 2) - baselineOffset
         width: clearButton.x - x - 2
         clip: true
         color: Style.inkHi
@@ -175,7 +181,7 @@ Item {
         selectedTextColor: "white"
         renderType: Text.QtRendering
         font.family: Style.fontUi
-        font.pixelSize: 13
+        font.pixelSize: Style.searchSize
         font.hintingPreference: Font.PreferNoHinting
         activeFocusOnTab: true
         Keys.onReturnPressed: field.accepted()

@@ -104,11 +104,11 @@ Item {
         smooth: true
     }
 
-    // Under the wordmark, at macOS's size: the field's 28 px over rows of 32.
+    // Under the wordmark: 16 px below its box, 12 above the list.
     SearchField {
         id: search
         x: 15
-        y: 112
+        y: 116
         width: sidebar.inner
         glass: sidebar.glassLights
         onAccepted: if (resultList.current) sidebar.openResult(resultList.current)

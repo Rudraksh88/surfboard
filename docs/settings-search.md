@@ -3,7 +3,7 @@
 A search field in the Settings sidebar that finds settings fuzzily, after
 macOS System Settings. Built 2026-12-05 from the handoff
 `~/dev/surfboard-grid-rig/HANDOFF-settings-search.md` (references in its
-`handoff-assets/`), package releases 165 and 166.
+`handoff-assets/`), package releases 165 to 167.
 
 ## Decisions (user, 2026-12-05)
 
@@ -126,8 +126,16 @@ the fades, and flashes an accent wash with its edge twice over about 2 s.
 
 ## The pill
 
-28 px tall over the sidebar's 32 px rows, as macOS's dark reference is at 2x
-(its rows 32, its field 28), at x 15 and as wide as the rows (219).
+At x 15 and as wide as the rows (219). First 28 px tall, as macOS's dark
+reference is at 2x (its rows 32, its field 28); that read thin (user, 167),
+so now 32, the rows' height and whole device px at 1.5. It sits 16 px under
+the wordmark's box (y 116) and 12 px over the list (y 160).
+
+Its text is set so the capitals are centred (macOS sets them 0.25 pt low,
+which read about a pixel low here: user, 167): the baseline is half the
+height plus half the cap height, on a whole device px. Measured at 1.5: the
+placeholder's "S" has 11.33 px above and below. The magnifier keeps macOS's
+place relative to the centre.
 
 Caps, fitted to the light macOS 26 reference (158 px tall) by tracing its
 outline along rays from each cap centre and fitting glassblob.frag's
@@ -136,27 +144,31 @@ radius. The Grid pill's 2.04 / 1.10 / 2.24 is 0.0058 off the same trace and
 a circle 0.0065. The two caps differ by at most 0.003 of the radius, about
 0.06 device px on this pill at 1.5.
 
-Measured from the dark reference and matched (ours at 1.5, offscreen):
+Measured from the dark reference and matched (ours at 1.5, offscreen, in the
+28 px field of release 165):
 
 | | macOS | Surfboard |
 | --- | --- | --- |
 | magnifier ink | x 10 to 22.5, y 8.25 to 20.75 | x 9.7 to 22.3, y 8.0 to 21.3 |
 | "Search" ink | x 29.0 to 70.0, y 9.25 to 19.25 | x 29.0 to 69.7, y 9.3 to 19.3 |
 | placeholder | white 0.50 over the fill | white 0.49, SF Pro Text 13 |
-| fill | white 0.22 over the sidebar | white 0.22 |
+| fill | white 0.22 over the sidebar | white 0.22 (0.13 from 167) |
 | top/bottom rim over the fill | +61, +36, +13 … (0.5 pt rows) | +54, +30, +8 … (0.67 pt rows) |
 | side ring | black at 0.63, gone within about 20° | 0.6, `ringFadeAngle` 20° |
 
 The plain look is glassblob.frag's painter light (`bellRim` 0): its
 vertical mask lights the top and bottom and fades out round the caps, as
-macOS's rim does. Over a near-black backdrop the side ring cannot show (black
+macOS's rim does. Over Settings' sidebar, darker than macOS's, the measured
+22 % fill read bright and washed out (user, 167): the fill is now 0.13 and
+the light scaled back with it (rim 0.26 to 0.2, glow 0.04 to 0.03). Over a near-black backdrop the side ring cannot show (black
 over 20 stays 20), so judge it over a real desktop.
 
 Glass takes `GridStyle`'s pill values: fill white 0.1, rim 0.8 / 0.24,
 falloff 3.5, ring 0.75 / 0.4 / centre 0.34 / fade 55°. The glow reach is
 scaled to this height (5 px for the Grid's 8 at 44), and so is the touch
 glow's radius (13 for 20). The bell is glass-light's, over the straight span
-from 0.45 to 1.15, with the side rim at 0.70. These were not tuned live.
+from 0.55 where the caps begin (glass-light's 0.45, a little brighter at
+the ends: user, 167) to 1.15, with the side rim at 0.70.
 
 The magnifier and clear glyphs are the Grid's `HeaderGlyph` vectors. The
 magnifier is drawn opaque in a layer on the device grid and faded as a whole
@@ -196,11 +208,18 @@ except the clear button.
   (its Quickshell stub).
 - Tab order: the field is the window's first Tab stop. Tests that count Tabs
   from nothing focused must count it.
+- QML's `FontMetrics` has no `capHeight` (it reads undefined, and the text
+  went to y 0), and `tightBoundingRect` is whole px (10 for SF Pro's 9.17 at
+  13 px). `Style.searchCapHeight` measures "H" at 1000 px and scales it.
+- The results list clips, so it reaches 4 px past its rows on every side:
+  the highlighted row's 3 px focus ring was cut off at the list's edge.
+  Two-line rows set both lines 2 device px lower than at first, so their
+  capitals-to-last-baseline block sits 0.5 px above the row's centre, as a
+  one-line row's (centred by its line box) does at 0.7.
 
 ## Open
 
 - Live check at 1.5 on the real desktop, in both outline styles.
-- Bell depth and glow strength on the glass pill, judged live.
 - At the minimum window height (520) the nine sections end 4 px above the
   status line.
 - The Grid pill's split and swell have no counterpart in a lone field.

@@ -70,4 +70,20 @@ QtObject {
         font.family: style.fontUi
         font.pixelSize: style.hintSize
     }
+    // the sidebar search field's text (SearchField)
+    readonly property int searchSize: 13
+    readonly property FontMetrics searchMetrics: FontMetrics {
+        font.family: style.fontUi
+        font.pixelSize: style.searchSize
+    }
+    // Its capitals' height. QML's FontMetrics has no capHeight, and its
+    // tightBoundingRect is whole px (10 for SF Pro's 9.2 at 13), so "H" is
+    // measured at 1000 px and scaled. Reading `ascent` makes the binding
+    // measure again once the font is set.
+    readonly property FontMetrics capMetrics: FontMetrics {
+        font.family: style.fontUi
+        font.pixelSize: 1000
+    }
+    readonly property real searchCapHeight: capMetrics.ascent > 0
+        ? -capMetrics.tightBoundingRect("H").y * searchSize / 1000 : 0
 }

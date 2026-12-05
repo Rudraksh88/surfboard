@@ -49,7 +49,7 @@ Item {
     function reveal(index) {
         const row = repeater.itemAt(index);
         if (!row) return;
-        const target = Kb.revealTarget(row.y, row.y + row.height, scroller.goal(), scroller.height,
+        const target = Kb.revealTarget(rows.y + row.y, rows.y + row.y + row.height, scroller.goal(), scroller.height,
                                        scroller.bounds.hi, Fx.FADE_RANGE / 2);
         if (target !== null) scroller.glideTo(target);
     }
@@ -87,10 +87,15 @@ Item {
         font.weight: Font.Medium
     }
 
+    // The scroller clips, so it reaches `margin` past the rows on every side:
+    // room for the focus ring's 3 px halo round the highlighted row.
+    readonly property real margin: 4
     Item {
         id: column
-        width: results.width
-        height: results.height
+        x: -results.margin
+        y: -results.margin
+        width: results.width + 2 * results.margin
+        height: results.height + 2 * results.margin
         readonly property var fade: Fx.fades(scroller.contentY, scroller.contentHeight, scroller.height)
         layer.enabled: fade.top > 0 || fade.bottom > 0
         layer.effect: ShaderEffect {
@@ -107,11 +112,13 @@ Item {
             height: column.height
             clip: true
             contentWidth: width
-            contentHeight: rows.height
+            contentHeight: rows.height + 2 * results.margin
 
             Column {
                 id: rows
-                width: scroller.width
+                x: results.margin
+                y: results.margin
+                width: results.width
                 spacing: 2
 
                 Repeater {
@@ -127,6 +134,11 @@ Item {
                             : entry.kind === "group" ? entry.sectionLabel : ""
                         width: rows.width
                         height: where ? 40 : 32
+                        // Two lines: capitals to the second line's baseline sit
+                        // 0.7 px above the centre, as a one-line row's do
+                        // (centred by its line box), on a whole device px.
+                        readonly property real dpr: Window.window ? Window.window.devicePixelRatio : Screen.devicePixelRatio
+                        readonly property real twoLineTop: Math.round(5.33 * dpr) / dpr
 
                         FocusRing {
                             box: Qt.rect(0, 0, row.width, row.height)
@@ -147,7 +159,7 @@ Item {
                         }
                         UiText {
                             x: 10 + 19 + 9
-                            y: row.where ? 4 : (row.height - height) / 2
+                            y: row.where ? row.twoLineTop : (row.height - height) / 2
                             width: row.width - x - 10
                             lineBox: 16
                             text: row.entry.label
@@ -158,7 +170,7 @@ Item {
                         UiText {
                             visible: row.where !== ""
                             x: 10 + 19 + 9
-                            y: 4 + 16 + 1
+                            y: row.twoLineTop + 16 + 1
                             width: row.width - x - 10
                             lineBox: 14
                             text: row.where

@@ -3073,6 +3073,32 @@ zoom the letter and the corners are scaled.
 
 **Live, release 159 (user, 2026-12-03):** "Perfect. On point."
 
+## Short names' tooltips — 2026-12-05
+
+User nit: tooltips of one- or two-letter names had an odd pill shape. The
+tooltip is as wide as its name plus padding. The helper
+(`surfboard-tooltip.rs`, `ArrowCurve`) fits the arrow and its shoulders
+under the straight run between the body's corners. A narrow body squeezes
+the arrow (its half is capped at 0.22 of the body) and drops the shoulders.
+With the user's glass tooltip (radius 16), "Z" came out 45 px wide, a
+circle with a spike.
+
+**Fix:** `lib/tooltip-shape.mjs` `tooltipMinWidth` (tested in
+`stacks/dock-tooltip-shape.test.mjs`): the narrowest box that keeps a
+straight run of the arrow's full width under the corners. That is the half
+and the shoulder on each side, plus the helper's 2 px clearance. It also
+keeps the half whole (at most 0.22 of the body). Without an arrow it keeps
+a run as long as the corner radius. `Tooltip.qml` widens short names to
+it, and the name stays centred. For the user's settings the minimum is 62
+px. With the defaults it is 37, which no name in the rig reaches.
+
+**Measured** (parity rig step `shorttip`, the user's tooltip settings in
+`VARIANT`; runs `shorttip-base1` / `shorttip-fix1`): "Z" 45 to 62 px,
+"Go" 55 to 62, "Zed" 62 and "Visual Studio Code" 163 unchanged. The
+shots show the arrow with both shoulders under a flat run.
+
+**Live, release 164 (user, 2026-12-05):** fixed.
+
 ## Risks and open questions
 
 - **SVG rasterizer differences** (resvg vs WebKit's Skia). The 512 px → 100–180 px

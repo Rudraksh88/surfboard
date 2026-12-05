@@ -4,6 +4,7 @@
 // that part of the band.
 import QtQuick
 import "lib/tooltip-zones.mjs" as Zones
+import "lib/tooltip-shape.mjs" as Shape
 
 Item {
     id: tooltip
@@ -66,8 +67,10 @@ Item {
         axisMetrics.text = name;
         const textWidth = Math.max(metrics.advanceWidth, axisMetrics.advanceWidth);
         const offsetWidth = Math.round(textWidth + 2 * padX);
-        const w = Math.min(340, Math.max(1, Math.ceil(offsetWidth + 4)));
         const h = Math.max(1, Math.ceil(18 + 2 * padY));
+        // Short names widen to the narrowest box that keeps the tooltip's
+        // shape (lib/tooltip-shape.mjs); the name stays centred.
+        const w = Math.min(340, Math.max(Shape.tooltipMinWidth(pad, h), Math.ceil(offsetWidth + 4)));
         const cx = Math.round(nearestX - dock.plateWidth / 2);
         if (Zones.tooltipOverlapsSpan(cx, w, popups.stackZone) || Zones.tooltipObstructed(cx, w, menus.zone)) {
             hide();

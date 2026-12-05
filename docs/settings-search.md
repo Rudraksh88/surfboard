@@ -195,6 +195,13 @@ an 80 ms tap does (user, 169).
 While the field is empty and unfocused, its shortcut `/` shows in the
 placeholder's style where the clear button appears, fading over 120 ms.
 
+A press anywhere on the pill outside the text's line (the text input is 16 px
+of the pill's 32; the magnifier, the ends) lands on a press area under the
+text that focuses the field on the press and takes it. Before 171 such a
+press reached the window's "a press on nothing takes focus from a text field"
+handler first: a focused field lost its focus for the press, and its `/` and
+unlit fill flashed under the bounce (user).
+
 Hover and press glows run only in the glass look, on the same clocks as the
 Grid pill's (`TouchGlow.js`). The handlers (and the bounce's) sit on a
 pass-through layer over the field (a hover handler and a passive point

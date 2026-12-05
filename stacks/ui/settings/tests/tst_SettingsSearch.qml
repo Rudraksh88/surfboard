@@ -289,6 +289,33 @@ Item {
             compare(f.scale, 1);
         }
 
+        // A press on the pill outside the text's line focuses the field on
+        // the press; a focused field keeps its focus through it, so its `/`
+        // never shows under the bounce.
+        function test_aPressOnThePillKeepsItsFocus() {
+            const f = field();
+            const hint = find(f, item => item.text === "/" && item.cursorPosition === undefined);
+            verify(hint !== null);
+            tryCompare(hint, "opacity", 1, 1000);
+            // above the text's line, then on the magnifier
+            mousePress(f, f.width / 2, 3);
+            compare(focused(), searchInput());
+            mouseRelease(f, f.width / 2, 3);
+            tryCompare(hint, "opacity", 0, 1000);
+            let lost = 0;
+            const watch = () => { if (!searchInput().activeFocus) lost++; };
+            searchInput().activeFocusChanged.connect(watch);
+            for (const [x, y] of [[f.width / 2, 3], [f.width / 2, f.height - 3], [18, f.height / 2]]) {
+                mousePress(f, x, y);
+                verify(f.bounceHeld);
+                mouseRelease(f, x, y);
+            }
+            searchInput().activeFocusChanged.disconnect(watch);
+            compare(lost, 0);
+            compare(hint.opacity, 0);
+            tryCompare(f, "bouncing", false, 2000);
+        }
+
         function test_noResultsSaysSo() {
             sidebar.focusSearch();
             type("qwertyuiop");

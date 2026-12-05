@@ -207,6 +207,18 @@ Item {
         layer.enabled: true
     }
 
+    // A press anywhere on the pill outside the text (the magnifier, the ends,
+    // above and below the text's line) focuses the field on the press, as
+    // macOS's does, and takes the press: the window's "a press on nothing
+    // takes focus from a text field" (SettingsWindow's TapHandler) must not
+    // see it, or a focused field lost its focus for the press and flashed
+    // its `/` and its unlit fill under the bounce (user).
+    MouseArea {
+        anchors.fill: parent
+        cursorShape: Qt.IBeamCursor
+        onPressed: input.forceActiveFocus(Qt.MouseFocusReason)
+    }
+
     TextInput {
         id: input
         // macOS's gap after the magnifier's ink
@@ -288,8 +300,9 @@ Item {
     }
 
     // Over everything, taking nothing: the glows and the bounce follow the
-    // pointer here (passive grabs; the press goes on to the text or the clear
-    // button), and the whole pill but the clear button shows the text cursor.
+    // pointer here (passive grabs; the press goes on to the text, the clear
+    // button or the pill's press area), and the whole pill but the clear
+    // button shows the text cursor.
     Item {
         anchors.fill: parent
         HoverHandler {
@@ -306,16 +319,6 @@ Item {
                 field.bouncePress(active);
             }
             onPointChanged: if (active) field.glowPlace(point.position)
-        }
-        // A press on the pill outside the text (the magnifier, the ends)
-        // focuses the field, as macOS's does.
-        TapHandler {
-            gesturePolicy: TapHandler.DragThreshold
-            grabPermissions: PointerHandler.TakeOverForbidden
-            onTapped: eventPoint => {
-                if (!input.activeFocus && !(clearButton.shown && eventPoint.position.x >= clearButton.x))
-                    input.forceActiveFocus(Qt.MouseFocusReason);
-            }
         }
     }
 }

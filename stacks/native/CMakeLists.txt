@@ -30,6 +30,7 @@ qt_add_qml_module(stacks-native
         tooltippaint.h tooltippaint.cpp tooltipsurface.h tooltipsurface.cpp
         mimeicons.h mimeicons.cpp appicons.h appicons.cpp hostchannel.h hostchannel.cpp blurshape.h blurshape.cpp backdropprobe.h backdropprobe.cpp
         processenv.h processenv.cpp wheelclock.h wheelclock.cpp
+        boxshadowrenderer.h boxshadowrenderer.cpp shadowrecipe.h shadowrecipe.cpp windowshadow.h windowshadow.cpp
     QML_FILES VibrantRect.qml MomentumFlickable.qml ScrollMotion.js GlassCapsule.qml TouchGlow.js HeaderGlyph.qml)
 qt_add_shaders(stacks-native thumbnail-shaders
     PREFIX "/surfboard/stacks"
@@ -112,6 +113,10 @@ if(BUILD_TESTING)
         sh $<TARGET_FILE:blurshape-test>)
     set_tests_properties(blurshape-renamed PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    qt_add_executable(windowshadow-test windowshadow_test.cpp)
+    target_link_libraries(windowshadow-test PRIVATE stacks-native Qt6::Test)
+    add_test(NAME windowshadow COMMAND windowshadow-test)
+    set_tests_properties(windowshadow PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
     qt_add_executable(gridscroll-test gridscroll_test.cpp)
     target_link_libraries(gridscroll-test PRIVATE Qt6::Test Qt6::Quick Qt6::GuiPrivate)
     target_compile_definitions(gridscroll-test PRIVATE

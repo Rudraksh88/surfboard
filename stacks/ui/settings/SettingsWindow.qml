@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Surfboard.Stacks.Native
 import "controls"
 import "sections"
 import "lib/settings-baseline.mjs" as Baseline
@@ -194,6 +195,17 @@ FloatingWindow {
         // window (it is null at completion)
         readonly property var backing: shell.Window.window
         onBackingChanged: if (backing) backing.flags = backing.flags | Qt.FramelessWindowHint
+
+        // The window decoration's drop shadow, which a frameless window goes
+        // without: drawn by KWin, by the decoration's own recipe and settings,
+        // round the squircle (docs/settings-window-shadow.md). None while
+        // maximized or fullscreen, as square corners would show it.
+        WindowShadow {
+            target: shell.backing
+            radius: Style.windowRadius
+            cornerK: window.cornerK
+            enabled: !window.squared
+        }
 
         // Escape, the scroll keys from the sidebar or from nothing focused,
         // and `/` (outside a text field, which takes it as text) for search

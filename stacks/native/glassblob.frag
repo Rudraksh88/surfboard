@@ -104,6 +104,21 @@ layout(std140, binding = 0) uniform buf {
     float hoverRadius;
     float hoverStrength;
     float hoverCapsule;
+    // bellRim's bell over each capsule's straight span only (the glass-light
+    // skill, after MusiK's card, be2fe76): bellEnds where the caps begin (the
+    // continuous caps' reach), bellPeak mid-span, on the glow and the top and
+    // bottom rim, the side rim at sideBell. 0: the painter's bell across the
+    // whole capsule, on all of the light (the Grid pill's). The skill's two
+    // other changes are not needed here: these contours are the outline's
+    // true offsets (capsuleDistance), so they pack evenly round the caps, and
+    // the light takes no tint (Settings' field sits on a flat fill).
+    float bellSpan;
+    float bellPeak;
+    float sideBell;
+    // A focus ring focusWidth px wide just outside the fill's edge, in
+    // focusColor (premultiplied), under the glass. 0: none.
+    float focusWidth;
+    vec4 focusColor;
 };
 
 // A capsule's signed distance. Its caps are p-norm corners of the radius with
@@ -202,6 +217,15 @@ float light(float depth, float bandDepth, float amount) {
 // a faint glow has no contour bands.
 float bell(float t) {
     return (1.0 + bellEnds) * 0.5 + (1.0 - bellEnds) * 0.5 * cos(6.28318530718 * (clamp(t, 0.0, 1.0) - 0.5));
+}
+
+// The bell at x on one capsule: across all of it, or (bellSpan) over its
+// straight span, from bellEnds where a cap's curve begins to bellPeak.
+float bellAcross(float x, vec4 rect) {
+    if (bellSpan < 0.5) return bell((x - rect.x) / max(rect.z, 1.0));
+    float cap = min(0.5 * min(rect.z, rect.w) * max(capReach, 1.0), 0.5 * rect.z);
+    float t = clamp((x - rect.x - cap) / max(rect.z - 2.0 * cap, 1.0), 0.0, 1.0);
+    return (bellPeak + bellEnds) * 0.5 + (bellPeak - bellEnds) * 0.5 * cos(6.28318530718 * (t - 0.5));
 }
 
 // exp(-k u), rescaled to run from 1 to 0; linear when k is (almost) zero.
@@ -330,6 +354,14 @@ vec3 touchGlow(vec3 rgb, vec2 p, float a, float b, float fill) {
     return min(rgb + max(code, vec3(0.0)) / 255.0, vec3(1.0));
 }
 
+// The focus ring under the glass (premultiplied `colour`), outside the
+// fill's edge.
+vec4 withFocus(vec4 colour, float d) {
+    if (focusWidth <= 0.0) return colour;
+    float ring = band(d, inset - focusWidth, inset);
+    return colour + focusColor * ring * (1.0 - colour.a);
+}
+
 // Quadratic polynomial smooth minimum: a blend of radius k.
 float smoothUnion(float a, float b, float k) {
     float h = max(k - abs(a - b), 0.0) / k;
@@ -405,19 +437,26 @@ void main() {
         colour = colour * (1.0 - outer) + outerColor * outer;
         float inner = band(d, inset + 0.5, inset + 1.5) * thin;
         colour = colour * (1.0 - innerColor.a * inner) + innerColor * inner;
-        fragColor = colour * qt_Opacity;
+        fragColor = withFocus(colour, d) * qt_Opacity;
         return;
     }
     if (bellRim > 0.5) {
         float unit = length(vec2(dFdx(p.x), dFdy(p.x)));
         float t = clamp(y / max(bodyBottom, 1.0), 0.0, 1.0);
         float side = sideRimMiddle + (sideRim - sideRimMiddle) * pow(abs(2.0 * t - 1.0), sideRimCurve);
-        float rimRow = max(verticalMask(y, bodyBottom, rimDepth), side);
         // Each capsule's own bell, shared by the weight across the bridge.
-        float across = mix(bell((p.x - second.x) / max(second.z, 1.0)),
-                           bell((p.x - firstRect.x) / max(firstRect.z, 1.0)), weight);
-        float lit = (bellGlow(depth) * verticalMask(y, bodyBottom, deepDepth)
-                     + bellRimLight(depth, unit) * rimRow) * across * coverage(d + innerEdge);
+        float across = mix(bellAcross(p.x, second), bellAcross(p.x, firstRect), weight);
+        float lit;
+        if (bellSpan > 0.5) {
+            // The bell on the top and bottom light; the side rim keeps its own.
+            float rimRow = max(verticalMask(y, bodyBottom, rimDepth) * across, side * sideBell);
+            lit = (bellGlow(depth) * verticalMask(y, bodyBottom, deepDepth) * across
+                   + bellRimLight(depth, unit) * rimRow) * coverage(d + innerEdge);
+        } else {
+            float rimRow = max(verticalMask(y, bodyBottom, rimDepth), side);
+            lit = (bellGlow(depth) * verticalMask(y, bodyBottom, deepDepth)
+                   + bellRimLight(depth, unit) * rimRow) * across * coverage(d + innerEdge);
+        }
         if (lit > 0.0) {
             // White light adds one code to all three channels.
             vec3 code = floor(lit * 255.0 * lightColor.rgb + dither(gl_FragCoord.xy) + 0.5);
@@ -442,5 +481,5 @@ void main() {
     float ringAlpha = mix(capsuleShare, outerOpacity * outerCenterStrength, midway * onBridge);
     float ring = band(d, ringInset - outerWidth * 0.5, ringInset + outerWidth * 0.5) * ringAlpha * thin;
     colour = colour * (1.0 - ring) + vec4(0.0, 0.0, 0.0, ring);
-    fragColor = colour * qt_Opacity;
+    fragColor = withFocus(colour, d) * qt_Opacity;
 }

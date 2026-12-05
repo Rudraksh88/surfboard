@@ -226,7 +226,11 @@ Item {
             return find(item, ring => ring.focused !== undefined && ring.spread !== undefined);
         }
         function sidebarList() {
-            return find(sidebar, item => item.activeFocusOnTab === true);
+            return find(sidebar, item => item.objectName === "sectionList");
+        }
+        // the search field's text input, the sidebar's first stop
+        function searchInput() {
+            return find(sidebar, item => item.activeFocusOnTab === true && isField(item));
         }
         function last() {
             const log = canvas.channel.log;
@@ -237,6 +241,9 @@ Item {
         }
 
         function test_tabWalksTheSidebarThenThePageInOrder() {
+            // the search field first, as macOS's sidebar has it
+            keyClick(Qt.Key_Tab);
+            compare(focused(), searchInput());
             keyClick(Qt.Key_Tab);
             compare(focused(), sidebarList());
             verify(Settings.KeyFocus.visible);
@@ -269,11 +276,15 @@ Item {
             keyClick(Qt.Key_Tab, Qt.ShiftModifier);
             verify(isField(focused()));
             compare(rowOf(focused()).label, "Top clearance");
-            // backwards from the sidebar wraps there too: the traffic lights
-            // are never stops
+            // backwards from the sidebar, past the search field, wraps there
+            // too: the traffic lights are never stops
             sidebarList().forceActiveFocus();
             keyClick(Qt.Key_Tab, Qt.ShiftModifier);
+            compare(focused(), searchInput());
+            keyClick(Qt.Key_Tab, Qt.ShiftModifier);
             compare(rowOf(focused()).label, "Top clearance");
+            keyClick(Qt.Key_Tab);
+            compare(focused(), searchInput());
             keyClick(Qt.Key_Tab);
             compare(focused(), sidebarList());
         }
@@ -297,7 +308,7 @@ Item {
             compare(canvas.section, "appearance");
             compare(focused(), sidebarList());
             // a click focuses the list, and the ring waits for a key
-            mouseClick(sidebar, 60, 130 + 36 * 1 + 16);
+            mouseClick(sidebar, 60, 160 + 36 * 1 + 16);
             compare(canvas.section, "layout");
             compare(focused(), sidebarList());
             verify(!Settings.KeyFocus.visible);
@@ -524,6 +535,8 @@ Item {
                 return r.y >= 0 && r.y + r.height <= pane.flickable.height;
             };
             tryVerify(shows, 2000);
+            // the search field, the section list, the first slider
+            keyClick(Qt.Key_Tab);
             keyClick(Qt.Key_Tab);
             keyClick(Qt.Key_Tab);
             compare(rowOf(focused()).label, "Icon size");
@@ -535,6 +548,7 @@ Item {
         }
         function test_openOverlayDuringFocusReveal(data) {
             canvas.section = "overlays";
+            keyClick(Qt.Key_Tab);
             keyClick(Qt.Key_Tab);
             keyClick(Qt.Key_Tab);
             if (data.picker) keyClick(Qt.Key_Tab);
@@ -613,6 +627,7 @@ Item {
             canvas.layoutBase = Object.assign({}, canvas.layout, { icon_size: 48 });
             keyClick(Qt.Key_Tab);
             keyClick(Qt.Key_Tab);
+            keyClick(Qt.Key_Tab);
             const reset = focused();
             compare(reset.icon, "rotate-ccw");
             verify(ringOf(reset).visible);
@@ -637,9 +652,10 @@ Item {
             link.forceActiveFocus();
             keyClick(Qt.Key_Return);
             compare(canvas.section, "behavior");
-            // the row went with its page: Tab starts at the sidebar
+            // the row went with its page: Tab starts at the sidebar's first
+            // stop, the search field
             keyClick(Qt.Key_Tab);
-            compare(focused(), sidebarList());
+            compare(focused(), searchInput());
             // Escape from wherever focus fell still reaches the shell
             compare(canvas.escapes, 0);
         }
@@ -647,6 +663,7 @@ Item {
         function test_textFieldEscapeClearsFirst() {
             canvas.section = "files";
             const field = fieldOf(pane.page.field);
+            keyClick(Qt.Key_Tab);
             keyClick(Qt.Key_Tab);
             keyClick(Qt.Key_Tab);
             compare(focused(), field);
@@ -668,7 +685,9 @@ Item {
         function test_outlineStyleIsOneStopWithArrows() {
             canvas.section = "files";
             const outlineRow = pane.page.outlineRow;
-            // field, well, then the chosen thumbnail only
+            // the search field, the list, then the page's field, well, and
+            // the chosen thumbnail only
+            keyClick(Qt.Key_Tab);
             keyClick(Qt.Key_Tab);
             keyClick(Qt.Key_Tab);
             keyClick(Qt.Key_Tab);
@@ -679,9 +698,10 @@ Item {
             keyClick(Qt.Key_Right);
             compare(last(), JSON.stringify(["commit", "outline_style", "glass"]));
             compare(focused().modelData.value, "glass");
-            // past the group: back to the sidebar, the other thumbnail skipped
+            // past the group: back to the sidebar's first stop, the other
+            // thumbnail skipped
             keyClick(Qt.Key_Tab);
-            compare(focused(), sidebarList());
+            compare(focused(), searchInput());
         }
     }
 }

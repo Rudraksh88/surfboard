@@ -4,7 +4,8 @@ import QtQuick.Shapes
 // Vector glyphs for the Grid header's pill, drawn in a 20 px box and scaled:
 // an outlined folder and a magnifier after the mockup, and the user's clear
 // icon (reference clear.svg, 16 px viewBox; its even-odd path cuts the cross
-// out of the disc).
+// out of the disc). Part of the native module: Settings' search field draws
+// the same magnifier and clear button.
 Item {
     id: glyph
     property string kind: "folder"

@@ -195,14 +195,22 @@ FloatingWindow {
         readonly property var backing: shell.Window.window
         onBackingChanged: if (backing) backing.flags = backing.flags | Qt.FramelessWindowHint
 
-        // Escape, and the scroll keys from the sidebar or from nothing focused
+        // Escape, the scroll keys from the sidebar or from nothing focused,
+        // and `/` (outside a text field, which takes it as text) for search
         Keys.onPressed: event => {
             if (event.key === Qt.Key_Escape) {
                 event.accepted = true;
                 Overlays.open ? Overlays.current.cancel() : window.closeWindow();
                 return;
             }
+            if (sidebar.searchKey(event)) return;
             pane.scrollKey(event);
+        }
+        // Ctrl+F from anywhere, text fields included
+        Shortcut {
+            sequences: [StandardKey.Find]
+            enabled: !Overlays.open
+            onActivated: sidebar.focusSearch()
         }
 
         // a press on nothing in particular takes focus from a typed field
@@ -229,6 +237,10 @@ FloatingWindow {
             changes: window.changes
             connected: window.host.snapshot !== null
             onSelect: section => window.section = section
+            onOpenResult: entry => {
+                window.section = entry.section;
+                pane.showEntry(entry);
+            }
             onCloseRequested: window.closeWindow()
             onMinimizeRequested: window.minimized = true
             onZoomRequested: window.zoom()

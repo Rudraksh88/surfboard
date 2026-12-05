@@ -1,0 +1,230 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+
+import { SECTIONS, GROUPS, entries } from './ui/settings/lib/settings-index.mjs';
+import { normalize, queryWords, scoreWord, search, TIER } from './ui/settings/lib/settings-search.mjs';
+
+const ui = new URL('./ui/settings/', import.meta.url);
+const read = path => readFileSync(new URL(path, ui), 'utf8');
+const index = entries();
+const top = (query, n = 3) => search(index, query).slice(0, n).map(r => r.entry.id);
+
+test('text is folded to plain lower-case words', () => {
+  assert.equal(normalize('Arrow half-width'), 'arrow half width');
+  assert.equal(normalize('Top & bottom'), 'top and bottom');
+  assert.equal(normalize('Popup timing…'), 'popup timing');
+  assert.equal(normalize('Colour'), 'color');
+  assert.equal(normalize('Grey  Café'), 'gray cafe');
+  assert.deepEqual(queryWords('  Edge   SPAN '), ['edge', 'span']);
+  assert.deepEqual(queryWords(' … '), []);
+});
+
+test('a typed word scores by how it meets a word', () => {
+  const t = normalize('Sharp rim intensity');
+  assert.ok(scoreWord('rim', t) >= TIER.exact && scoreWord('rim', t) < TIER.exact + 10);
+  assert.ok(scoreWord('inten', t) >= TIER.prefix && scoreWord('inten', t) < TIER.exact);
+  assert.ok(scoreWord('tens', t) >= TIER.inside && scoreWord('tens', t) < TIER.prefix);
+  assert.ok(scoreWord('sr', t) >= TIER.initials && scoreWord('sr', t) < TIER.inside);
+  assert.ok(scoreWord('shrp', t) >= TIER.spelled && scoreWord('shrp', t) < TIER.initials);
+  // a letter alone only starts a word; two only start words or runs from one
+  assert.equal(scoreWord('h', t), 0);
+  assert.ok(scoreWord('s', t) > 0);
+  assert.equal(scoreWord('hr', t), 0);
+  // letters spelled across words need each run to start one
+  assert.equal(scoreWord('har', normalize('Show all records')), 0);
+});
+
+test('long texts take only whole, started or inner words', () => {
+  const hint = normalize('How far the crisp highlight extends inward');
+  assert.ok(scoreWord('crisp', hint, { loose: false }) > 0);
+  assert.ok(scoreWord('high', hint, { loose: false }) > 0);
+  assert.equal(scoreWord('hfc', hint, { loose: false }), 0);
+  assert.equal(scoreWord('crsp', hint, { loose: false }), 0);
+});
+
+test('one typo matches only when asked, for words of four letters or more', () => {
+  const t = normalize('Magnification');
+  assert.equal(scoreWord('magnifiaction', t), 0);
+  assert.equal(scoreWord('magnifiaction', t, { typos: true }), TIER.typo);
+  // a word still being typed, with a typo in it
+  assert.equal(scoreWord('mganif', t, { typos: true }), TIER.typo);
+  assert.equal(scoreWord('mgn', normalize('Man'), { typos: true }), 0);
+  assert.equal(scoreWord('xyzzy', t, { typos: true }), 0);
+});
+
+test('labels outrank synonyms, hints and the group they sit in', () => {
+  assert.equal(top('mag', 1)[0], 'layout/Icons/Magnification');
+  assert.deepEqual(top('zoom', 2), ['layout/Icons/Zoom spread', 'layout/Icons/Magnification']);
+  assert.equal(top('edge span', 1)[0], 'behavior/Visibility/Edge span');
+  assert.equal(top('edge s', 1)[0], 'behavior/Visibility/Edge span');
+  assert.equal(top('tooltip', 1)[0], 'appearance/Tooltip');
+  assert.equal(top('tooltip radius', 1)[0], 'appearance/Tooltip/Body radius');
+  assert.equal(top('grid', 1)[0], 'stacks/Grid');
+  assert.equal(top('restart', 1)[0], 'advanced/Maintenance/Restart Surfboard');
+  assert.equal(top('autohide', 1)[0], 'behavior/Visibility/Behavior mode');
+  assert.equal(top('colour', 1)[0], 'appearance/Dock plate/Background color');
+});
+
+test('a group or section name narrows but does not match a row alone', () => {
+  const ids = search(index, 'tooltip').map(r => r.entry.id);
+  // rows whose own words say tooltip match; the rest of the group does not
+  assert.ok(ids.includes('appearance/Tooltip/Show tooltips'));
+  assert.ok(!ids.includes('appearance/Tooltip/Edge feather'));
+  assert.ok(search(index, 'tooltip feather').some(r => r.entry.id === 'appearance/Tooltip/Edge feather'));
+  assert.ok(!search(index, 'thumbnails feather').some(r => r.entry.id === 'appearance/Tooltip/Edge feather'));
+});
+
+test('typos rank below clean matches and only where nothing is clean', () => {
+  assert.equal(top('magnifiaction', 1)[0], 'layout/Icons/Magnification');
+  assert.equal(top('edge spna', 1)[0], 'behavior/Visibility/Edge span');
+  // "hide" matches cleanly, so "side" is not taken as its typo
+  assert.ok(!search(index, 'hide').some(r => r.entry.label === 'Sides'));
+  assert.deepEqual(search(index, 'qwertyuiop'), []);
+  assert.deepEqual(search(index, ''), []);
+});
+
+test('results keep page order among equals and stop at the limit', () => {
+  const colors = search(index, 'background color').filter(r => r.entry.label === 'Background color');
+  assert.deepEqual(colors.map(r => r.entry.group),
+    ['Dock plate', 'Counter badges', 'Tooltip', 'Popup appearance', 'Grid']);
+  assert.equal(search(index, 'e', 5).length, 5);
+});
+
+test('every entry has a lasting, unique id and every via names a row in its group', () => {
+  const ids = new Set();
+  for (const entry of index) {
+    assert.ok(!ids.has(entry.id), `duplicate ${entry.id}`);
+    ids.add(entry.id);
+  }
+  for (const section of SECTIONS) {
+    for (const group of GROUPS[section.id]) {
+      const labels = new Set(group.rows.map(row => row.label));
+      for (const row of group.rows)
+        for (const via of row.via || []) assert.ok(labels.has(via), `${section.id}/${group.title}/${row.label} via ${via}`);
+    }
+  }
+});
+
+// The index against the section files: group titles in order, and every row
+// label written there as a literal, both ways. A row's label written as an
+// expression (a preset's name, a status line) is out of reach; its index
+// row names the literal it is built from below.
+const FILES = {
+  appearance: 'AppearanceSection.qml', layout: 'LayoutSection.qml', behavior: 'BehaviorSection.qml',
+  previews: 'PreviewsSection.qml', files: 'FilesSection.qml', stacks: 'StacksSection.qml',
+  presets: 'PresetsSection.qml', advanced: 'AdvancedSection.qml', updates: 'UpdatesSection.qml',
+};
+// row labels (not a pop-up's option labels)
+const LABEL = /(?<!value:\s*"[^"]*",\s*)\blabel:\s*"([^"]*)"/g;
+
+function rowLabels(text) {
+  const out = [];
+  for (const line of text.split('\n')) {
+    if (/\bOutlineStyleRow\s*\{/.test(line)) out.push('Outline style');
+    for (const m of line.matchAll(LABEL)) out.push(m[1]);
+  }
+  return out;
+}
+
+// PlateRows' labels as one use of it shows them: its two optional rows go
+// with `blurRadius: false` and `radiusRow: false` in that use's block.
+function plateLabels(block) {
+  return rowLabels(read('sections/PlateRows.qml')).filter(label =>
+    !(label === 'Blur radius' && /\bblurRadius:\s*false/.test(block))
+    && !(label === 'Corner radius' && /\bradiusRow:\s*false/.test(block)));
+}
+
+// The block from `lines[from]`'s opening brace to its closing one.
+function blockFrom(lines, from) {
+  let depth = 0;
+  const out = [];
+  for (let i = from; i < lines.length; i++) {
+    out.push(lines[i]);
+    for (const c of lines[i]) depth += c === '{' ? 1 : c === '}' ? -1 : 0;
+    if (depth <= 0 && i > from) break;
+  }
+  return out.join('\n');
+}
+
+function parseSection(text) {
+  const lines = text.split('\n');
+  const groups = [];
+  lines.forEach((line, i) => {
+    const title = line.match(/^\s*title:\s*"([^"]*)"/);
+    if (title) {
+      groups.push({ title: title[1], labels: [] });
+      return;
+    }
+    if (groups.length === 0) return;
+    const labels = groups[groups.length - 1].labels;
+    if (/\bPlateRows\s*\{/.test(line)) labels.push(...plateLabels(blockFrom(lines, i)));
+    labels.push(...rowLabels(line));
+  });
+  return groups;
+}
+
+// index rows whose page label is not a literal in the section file
+const DYNAMIC = {
+  'advanced/Status': 'lib/diagnostics.mjs',
+};
+
+test('the index matches the section files', () => {
+  assert.deepEqual(Object.keys(FILES), SECTIONS.map(s => s.id));
+  for (const [id, file] of Object.entries(FILES)) {
+    const text = read(`sections/${file}`);
+    const parsed = parseSection(text);
+    const indexed = GROUPS[id];
+    assert.deepEqual(indexed.map(g => g.title), parsed.map(g => g.title), `${file}: group titles`);
+    indexed.forEach((group, i) => {
+      const onPage = new Set(parsed[i].labels);
+      const inIndex = new Set(group.rows.map(row => row.label));
+      for (const label of onPage) assert.ok(inIndex.has(label), `${file}: "${group.title}" row "${label}" is not indexed`);
+      for (const row of group.rows) {
+        const where = `${id}/${group.title}`;
+        if (row.find) {
+          assert.ok(text.includes(`"${row.find}"`), `${where}: button "${row.find}" is not in ${file}`);
+        } else if (DYNAMIC[where]) {
+          assert.ok(read(DYNAMIC[where]).includes(`'${row.label}'`), `${where}: "${row.label}" is not in ${DYNAMIC[where]}`);
+        } else {
+          assert.ok(onPage.has(row.label), `${where}: indexed row "${row.label}" is not on the page`);
+        }
+      }
+    });
+  }
+});
+
+// A fake page: items with children and parents, as QML's.
+function node(props, kids = []) {
+  const item = Object.assign({ visible: true, children: kids }, props);
+  for (const kid of kids) kid.parent = item;
+  return item;
+}
+
+test('a result finds its row, the row that would show it, or its group', async () => {
+  const { findTarget, rowOf } = await import('./ui/settings/lib/search-target.mjs');
+  const mode = node({ label: 'Behavior mode' }, [node({ text: 'Behavior mode' })]);
+  const clearance = node({ label: 'Dodge clearance', visible: false });
+  const restart = node({ text: 'Restart Surfboard' });
+  const buttons = node({}, [restart]);
+  const card = node({}, [mode, clearance, buttons]);
+  const box = node({}, [card]);
+  const group = node({ title: 'Visibility', card }, [node({ text: 'Visibility' }), box]);
+  const page = node({}, [group]);
+  const entry = (label, extra) => Object.assign({ kind: 'row', group: 'Visibility', label, via: [] }, extra);
+
+  assert.deepEqual(findTarget(page, entry('Behavior mode')), { item: mode, kind: 'row' });
+  // hidden: the first row of its via that shows
+  assert.deepEqual(findTarget(page, entry('Dodge clearance', { via: ['Match dock width', 'Behavior mode'] })),
+    { item: mode, kind: 'via' });
+  // a button: the card's child it sits in
+  assert.deepEqual(findTarget(page, entry('Restart Surfboard', { find: 'Restart Surfboard' })),
+    { item: buttons, kind: 'row' });
+  assert.equal(rowOf(restart, card), buttons);
+  // nothing shown by that name: the group's card box; no group: nothing
+  assert.deepEqual(findTarget(page, entry('Edge span')), { item: box, kind: 'group' });
+  assert.deepEqual(findTarget(page, { kind: 'group', group: 'Visibility' }), { item: box, kind: 'group' });
+  assert.equal(findTarget(page, entry('Behavior mode', { group: 'Timing' })), null);
+  assert.equal(findTarget(page, { kind: 'section', group: '' }), null);
+  assert.equal(findTarget(null, entry('Behavior mode')), null);
+});

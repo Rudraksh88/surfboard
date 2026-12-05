@@ -25,6 +25,8 @@ Column {
     property alias trailer: trailerItem.data
     property bool trailerShown: false
     default property alias rows: card.data
+    // the rows' column, for the search's jump (lib/search-target.mjs)
+    readonly property alias card: card
     signal reset()
 
     // Cancel only this group's rows, including rows nested in PlateRows.

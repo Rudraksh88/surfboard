@@ -1,0 +1,285 @@
+import QtQuick
+import QtTest
+import ".." as Settings
+import "../sections" as Sections
+
+// The sidebar's search (docs/settings-search.md) in the window's shell as
+// SettingsWindow builds it: results in place of the section list, the keys
+// between the field, the results and the list, and a picked result opening
+// its section with its row (or the row that would show it) flashed.
+Item {
+    id: canvas
+    width: 900
+    height: 650
+
+    property string section: "layout"
+    property int escapes: 0
+    property var channel: recorder()
+    readonly property var layout: ({
+        auto_fit_icons: true, bottom_padding: 16, falloff_radius: 220, floating_margin: 4,
+        icon_size: 60, indicator_offset: 6, indicator_size: 5, max_zoom: 1.6,
+        reserved_top_clearance: 4, side_padding: 12, tile_gap: 8, top_padding: 12,
+    })
+    readonly property var behavior: ({
+        current_desktop_only: true, hover_delay_ms: 0, launch_animation: "a",
+        thumbnail_dwell_ms: 350, thumbnail_grace_ms: 250, tooltip_enabled: true, tooltip_offset_px: -4,
+        visibility: {
+            animation_ms: 280, dodge_gap_px: 0, edge_sensitivity_px: 1, edge_span_dynamic: true,
+            edge_span_px: 1360, hide_delay_ms: 0, mode: "always_visible", reveal_delay_ms: 0,
+            settings_reveal: false,
+        },
+    })
+
+    function recorder() {
+        const log = [];
+        return {
+            log: log,
+            preview: (...args) => log.push(["preview"].concat(args)),
+            commit: (...args) => log.push(["commit"].concat(args)),
+            commitPatch: patch => log.push(["commitPatch", patch]),
+            reset: extra => log.push(["reset", extra]),
+        };
+    }
+
+    Item {
+        id: shell
+        anchors.fill: parent
+        focus: true
+
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_Escape) {
+                event.accepted = true;
+                canvas.escapes += 1;
+                return;
+            }
+            if (sidebar.searchKey(event)) return;
+            pane.scrollKey(event);
+        }
+        TapHandler {
+            onPressedChanged: if (pressed) shell.forceActiveFocus()
+        }
+
+        Settings.Sidebar {
+            id: sidebar
+            width: 250
+            height: parent.height
+            selected: canvas.section
+            connected: true
+            onSelect: section => canvas.section = section
+            onOpenResult: entry => {
+                canvas.section = entry.section;
+                pane.showEntry(entry);
+            }
+        }
+        Settings.SectionPane {
+            id: pane
+            x: 250
+            width: parent.width - x
+            height: parent.height
+            connected: true
+            section: ({ layout: layoutPage, behavior: behaviorPage })[canvas.section] || emptyPage
+        }
+        Settings.FocusKeeper {
+            anchors.fill: parent
+            fallback: shell
+        }
+    }
+
+    Component {
+        id: layoutPage
+        Sections.LayoutSection {
+            layout: canvas.layout
+            base: canvas.layout
+            channel: canvas.channel
+        }
+    }
+    Component {
+        id: behaviorPage
+        Sections.BehaviorSection {
+            behavior: canvas.behavior
+            base: canvas.behavior
+            channel: canvas.channel
+            dockMode: "floating"
+            baselineDockMode: "floating"
+        }
+    }
+    Component {
+        id: emptyPage
+        Item { height: 100 }
+    }
+
+    TestCase {
+        name: "SettingsSearch"
+        when: windowShown
+
+        function init() {
+            canvas.section = "layout";
+            canvas.escapes = 0;
+            searchInput().text = "";
+            shell.forceActiveFocus();
+        }
+
+        function focused() {
+            return shell.Window.activeFocusItem;
+        }
+        function find(item, test) {
+            if (test(item)) return item;
+            const kids = item.children || [];
+            for (let i = 0; i < kids.length; i++) {
+                const found = find(kids[i], test);
+                if (found) return found;
+            }
+            return null;
+        }
+        function searchInput() {
+            return find(sidebar, item => item.activeFocusOnTab === true && item.cursorPosition !== undefined);
+        }
+        function sectionList() {
+            return find(sidebar, item => item.objectName === "sectionList");
+        }
+        function results() {
+            return find(sidebar, item => item.currentId !== undefined && item.items !== undefined);
+        }
+        function flash() {
+            return find(pane, item => item.strength !== undefined && item.borderWidth !== undefined);
+        }
+        function row(label) {
+            return find(pane.page, item => item.label === label && item.sendCommit !== undefined);
+        }
+        function type(text) {
+            for (const c of text) keyClick(c);
+        }
+        function ids() {
+            return results().items.map(item => item.entry.id);
+        }
+        // the flash over `item` (a row: inside the card's border)
+        function verifyFlashOver(item) {
+            const f = flash();
+            tryVerify(() => f.strength > 0, 1000);
+            const r = item.mapToItem(pane.flickable.contentItem, 0, 0, item.width, item.height);
+            fuzzyCompare(f.x, r.x + 3, 0.01);
+            fuzzyCompare(f.y, r.y + 3, 0.01);
+            fuzzyCompare(f.height, r.height - 6, 0.01);
+        }
+
+        function test_typingShowsResultsInPlaceOfTheSections() {
+            sidebar.focusSearch();
+            compare(focused(), searchInput());
+            verify(sectionList().visible);
+            verify(!results().visible);
+            type("mag");
+            verify(!sectionList().visible);
+            verify(results().visible);
+            compare(ids()[0], "layout/Icons/Magnification");
+            compare(results().currentId, "layout/Icons/Magnification");
+            // typing navigates nothing
+            compare(canvas.section, "layout");
+            searchInput().text = "";
+            verify(sectionList().visible);
+            verify(!results().visible);
+        }
+
+        function test_returnOpensTheTopHitAndFlashesItsRow() {
+            sidebar.focusSearch();
+            type("hover intent");
+            keyClick(Qt.Key_Return);
+            compare(canvas.section, "behavior");
+            const hover = row("Hover intent");
+            verify(hover !== null);
+            verifyFlashOver(hover);
+            // glided into view, clear of the column's bottom edge
+            tryVerify(() => {
+                const r = hover.mapToItem(pane.flickable, 0, 0, hover.width, hover.height);
+                return r.y >= 0 && r.y + r.height <= pane.flickable.height;
+            }, 2000);
+            // the query and the focus stay
+            compare(searchInput().text, "hover intent");
+            compare(focused(), searchInput());
+        }
+
+        function test_aHiddenRowShowsTheRowThatWouldShowIt() {
+            sidebar.focusSearch();
+            type("dodge clearance");
+            compare(ids()[0], "behavior/Visibility/Dodge clearance");
+            keyClick(Qt.Key_Return);
+            compare(canvas.section, "behavior");
+            // always visible: the clearance and Match dock width are hidden
+            verify(!row("Dodge clearance").visible);
+            verifyFlashOver(row("Behavior mode"));
+        }
+
+        function test_downStepsTheResultsAndOpensEach() {
+            sidebar.focusSearch();
+            type("delay");
+            const list = ids();
+            verify(list.length >= 3);
+            keyClick(Qt.Key_Down);
+            compare(focused(), results());
+            // arriving opens nothing
+            compare(results().currentId, list[0]);
+            compare(canvas.section, "layout");
+            keyClick(Qt.Key_Down);
+            compare(results().currentId, list[1]);
+            compare(canvas.section, results().current.section);
+            keyClick(Qt.Key_Up);
+            compare(results().currentId, list[0]);
+            // Up from the first goes back to the field, caret at the end
+            keyClick(Qt.Key_Up);
+            compare(focused(), searchInput());
+            compare(searchInput().selectedText, "");
+            compare(searchInput().cursorPosition, 5);
+        }
+
+        function test_theHighlightKeepsToItsSetting() {
+            sidebar.focusSearch();
+            type("zoom");
+            const second = ids()[1];
+            keyClick(Qt.Key_Down);
+            keyClick(Qt.Key_Down);
+            compare(results().currentId, second);
+            keyClick(Qt.Key_Escape);
+            compare(focused(), searchInput());
+            // still found: still highlighted, wherever it ranks now
+            type(" ");
+            compare(results().currentId, second);
+            // gone: the top hit
+            type("spread");
+            compare(results().currentId, ids()[0]);
+        }
+
+        function test_escapeClearsThenLeavesThenReachesTheShell() {
+            sidebar.focusSearch();
+            type("tile");
+            keyClick(Qt.Key_Escape);
+            compare(searchInput().text, "");
+            compare(focused(), searchInput());
+            keyClick(Qt.Key_Escape);
+            compare(focused(), sectionList());
+            compare(canvas.escapes, 0);
+            keyClick(Qt.Key_Escape);
+            compare(canvas.escapes, 1);
+        }
+
+        function test_slashFocusesTheSearchOutsideTextFields() {
+            sectionList().forceActiveFocus();
+            keyClick("/");
+            compare(focused(), searchInput());
+            // in the field it is text
+            keyClick("/");
+            compare(searchInput().text, "/");
+        }
+
+        function test_noResultsSaysSo() {
+            sidebar.focusSearch();
+            type("qwertyuiop");
+            compare(ids().length, 0);
+            const none = find(results(), item => item.text === "No Results");
+            verify(none !== null && none.visible);
+            // nothing to open or step into
+            keyClick(Qt.Key_Return);
+            compare(canvas.section, "layout");
+            keyClick(Qt.Key_Down);
+            verify(focused() !== results());
+        }
+    }
+}

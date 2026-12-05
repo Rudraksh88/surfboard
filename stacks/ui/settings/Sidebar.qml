@@ -1,11 +1,15 @@
 import QtQuick
 import "controls"
 import "lib/keyboard.mjs" as Kb
+import "lib/settings-index.mjs" as Index
+import "lib/settings-search.mjs" as Search
 
 // The sidebar (SettingsApp.svelte .sidebar): window lights, the wordmark,
-// the section list with its changed dots, and the connection line. The list
-// is one Tab stop: Up/Down and Home/End switch the section at once, as the
-// macOS System Settings sidebar does, and the chosen row wears the ring.
+// the search field, the section list with its changed dots, and the
+// connection line. The list is one Tab stop: Up/Down and Home/End switch the
+// section at once, as the macOS System Settings sidebar does, and the chosen
+// row wears the ring. While the field holds a query, its results take the
+// list's place (SearchResults.qml, docs/settings-search.md).
 Item {
     id: sidebar
 
@@ -26,21 +30,36 @@ Item {
     onConnectedChanged: if (connected) Qt.callLater(() => sidebar.settled = sidebar.connected)
     readonly property alias lights: lights
     signal select(string section)
+    // a search result picked: open its section and show it
+    signal openResult(var entry)
     signal closeRequested()
     signal minimizeRequested()
     signal zoomRequested()
 
-    readonly property var sections: [
-        { id: "appearance", label: "Appearance", icon: "palette" },
-        { id: "layout", label: "Layout", icon: "panels-top-left" },
-        { id: "behavior", label: "Behavior", icon: "rocket" },
-        { id: "previews", label: "Window previews", icon: "gallery-horizontal-end" },
-        { id: "files", label: "Files and menus", icon: "menu" },
-        { id: "stacks", label: "Stacks", icon: "stacks" },
-        { id: "presets", label: "Presets", icon: "bookmark" },
-        { id: "advanced", label: "Advanced", icon: "wrench" },
-        { id: "updates", label: "Updates", icon: "refresh-cw" },
-    ]
+    // the search index's sections: their order, labels and icons
+    readonly property var sections: Index.SECTIONS
+
+    // the search: the index made once, the results per query
+    readonly property var searchIndex: Index.entries()
+    readonly property string query: search.text
+    readonly property bool searching: query.trim() !== ""
+    readonly property var results: searching ? Search.search(searchIndex, query) : []
+    function focusSearch() {
+        search.focusField();
+    }
+    // `/` (no Ctrl, Alt or Meta) focuses the field, from wherever the key
+    // reached the window's shell: text fields take it as text first. True
+    // when it did.
+    function searchKey(event) {
+        if (event.text !== "/" || (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+                || Overlays.open)
+            return false;
+        event.accepted = true;
+        focusSearch();
+        return true;
+    }
+    // the results gone while they held focus: the section list takes it
+    onSearchingChanged: if (!searching && resultList.activeFocus) list.forceActiveFocus()
 
     // padding 23 15 18; the right 1 px is the border
     readonly property real inner: width - 30 - 1
@@ -85,13 +104,44 @@ Item {
         smooth: true
     }
 
+    // Under the wordmark, at macOS's size: the field's 28 px over rows of 32.
+    SearchField {
+        id: search
+        x: 15
+        y: 112
+        width: sidebar.inner
+        glass: sidebar.glassLights
+        onAccepted: if (resultList.current) sidebar.openResult(resultList.current)
+        // into the results, or with no query the sections; none found: stay
+        onDown: {
+            if (sidebar.results.length > 0) resultList.forceActiveFocus();
+            else if (!sidebar.searching) list.forceActiveFocus();
+        }
+        onLeave: list.forceActiveFocus()
+    }
+
+    SearchResults {
+        id: resultList
+        visible: sidebar.searching
+        x: 15
+        y: list.y
+        width: sidebar.inner
+        // to the status line
+        height: sidebar.height - y - 18 - 5 - 13 - 12
+        items: sidebar.results
+        onOpen: entry => sidebar.openResult(entry)
+        onBack: search.focusEnd()
+    }
+
     Item {
         id: list
+        objectName: "sectionList"
         x: 15
-        y: 130
+        y: 160
         width: sidebar.inner
         height: rows.height
-        activeFocusOnTab: true
+        visible: !sidebar.searching
+        activeFocusOnTab: visible
 
         Keys.onPressed: event => {
             // Space and Return: the focused row is already the chosen one

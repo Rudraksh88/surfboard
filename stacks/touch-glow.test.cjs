@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const vm = require('node:vm');
 const glow = vm.createContext({});
-vm.runInContext(readFileSync(`${__dirname}/ui/TouchGlow.js`, 'utf8'), glow);
+vm.runInContext(readFileSync(`${__dirname}/native/TouchGlow.js`, 'utf8'), glow);
 
 test('a press brings the light up under the pointer within ~100 ms, from what a fade left', () => {
     let last = glow.press(0, 0);

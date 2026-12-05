@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readdirSync, readFileSync } from 'node:fs';
 
 import {
   gridGlassBaseline,
@@ -131,4 +132,16 @@ test('the Settings shell imports nothing outside its directory', async () => {
     }
   }
   assert.deepEqual(escapes, []);
+});
+
+// Quickshell resolves the Settings shell's own types only through its qmldir
+// (the QuickTest engine also finds unlisted files beside it, so the QML tests
+// pass without): a component missing there stops Settings from opening
+// ("SearchField is not a type", package release 165).
+test('every Settings component beside the shell is listed in its qmldir', () => {
+  const dir = new URL('./ui/settings/', import.meta.url);
+  const listed = new Set(readFileSync(new URL('qmldir', dir), 'utf8').split('\n')
+    .map(line => line.trim().split(/\s+/).pop()).filter(file => file && file.endsWith('.qml')));
+  for (const file of readdirSync(dir).filter(name => name.endsWith('.qml') && name !== 'shell.qml'))
+    assert.ok(listed.has(file), `${file} is not in stacks/ui/settings/qmldir`);
 });

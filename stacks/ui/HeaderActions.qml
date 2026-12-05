@@ -2,7 +2,8 @@ import QtQuick
 import QtQuick.Effects
 import "surfaces"
 import "SplitMotion.js" as SplitMotion
-import "TouchGlow.js" as TouchGlow
+// TouchGlow.js and HeaderGlyph, shared with Settings' search field
+import Surfboard.Stacks.Native
 
 // The Grid header's right side, after the user's mockup: a glass pill with
 // Open in file manager and Search. Search splits it into a folder button and a

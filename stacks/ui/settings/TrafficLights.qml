@@ -43,7 +43,7 @@ Row {
         // `box` is the glyph's SVG viewBox; zoom's path is mirrored, as the
         // page's rotate-y-180 showed it
         model: [
-            { action: "close", tip: "Close", fill: "#ff605c", size: 11, box: 24, stroke: 4, round: true,
+            { action: "close", tip: "Close", fill: "#ff605c", size: 11, box: 24, stroke: 4, round: true, crossing: true,
               path: "M6 18 18 6M6 6l12 12" },
             { action: "minimize", tip: "Minimize", fill: "#ffbd44", size: 15, box: 10, stroke: 1.5, round: false,
               path: "M2.3 5h5.4" },
@@ -99,35 +99,43 @@ Row {
                 dpr: light.Window.window ? light.Window.window.devicePixelRatio : 1
             }
             // the glyph: dark on the coloured glass, and for an inactive
-            // window white at 0.6, as one layer so the close glyph's
-            // crossing strokes do not add up where they overlap
+            // window white at 0.6. The close glyph's strokes cross, so it
+            // fades as one layer, or the crossing adds up; the others draw
+            // straight. The layer sits on this unscaled box, at the drawn
+            // size: on the scaled path it rendered at the path's own box and
+            // was scaled to the glyph (minimize's 10 px box drawn at 15 came
+            // out soft at 1.5).
             Repeater {
                 model: [
                     { ink: Qt.darker(light.modelData.fill, 2), inactive: false },
                     { ink: Qt.color("white"), inactive: true },
                 ]
-                Shape {
+                Item {
                     id: glyph
                     required property var modelData
                     readonly property bool stroked: light.modelData.stroke > 0 && !light.restoring
                     x: (light.width - light.glyphSize) / 2
                     y: (light.height - light.glyphSize) / 2
-                    width: light.glyphBox
-                    height: light.glyphBox
-                    scale: light.glyphSize / light.glyphBox
-                    transformOrigin: Item.TopLeft
-                    preferredRendererType: Shape.CurveRenderer
+                    width: light.glyphSize
+                    height: light.glyphSize
                     visible: opacity > 0
                     opacity: modelData.inactive ? 0.6 * light.glyphs * light.unfocus : light.glyphs * (1 - light.unfocus)
-                    layer.enabled: modelData.inactive && visible
+                    layer.enabled: modelData.inactive && visible && light.modelData.crossing === true
                     layer.smooth: true
-                    ShapePath {
-                        strokeColor: glyph.stroked ? glyph.modelData.ink : "transparent"
-                        strokeWidth: glyph.stroked ? light.modelData.stroke : -1
-                        fillColor: glyph.stroked ? "transparent" : glyph.modelData.ink
-                        capStyle: light.modelData.round ? ShapePath.RoundCap : ShapePath.FlatCap
-                        joinStyle: light.modelData.round ? ShapePath.RoundJoin : ShapePath.MiterJoin
-                        PathSvg { path: light.restoring ? light.modelData.restorePath : light.modelData.path }
+                    Shape {
+                        width: light.glyphBox
+                        height: light.glyphBox
+                        scale: light.glyphSize / light.glyphBox
+                        transformOrigin: Item.TopLeft
+                        preferredRendererType: Shape.CurveRenderer
+                        ShapePath {
+                            strokeColor: glyph.stroked ? glyph.modelData.ink : "transparent"
+                            strokeWidth: glyph.stroked ? light.modelData.stroke : -1
+                            fillColor: glyph.stroked ? "transparent" : glyph.modelData.ink
+                            capStyle: light.modelData.round ? ShapePath.RoundCap : ShapePath.FlatCap
+                            joinStyle: light.modelData.round ? ShapePath.RoundJoin : ShapePath.MiterJoin
+                            PathSvg { path: light.restoring ? light.modelData.restorePath : light.modelData.path }
+                        }
                     }
                 }
             }

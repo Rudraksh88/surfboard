@@ -305,6 +305,11 @@ against the real surface immediately.
   two looks over 150 ms. While maximized the zoom glyph turns inward
   (Obsidian's restore glyph, at 14.5 px against the outward glyph's 13). The
   vertical zoom keeps the outward glyph: Settings does not learn of it.
+  The inactive glyphs draw straight at 0.6, except close, whose strokes
+  cross: it fades as one layer, on a box at the drawn size. Earlier the layer
+  sat on the scaled path, rendered at the path's own box and scaled to the
+  glyph, so minimize's 10 px box drawn at 15 came out soft at 1.5 (fixed
+  2026-12-05, release 163; user-verified live).
 
 ## Source of truth and reactive state flow
 

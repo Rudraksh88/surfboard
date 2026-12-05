@@ -187,6 +187,11 @@ region track `card.x/y`, so they follow the drag.
   `surfboard-dialog` over D-Bus while that mask is on (`src/plate_blur.rs`),
   so the polygon is the blur shape again. Its 1 px steps fall under the
   card's dark outline (rig, `iconglass/session-dialog.sh`).
+  **2026-12-05:** where the effect reads alpha shadow-keyed (capability
+  `alpha-keyed`, fork commit 3bc69ca) the host publishes kind `alpha-keyed`
+  instead: the card's pure black shadow keys to nothing and gets no blur,
+  and the blur takes the card's antialiased corners in place of the
+  polygon's steps, as macdialog's plate does. Older effects keep `region`.
 - Pixel grid: snap card size, shadow margin, and placement margins to grid 4
   (`snapUp`/`snapNear`); anchor Top+Left with explicit margins, centre
   computed manually with the macdialog 16%-of-screen-height upward bias.

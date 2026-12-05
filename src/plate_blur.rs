@@ -14,13 +14,16 @@
 //! the shape clears the published shape instead, and the kwinrc squircle
 //! override (`sync_better_blur_settings`) applies again.
 //!
-//! The same publish also gives the edit dialog (`surfboard-dialog`) kind
-//! `region`. Its card carries a large soft shadow in its own surface and asks
-//! for blur with the card's squircle polygon, which the dialog was designed
-//! around (docs/unified-dialog.md). Under the effect's global alpha mask a
-//! self-blurring window instead gets its region's bounding box carved by its
-//! alpha, and the shadow filled the card's corners with frost: square
-//! corners. `region` keeps the client's polygon as the blur shape.
+//! The same publish also gives the edit dialog (`surfboard-dialog`) its
+//! shape. Its card carries a large soft shadow in its own surface and asks
+//! for blur with the card's squircle polygon (docs/unified-dialog.md). Under
+//! the effect's global alpha mask a self-blurring window gets its region's
+//! bounding box carved by its alpha, and read plainly the shadow filled the
+//! card's corners with frost: square corners. Kind `alpha-keyed` (capability
+//! `alpha-keyed`) reads the alpha shadow-keyed: the card's pure black shadow
+//! keys to nothing and gets no blur, and the card keeps the alpha pass's
+//! antialiased corners. An effect without it gets kind `region`, the
+//! client's polygon as the blur shape, stairs on the corners.
 //!
 //! The thumbnail popup (`surfboard-thumbnailer`) wears the Grid panel's
 //! painter with its own or the plate's glass, and like the Grid it is
@@ -240,13 +243,13 @@ fn sync(bus: &Connection, paint: PlatePaint) -> Result<Action, String> {
             let _: bool = proxy.call("clearSurfaceShape", &(APP_ID,)).map_err(|e| e.to_string())?;
         }
     }
-    if dialog_needs_region(&capabilities) {
-        // kind region takes no radius, exponent, arrow or inset.
+    if let Some(kind) = dialog_shape(&capabilities) {
+        // Neither kind takes a radius, exponent, arrow or inset.
         let accepted: bool = proxy
-            .call("setSurfaceShape", &(DIALOG_APP_ID, "region", -1.0, -1.0, -1.0, -1.0))
+            .call("setSurfaceShape", &(DIALOG_APP_ID, kind, -1.0, -1.0, -1.0, -1.0))
             .map_err(|e| e.to_string())?;
         if !accepted {
-            return Err("the effect rejected the dialog's region shape".into());
+            return Err(format!("the effect rejected the dialog's {kind} shape"));
         }
     }
     Ok(action)
@@ -273,11 +276,16 @@ fn sync_popup(bus: &Connection, paint: PopupPaint) -> Result<PopupAction, String
     Ok(action)
 }
 
-/// Only an effect that shapes self-blurring windows by their alpha needs the
-/// dialog's polygon pinned; without the alpha mask the region is used as is.
-fn dialog_needs_region(capabilities: &[String]) -> bool {
+/// The dialog's published kind. Only an effect that shapes self-blurring
+/// windows by their alpha needs one (without the alpha mask the region is used
+/// as is): `alpha-keyed` where it reads alpha shadow-keyed, else the polygon
+/// pinned as `region`.
+fn dialog_shape(capabilities: &[String]) -> Option<&'static str> {
     let has = |token: &str| capabilities.iter().any(|c| c == token);
-    has("surface-shape") && has("alpha-mask-enabled")
+    if !(has("surface-shape") && has("alpha-mask-enabled")) {
+        return None;
+    }
+    Some(if has("alpha-keyed") { "alpha-keyed" } else { "region" })
 }
 
 fn watch_resets(tx: async_channel::Sender<Event>) {
@@ -326,10 +334,13 @@ mod tests {
     }
 
     #[test]
-    fn the_dialog_keeps_its_polygon_only_under_the_alpha_mask() {
-        assert!(dialog_needs_region(&caps(&["api=1", "surface-shape", "alpha-mask", "alpha-mask-enabled"])));
-        assert!(!dialog_needs_region(&caps(&["api=1", "surface-shape", "alpha-mask"])));
-        assert!(!dialog_needs_region(&caps(&["alpha-mask-enabled"])));
+    fn the_dialog_is_shadow_keyed_or_keeps_its_polygon_under_the_alpha_mask() {
+        let keyed = caps(&["api=1", "surface-shape", "alpha-mask", "alpha-mask-enabled", "alpha-keyed"]);
+        assert_eq!(dialog_shape(&keyed), Some("alpha-keyed"));
+        let older = caps(&["api=1", "surface-shape", "alpha-mask", "alpha-mask-enabled"]);
+        assert_eq!(dialog_shape(&older), Some("region"));
+        assert_eq!(dialog_shape(&caps(&["api=1", "surface-shape", "alpha-mask", "alpha-keyed"])), None);
+        assert_eq!(dialog_shape(&caps(&["alpha-mask-enabled", "alpha-keyed"])), None);
     }
 
     #[test]

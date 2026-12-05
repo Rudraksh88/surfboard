@@ -269,6 +269,26 @@ Item {
             compare(searchInput().text, "/");
         }
 
+        function field() {
+            return find(sidebar, item => item.focusField !== undefined && item.bounceTap !== undefined);
+        }
+        // Ctrl+F and `/` focus the field as a short tap does: it grows and
+        // bounces back to its size.
+        function test_aKeyboardFocusBounces() {
+            const f = field();
+            sidebar.focusSearch();
+            verify(f.bounceHeld);
+            tryVerify(() => f.scale > 1.02, 1000);
+            tryCompare(f, "bouncing", false, 2000);
+            compare(f.scale, 1);
+            sectionList().forceActiveFocus();
+            keyClick("/");
+            compare(focused(), searchInput());
+            verify(f.bouncing);
+            tryCompare(f, "bouncing", false, 2000);
+            compare(f.scale, 1);
+        }
+
         function test_noResultsSaysSo() {
             sidebar.focusSearch();
             type("qwertyuiop");

@@ -1,6 +1,7 @@
 import QtQuick
 import Surfboard.Stacks.Native
 import "controls"
+import "lib/press-bounce.mjs" as Bounce
 
 // The sidebar's search field (docs/settings-search.md): a pill under the
 // wordmark, as tall as the sidebar's rows (32; macOS's is 28, which read thin:
@@ -13,11 +14,14 @@ import "controls"
 //    hover glow and touch glow with the release ripple (TouchGlow.js), but no
 //    lens and no backdrop blur: the window is blurred already.
 //  - otherwise macOS's dark sidebar field, measured from the reference: a
-//    22 % white fill, a light rim along the top and bottom that fades out
-//    round the caps, and a dark hairline down the sides.
-// Focused, a soft accent ring shows outside the pill, as Settings' text
-// fields have. Escape clears the text, then leaves (`leave`); Down goes on to
-// the results (`down`); Return is `accepted`.
+//    light rim along the top and bottom that fades out round the caps, and a
+//    dark hairline down the sides.
+// Both share one fill, which lights up a little while the field has focus
+// (no focus ring: user), and a press grows the pill and bounces it back
+// (lib/press-bounce.mjs, the Grid pill's swell spring). While empty and
+// unfocused it shows its shortcut, `/`, at the right end. Escape clears the
+// text, then leaves (`leave`); Down goes on to the results (`down`); Return
+// is `accepted`.
 Item {
     id: field
 
@@ -32,9 +36,11 @@ Item {
     implicitWidth: 219
     implicitHeight: 32
 
+    // Ctrl+F and `/`: focus, select the query, and bounce as a tap does.
     function focusField() {
         input.forceActiveFocus(Qt.ShortcutFocusReason);
         input.selectAll();
+        bounceTap();
     }
     // back from the results: the caret at the end, the query kept whole
     function focusEnd() {
@@ -102,14 +108,49 @@ Item {
         duration: TouchGlow.releaseTime * 1000
     }
 
-    // The focus ring's strength, eased as Settings' text fields' (120 ms).
+    // Focus, eased as Settings' text fields' ring was (120 ms).
     property real focusShown: input.activeFocus ? 1 : 0
     Behavior on focusShown { NumberAnimation { duration: 120; easing.type: Easing.BezierSpline; easing.bezierCurve: Style.ease } }
 
+    // The grow bounce: a press springs the pill's scale up, letting go
+    // springs it back; a focus from the keyboard holds it as a short tap
+    // would. The frame clock runs only while it moves.
+    property var bounce: Bounce.create()
+    property bool pointerHeld: false
+    property bool tapHeld: false
+    readonly property bool bounceHeld: pointerHeld || tapHeld
+    property bool bouncing: false
+    onBounceHeldChanged: bouncing = true
+    function bouncePress(held) {
+        pointerHeld = held;
+    }
+    function bounceTap() {
+        tapHeld = true;
+        tapRelease.restart();
+    }
+    Timer {
+        id: tapRelease
+        interval: Bounce.TAP_HOLD * 1000
+        onTriggered: field.tapHeld = false
+    }
+    FrameAnimation {
+        running: field.bouncing
+        onTriggered: {
+            const goal = Bounce.target(field.bounceHeld);
+            field.bounce = Bounce.step(field.bounce, Math.min(frameTime, 0.05), goal);
+            if (Bounce.atRest(field.bounce, goal)) {
+                field.bounce = { scale: goal, velocity: 0 };
+                field.bouncing = false;
+            }
+        }
+    }
+    // about the pill's centre (the default transform origin)
+    scale: bounce.scale
+
     GlassCapsule {
         id: pill
-        // room for the focus ring outside the pill
-        readonly property real bleed: 5
+        // room for the outline's antialiasing outside the capsule
+        readonly property real bleed: 2
         x: -bleed; y: -bleed
         width: field.width + 2 * bleed; height: field.height + 2 * bleed
         // The capsule's outline 1 px outside the fill, as the Grid pill's
@@ -120,9 +161,10 @@ Item {
         cornerExponent: 2.03
         capReach: 1.18
         capJunctionExponent: 2.44
-        // Plain: macOS's 22 % white read washed out over Settings' darker
-        // sidebar (user); fill and light are scaled back together.
-        fillColor: field.glass ? Qt.rgba(1, 1, 1, 0.1) : Qt.rgba(1, 1, 1, 0.13)
+        // One fill for both looks, the glass's 0.1 brought down a little,
+        // lit up a little with focus (user). (Plain first had macOS's 22 %,
+        // which read washed out over Settings' darker sidebar.)
+        fillColor: Qt.rgba(1, 1, 1, 0.08 + 0.04 * field.focusShown)
         // Glass: GridStyle's pill glass, its glow reach scaled to this
         // height (8 of 44 px there), with glass-light's bell.
         bellRim: field.glass ? 1 : 0
@@ -147,22 +189,19 @@ Item {
         hoverCenter: field.hoverAt
         hoverRadius: 13 * field.hoverGlow.spread
         hoverStrength: field.glass ? 0.5 * field.hoverGlow.light : 0
-        focusWidth: 3
-        focusColor: Qt.rgba(Style.accentSoft.r, Style.accentSoft.g, Style.accentSoft.b,
-                            Style.accentSoft.a * field.focusShown)
     }
 
-    // macOS's magnifier: 12.5 px of ink 10 px in, centred as macOS centres
-    // it in its 28 px field (the glyph's 20 px box holds 15.5 px of ink,
-    // stroke included, from 2.25 px in). Drawn
-    // opaque in a layer on the device grid and faded as a whole: its ring
-    // and handle are two strokes, which Qt blends each on its own where they
-    // meet.
+    // macOS's magnifier, 12.5 px of ink, its ink centred on the pill's
+    // height and under the sidebar's section icons (their 16 px boxes'
+    // centres, 18 px into the pill: user). The glyph's 16 px box holds its
+    // ink from 1.8 to 14.2 px, so the box centre is the ink's. Drawn opaque
+    // in a layer on the device grid and faded as a whole: its ring and handle
+    // are two strokes, which Qt blends each on its own where they meet.
     HeaderGlyph {
         kind: "search"
         width: 16; height: 16
-        x: field.snap(10 - 1.8)
-        y: field.snap((field.height - 28) / 2 + 8.25 - 1.8)
+        x: field.snap(18 - width / 2)
+        y: field.snap((field.height - height) / 2)
         color: "white"
         opacity: field.glass ? 0.6 : 0.55
         layer.enabled: true
@@ -170,7 +209,8 @@ Item {
 
     TextInput {
         id: input
-        x: 28
+        // macOS's gap after the magnifier's ink
+        x: 30
         // capitals centred (macOS sets them a little low, which read low:
         // user), on a whole device px
         y: field.snap(field.height / 2 + Style.searchCapHeight / 2) - baselineOffset
@@ -204,6 +244,20 @@ Item {
         }
     }
 
+    // The shortcut, in the placeholder's style, where the clear button
+    // appears: while the field is empty and unfocused.
+    Text {
+        text: "/"
+        x: field.snap(clearButton.x + (clearButton.width - implicitWidth) / 2)
+        y: input.y
+        color: field.glass ? Qt.rgba(1, 1, 1, 0.45) : Qt.rgba(1, 1, 1, 0.49)
+        renderType: Text.QtRendering
+        font: input.font
+        opacity: input.text === "" && !input.activeFocus ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
+    }
+
     // Clear: appears with text, at the pill's right end.
     Item {
         id: clearButton
@@ -233,9 +287,9 @@ Item {
         }
     }
 
-    // Over everything, taking nothing: the glows follow the pointer here
-    // (passive grabs; the press goes on to the text or the clear button), and
-    // the whole pill but the clear button shows the text cursor.
+    // Over everything, taking nothing: the glows and the bounce follow the
+    // pointer here (passive grabs; the press goes on to the text or the clear
+    // button), and the whole pill but the clear button shows the text cursor.
     Item {
         anchors.fill: parent
         HoverHandler {
@@ -246,7 +300,11 @@ Item {
         PointHandler {
             id: press
             acceptedButtons: Qt.LeftButton
-            onActiveChanged: active ? field.glowPress(point.position) : field.glowRelease()
+            onActiveChanged: {
+                if (active) field.glowPress(point.position);
+                else field.glowRelease();
+                field.bouncePress(active);
+            }
             onPointChanged: if (active) field.glowPlace(point.position)
         }
         // A press on the pill outside the text (the magnifier, the ends)

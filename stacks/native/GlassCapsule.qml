@@ -105,9 +105,5 @@ ShaderEffect {
     property real hoverRadius: 20
     property real hoverStrength: 0
     property real hoverCapsule: 0
-    // A focus ring focusWidth px wide just outside the outline, in
-    // focusColor (its alpha scales it). 0: none.
-    property real focusWidth: 0
-    property color focusColor: "transparent"
     fragmentShader: "qrc:/surfboard/stacks/glassblob.frag.qsb"
 }

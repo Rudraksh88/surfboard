@@ -115,10 +115,6 @@ layout(std140, binding = 0) uniform buf {
     float bellSpan;
     float bellPeak;
     float sideBell;
-    // A focus ring focusWidth px wide just outside the fill's edge, in
-    // focusColor (premultiplied), under the glass. 0: none.
-    float focusWidth;
-    vec4 focusColor;
 };
 
 // A capsule's signed distance. Its caps are p-norm corners of the radius with
@@ -354,14 +350,6 @@ vec3 touchGlow(vec3 rgb, vec2 p, float a, float b, float fill) {
     return min(rgb + max(code, vec3(0.0)) / 255.0, vec3(1.0));
 }
 
-// The focus ring under the glass (premultiplied `colour`), outside the
-// fill's edge.
-vec4 withFocus(vec4 colour, float d) {
-    if (focusWidth <= 0.0) return colour;
-    float ring = band(d, inset - focusWidth, inset);
-    return colour + focusColor * ring * (1.0 - colour.a);
-}
-
 // Quadratic polynomial smooth minimum: a blend of radius k.
 float smoothUnion(float a, float b, float k) {
     float h = max(k - abs(a - b), 0.0) / k;
@@ -437,7 +425,7 @@ void main() {
         colour = colour * (1.0 - outer) + outerColor * outer;
         float inner = band(d, inset + 0.5, inset + 1.5) * thin;
         colour = colour * (1.0 - innerColor.a * inner) + innerColor * inner;
-        fragColor = withFocus(colour, d) * qt_Opacity;
+        fragColor = colour * qt_Opacity;
         return;
     }
     if (bellRim > 0.5) {
@@ -481,5 +469,5 @@ void main() {
     float ringAlpha = mix(capsuleShare, outerOpacity * outerCenterStrength, midway * onBridge);
     float ring = band(d, ringInset - outerWidth * 0.5, ringInset + outerWidth * 0.5) * ringAlpha * thin;
     colour = colour * (1.0 - ring) + vec4(0.0, 0.0, 0.0, ring);
-    fragColor = withFocus(colour, d) * qt_Opacity;
+    fragColor = colour * qt_Opacity;
 }

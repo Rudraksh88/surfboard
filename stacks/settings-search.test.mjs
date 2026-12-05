@@ -228,3 +228,31 @@ test('a result finds its row, the row that would show it, or its group', async (
   assert.equal(findTarget(page, { kind: 'section', group: '' }), null);
   assert.equal(findTarget(null, entry('Behavior mode')), null);
 });
+
+test('a press grows the field and letting go bounces it back', async () => {
+  const Bounce = await import('./ui/settings/lib/press-bounce.mjs');
+  const run = (hold, total = 0.8, frame = 1 / 60) => {
+    let s = Bounce.create(), t = 0, peak = 1, low = 1;
+    while (t < total) {
+      const held = t < hold;
+      s = Bounce.step(s, frame, Bounce.target(held));
+      t += frame;
+      peak = Math.max(peak, s.scale);
+      if (!held) low = Math.min(low, s.scale);
+    }
+    return { s, peak, low };
+  };
+  // a tap: a few per cent up, a small undershoot, home again
+  const tap = run(0.08);
+  assert.ok(tap.peak > 1.025 && tap.peak < 1.045, `tap peak ${tap.peak}`);
+  assert.ok(tap.low < 1 && tap.low > 0.985, `tap undershoot ${tap.low}`);
+  assert.ok(Bounce.atRest(tap.s, 1));
+  // held: it settles at the grown size, past it on the way
+  const held = run(10, 1);
+  assert.ok(Bounce.atRest(held.s, 1 + Bounce.GROW));
+  assert.ok(held.peak > 1 + Bounce.GROW && held.peak < 1.05);
+  // a long frame takes sub-steps rather than flinging it
+  const long = Bounce.step(Bounce.create(), 0.05, Bounce.target(true));
+  const fine = [0, 1, 2, 3, 4].reduce(s => Bounce.step(s, 0.01, Bounce.target(true)), Bounce.create());
+  assert.ok(Math.abs(long.scale - fine.scale) < 0.002);
+});

@@ -3,7 +3,7 @@
 A search field in the Settings sidebar that finds settings fuzzily, after
 macOS System Settings. Built 2026-12-05 from the handoff
 `~/dev/surfboard-grid-rig/HANDOFF-settings-search.md` (references in its
-`handoff-assets/`), package releases 165 to 167.
+`handoff-assets/`), package releases 165 to 169.
 
 ## Decisions (user, 2026-12-05)
 
@@ -46,11 +46,12 @@ macOS System Settings. Built 2026-12-05 from the handoff
   uniforms; `surfaces/GlassBlob.qml` now sets the tooltip's glass on it),
   `TouchGlow.js` (moved from `stacks/ui/`) and `HeaderGlyph.qml` (moved from
   `stacks/ui/surfaces/`).
-- `stacks/native/glassblob.frag`: two additions, both off by default so the
-  Grid pill is unchanged (offscreen render of four GlassBlob setups before
-  and after: 0 pixels differ). `bellSpan` puts glass-light's bell over each
-  capsule's straight span, and `focusWidth`/`focusColor` draw a focus ring
-  outside the fill.
+- `stacks/native/glassblob.frag`: `bellSpan`, off by default so the Grid
+  pill is unchanged (offscreen render of four GlassBlob setups before and
+  after: 0 pixels differ), puts glass-light's bell over each capsule's
+  straight span. (A focus ring there, 165 to 167, went with the field's ring
+  in 168.)
+- `stacks/ui/settings/lib/press-bounce.mjs`: the field's grow bounce.
 - Tests: `stacks/settings-search.test.mjs` (matcher, ranking, the index
   against the section files, the target lookup) and
   `stacks/ui/settings/tests/tst_SettingsSearch.qml` (the field, results,
@@ -134,8 +135,10 @@ the wordmark's box (y 116) and 12 px over the list (y 160).
 Its text is set so the capitals are centred (macOS sets them 0.25 pt low,
 which read about a pixel low here: user, 167): the baseline is half the
 height plus half the cap height, on a whole device px. Measured at 1.5: the
-placeholder's "S" has 11.33 px above and below. The magnifier keeps macOS's
-place relative to the centre.
+placeholder's "S" has 11.33 px above and below. The magnifier's ink is
+centred on the height and, across, on the section icons' centre line, 18 px
+into the pill (user, 168; measured: both at 43.33 px in the sidebar). The
+text starts at 30, macOS's gap after the magnifier.
 
 Caps, fitted to the light macOS 26 reference (158 px tall) by tracing its
 outline along rays from each cap centre and fitting glassblob.frag's
@@ -160,10 +163,15 @@ The plain look is glassblob.frag's painter light (`bellRim` 0): its
 vertical mask lights the top and bottom and fades out round the caps, as
 macOS's rim does. Over Settings' sidebar, darker than macOS's, the measured
 22 % fill read bright and washed out (user, 167): the fill is now 0.13 and
-the light scaled back with it (rim 0.26 to 0.2, glow 0.04 to 0.03). Over a near-black backdrop the side ring cannot show (black
-over 20 stays 20), so judge it over a real desktop.
+the light scaled back with it (rim 0.26 to 0.2, glow 0.04 to 0.03). Over a
+near-black backdrop the side ring cannot show (black over 20 stays 20), so
+judge it over a real desktop.
 
-Glass takes `GridStyle`'s pill values: fill white 0.1, rim 0.8 / 0.24,
+Since 168 both looks share one fill (user): the glass's white 0.1 brought
+down to 0.08 while idle, lit to 0.12 with focus over 120 ms. That light is
+the only focus sign; the accent focus ring is gone (user).
+
+Glass takes `GridStyle`'s pill values: rim 0.8 / 0.24,
 falloff 3.5, ring 0.75 / 0.4 / centre 0.34 / fade 55°. The glow reach is
 scaled to this height (5 px for the Grid's 8 at 44), and so is the touch
 glow's radius (13 for 20). The bell is glass-light's, over the straight span
@@ -176,13 +184,21 @@ magnifier is drawn opaque in a layer on the device grid and faded as a whole
 separately where they meet. Before that its joint peaked at 218 against
 macOS's 180.
 
-The focus ring is a 3 px band of Settings' `accentSoft` just outside the
-fill, under the glass, easing over 120 ms as the text fields' ring does.
+A press grows the pill and lets it bounce back (user, 168), in both looks:
+its scale springs towards 1.04 while held and back to 1 on release, on the
+Grid pill's swell spring (450 / 19, damping ratio 0.45). A 60 to 100 ms tap
+peaks at 1.028 to 1.041 (6 to 9 px wider), a held press at 1.048, and the
+release undershoots to about 0.99. Uniform scale about the centre; the
+frame clock runs only while it moves. A focus from Ctrl+F or `/` bounces as
+an 80 ms tap does (user, 169).
+
+While the field is empty and unfocused, its shortcut `/` shows in the
+placeholder's style where the clear button appears, fading over 120 ms.
 
 Hover and press glows run only in the glass look, on the same clocks as the
-Grid pill's (`TouchGlow.js`). The handlers sit on a pass-through layer over
-the field (a hover handler and a passive point handler), so the press still
-reaches the text or the clear button. The whole pill shows the text cursor,
+Grid pill's (`TouchGlow.js`). The handlers (and the bounce's) sit on a
+pass-through layer over the field (a hover handler and a passive point
+handler), so the press still reaches the text or the clear button. The whole pill shows the text cursor,
 except the clear button.
 
 ## Gotchas
@@ -212,7 +228,8 @@ except the clear button.
   went to y 0), and `tightBoundingRect` is whole px (10 for SF Pro's 9.17 at
   13 px). `Style.searchCapHeight` measures "H" at 1000 px and scales it.
 - The results list clips, so it reaches 4 px past its rows on every side:
-  the highlighted row's 3 px focus ring was cut off at the list's edge.
+  the highlighted row's 3 px focus ring was cut off at the list's edge
+  (the results keep their ring; only the field's went).
   Two-line rows set both lines 2 device px lower than at first, so their
   capitals-to-last-baseline block sits 0.5 px above the row's centre, as a
   one-line row's (centred by its line box) does at 0.7.

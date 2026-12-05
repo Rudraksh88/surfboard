@@ -316,6 +316,30 @@ Item {
             tryCompare(f, "bouncing", false, 2000);
         }
 
+        // Dragged, the glass pill stretches along the drag and springs home;
+        // the plain pill holds its shape.
+        function test_aDragStretchesTheGlassPill() {
+            const f = field();
+            const y = f.height / 2;
+            sidebar.glassLights = true;
+            mousePress(f, 40, y);
+            mouseMove(f, 100, y);
+            mouseMove(f, 160, y);
+            tryVerify(() => f.dragShape.width > f.width + 2 && f.dragShape.height < f.height, 2000);
+            verify(f.dragShape.shiftX > 0);
+            mouseRelease(f, 160, y);
+            tryCompare(f, "dragging", false, 3000);
+            compare(f.dragShape.width, f.width);
+            compare(f.dragShape.shiftX, 0);
+
+            sidebar.glassLights = false;
+            mousePress(f, 40, y);
+            mouseMove(f, 160, y);
+            wait(100);
+            compare(f.dragShape.width, f.width);
+            mouseRelease(f, 160, y);
+        }
+
         function test_noResultsSaysSo() {
             sidebar.focusSearch();
             type("qwertyuiop");

@@ -3,7 +3,7 @@
 A search field in the Settings sidebar that finds settings fuzzily, after
 macOS System Settings. Built 2026-12-05 from the handoff
 `~/dev/surfboard-grid-rig/HANDOFF-settings-search.md` (references in its
-`handoff-assets/`), package releases 165 to 169.
+`handoff-assets/`), package releases 165 to 175.
 
 ## Decisions (user, 2026-12-05)
 
@@ -51,7 +51,8 @@ macOS System Settings. Built 2026-12-05 from the handoff
   after: 0 pixels differ), puts glass-light's bell over each capsule's
   straight span. (A focus ring there, 165 to 167, went with the field's ring
   in 168.)
-- `stacks/ui/settings/lib/press-bounce.mjs`: the field's grow bounce.
+- `stacks/ui/settings/lib/press-bounce.mjs`: the field's grow bounce;
+  `lib/glass-drag.mjs`: the glass pill's drag stretch.
 - Tests: `stacks/settings-search.test.mjs` (matcher, ranking, the index
   against the section files, the target lookup) and
   `stacks/ui/settings/tests/tst_SettingsSearch.qml` (the field, results,
@@ -191,6 +192,24 @@ peaks at 1.028 to 1.041 (6 to 9 px wider), a held press at 1.048, and the
 release undershoots to about 0.99. Uniform scale about the centre; the
 frame clock runs only while it moves. A focus from Ctrl+F or `/` bounces as
 an 80 ms tap does (user, 169).
+
+Dragged with the button held, the glass pill (only the glass look) stretches
+after iOS 26's Liquid Glass under a finger (user, 172;
+`lib/glass-drag.mjs`, tested): the pointer's travel since the press pulls the
+glass on a rubber band through the swell spring (450 / 19). The band
+reaches at most 6.3 px across and 3.6 px down or up (the first try's 14 and
+8 stretched into the sidebar's edges; halved in 173, then 10 % less in 174:
+user). It is tighter than Apple's (`c (1 - 1 / (x 0.55 / c + 1))`, whose
+give at offset o is 0.55 (1 - o/c)^2 px per px): it gives 0.5 (1 - o/c)^4,
+so `c (1 - (1 + 3 k x / c)^-1/3)` with k 0.5, stiffer from the first px and
+tightening fast with the stretch (user: 0.55 and a cube in 174, 0.5 and the
+fourth power in 175).
+The capsule moves 0.4 of that follow and grows 0.6 of it on its leading
+side, the other dimension giving up 0.35 of the growth. Let go, it springs
+home past rest, so the stretch flips side for a wobble. The shader draws the
+new capsule (caps stay caps), so nothing is scaled; the contents ride the
+follow only. A 120 px drag right: 2.5 px longer, 0.9 px thinner, 1.7 px
+over (a 20 px drag: 1.7, 0.6 and 1.1).
 
 While the field is empty and unfocused, its shortcut `/` shows in the
 placeholder's style where the clear button appears, fading over 120 ms.

@@ -2,6 +2,7 @@ import QtQuick
 import Surfboard.Stacks.Native
 import "controls"
 import "lib/press-bounce.mjs" as Bounce
+import "lib/glass-drag.mjs" as Drag
 
 // The sidebar's search field (docs/settings-search.md): a pill under the
 // wordmark, as tall as the sidebar's rows (32; macOS's is 28, which read thin:
@@ -18,7 +19,10 @@ import "lib/press-bounce.mjs" as Bounce
 //    dark hairline down the sides.
 // Both share one fill, which lights up a little while the field has focus
 // (no focus ring: user), and a press grows the pill and bounces it back
-// (lib/press-bounce.mjs, the Grid pill's swell spring). While empty and
+// (lib/press-bounce.mjs, the Grid pill's swell spring). Dragged, the glass
+// pill follows the pointer on a rubber band, stretching along the drag and
+// thinning across it, and wobbles home on release (lib/glass-drag.mjs, after
+// iOS 26's Liquid Glass). While empty and
 // unfocused it shows its shortcut, `/`, at the right end. Escape clears the
 // text, then leaves (`leave`); Down goes on to the results (`down`); Return
 // is `accepted`.
@@ -147,17 +151,39 @@ Item {
     // about the pill's centre (the default transform origin)
     scale: bounce.scale
 
+    // The drag's stretch (glass only): the pointer's travel since the press
+    // pulls the glass on a rubber band through a spring; the capsule the
+    // shader draws is its shape, and the contents ride its follow.
+    property var drag: Drag.create()
+    property point dragFrom: Qt.point(0, 0)
+    property point dragAt: Qt.point(0, 0)
+    readonly property bool dragHeld: field.glass && field.pointerHeld
+    property bool dragging: false
+    readonly property var dragShape: Drag.shape(drag, width, height)
+    FrameAnimation {
+        running: field.dragging
+        onTriggered: {
+            const goal = Drag.target(field.dragHeld, field.dragAt.x - field.dragFrom.x, field.dragAt.y - field.dragFrom.y);
+            field.drag = Drag.step(field.drag, Math.min(frameTime, 0.05), goal);
+            if (!field.dragHeld && Drag.atRest(field.drag, goal)) {
+                field.drag = Drag.create();
+                field.dragging = false;
+            }
+        }
+    }
+
     GlassCapsule {
         id: pill
-        // room for the outline's antialiasing outside the capsule
-        readonly property real bleed: 2
+        // room for the drag's stretch and the outline's antialiasing
+        readonly property real bleed: 18
         x: -bleed; y: -bleed
         width: field.width + 2 * bleed; height: field.height + 2 * bleed
         // The capsule's outline 1 px outside the fill, as the Grid pill's
         // (TooltipStyle's inset): the fill is the field's box and the ring
         // sits on its edge, where the reference's outline is.
         inset: 1
-        first: Qt.rect(bleed - inset, bleed - inset, field.width + 2 * inset, field.height + 2 * inset)
+        first: Qt.rect(bleed - inset + field.dragShape.x, bleed - inset + field.dragShape.y,
+                       field.dragShape.width + 2 * inset, field.dragShape.height + 2 * inset)
         cornerExponent: 2.03
         capReach: 1.18
         capJunctionExponent: 2.44
@@ -191,110 +217,118 @@ Item {
         hoverStrength: field.glass ? 0.5 * field.hoverGlow.light : 0
     }
 
-    // macOS's magnifier, 12.5 px of ink, its ink centred on the pill's
-    // height and under the sidebar's section icons (their 16 px boxes'
-    // centres, 18 px into the pill: user). The glyph's 16 px box holds its
-    // ink from 1.8 to 14.2 px, so the box centre is the ink's. Drawn opaque
-    // in a layer on the device grid and faded as a whole: its ring and handle
-    // are two strokes, which Qt blends each on its own where they meet.
-    HeaderGlyph {
-        kind: "search"
-        width: 16; height: 16
-        x: field.snap(18 - width / 2)
-        y: field.snap((field.height - height) / 2)
-        color: "white"
-        opacity: field.glass ? 0.6 : 0.55
-        layer.enabled: true
-    }
-
-    // A press anywhere on the pill outside the text (the magnifier, the ends,
-    // above and below the text's line) focuses the field on the press, as
-    // macOS's does, and takes the press: the window's "a press on nothing
-    // takes focus from a text field" (SettingsWindow's TapHandler) must not
-    // see it, or a focused field lost its focus for the press and flashed
-    // its `/` and its unlit fill under the bounce (user).
-    MouseArea {
+    // The contents, riding the drag's follow (not its stretch: text is never
+    // scaled).
+    Item {
+        id: contents
         anchors.fill: parent
-        cursorShape: Qt.IBeamCursor
-        onPressed: input.forceActiveFocus(Qt.MouseFocusReason)
-    }
+        transform: Translate { x: field.dragShape.shiftX; y: field.dragShape.shiftY }
 
-    TextInput {
-        id: input
-        // macOS's gap after the magnifier's ink
-        x: 30
-        // capitals centred (macOS sets them a little low, which read low:
-        // user), on a whole device px
-        y: field.snap(field.height / 2 + Style.searchCapHeight / 2) - baselineOffset
-        width: clearButton.x - x - 2
-        clip: true
-        color: Style.inkHi
-        selectionColor: Style.accent
-        selectedTextColor: "white"
-        renderType: Text.QtRendering
-        font.family: Style.fontUi
-        font.pixelSize: Style.searchSize
-        font.hintingPreference: Font.PreferNoHinting
-        activeFocusOnTab: true
-        Keys.onReturnPressed: field.accepted()
-        Keys.onEnterPressed: field.accepted()
-        Keys.onEscapePressed: {
-            if (text !== "") text = "";
-            else field.leave();
+        // macOS's magnifier, 12.5 px of ink, its ink centred on the pill's
+        // height and under the sidebar's section icons (their 16 px boxes'
+        // centres, 18 px into the pill: user). The glyph's 16 px box holds its
+        // ink from 1.8 to 14.2 px, so the box centre is the ink's. Drawn opaque
+        // in a layer on the device grid and faded as a whole: its ring and handle
+        // are two strokes, which Qt blends each on its own where they meet.
+        HeaderGlyph {
+            kind: "search"
+            width: 16; height: 16
+            x: field.snap(18 - width / 2)
+            y: field.snap((field.height - height) / 2)
+            color: "white"
+            opacity: field.glass ? 0.6 : 0.55
+            layer.enabled: true
         }
-        Keys.onDownPressed: field.down()
-        Keys.onUpPressed: cursorPosition = 0
 
+        // A press anywhere on the pill outside the text (the magnifier, the ends,
+        // above and below the text's line) focuses the field on the press, as
+        // macOS's does, and takes the press: the window's "a press on nothing
+        // takes focus from a text field" (SettingsWindow's TapHandler) must not
+        // see it, or a focused field lost its focus for the press and flashed
+        // its `/` and its unlit fill under the bounce (user).
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.IBeamCursor
+            onPressed: input.forceActiveFocus(Qt.MouseFocusReason)
+        }
+
+        TextInput {
+            id: input
+            // macOS's gap after the magnifier's ink
+            x: 30
+            // capitals centred (macOS sets them a little low, which read low:
+            // user), on a whole device px
+            y: field.snap(field.height / 2 + Style.searchCapHeight / 2) - baselineOffset
+            width: clearButton.x - x - 2
+            clip: true
+            color: Style.inkHi
+            selectionColor: Style.accent
+            selectedTextColor: "white"
+            renderType: Text.QtRendering
+            font.family: Style.fontUi
+            font.pixelSize: Style.searchSize
+            font.hintingPreference: Font.PreferNoHinting
+            activeFocusOnTab: true
+            Keys.onReturnPressed: field.accepted()
+            Keys.onEnterPressed: field.accepted()
+            Keys.onEscapePressed: {
+                if (text !== "") text = "";
+                else field.leave();
+            }
+            Keys.onDownPressed: field.down()
+            Keys.onUpPressed: cursorPosition = 0
+
+            Text {
+                visible: input.text === ""
+                width: input.width
+                text: "Search"
+                color: field.glass ? Qt.rgba(1, 1, 1, 0.45) : Qt.rgba(1, 1, 1, 0.49)
+                renderType: Text.QtRendering
+                font: input.font
+                elide: Text.ElideRight
+            }
+        }
+
+        // The shortcut, in the placeholder's style, where the clear button
+        // appears: while the field is empty and unfocused.
         Text {
-            visible: input.text === ""
-            width: input.width
-            text: "Search"
+            text: "/"
+            x: field.snap(clearButton.x + (clearButton.width - implicitWidth) / 2)
+            y: input.y
             color: field.glass ? Qt.rgba(1, 1, 1, 0.45) : Qt.rgba(1, 1, 1, 0.49)
             renderType: Text.QtRendering
             font: input.font
-            elide: Text.ElideRight
+            opacity: input.text === "" && !input.activeFocus ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
         }
-    }
 
-    // The shortcut, in the placeholder's style, where the clear button
-    // appears: while the field is empty and unfocused.
-    Text {
-        text: "/"
-        x: field.snap(clearButton.x + (clearButton.width - implicitWidth) / 2)
-        y: input.y
-        color: field.glass ? Qt.rgba(1, 1, 1, 0.45) : Qt.rgba(1, 1, 1, 0.49)
-        renderType: Text.QtRendering
-        font: input.font
-        opacity: input.text === "" && !input.activeFocus ? 1 : 0
-        visible: opacity > 0
-        Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
-    }
-
-    // Clear: appears with text, at the pill's right end.
-    Item {
-        id: clearButton
-        readonly property bool shown: input.text !== ""
-        width: 24; height: field.height
-        x: field.width - width - 3
-        opacity: shown ? 1 : 0
-        visible: opacity > 0
-        Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
-        HeaderGlyph {
-            kind: "clear"
-            width: 14; height: 14
-            x: field.snap((parent.width - width) / 2)
-            y: field.snap((parent.height - height) / 2)
-            color: clearArea.containsMouse ? Qt.rgba(1, 1, 1, 0.75) : Qt.rgba(1, 1, 1, 0.5)
-        }
-        MouseArea {
-            id: clearArea
-            anchors.fill: parent
-            enabled: clearButton.shown
-            hoverEnabled: true
-            cursorShape: Qt.ArrowCursor
-            onClicked: {
-                input.clear();
-                input.forceActiveFocus();
+        // Clear: appears with text, at the pill's right end.
+        Item {
+            id: clearButton
+            readonly property bool shown: input.text !== ""
+            width: 24; height: field.height
+            x: field.width - width - 3
+            opacity: shown ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
+            HeaderGlyph {
+                kind: "clear"
+                width: 14; height: 14
+                x: field.snap((parent.width - width) / 2)
+                y: field.snap((parent.height - height) / 2)
+                color: clearArea.containsMouse ? Qt.rgba(1, 1, 1, 0.75) : Qt.rgba(1, 1, 1, 0.5)
+            }
+            MouseArea {
+                id: clearArea
+                anchors.fill: parent
+                enabled: clearButton.shown
+                hoverEnabled: true
+                cursorShape: Qt.ArrowCursor
+                onClicked: {
+                    input.clear();
+                    input.forceActiveFocus();
+                }
             }
         }
     }
@@ -316,9 +350,15 @@ Item {
             onActiveChanged: {
                 if (active) field.glowPress(point.position);
                 else field.glowRelease();
+                if (active) field.dragFrom = field.dragAt = point.pressPosition;
                 field.bouncePress(active);
+                field.dragging = field.glass;
             }
-            onPointChanged: if (active) field.glowPlace(point.position)
+            onPointChanged: {
+                if (!active) return;
+                field.glowPlace(point.position);
+                field.dragAt = point.position;
+            }
         }
     }
 }

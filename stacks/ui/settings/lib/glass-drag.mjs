@@ -4,9 +4,10 @@
 // stretching along the drag and thinning across it; let go, it springs home
 // and overshoots, the stretch flipping to the other side for a wobble.
 //
-// The followed offset is a rubber band of the drag, approaching `reach`, that
-// tightens faster than Apple's (UIScrollView's c (1 - 1 / (x 0.55 / c + 1))),
-// smoothed by the Grid pill's swell spring (450 / 19, damping ratio 0.45). The capsule's shape is
+// The followed offset grows with the drag across the room the window leaves
+// in its direction, tightening as it goes and reaching `reach` as the pointer
+// reaches the window's edge, smoothed by the Grid pill's swell spring (450 /
+// 19, damping ratio 0.45). The capsule's shape is
 // then a pure function of that offset: it moves SHIFT of it and grows LEAD of
 // it on the leading side, and its other dimension gives up SQUASH of the
 // growth. Its ends stay capsule caps (the shader draws the new rectangle), so
@@ -17,29 +18,38 @@ export const SPRING = { stiffness: 450, damping: 19 };
 // first, which stretched into the sidebar's edges, halved, then 10 % less:
 // user)
 export const REACH = { x: 6.3, y: 3.6 };
-// How the band gives and tightens: at offset o of reach c it gives
-// RUBBER (1 - o / c)^(TIGHTEN + 1) px per px of drag. Apple's band is 0.55
-// and 1; tighter for the user: 0.55 and 2 (174), then stiffer from the first
-// px and tightening faster still, 0.5 and 3 (175).
-export const RUBBER = 0.5;
-export const TIGHTEN = 3;
+// How the follow eases over the room: reach (1 - (1 - u)^EASE) at a share u
+// of the way to the window's edge, so it gives less the further it is
+// stretched (2 (EASE/reach/room) (1 - o/c)^(1/2) px per px at offset o) and
+// stops smoothly at its reach right at the edge. (Before 181 a rubber band
+// of the drag alone, 0.5 (1 - o/c)^4 px per px, came near its reach within
+// some 200 px, well inside the window: user.)
+export const EASE = 2;
 export const SHIFT = 0.4;
 export const LEAD = 0.6;
 export const SQUASH = 0.35;
 const SUBSTEP = 1 / 240;
 
-// How far the glass follows a drag of `d` px: c (1 - (1 + n k x / c)^(-1/n)),
-// the integral of the give above (k 0.55, n 1: Apple's band exactly).
-export function rubber(d, reach, tighten = TIGHTEN, give = RUBBER) {
+// How far the glass follows a drag of `d` px with `room` px between the
+// press and the window's edge that way: all of `reach` from there on (the
+// pointer may leave the window while it holds the glass).
+export function follow(d, room, reach) {
   if (reach <= 0 || d === 0) return 0;
-  const n = tighten;
-  return Math.sign(d) * reach * (1 - Math.pow(1 + n * Math.abs(d) * give / reach, -1 / n));
+  const u = Math.min(1, Math.abs(d) / Math.max(1, room));
+  return Math.sign(d) * reach * (1 - Math.pow(1 - u, EASE));
 }
 
-// The offset the glass springs towards: the rubber band of the drag while
-// held, home otherwise.
-export function target(held, dragX, dragY) {
-  return held ? { x: rubber(dragX, REACH.x), y: rubber(dragY, REACH.y) } : { x: 0, y: 0 };
+// The offset the glass springs towards: the follow of the drag while held,
+// home otherwise. `room` is the press's distance to the window's edges,
+// { left, right, up, down }. Across, both ways take the wider side's room:
+// the pill sits by the window's left edge, and its own room there (about
+// 100 px) peaked a drag left within a step (user).
+export function target(held, dragX, dragY, room) {
+  if (!held) return { x: 0, y: 0 };
+  return {
+    x: follow(dragX, Math.max(room.left, room.right), REACH.x),
+    y: follow(dragY, dragY < 0 ? room.up : room.down, REACH.y),
+  };
 }
 
 export function create() {

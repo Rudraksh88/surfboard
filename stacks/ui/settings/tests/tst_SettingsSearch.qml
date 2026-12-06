@@ -326,20 +326,29 @@ Item {
             sidebar.glassLights = true;
             mousePress(f, 40, y);
             mouseMove(f, 100, y);
-            mouseMove(f, 160, y);
+            mouseMove(f, 600, y);
             tryVerify(() => f.dragShape.width > f.width + 2 && f.dragShape.height < f.height, 2000);
             verify(f.dragShape.shiftX > 0);
-            mouseRelease(f, 160, y);
+            mouseRelease(f, 600, y);
             tryCompare(f, "dragging", false, 3000);
             compare(f.dragShape.width, f.width);
             compare(f.dragShape.shiftX, 0);
 
+            // at the window's right edge it has all of its reach
+            mousePress(f, 40, y);
+            const edge = f.mapFromItem(null, canvas.width - 1, 0).x;
+            mouseMove(f, edge / 2, y);
+            mouseMove(f, edge, y);
+            tryVerify(() => Math.abs(f.drag.x - 6.3) < 0.1, 2000);
+            mouseRelease(f, edge, y);
+            tryCompare(f, "dragging", false, 3000);
+
             sidebar.glassLights = false;
             mousePress(f, 40, y);
-            mouseMove(f, 160, y);
+            mouseMove(f, 600, y);
             wait(100);
             compare(f.dragShape.width, f.width);
-            mouseRelease(f, 160, y);
+            mouseRelease(f, 600, y);
         }
 
         // The contents ride the glass home but not its recoil: once back at
@@ -357,9 +366,9 @@ Item {
             f.contentShiftXChanged.connect(onShift);
             mousePress(f, 40, y);
             mouseMove(f, 100, y);
-            mouseMove(f, 160, y);
+            mouseMove(f, 600, y);
             tryVerify(() => f.contentShiftX > 1, 2000);
-            mouseRelease(f, 160, y);
+            mouseRelease(f, 600, y);
             tryCompare(f, "bouncing", false, 3000);
             tryCompare(f, "dragging", false, 3000);
             f.contentScaleChanged.disconnect(onScale);

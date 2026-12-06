@@ -257,35 +257,36 @@ test('a press grows the field and letting go bounces it back', async () => {
   assert.ok(Math.abs(long.scale - fine.scale) < 0.002);
 });
 
-test('a drag pulls the glass on a rubber band and it wobbles home', async () => {
+test('a drag pulls the glass to its reach at the window edge and it wobbles home', async () => {
   const Drag = await import('./ui/settings/lib/glass-drag.mjs');
-  // the rubber band: follows at first, never past its reach
-  assert.equal(Drag.rubber(0, 14), 0);
-  assert.ok(Math.abs(Drag.rubber(2, 14) - 2 * Drag.RUBBER) < 0.2);
-  assert.ok(Drag.rubber(40, 14) < Drag.rubber(80, 14) && Drag.rubber(1000, 14) < 14);
-  assert.equal(Drag.rubber(-80, 14), -Drag.rubber(80, 14));
-  // tighten 1 with give 0.55 is Apple's band
-  const apple = x => 14 * (1 - 1 / (x * 0.55 / 14 + 1));
-  assert.ok(Math.abs(Drag.rubber(30, 14, 1, 0.55) - apple(30)) < 1e-9);
-  // its give at offset o of reach c is RUBBER (1 - o / c)^(n + 1) px per px:
-  // less the further it is stretched, and the faster the higher n
-  for (const n of [1, 2, 3]) {
-    for (const x of [0, 5, 20, 60, 150]) {
-      const o = Drag.rubber(x, 14, n);
-      const give = (Drag.rubber(x + 0.001, 14, n) - o) / 0.001;
-      assert.ok(Math.abs(give - Drag.RUBBER * Math.pow(1 - o / 14, n + 1)) < 1e-3, `n ${n} x ${x}`);
-    }
-  }
+  // the follow: nothing at the press, all of the reach at the window's edge
+  // (and past it), easing out on the way, either direction alike
+  assert.equal(Drag.follow(0, 600, 6.3), 0);
+  assert.equal(Drag.follow(600, 600, 6.3), 6.3);
+  assert.equal(Drag.follow(900, 600, 6.3), 6.3);
+  assert.equal(Drag.follow(-300, 600, 6.3), -Drag.follow(300, 600, 6.3));
+  assert.ok(Math.abs(Drag.follow(300, 600, 6.3) - 6.3 * 0.75) < 1e-9);
+  // it gives less the further it is stretched
+  const give = d => Drag.follow(d + 1, 600, 6.3) - Drag.follow(d, 600, 6.3);
+  assert.ok(give(0) > give(200) && give(200) > give(400) && give(400) > give(598));
+  // the room is the window's: across, the wider side's both ways; up and
+  // down, each its own
+  const room = { left: 100, right: 700, up: 120, down: 560 };
+  assert.equal(Drag.target(true, -100, 0, room).x, -Drag.target(true, 100, 0, room).x);
+  assert.ok(Drag.target(true, -100, 0, room).x > -Drag.REACH.x / 2);
+  assert.equal(Drag.target(true, -700, 0, room).x, -Drag.REACH.x);
+  assert.equal(Drag.target(true, 0, -120, room).y, -Drag.REACH.y);
+  assert.deepEqual(Drag.target(false, 300, 300, room), { x: 0, y: 0 });
   // at rest the capsule is the field's
   assert.deepEqual(Drag.shape(Drag.create(), 219, 32), { x: 0, y: 0, width: 219, height: 32, shiftX: 0, shiftY: 0 });
 
-  // held 120 px to the right: it settles on the band, stretched, thinner
+  // held at the right edge: it settles at its reach, stretched, thinner
   let s = Drag.create();
-  const held = Drag.target(true, 120, 0);
+  const held = Drag.target(true, 700, 0, room);
   for (let i = 0; i < 120; i++) s = Drag.step(s, 1 / 60, held);
   assert.ok(Drag.atRest(s, held));
   const pulled = Drag.shape(s, 219, 32);
-  assert.ok(pulled.width > 219 + 2 && pulled.height < 32 - 0.7, JSON.stringify(pulled));
+  assert.ok(pulled.width > 219 + 3.5 && pulled.height < 32 - 1.2, JSON.stringify(pulled));
   // the leading end moves further than the trailing end, both the drag's way
   const lead = pulled.x + pulled.width - 219, trail = pulled.x;
   assert.ok(lead > trail && trail > 0, `${lead} ${trail}`);
@@ -294,18 +295,18 @@ test('a drag pulls the glass on a rubber band and it wobbles home', async () => 
   // let go: it overshoots home (the stretch flips side), then rests
   let overshoot = 0;
   for (let i = 0; i < 120; i++) {
-    s = Drag.step(s, 1 / 60, Drag.target(false, 0, 0));
+    s = Drag.step(s, 1 / 60, Drag.target(false, 0, 0, room));
     overshoot = Math.min(overshoot, s.x);
   }
   assert.ok(overshoot < -0.5, `overshoot ${overshoot}`);
   assert.ok(Drag.atRest(s, { x: 0, y: 0 }));
 
-  // dragged down: taller, narrower, a shorter reach
+  // dragged to the bottom edge: taller, narrower, a shorter reach
   let v = Drag.create();
-  const down = Drag.target(true, 0, 200);
+  const down = Drag.target(true, 0, 560, room);
   for (let i = 0; i < 120; i++) v = Drag.step(v, 1 / 60, down);
   const pushed = Drag.shape(v, 219, 32);
-  assert.ok(pushed.height > 32 && pushed.width < 219 && v.y < Drag.REACH.y);
+  assert.ok(pushed.height > 32 && pushed.width < 219 && Math.abs(v.y - Drag.REACH.y) < 0.05);
 });
 
 test('the contents ride the glass home but not its recoil', async () => {

@@ -21,9 +21,9 @@ import "lib/content-ride.mjs" as Ride
 // Both share one fill, which lights up a little while the field has focus
 // (no focus ring: user), and a press grows the pill and bounces it back
 // (lib/press-bounce.mjs, the Grid pill's swell spring). Dragged, the glass
-// pill follows the pointer on a rubber band, stretching along the drag and
-// thinning across it, and wobbles home on release (lib/glass-drag.mjs, after
-// iOS 26's Liquid Glass). While empty and
+// pill follows the pointer, stretching along the drag and thinning across it
+// up to its reach as the pointer reaches the window's edge, and wobbles home
+// on release (lib/glass-drag.mjs, after iOS 26's Liquid Glass). While empty and
 // unfocused it shows its shortcut, `/`, at the right end. Escape clears the
 // text, then leaves (`leave`); Down goes on to the results (`down`); Return
 // is `accepted`.
@@ -181,19 +181,30 @@ Item {
         contentShiftY = y.shown;
     }
 
-    // The drag's stretch (glass only): the pointer's travel since the press
-    // pulls the glass on a rubber band through a spring; the capsule the
-    // shader draws is its shape, and the contents ride its follow.
+    // The drag's stretch (glass only): the pointer's travel since the press,
+    // over the room to the window's edge that way, pulls the glass through a
+    // spring; the capsule the shader draws is its shape, and the contents
+    // ride its follow.
     property var drag: Drag.create()
     property point dragFrom: Qt.point(0, 0)
     property point dragAt: Qt.point(0, 0)
+    // the press's distance to the window's edges: the stretch peaks as the
+    // pointer reaches one (user)
+    property var dragRoom: ({ left: 1, right: 1, up: 1, down: 1 })
+    function measureRoom(p) {
+        const win = Window.window;
+        const at = mapToItem(null, p.x, p.y);
+        dragRoom = win ? { left: at.x, right: win.width - at.x, up: at.y, down: win.height - at.y }
+                       : { left: 1, right: 1, up: 1, down: 1 };
+    }
     readonly property bool dragHeld: field.glass && field.pointerHeld
     property bool dragging: false
     readonly property var dragShape: Drag.shape(drag, width, height)
     FrameAnimation {
         running: field.dragging
         onTriggered: {
-            const goal = Drag.target(field.dragHeld, field.dragAt.x - field.dragFrom.x, field.dragAt.y - field.dragFrom.y);
+            const goal = Drag.target(field.dragHeld, field.dragAt.x - field.dragFrom.x, field.dragAt.y - field.dragFrom.y,
+                                     field.dragRoom);
             field.drag = Drag.step(field.drag, Math.min(frameTime, 0.05), goal);
             if (!field.dragHeld && Drag.atRest(field.drag, goal)) {
                 field.drag = Drag.create();
@@ -405,7 +416,10 @@ Item {
             onActiveChanged: {
                 if (active) field.glowPress(point.position);
                 else field.glowRelease();
-                if (active) field.dragFrom = field.dragAt = point.pressPosition;
+                if (active) {
+                    field.dragFrom = field.dragAt = point.pressPosition;
+                    field.measureRoom(point.pressPosition);
+                }
                 field.bouncePress(active);
                 field.dragging = field.glass;
             }

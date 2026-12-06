@@ -3,7 +3,7 @@
 A search field in the Settings sidebar that finds settings fuzzily, after
 macOS System Settings. Built 2026-12-05 from the handoff
 `~/dev/surfboard-grid-rig/HANDOFF-settings-search.md` (references in its
-`handoff-assets/`), package releases 165 to 179.
+`handoff-assets/`), package releases 165 to 182.
 
 ## Decisions (user, 2026-12-05)
 
@@ -196,21 +196,27 @@ an 80 ms tap does (user, 169).
 
 Dragged with the button held, the glass pill (only the glass look) stretches
 after iOS 26's Liquid Glass under a finger (user, 172;
-`lib/glass-drag.mjs`, tested): the pointer's travel since the press pulls the
-glass on a rubber band through the swell spring (450 / 19). The band
-reaches at most 6.3 px across and 3.6 px down or up (the first try's 14 and
-8 stretched into the sidebar's edges; halved in 173, then 10 % less in 174:
-user). It is tighter than Apple's (`c (1 - 1 / (x 0.55 / c + 1))`, whose
-give at offset o is 0.55 (1 - o/c)^2 px per px): it gives 0.5 (1 - o/c)^4,
-so `c (1 - (1 + 3 k x / c)^-1/3)` with k 0.5, stiffer from the first px and
-tightening fast with the stretch (user: 0.55 and a cube in 174, 0.5 and the
-fourth power in 175).
-The capsule moves 0.4 of that follow and grows 0.6 of it on its leading
-side, the other dimension giving up 0.35 of the growth. Let go, it springs
-home past rest, so the stretch flips side for a wobble. The shader draws the
-new capsule (caps stay caps), so nothing is scaled; the contents ride the
-follow only. A 120 px drag right: 2.5 px longer, 0.9 px thinner, 1.7 px
-over (a 20 px drag: 1.7, 0.6 and 1.1).
+`lib/glass-drag.mjs`, tested): the pointer's travel since the press, over the
+room the window leaves that way (the press's distance to the window's edge,
+measured at the press), pulls the glass through the swell spring (450 / 19)
+to `reach (1 - (1 - u)^2)` at a share u of that room. It reaches at most
+6.3 px across and 3.6 px down or up (the first try's 14 and 8 stretched into
+the sidebar's edges; halved in 173, then 10 % less in 174: user), gives less
+the further it is stretched, and comes to its reach smoothly as the pointer
+reaches the window's edge, holding it past there (user, 181). Across, both
+ways take the wider side's room: the pill sits by the window's left edge,
+and its own room there (about 100 px) peaked a drag left within a step
+(user, 182). Before 181 it
+followed a rubber band of the drag alone (`c (1 - (1 + 3 k x / c)^-1/3)`,
+k 0.5: tighter than Apple's in 174 and 175), which came near its reach
+within some 200 px, well inside the window. From the pill, the right edge is
+about 680 px away (so either way across), the top about 120 and the bottom
+about 570. The capsule moves 0.4 of that follow and grows 0.6 of it on its
+leading side, the other dimension giving up 0.35 of the growth. Let go, it
+springs home past rest, so the stretch flips side for a wobble. The shader
+draws the new capsule (caps stay caps), so nothing is scaled; the contents
+ride the follow only. Dragging right to the window's edge: 3.8 px longer,
+1.3 px thinner, 2.5 px over; halfway there 75 % of that.
 
 The glass alone takes the bounce's scale and the drag's stretch; the
 contents (magnifier, text, `/`, clear button) ride them through

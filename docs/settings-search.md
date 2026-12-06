@@ -3,7 +3,7 @@
 A search field in the Settings sidebar that finds settings fuzzily, after
 macOS System Settings. Built 2026-12-05 from the handoff
 `~/dev/surfboard-grid-rig/HANDOFF-settings-search.md` (references in its
-`handoff-assets/`), package releases 165 to 178.
+`handoff-assets/`), package releases 165 to 179.
 
 ## Decisions (user, 2026-12-05)
 
@@ -52,7 +52,8 @@ macOS System Settings. Built 2026-12-05 from the handoff
   straight span. (A focus ring there, 165 to 167, went with the field's ring
   in 168.)
 - `stacks/ui/settings/lib/press-bounce.mjs`: the field's grow bounce;
-  `lib/glass-drag.mjs`: the glass pill's drag stretch.
+  `lib/glass-drag.mjs`: the glass pill's drag stretch; `lib/content-ride.mjs`:
+  how the contents ride them.
 - Tests: `stacks/settings-search.test.mjs` (matcher, ranking, the index
   against the section files, the target lookup) and
   `stacks/ui/settings/tests/tst_SettingsSearch.qml` (the field, results,
@@ -210,6 +211,19 @@ home past rest, so the stretch flips side for a wobble. The shader draws the
 new capsule (caps stay caps), so nothing is scaled; the contents ride the
 follow only. A 120 px drag right: 2.5 px longer, 0.9 px thinner, 1.7 px
 over (a 20 px drag: 1.7, 0.6 and 1.1).
+
+The glass alone takes the bounce's scale and the drag's stretch; the
+contents (magnifier, text, `/`, clear button) ride them through
+`lib/content-ride.mjs` (tested): they follow while the pointer holds the
+glass and on its way home after the release, but from the moment it first
+reaches or passes rest, or comes within a quarter device px of it (for the
+scale, a quarter px at the pill's ends), they stay at rest and leave the
+spring's recoil and tail to the glass. Riding the tail moved the text and
+the magnifier by fractions of a device px for many frames, resampled each
+time, so they shook after the glass had all but settled (user, 179). The
+Grid pill's contents keep out of its recoil the same way (SplitMotion.js
+contentX). Glow centres map into the scaled glass, so the light stays under
+the pointer.
 
 While the field is empty and unfocused, its shortcut `/` shows in the
 placeholder's style where the clear button appears, fading over 120 ms.

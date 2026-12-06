@@ -3,6 +3,7 @@ import Surfboard.Stacks.Native
 import "controls"
 import "lib/press-bounce.mjs" as Bounce
 import "lib/glass-drag.mjs" as Drag
+import "lib/content-ride.mjs" as Ride
 
 // The sidebar's search field (docs/settings-search.md): a pill under the
 // wordmark, as tall as the sidebar's rows (32; macOS's is 28, which read thin:
@@ -71,7 +72,8 @@ Item {
     property real glowTime: TouchGlow.releaseTime * rippleSlow
     readonly property var glow: glowHeld ? TouchGlow.press(glowTime, glowFrom)
                                          : TouchGlow.release(glowTime / rippleSlow, glowFrom)
-    function glowPlace(p) { glowAt = Qt.point(p.x + pill.bleed, p.y + pill.bleed); }
+    // into the glass's own coordinates (the bounce scales it alone)
+    function glowPlace(p) { glowAt = pill.mapFromItem(field, p.x, p.y); }
     function glowPress(p) {
         glowFrom = glow.light;
         glowPlace(p);
@@ -99,7 +101,7 @@ Item {
     property bool hoverWas: false
     readonly property var hoverGlow: hoverHeld ? TouchGlow.press(hoverTime, hoverFrom)
                                                : TouchGlow.leave(hoverTime, hoverFrom)
-    function hoverPlace(p) { hoverAt = Qt.point(p.x + pill.bleed, p.y + pill.bleed); }
+    function hoverPlace(p) { hoverAt = pill.mapFromItem(field, p.x, p.y); }
     onHoverHeldChanged: {
         if (hoverHeld) hoverPlace(hover.point.position);
         hoverFrom = hoverWas ? TouchGlow.press(hoverTime, hoverFrom).light : TouchGlow.leave(hoverTime, hoverFrom).light;
@@ -149,10 +151,35 @@ Item {
                 field.bounce = { scale: goal, velocity: 0 };
                 field.bouncing = false;
             }
+            field.rideScale();
         }
     }
-    // about the pill's centre (the default transform origin)
-    scale: bounce.scale
+
+    // The contents ride the glass's motion while it is held and on its way
+    // home, not its recoil and tail (lib/content-ride.mjs): those moved the
+    // text and the magnifier by fractions of a device px for many frames
+    // after the glass had all but settled (user). Within a quarter device px
+    // of rest they are home: for the scale, a quarter px at the pill's ends.
+    property var scaleRide: Ride.create()
+    property real contentScale: 1
+    function rideScale() {
+        const r = Ride.ride(scaleRide, bounce.scale, 1, bounceHeld, 0.25 / dpr / (width / 2));
+        scaleRide = r.state;
+        contentScale = r.shown;
+    }
+    property var shiftRideX: Ride.create()
+    property var shiftRideY: Ride.create()
+    property real contentShiftX: 0
+    property real contentShiftY: 0
+    function rideShift() {
+        const shape = Drag.shape(drag, width, height);
+        const x = Ride.ride(shiftRideX, shape.shiftX, 0, dragHeld, 0.25 / dpr);
+        const y = Ride.ride(shiftRideY, shape.shiftY, 0, dragHeld, 0.25 / dpr);
+        shiftRideX = x.state;
+        shiftRideY = y.state;
+        contentShiftX = x.shown;
+        contentShiftY = y.shown;
+    }
 
     // The drag's stretch (glass only): the pointer's travel since the press
     // pulls the glass on a rubber band through a spring; the capsule the
@@ -172,6 +199,7 @@ Item {
                 field.drag = Drag.create();
                 field.dragging = false;
             }
+            field.rideShift();
         }
     }
 
@@ -185,6 +213,13 @@ Item {
         // (TooltipStyle's inset): the fill is the field's box and the ring
         // sits on its edge, where the reference's outline is.
         inset: 1
+        // the bounce's grow, about the field's centre: the glass alone
+        transform: Scale {
+            origin.x: pill.bleed + field.width / 2
+            origin.y: pill.bleed + field.height / 2
+            xScale: field.bounce.scale
+            yScale: field.bounce.scale
+        }
         first: Qt.rect(bleed - inset + field.dragShape.x, bleed - inset + field.dragShape.y,
                        field.dragShape.width + 2 * inset, field.dragShape.height + 2 * inset)
         cornerExponent: 2.03
@@ -229,12 +264,20 @@ Item {
         glowBlend: 0.3
     }
 
-    // The contents, riding the drag's follow (not its stretch: text is never
-    // scaled).
+    // The contents: the bounce's grow and the drag's follow (not its
+    // stretch: text is never stretched), as they ride them (above).
     Item {
         id: contents
         anchors.fill: parent
-        transform: Translate { x: field.dragShape.shiftX; y: field.dragShape.shiftY }
+        transform: [
+            Scale {
+                origin.x: field.width / 2
+                origin.y: field.height / 2
+                xScale: field.contentScale
+                yScale: field.contentScale
+            },
+            Translate { x: field.contentShiftX; y: field.contentShiftY }
+        ]
 
         // macOS's magnifier, 12.5 px of ink, its ink centred on the pill's
         // height and under the sidebar's section icons (their 16 px boxes'

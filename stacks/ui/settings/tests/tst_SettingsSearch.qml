@@ -278,15 +278,17 @@ Item {
             const f = field();
             sidebar.focusSearch();
             verify(f.bounceHeld);
-            tryVerify(() => f.scale > 1.02, 1000);
+            tryVerify(() => f.bounce.scale > 1.02 && f.contentScale > 1.02, 1000);
             tryCompare(f, "bouncing", false, 2000);
-            compare(f.scale, 1);
+            compare(f.bounce.scale, 1);
+            compare(f.contentScale, 1);
             sectionList().forceActiveFocus();
             keyClick("/");
             compare(focused(), searchInput());
             verify(f.bouncing);
             tryCompare(f, "bouncing", false, 2000);
-            compare(f.scale, 1);
+            compare(f.bounce.scale, 1);
+            compare(f.contentScale, 1);
         }
 
         // A press on the pill outside the text's line focuses the field on
@@ -338,6 +340,40 @@ Item {
             wait(100);
             compare(f.dragShape.width, f.width);
             mouseRelease(f, 160, y);
+        }
+
+        // The contents ride the glass home but not its recoil: once back at
+        // rest they hold still while the glass's spring settles.
+        function test_theContentsSettleWithoutTheGlasssTail() {
+            const f = field();
+            const y = f.height / 2;
+            sidebar.glassLights = true;
+            const scales = [], glass = [], shifts = [];
+            const onScale = () => scales.push(f.contentScale);
+            const onBounce = () => glass.push(f.bounce.scale);
+            const onShift = () => shifts.push(f.contentShiftX);
+            f.contentScaleChanged.connect(onScale);
+            f.bounceChanged.connect(onBounce);
+            f.contentShiftXChanged.connect(onShift);
+            mousePress(f, 40, y);
+            mouseMove(f, 100, y);
+            mouseMove(f, 160, y);
+            tryVerify(() => f.contentShiftX > 1, 2000);
+            mouseRelease(f, 160, y);
+            tryCompare(f, "bouncing", false, 3000);
+            tryCompare(f, "dragging", false, 3000);
+            f.contentScaleChanged.disconnect(onScale);
+            f.bounceChanged.disconnect(onBounce);
+            f.contentShiftXChanged.disconnect(onShift);
+            // the glass recoiled below its size; the contents never did, and
+            // were still from the moment they came home
+            verify(glass.some(v => v < 1), "the glass undershot");
+            verify(scales.every(v => v >= 1), JSON.stringify(scales));
+            compare(scales[scales.length - 1], 1);
+            compare(scales.indexOf(1), scales.length - 1);
+            verify(shifts.every(v => v >= 0), JSON.stringify(shifts));
+            compare(shifts.indexOf(0), shifts.length - 1);
+            sidebar.glassLights = false;
         }
 
         function test_noResultsSaysSo() {

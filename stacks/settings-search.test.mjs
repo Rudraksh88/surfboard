@@ -307,3 +307,29 @@ test('a drag pulls the glass on a rubber band and it wobbles home', async () => 
   const pushed = Drag.shape(v, 219, 32);
   assert.ok(pushed.height > 32 && pushed.width < 219 && v.y < Drag.REACH.y);
 });
+
+test('the contents ride the glass home but not its recoil', async () => {
+  const Ride = await import('./ui/settings/lib/content-ride.mjs');
+  const Bounce = await import('./ui/settings/lib/press-bounce.mjs');
+  // a 80 ms tap, frame by frame
+  let b = Bounce.create(), r = Ride.create(), t = 0;
+  const shown = [], glass = [];
+  while (t < 1) {
+    const held = t < 0.08;
+    b = Bounce.step(b, 1 / 120, Bounce.target(held));
+    const out = Ride.ride(r, b.scale, 1, held, 0.002);
+    r = out.state;
+    shown.push(out.shown);
+    glass.push(b.scale);
+    t += 1 / 120;
+  }
+  assert.ok(Math.max(...shown) > 1.02, 'rode the grow');
+  assert.ok(Math.min(...glass) < 0.995, 'the glass recoiled');
+  assert.ok(shown.every(v => v >= 1), 'the contents did not');
+  const home = shown.indexOf(1, 1);
+  assert.ok(home > 0 && shown.slice(home).every(v => v === 1), 'and held still once home');
+  // let go at rest, or within the snap: home at once
+  assert.equal(Ride.ride({ home: false, side: 0 }, 1.001, 1, false, 0.002).shown, 1);
+  // held, it follows whatever the glass does
+  assert.equal(Ride.ride(Ride.create(), 0.97, 1, true, 0.002).shown, 0.97);
+});

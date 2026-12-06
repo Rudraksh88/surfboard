@@ -3,7 +3,7 @@
 A search field in the Settings sidebar that finds settings fuzzily, after
 macOS System Settings. Built 2026-12-05 from the handoff
 `~/dev/surfboard-grid-rig/HANDOFF-settings-search.md` (references in its
-`handoff-assets/`), package releases 165 to 183.
+`handoff-assets/`), package releases 165 to 185.
 
 ## Decisions (user, 2026-12-05)
 
@@ -137,7 +137,16 @@ the wordmark's box (y 116) and 12 px over the list (y 160).
 Its text is set so the capitals are centred (macOS sets them 0.25 pt low,
 which read about a pixel low here: user, 167): the baseline is half the
 height plus half the cap height, on a whole device px. Measured at 1.5: the
-placeholder's "S" has 11.33 px above and below. The magnifier's ink is
+placeholder's "S" has 11.33 px above and below. The selection's highlight
+is drawn by the field, centred on the pill (8 px above and below at 1.5):
+Qt's own sits on the text's line box, which hangs below the capitals, and
+read 0.72 px low; the clear button is 14 px rounded to an even number of
+device px (14.67 at 1.5), which centres on the device grid where 14 px
+(21 device px) sat 0.33 px low (user, 184). The `/` hint is centred by its
+own ink (the slash runs from above the capitals to below the baseline, so on
+the text's baseline it sat 1 px low), measured from the font at 1000 px and
+placed unsnapped: the device grid's nearest rows left it a third of a px off
+either way (user, 185). The magnifier's ink is
 centred on the height and, across, on the section icons' centre line, 18 px
 into the pill (user, 168; measured: both at 43.33 px in the sidebar). The
 text starts at 30, macOS's gap after the magnifier.

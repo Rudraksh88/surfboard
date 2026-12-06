@@ -86,4 +86,12 @@ QtObject {
     }
     readonly property real searchCapHeight: capMetrics.ascent > 0
         ? -capMetrics.tightBoundingRect("H").y * searchSize / 1000 : 0
+    // The middle of the search field's "/" ink above its baseline: the slash
+    // runs from above the capitals to below the baseline, so on the text's
+    // baseline it sat 0.67 px low (user).
+    readonly property real searchSlashMiddle: {
+        if (capMetrics.ascent <= 0) return searchCapHeight / 2;
+        const r = capMetrics.tightBoundingRect("/");
+        return -(r.y + r.height / 2) * searchSize / 1000;
+    }
 }

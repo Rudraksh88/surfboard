@@ -319,6 +319,27 @@ Item {
             onPressed: input.forceActiveFocus(Qt.MouseFocusReason)
         }
 
+        // The selection's highlight, centred on the pill: Qt draws its own on
+        // the text's line box, which hangs below the capitals the text is
+        // centred by (0.72 px low, measured: user). Behind the text, clipped
+        // to the input's box across.
+        Item {
+            x: input.x
+            width: input.width
+            height: field.height
+            clip: true
+            Rectangle {
+                readonly property var from: (input.text, input.selectionStart, input.cursorRectangle, input.positionToRectangle(input.selectionStart))
+                readonly property var to: (input.text, input.selectionEnd, input.cursorRectangle, input.positionToRectangle(input.selectionEnd))
+                visible: input.selectionEnd > input.selectionStart
+                x: from.x
+                width: to.x - from.x
+                height: input.height
+                y: field.snap((field.height - height) / 2)
+                color: Style.accent
+            }
+        }
+
         TextInput {
             id: input
             // macOS's gap after the magnifier's ink
@@ -329,7 +350,8 @@ Item {
             width: clearButton.x - x - 2
             clip: true
             color: Style.inkHi
-            selectionColor: Style.accent
+            // drawn centred above (the line box's own hung low)
+            selectionColor: "transparent"
             selectedTextColor: "white"
             renderType: Text.QtRendering
             font.family: Style.fontUi
@@ -361,7 +383,10 @@ Item {
         Text {
             text: "/"
             x: field.snap(clearButton.x + (clearButton.width - implicitWidth) / 2)
-            y: input.y
+            // centred by its own ink, not the text's baseline; unsnapped (the
+            // grid's nearest rows left it a third of a px off either way, and
+            // a thin diagonal in distance-field text takes a fractional row)
+            y: field.height / 2 + Style.searchSlashMiddle - baselineOffset
             color: field.glass ? Qt.rgba(1, 1, 1, 0.45) : Qt.rgba(1, 1, 1, 0.49)
             renderType: Text.QtRendering
             font: input.font
@@ -381,7 +406,9 @@ Item {
             Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
             HeaderGlyph {
                 kind: "clear"
-                width: 14; height: 14
+                // 14 px, to an even number of device px (22 at 1.5), so it
+                // centres on the pill on the device grid (21 sat 0.33 px low)
+                width: 2 * Math.round(7 * field.dpr) / field.dpr; height: width
                 x: field.snap((parent.width - width) / 2)
                 y: field.snap((parent.height - height) / 2)
                 color: clearArea.containsMouse ? Qt.rgba(1, 1, 1, 0.75) : Qt.rgba(1, 1, 1, 0.5)

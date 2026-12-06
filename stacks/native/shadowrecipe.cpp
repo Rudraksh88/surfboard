@@ -4,6 +4,7 @@
 #include <KConfig>
 #include <KConfigGroup>
 #include <QPainter>
+#include <climits>
 #include <cmath>
 
 namespace ShadowRecipe {
@@ -45,6 +46,69 @@ qreal lerp(qreal a, qreal b, qreal t)
     return a + (b - a) * t;
 }
 
+// The renderer's canvas for a box, and the padding that places the window in
+// it (breezedecoration.cpp buildShadow: the box sits Overlap px inside the
+// window and the whole shadow `offset` from it).
+struct Layout {
+    QRect outer;
+    QMargins padding;
+};
+
+Layout layout(const Params &p, const QSize &box)
+{
+    QSizeF canvas;
+    for (const One &shadow : {p.shadow1, p.shadow2})
+        canvas = canvas.expandedTo(Breeze::BoxShadowRenderer::calculateMinimumShadowTextureSize(box, shadow.radius, shadow.offset));
+    const QRect outerRect(QPoint(0, 0), canvas.toSize());
+    QRect boxRect(QPoint(0, 0), box);
+    boxRect.moveCenter(outerRect.center());
+    return {outerRect,
+            QMargins(int(std::ceil(boxRect.left() - outerRect.left() - Overlap - p.offset.x())),
+                     int(std::ceil(boxRect.top() - outerRect.top() - Overlap - p.offset.y())),
+                     int(std::ceil(outerRect.right() - boxRect.right() - Overlap + p.offset.x())),
+                     int(std::ceil(outerRect.bottom() - boxRect.bottom() - Overlap + p.offset.y())))};
+}
+
+// Along one axis of a layout (the texture's `size`, its padding before and
+// after the window, the box's centre texel): the centre tile whose distances
+// to both of the window's edges are multiples of `grid`, nearest the box's
+// centre (`miss` px from it). It is 1 px, as the decoration's, where the
+// window's span allows, else up to `grid` px: KWin stretches it along the
+// edge either way, and near the centre the edge's profile is the same.
+struct Run {
+    int start = 0;
+    int width = 1;
+    int miss = INT_MAX;
+};
+
+Run gridRun(int size, int before, int after, int centre, int grid)
+{
+    const int end = size - after;
+    const int first = before + (centre - before) / grid * grid;
+    Run best;
+    for (const int start : {first, first + grid}) {
+        const int width = (end - start - 1) % grid + 1;
+        if (end - start < width)
+            continue;
+        const int miss = centre < start ? start - centre : qMax(0, centre - (start + width - 1));
+        if (miss < best.miss)
+            best = {start, width, miss};
+    }
+    return best;
+}
+
+}
+
+int gridFor(qreal devicePixelRatio)
+{
+    if (!(devicePixelRatio > 0))
+        return 1;
+    for (int n = 1; n <= 20; ++n) {
+        const qreal device = n * devicePixelRatio;
+        if (std::abs(device - std::round(device)) < 1e-3)
+            return n;
+    }
+    return 1;
 }
 
 Params params(Size size)
@@ -153,10 +217,11 @@ QPainterPath squircle(const QRectF &rect, qreal radius, qreal k)
     return path;
 }
 
-Texture render(const Params &p, const QColor &color, qreal strength, qreal radius, qreal k)
+Texture render(const Params &p, const QColor &color, qreal strength, qreal radius, qreal k, int grid)
 {
     if (p.isNone())
         return {};
+    grid = qMax(1, grid);
     const qreal bounded = qBound(0.0, strength, 1.0);
     auto withOpacity = [&color](qreal opacity) {
         QColor c(color);
@@ -169,29 +234,52 @@ Texture render(const Params &p, const QColor &color, qreal strength, qreal radiu
     // the blur's minimum (upstream Breeze uses the minimum), which keeps the
     // texture about 250 px square instead of 850. The box must also hold the
     // window's corners on either side of the tiles' centre, the shadow's
-    // offset included.
-    const int corner = 2 * int(std::ceil(radius + std::abs(p.offset.x()) + std::abs(p.offset.y()) + Overlap)) + 1;
-    const QSize boxSize = Breeze::BoxShadowRenderer::calculateMinimumBoxSize(int(std::ceil(p.shadow1.radius)))
+    // offset included, and the centre's slack on the grid.
+    const int corner = 2 * int(std::ceil(radius + std::abs(p.offset.x()) + std::abs(p.offset.y()) + Overlap + (grid - 1))) + 1;
+    const QSize minimum = Breeze::BoxShadowRenderer::calculateMinimumBoxSize(int(std::ceil(p.shadow1.radius)))
                               .expandedTo(Breeze::BoxShadowRenderer::calculateMinimumBoxSize(int(std::ceil(p.shadow2.radius))))
                               .expandedTo(QSize(corner, corner));
 
+    // On a grid (gridFor) every offset KWin places a tile at must be a
+    // multiple of it: the padding, made up below with a transparent margin,
+    // and the corner tiles' sizes, which the centre tile decides (gridRun).
+    // The box grows by whole pairs of px (the renderer centres odd and even
+    // boxes half a px apart, and blurs square boxes only) until that tile
+    // holds the box's centre, or comes nearest it.
+    QSize box = minimum;
+    Run runX, runY;
+    for (int extra = 0; extra < 2 * grid; extra += 2) {
+        const Layout l = layout(p, minimum + QSize(extra, extra));
+        const QPoint middle = l.outer.center();
+        const Run x = gridRun(l.outer.width(), l.padding.left(), l.padding.right(), middle.x(), grid);
+        const Run y = gridRun(l.outer.height(), l.padding.top(), l.padding.bottom(), middle.y(), grid);
+        if (extra == 0 || qint64(x.miss) + y.miss < qint64(runX.miss) + runY.miss) {
+            runX = x;
+            runY = y;
+            box = minimum + QSize(extra, extra);
+        }
+    }
+    const Layout l = layout(p, box);
+    const auto toGrid = [grid](int padding) { return (grid - padding % grid) % grid; };
+    const QMargins margin(toGrid(l.padding.left()), toGrid(l.padding.top()), toGrid(l.padding.right()), toGrid(l.padding.bottom()));
+
     Breeze::BoxShadowRenderer renderer;
     renderer.setBorderRadius(radius);
-    renderer.setBoxSize(boxSize);
+    renderer.setBoxSize(box);
     renderer.addShadow(p.shadow1.offset, p.shadow1.radius, withOpacity(p.shadow1.opacity * bounded));
     renderer.addShadow(p.shadow2.offset, p.shadow2.radius, withOpacity(p.shadow2.opacity * bounded));
     QImage image = renderer.render();
-
-    // breezedecoration.cpp buildShadow: the padding places the box Overlap px
-    // inside the window and the whole shadow `offset` from it.
-    const QRect outerRect = image.rect();
-    QRect boxRect(QPoint(0, 0), boxSize);
-    boxRect.moveCenter(outerRect.center());
-    const QMargins padding(int(std::ceil(boxRect.left() - outerRect.left() - Overlap - p.offset.x())),
-                           int(std::ceil(boxRect.top() - outerRect.top() - Overlap - p.offset.y())),
-                           int(std::ceil(outerRect.right() - boxRect.right() - Overlap + p.offset.x())),
-                           int(std::ceil(outerRect.bottom() - boxRect.bottom() - Overlap + p.offset.y())));
-    const QRect innerRect = outerRect - padding;
+    if (!margin.isNull()) {
+        QImage framed(image.size().grownBy(margin), QImage::Format_ARGB32_Premultiplied);
+        framed.fill(Qt::transparent);
+        QPainter painter(&framed);
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.drawImage(margin.left(), margin.top(), image);
+        painter.end();
+        image = framed;
+    }
+    const QMargins padding = l.padding + margin;
+    const QRect innerRect = image.rect() - padding;
 
     // The window's own squircle cut out (the decoration cuts its rounded
     // rect): the window is translucent, and nothing of the shadow may show
@@ -201,16 +289,16 @@ Texture render(const Params &p, const QColor &color, qreal strength, qreal radiu
     painter.setCompositionMode(QPainter::CompositionMode_DestinationOut);
     painter.fillPath(squircle(QRectF(innerRect), radius, k), Qt::black);
     painter.end();
-    return {image, padding};
+    return {image, padding, QRect(runX.start + margin.left(), runY.start + margin.top(), runX.width, runY.width)};
 }
 
-Tiles split(const QImage &image)
+Tiles split(const QImage &image, const QRect &centre)
 {
     if (image.isNull())
         return {};
-    // KDecoration3::DecorationShadow's geometries for an inner shadow rect of
-    // 1 x 1 at the image's centre
-    const QRect inner(image.rect().center(), QSize(1, 1));
+    // KDecoration3::DecorationShadow's geometries for an inner shadow rect
+    // (1 x 1 at the image's centre for the decoration)
+    const QRect inner = centre;
     const int w = image.width(), h = image.height();
     const int l = inner.left(), t = inner.top();
     const int r = l + inner.width(), b = t + inner.height();

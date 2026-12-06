@@ -11,8 +11,9 @@ using namespace ShadowRecipe;
 
 // The decoration's shadow recipe for Settings (docs/settings-window-shadow.md):
 // the settings read from a fixture config, the texture and its padding, the
-// window's squircle cut out of it, the tiles, and the claim that a box of the
-// blur's minimum size gives the decoration's shadow.
+// window's squircle cut out of it, the tiles, the claim that a box of the
+// blur's minimum size gives the decoration's shadow, and the tiles' offsets on
+// the device-pixel grid of a fractional scale.
 class WindowShadowTest : public QObject {
     Q_OBJECT
 
@@ -102,7 +103,8 @@ private Q_SLOTS:
         // in the corner outside the squircle the shadow shows, not cut away
         QVERIFY(alpha(window.left() + 1, window.bottom() - 1) > 0);
         // the corners lie wholly within their tiles
-        const QPoint centre = t.image.rect().center();
+        const QPoint centre = t.centre.topLeft();
+        QCOMPARE(t.centre, QRect(t.image.rect().center(), QSize(1, 1)));
         QVERIFY(window.left() + radius <= centre.x() && window.right() - radius > centre.x());
         QVERIFY(window.top() + radius <= centre.y() && window.bottom() - radius > centre.y());
     }
@@ -110,10 +112,10 @@ private Q_SLOTS:
     void tilesRebuildTheTexture()
     {
         const Texture t = render(params(Size::Large), Qt::black, 1, 22, 0.8);
-        const Tiles tiles = split(t.image);
+        const Tiles tiles = split(t.image, t.centre);
         QImage rebuilt(t.image.size(), t.image.format());
         rebuilt.fill(Qt::transparent);
-        const QPoint c = t.image.rect().center();
+        const QPoint c = t.centre.topLeft();
         const auto at = [&rebuilt](int x, int y, const QImage &tile) {
             for (int j = 0; j < tile.height(); ++j)
                 for (int i = 0; i < tile.width(); ++i)
@@ -159,11 +161,80 @@ private Q_SLOTS:
                                int(std::ceil(theirs.rect().bottom() - boxRect.bottom() - 3 + p.offset.y())));
         // the same margins round the window, the same profile out from it
         QCOMPARE(padding, ours.padding);
-        const int ourX = ours.image.rect().center().x(), theirX = theirs.rect().center().x();
+        const int ourX = ours.centre.x(), theirX = theirs.rect().center().x();
+        QCOMPARE(ours.centre.size(), QSize(1, 1));
         for (int d = 1; d <= ours.padding.bottom(); ++d) {
             const int a = qAlpha(ours.image.pixel(ourX, ours.image.height() - d));
             const int b = qAlpha(theirs.pixel(theirX, theirs.height() - d));
             QVERIFY2(std::abs(a - b) <= 1, qPrintable(QStringLiteral("%1 px in: %2 against %3").arg(d).arg(a).arg(b)));
+        }
+    }
+
+    void gridsForScales()
+    {
+        QCOMPARE(gridFor(1), 1);
+        QCOMPARE(gridFor(2), 1);
+        QCOMPARE(gridFor(1.5), 2);
+        QCOMPARE(gridFor(1.25), 4);
+        QCOMPARE(gridFor(1.75), 4);
+        QCOMPARE(gridFor(1.2), 5);
+        QCOMPARE(gridFor(1.15), 20);
+        QCOMPARE(gridFor(0), 1);
+        QCOMPARE(gridFor(qQNaN()), 1);
+    }
+
+    // KWin rounds each tile's offset from the window to device pixels: on a
+    // grid every one of them is a multiple of it (the padding and the corner
+    // tiles' sizes), for every frame of the switch, and the shadow out from
+    // the window's edges is the one without a grid.
+    void tilesLandOnTheGrid_data()
+    {
+        QTest::addColumn<int>("grid");
+        QTest::newRow("1.5") << 2;
+        QTest::newRow("1.25") << 4;
+        QTest::newRow("1.2") << 5;
+    }
+
+    void tilesLandOnTheGrid()
+    {
+        QFETCH(int, grid);
+        Settings s;
+        s.active = Size::VeryLarge;
+        s.specificInactive = true;
+        s.inactive = Size::Small;
+        s.inactiveStrength = 26;
+        for (int frame = 0; frame <= TransitionFrames; ++frame) {
+            QColor color;
+            qreal strength = 0;
+            const Params p = paramsAt(s, qreal(frame) / TransitionFrames, &color, &strength);
+            const Texture plain = render(p, color, 1, 22, 0.8);
+            const Texture t = render(p, color, 1, 22, 0.8, grid);
+            const QString where = QStringLiteral("frame %1").arg(frame);
+            const QRect c = t.centre;
+            const int offsets[] = {t.padding.left(), t.padding.top(), t.padding.right(), t.padding.bottom(),
+                                   c.left(), c.top(), t.image.width() - c.right() - 1, t.image.height() - c.bottom() - 1};
+            for (int offset : offsets)
+                QVERIFY2(offset % grid == 0, qPrintable(where));
+            QVERIFY2(c.width() >= 1 && c.width() <= grid && c.height() >= 1 && c.height() <= grid, qPrintable(where));
+            // the corners within their tiles
+            const QRect window = t.image.rect() - t.padding;
+            QVERIFY2(window.left() + 22 <= c.left() && window.right() - 22 > c.right(), qPrintable(where));
+            QVERIFY2(window.top() + 22 <= c.top() && window.bottom() - 22 > c.bottom(), qPrintable(where));
+            // the same shadow out from each edge, along the centre's row and column
+            const auto alpha = [](const Texture &x, int px, int py) { return qAlpha(x.image.pixel(px, py)); };
+            for (int d = 1; d <= plain.padding.left(); ++d) {
+                const int a = alpha(t, t.padding.left() - d, t.centre.y()), b = alpha(plain, plain.padding.left() - d, plain.centre.y());
+                QVERIFY2(std::abs(a - b) <= 1, qPrintable(QStringLiteral("%1, %2 px left: %3 against %4").arg(where).arg(d).arg(a).arg(b)));
+            }
+            for (int d = 1; d <= plain.padding.top(); ++d) {
+                const int a = alpha(t, t.centre.x(), t.padding.top() - d), b = alpha(plain, plain.centre.x(), plain.padding.top() - d);
+                QVERIFY2(std::abs(a - b) <= 1, qPrintable(QStringLiteral("%1, %2 px above: %3 against %4").arg(where).arg(d).arg(a).arg(b)));
+            }
+            for (int d = 1; d <= plain.padding.bottom(); ++d) {
+                const int a = alpha(t, t.centre.x(), t.image.height() - t.padding.bottom() + d - 1);
+                const int b = alpha(plain, plain.centre.x(), plain.image.height() - plain.padding.bottom() + d - 1);
+                QVERIFY2(std::abs(a - b) <= 1, qPrintable(QStringLiteral("%1, %2 px below: %3 against %4").arg(where).arg(d).arg(a).arg(b)));
+            }
         }
     }
 };

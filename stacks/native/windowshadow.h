@@ -52,6 +52,9 @@ public:
     void classBegin() override {}
     void componentComplete() override;
 
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 Q_SIGNALS:
     void windowChanged();
     void radiusChanged();
@@ -66,6 +69,7 @@ private:
     void apply();
     std::shared_ptr<Frame> frame(int index);
     void invalidate();
+    void scaleChanged();
 
     QPointer<QWindow> m_window;
     qreal m_radius = 0;
@@ -73,6 +77,8 @@ private:
     bool m_enabled = true;
     bool m_complete = false;
     qreal m_progress = 1;
+    // ShadowRecipe::gridFor the window's scale
+    int m_grid = 1;
     int m_shown = -1;
     ShadowRecipe::Settings m_settings;
     std::unique_ptr<KWindowShadow> m_shadow;

@@ -37,19 +37,21 @@ parameters, colour and strength interpolated.
 - `stacks/native/shadowrecipe.{h,cpp}`: the table, the settings
   (`readSettings`: the active decoration's rc, Sierra Breeze Enhanced's or
   else Breeze's, with the kcfg's defaults and bounds), the render with
-  Settings' squircle cut out (lib/squircle.mjs's path in C++), and the tile
-  split.
+  Settings' squircle cut out (lib/squircle.mjs's path in C++), laid out on
+  the scale's device-pixel grid (`gridFor`, below), and the tile split.
 - `stacks/native/windowshadow.{h,cpp}`: `WindowShadow`, the QML element.
   `target` (the window; not `window`, which in QML reads as the enclosing
   window's id), `radius`, `cornerK`, `enabled`. It keeps the active and
   inactive tiles and makes the transition frames as the switch reaches them.
   Each change is `destroy()`, new tiles, `create()`: both requests are pending
-  until the window's next commit, so no frame goes without a shadow.
+  until the window's next commit, so no frame goes without a shadow. A new
+  scale (`DevicePixelRatioChange`, another screen) makes new tiles.
 - `SettingsWindow.qml`: one `WindowShadow` on the backing window, off while
   maximized or fullscreen (square corners).
 - `stacks/native/windowshadow_test.cpp` (ctest `windowshadow`): the settings
   from fixture configs, the texture's padding and cut-out, the tiles
-  rebuilding the texture, and the box-size claim below.
+  rebuilding the texture, the box-size claim below, and the grid: every
+  offset a multiple of it in every switch frame, the profile unchanged.
 
 ## Differences from the decoration, and why
 
@@ -68,6 +70,25 @@ parameters, colour and strength interpolated.
 - **Scale.** Rendered 1 px per logical px, as the decoration renders its own:
   KWin takes a client tile's pixels as logical px (`Shadow::elementSize` is
   the image's size) and scales both alike.
+- **Device-pixel grid.** KWin places each tile at its offset from the
+  window and rounds it to device pixels. The decoration's padding is odd
+  (VeryLarge: 87, 71, 87, 103), so at 1.5 every offset lands on half a
+  device pixel and the whole shadow sits 0.5 px up and left of the window:
+  a sliver of bare backdrop beside the left and top edges, the shadow half a
+  pixel under the right and bottom ones. The decoration's own shadow does the
+  same (measured below); the user's KDE Rounded Corners outer outline covers
+  it on decorated windows, and Settings is excluded from that effect (its
+  `surfboard` exclusion matches by substring). Settings' texture is laid out
+  on a grid instead: `gridFor` the window's scale is the smallest number of
+  logical px that is whole in device px (2 at 1.5, 4 at 1.25 and 1.75, 1 at
+  whole scales, at most 20 at KWin's 5 % steps); the padding and the corner
+  tiles' sizes are multiples of it. The texture gains a transparent margin,
+  the box grows by whole pairs of px (the renderer centres odd and even boxes
+  half a px apart, and its mirror assumes a square box) until the centre
+  holds the box's centre, and the centre may be up to the grid wide where the
+  window's span leaves no 1 px one (KWin stretches it along the edge either
+  way). At grid 1 the texture is the decoration's, unchanged. VeryLarge at
+  1.5: 365 px square, padding 88, 72, 88, 104, centre 182.
 
 ## Measured
 
@@ -87,10 +108,31 @@ from the window:
 Above (0 to 54 px) and inactive (below, 0 to 18 px) agree to 0.004. The
 corners hug the squircle with no gap and nothing under the window.
 
+These were at a whole logical position. The live window sat at x 513.0175
+(device 769.53), and a thin bright line showed beside its left edge: the
+grid above. Rig sweep (`session-sweep.sh`, Settings at 513.0175/84.219,
+513.5/84.5, 513.34/84.67 and 513.67/84.34, light backdrop, Rounded Corners
+off as live), luminance of the first device px outside the window against
+the shadow beside it:
+
+| | left | top | right | bottom |
+| --- | --- | --- | --- | --- |
+| odd padding (before) | 184.7 / 145.0 | 203.7 / 179.0 | 148.7 / 150.3 | 114.3 / 116.0 |
+| on the grid | 158.0 / 145.7 | 187.0 / 180.0 | 161.0 / 149.7 | 131.7 / 115.3 |
+| the decoration (active deco-b) | 171.7 / 139.3 | 195.3 / 171.3 | 142.7 / 144.3 | 110.3 / 111.7 |
+
+The same at every position on the grid (it was position-dependent only with
+Rounded Corners on, which the rig enables by default). What remains, about
+17 % of the shadow's darkening in the last px on every side, is KWin's
+bilinear sampling of a 1 px per logical px texture at 1.5: that px samples a
+third of a texel into the cut-out. Only shadow under the window's edge would
+remove it (a cut-out one px smaller), which darkens the translucent rim.
+
 ## Limits
 
 - The settings are read when Settings opens: a change to the decoration's
   shadow shows from the next opening.
 - Other decorations (Aurorae, Oxygen) get Breeze's recipe with `breezerc`'s
   settings.
-- Not judged live yet.
+- The rest of the edge's bilinear softening (above); the grid was judged
+  live at 1.5 (package release 186) with no line left to see.

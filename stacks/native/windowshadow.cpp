@@ -1,6 +1,7 @@
 #include "windowshadow.h"
 
 #include <KWindowShadow>
+#include <QEvent>
 #include <QtMath>
 
 struct WindowShadow::Frame {
@@ -55,9 +56,21 @@ void WindowShadow::setWindow(QWindow *window)
     if (m_shadow)
         m_shadow->destroy();
     m_shadow.reset();
+    if (m_window)
+        m_window->removeEventFilter(this);
     m_window = window;
+    const int grid = m_window ? ShadowRecipe::gridFor(m_window->devicePixelRatio()) : 1;
+    if (grid != m_grid) {
+        m_grid = grid;
+        m_resting[0].reset();
+        m_resting[1].reset();
+        m_current.reset();
+    }
     if (m_window) {
         connect(m_window, &QWindow::activeChanged, this, &WindowShadow::activeChanged);
+        // The tiles land on the device pixels of the window's scale.
+        connect(m_window, &QWindow::screenChanged, this, &WindowShadow::scaleChanged);
+        m_window->installEventFilter(this);
         // A shadow asked for before the window had a surface takes it now.
         connect(m_window, &QWindow::visibleChanged, this, [this] {
             if (m_window && m_window->isVisible() && (!m_shadow || !m_shadow->isCreated()))
@@ -98,6 +111,22 @@ void WindowShadow::setEnabled(bool enabled)
     apply();
 }
 
+bool WindowShadow::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_window && event->type() == QEvent::DevicePixelRatioChange)
+        scaleChanged();
+    return QObject::eventFilter(watched, event);
+}
+
+void WindowShadow::scaleChanged()
+{
+    const int grid = m_window ? ShadowRecipe::gridFor(m_window->devicePixelRatio()) : 1;
+    if (grid == m_grid)
+        return;
+    m_grid = grid;
+    invalidate();
+}
+
 void WindowShadow::invalidate()
 {
     m_resting[0].reset();
@@ -135,10 +164,10 @@ std::shared_ptr<WindowShadow::Frame> WindowShadow::frame(int index)
     QColor color;
     qreal strength = 1;
     const ShadowRecipe::Params params = ShadowRecipe::paramsAt(m_settings, qreal(index) / last, &color, &strength);
-    const ShadowRecipe::Texture texture = ShadowRecipe::render(params, color, strength, m_radius, m_k);
+    const ShadowRecipe::Texture texture = ShadowRecipe::render(params, color, strength, m_radius, m_k, m_grid);
     auto made = std::make_shared<Frame>();
     if (!texture.image.isNull()) {
-        const ShadowRecipe::Tiles tiles = ShadowRecipe::split(texture.image);
+        const ShadowRecipe::Tiles tiles = ShadowRecipe::split(texture.image, texture.centre);
         made->topLeft = tile(tiles.topLeft);
         made->top = tile(tiles.top);
         made->topRight = tile(tiles.topRight);

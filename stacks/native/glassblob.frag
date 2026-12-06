@@ -115,10 +115,14 @@ layout(std140, binding = 0) uniform buf {
     float bellSpan;
     float bellPeak;
     float sideBell;
-    // How the touch and hover glows join: 0, the brighter (max); above 0, a
-    // smooth max of that width (in glow strength), so where a spreading
-    // ripple crosses a held hover glow the light bends instead of kinking (a
-    // kink read as a dark band travelling out with the ripple).
+    // How the touch and hover glows join: 0, the brighter (max); above 0, the
+    // p-norm (touch^p + hover^p)^(1/p) with p = glowBlend, so where a
+    // spreading ripple crosses a held hover glow the light bends instead of
+    // kinking (a kink read as a dark band travelling out with the ripple),
+    // while either glow alone, and no glow, stay exactly as they are. (A
+    // polynomial smooth max first, 178, added a quarter of its width where
+    // the two were equal, nothing included: the whole pill lit while
+    // hovered and dropped in one frame as the hover's fade ended: user.)
     float glowBlend;
 };
 
@@ -351,11 +355,8 @@ vec3 touchGlow(vec3 rgb, vec2 p, float a, float b, float fill) {
     float touch = glowAt(p, glowCenter, glowRadius, glowStrength, glowCapsule, a, b);
     float hover = glowAt(p, hoverCenter, hoverRadius, hoverStrength, hoverCapsule, a, b);
     float lit = max(touch, hover);
-    if (glowBlend > 0.0) {
-        // polynomial smooth max: adds at most glowBlend / 4 where they meet
-        float h = max(glowBlend - abs(touch - hover), 0.0) / glowBlend;
-        lit += h * h * glowBlend * 0.25;
-    }
+    if (glowBlend > 0.0 && lit > 0.0)
+        lit = pow(pow(touch, glowBlend) + pow(hover, glowBlend), 1.0 / glowBlend);
     lit *= fill;
     if (lit * 255.0 * max(glowColor.r, max(glowColor.g, glowColor.b)) < 0.5) return rgb;
     vec3 code = floor(lit * 255.0 * glowColor.rgb + dither(gl_FragCoord.xy + vec2(31.0, 7.0)) + 0.5);

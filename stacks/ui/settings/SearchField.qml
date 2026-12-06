@@ -271,8 +271,9 @@ Item {
         hoverStrength: field.glass ? 0.55 * field.hoverGlow.light : 0
         // A click's ripple spreading through the hover glow kinked where the
         // two crossed (the brighter showing), a dark band travelling out
-        // (user); a smooth max bends there instead, adding at most 0.075.
-        glowBlend: 0.3
+        // (user); their 3-norm bends there instead, and adds nothing where
+        // either glow is alone.
+        glowBlend: 3
     }
 
     // The contents: the bounce's grow and the drag's follow (not its

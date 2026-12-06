@@ -105,9 +105,10 @@ ShaderEffect {
     property real hoverRadius: 20
     property real hoverStrength: 0
     property real hoverCapsule: 0
-    // How the two glows join: 0, the brighter (the Grid pill's); above 0, a
-    // smooth max of that width, without the kink where a spreading ripple
-    // crosses a held hover glow (glassblob.frag).
+    // How the two glows join: 0, the brighter (the Grid pill's); above 0, the
+    // p-norm of that exponent, without the kink where a spreading ripple
+    // crosses a held hover glow, and exact where either is alone
+    // (glassblob.frag).
     property real glowBlend: 0
     fragmentShader: "qrc:/surfboard/stacks/glassblob.frag.qsb"
 }

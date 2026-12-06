@@ -223,6 +223,10 @@ Item {
         // the hover's: 0.55 of the press (0.5 at first), 83 px across
         hoverRadius: 18 * field.hoverGlow.spread
         hoverStrength: field.glass ? 0.55 * field.hoverGlow.light : 0
+        // A click's ripple spreading through the hover glow kinked where the
+        // two crossed (the brighter showing), a dark band travelling out
+        // (user); a smooth max bends there instead, adding at most 0.075.
+        glowBlend: 0.3
     }
 
     // The contents, riding the drag's follow (not its stretch: text is never

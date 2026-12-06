@@ -3,7 +3,7 @@
 A search field in the Settings sidebar that finds settings fuzzily, after
 macOS System Settings. Built 2026-12-05 from the handoff
 `~/dev/surfboard-grid-rig/HANDOFF-settings-search.md` (references in its
-`handoff-assets/`), package releases 165 to 177.
+`handoff-assets/`), package releases 165 to 178.
 
 ## Decisions (user, 2026-12-05)
 
@@ -228,7 +228,17 @@ the sidebar (user, 176): a press adds white 0.2 (was 0.12) over a Gaussian of
 0.5), 83 px across (was 52); a tap's ripple spreads to 199 px, 91 % of the
 pill (was 129 px, 59 %), 155 ms after the release: the release runs 1.24 x
 the Grid pill's time, so the ripple shows 516 ms instead of 416 (user, 177:
-100 ms longer). The handlers (and the bounce's) sit on a
+100 ms longer).
+
+The two glows join by a smooth max (glassblob.frag `glowBlend` 0.3) where
+the Grid pill takes the brighter (`max`). Under a held hover, a click's
+ripple spreads wider and fainter than the hover's glow, and where the two
+crossed `max` kinked from the hover's steep slope to the ripple's shallow
+one (300 ms after a click: -0.82 to -0.12 codes per px, 25 px out), a dark
+band travelling out with the ripple (user, 178). The smooth max bends there
+over the width (-0.66, -0.50, -0.36, -0.25), adds at most 0.075 of the glow
+where the two meet (3.8 codes), and leaves both glows' levels elsewhere. The
+Grid pill renders pixel for pixel as before, glows overlapping. The handlers (and the bounce's) sit on a
 pass-through layer over the field (a hover handler and a passive point
 handler), so the press still reaches the text or the clear button. The whole pill shows the text cursor,
 except the clear button.

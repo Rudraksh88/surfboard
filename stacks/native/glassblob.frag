@@ -115,6 +115,11 @@ layout(std140, binding = 0) uniform buf {
     float bellSpan;
     float bellPeak;
     float sideBell;
+    // How the touch and hover glows join: 0, the brighter (max); above 0, a
+    // smooth max of that width (in glow strength), so where a spreading
+    // ripple crosses a held hover glow the light bends instead of kinking (a
+    // kink read as a dark band travelling out with the ripple).
+    float glowBlend;
 };
 
 // A capsule's signed distance. Its caps are p-norm corners of the radius with
@@ -343,8 +348,15 @@ float glowAt(vec2 p, vec2 centre, float radius, float strength, float capsule, f
 
 vec3 touchGlow(vec3 rgb, vec2 p, float a, float b, float fill) {
     if (glowStrength <= 0.0 && hoverStrength <= 0.0) return rgb;
-    float lit = max(glowAt(p, glowCenter, glowRadius, glowStrength, glowCapsule, a, b),
-                    glowAt(p, hoverCenter, hoverRadius, hoverStrength, hoverCapsule, a, b)) * fill;
+    float touch = glowAt(p, glowCenter, glowRadius, glowStrength, glowCapsule, a, b);
+    float hover = glowAt(p, hoverCenter, hoverRadius, hoverStrength, hoverCapsule, a, b);
+    float lit = max(touch, hover);
+    if (glowBlend > 0.0) {
+        // polynomial smooth max: adds at most glowBlend / 4 where they meet
+        float h = max(glowBlend - abs(touch - hover), 0.0) / glowBlend;
+        lit += h * h * glowBlend * 0.25;
+    }
+    lit *= fill;
     if (lit * 255.0 * max(glowColor.r, max(glowColor.g, glowColor.b)) < 0.5) return rgb;
     vec3 code = floor(lit * 255.0 * glowColor.rgb + dither(gl_FragCoord.xy + vec2(31.0, 7.0)) + 0.5);
     return min(rgb + max(code, vec3(0.0)) / 255.0, vec3(1.0));

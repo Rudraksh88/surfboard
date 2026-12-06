@@ -61,8 +61,12 @@ Item {
     // the results gone while they held focus: the section list takes it
     onSearchingChanged: if (!searching && resultList.activeFocus) list.forceActiveFocus()
 
-    // padding 23 15 18; the right 1 px is the border
-    readonly property real inner: width - 30 - 1
+    // padding 23 14 18 16; the right 1 px is the border. The window's frame
+    // draws a 2 px light ring inside its left edge, so the contents sit 16 px
+    // in: 14 px clear of that ring, as of the border (15 and 15 left them
+    // 12.75 px from the ring and 14.75 from the border, measured: user).
+    readonly property real pad: 16
+    readonly property real inner: width - pad - 14 - 1
 
     SquircleShape {
         anchors.fill: parent
@@ -81,7 +85,7 @@ Item {
 
     TrafficLights {
         id: lights
-        x: 15 + 10
+        x: sidebar.pad + 10
         y: 23
         glass: sidebar.glassLights
         restore: sidebar.maximized
@@ -95,7 +99,7 @@ Item {
     // measured equal, rig 2026-11-01); snapping it to whole device px only
     // gained 3-6 % at a 2-3 % size change.
     Image {
-        x: 15 + 10
+        x: sidebar.pad + 10
         y: 72 + (28 - height) / 2
         height: 19
         width: height * 200 / 22
@@ -107,7 +111,7 @@ Item {
     // Under the wordmark: 16 px below its box, 12 above the list.
     SearchField {
         id: search
-        x: 15
+        x: sidebar.pad
         y: 116
         width: sidebar.inner
         glass: sidebar.glassLights
@@ -123,7 +127,7 @@ Item {
     SearchResults {
         id: resultList
         visible: sidebar.searching
-        x: 15
+        x: sidebar.pad
         y: list.y
         width: sidebar.inner
         // to the status line
@@ -136,7 +140,7 @@ Item {
     Item {
         id: list
         objectName: "sectionList"
-        x: 15
+        x: sidebar.pad
         y: 160
         width: sidebar.inner
         height: rows.height
@@ -235,7 +239,7 @@ Item {
 
     // the quiet macOS status line at the bottom
     Item {
-        x: 15 + 12
+        x: sidebar.pad + 12
         y: sidebar.height - 18 - 5 - 13
         height: 13
         width: sidebar.inner - 24

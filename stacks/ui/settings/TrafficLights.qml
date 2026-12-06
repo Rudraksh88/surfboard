@@ -2,7 +2,11 @@ import QtQuick
 import QtQuick.Shapes
 import "controls"
 
-// The window's close, minimize and zoom lights (kit: 15 px, 9 px gaps).
+// The window's close, zoom and minimize lights (kit: 15 px, 9 px gaps), in
+// that order, as the user's decoration (ButtonsOnLeft=XAIF: close, maximize,
+// minimize) and the window-preview popup (QuickLook's) have them; the
+// colours keep their places (red, yellow, green), so the yellow light zooms
+// and the green one minimizes (user, 2026-12-06).
 // Hovering the cluster fades the macOS glyphs in on all three; a resize
 // drops that, as the page did when WebKit's :hover stuck after a zoom.
 // Each glyph is as big as its dot's content box, as the page's flexed SVGs
@@ -41,24 +45,25 @@ Row {
 
     Repeater {
         // `box` is the glyph's SVG viewBox; zoom's path is mirrored, as the
-        // page's rotate-y-180 showed it
+        // page's rotate-y-180 showed it. `fill` and `hue` (the glass's) go
+        // by place, the rest by action.
         model: [
-            { action: "close", tip: "Close", fill: "#ff605c", size: 11, box: 24, stroke: 4, round: true, crossing: true,
+            { action: "close", tip: "Close", fill: "#ff605c", hue: "red", size: 11, box: 24, stroke: 4, round: true, crossing: true,
               path: "M6 18 18 6M6 6l12 12" },
-            { action: "minimize", tip: "Minimize", fill: "#ffbd44", size: 15, box: 10, stroke: 1.5, round: false,
-              path: "M2.3 5h5.4" },
-            { action: "zoom", tip: "Zoom", fill: "#00ca4e", size: 13, box: 143, stroke: 0, round: false,
+            { action: "zoom", tip: "Zoom", fill: "#ffbd44", hue: "yellow", size: 13, box: 143, stroke: 0, round: false,
               // inward (Obsidian's restore glyph, mirrored as its glass snippet bakes it)
               restoreBox: 12, restoreSize: 14.5,
               restorePath: "M 2.82 5.18 L 5.18 2.82 A 0.48 0.48 0 0 1 6 3.16 L 6 5.52 C 6 5.79 5.78 6 5.52 6 L 3.16 6 A 0.48 0.48 0 0 1 2.82 5.18 Z M 9.18 6.82 L 6.82 9.18 A 0.48 0.48 0 0 1 6 8.84 L 6 6.48 A 0.48 0.48 0 0 1 6.48 6 L 8.84 6 A 0.48 0.48 0 0 1 9.18 6.82 Z",
               path: "M 34.758 32.8833 C 34.203 32.8817 33.753 33.3317 33.755 33.8862 L 33.908 87.5891 C 33.91 88.4786 34.986 88.9223 35.615 88.2933 L 89.1649 34.7432 C 89.7939 34.1142 89.3502 33.0387 88.4606 33.0361 L 34.758 32.8833 Z M 109.114 109.245 C 109.668 109.247 110.118 108.797 110.117 108.242 L 109.964 54.5394 C 109.961 53.6499 108.886 53.2061 108.257 53.8351 L 54.7067 107.385 C 54.0777 108.014 54.5214 109.09 55.4109 109.092 L 109.114 109.245 Z" },
+            { action: "minimize", tip: "Minimize", fill: "#00ca4e", hue: "green", size: 15, box: 10, stroke: 1.5, round: false,
+              path: "M2.3 5h5.4" },
         ]
         Item {
             id: light
             required property var modelData
             width: 15
             height: 15
-            readonly property string hue: ({ close: "red", minimize: "yellow", zoom: "green" })[modelData.action]
+            readonly property string hue: modelData.hue
             readonly property bool restoring: lights.restore && modelData.restorePath !== undefined
             readonly property real glyphBox: restoring ? modelData.restoreBox : modelData.box
             readonly property real glyphSize: restoring ? modelData.restoreSize : modelData.size

@@ -65,9 +65,12 @@ Item {
     property point glowAt: Qt.point(0, 0)
     property bool glowHeld: false
     property real glowFrom: 0
-    property real glowTime: TouchGlow.releaseTime
+    // The release's ripple runs 1.24 x the Grid pill's time: visible 516 ms
+    // instead of 416 (user: 100 ms longer), as wide at its widest.
+    readonly property real rippleSlow: 1.24
+    property real glowTime: TouchGlow.releaseTime * rippleSlow
     readonly property var glow: glowHeld ? TouchGlow.press(glowTime, glowFrom)
-                                         : TouchGlow.release(glowTime, glowFrom)
+                                         : TouchGlow.release(glowTime / rippleSlow, glowFrom)
     function glowPlace(p) { glowAt = Qt.point(p.x + pill.bleed, p.y + pill.bleed); }
     function glowPress(p) {
         glowFrom = glow.light;
@@ -84,7 +87,7 @@ Item {
     NumberAnimation {
         id: glowClock
         target: field; property: "glowTime"
-        from: 0; to: field.glowHeld ? TouchGlow.pressTime : TouchGlow.releaseTime
+        from: 0; to: field.glowHeld ? TouchGlow.pressTime : TouchGlow.releaseTime * field.rippleSlow
         duration: to * 1000
     }
     // Hovered, the same glow fainter: it comes up under the arriving pointer,
@@ -209,12 +212,17 @@ Item {
         outerCenterStrength: field.glass ? 0.34 : 0
         ringFadeAngle: (field.glass ? 55 : 20) * Math.PI / 180
         glowCenter: field.glowAt
-        glowRadius: 13 * field.glow.spread
+        // Brighter and wider than the Grid pill's (0.12, 13 px here at first,
+        // which read faint: user): a press lights 0.2 white over a Gaussian of
+        // 18 px, visible (2 codes up) 92 px across, and a tap's ripple
+        // spreads to 199 px, 91 % of the pill, 155 ms after the release.
+        glowRadius: 18 * field.glow.spread
         glowStrength: field.glass ? field.glow.light : 0
-        glowColor: Qt.rgba(1, 1, 1, 0.12)
+        glowColor: Qt.rgba(1, 1, 1, 0.2)
         hoverCenter: field.hoverAt
-        hoverRadius: 13 * field.hoverGlow.spread
-        hoverStrength: field.glass ? 0.5 * field.hoverGlow.light : 0
+        // the hover's: 0.55 of the press (0.5 at first), 83 px across
+        hoverRadius: 18 * field.hoverGlow.spread
+        hoverStrength: field.glass ? 0.55 * field.hoverGlow.light : 0
     }
 
     // The contents, riding the drag's follow (not its stretch: text is never

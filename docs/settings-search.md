@@ -3,7 +3,7 @@
 A search field in the Settings sidebar that finds settings fuzzily, after
 macOS System Settings. Built 2026-12-05 from the handoff
 `~/dev/surfboard-grid-rig/HANDOFF-settings-search.md` (references in its
-`handoff-assets/`), package releases 165 to 175.
+`handoff-assets/`), package releases 165 to 177.
 
 ## Decisions (user, 2026-12-05)
 
@@ -222,7 +222,13 @@ handler first: a focused field lost its focus for the press, and its `/` and
 unlit fill flashed under the bounce (user).
 
 Hover and press glows run only in the glass look, on the same clocks as the
-Grid pill's (`TouchGlow.js`). The handlers (and the bounce's) sit on a
+Grid pill's (`TouchGlow.js`). At the Grid pill's strength they read faint on
+the sidebar (user, 176): a press adds white 0.2 (was 0.12) over a Gaussian of
+18 px (was 13), visible 92 px across (was 61); the hover is 0.55 of it (was
+0.5), 83 px across (was 52); a tap's ripple spreads to 199 px, 91 % of the
+pill (was 129 px, 59 %), 155 ms after the release: the release runs 1.24 x
+the Grid pill's time, so the ripple shows 516 ms instead of 416 (user, 177:
+100 ms longer). The handlers (and the bounce's) sit on a
 pass-through layer over the field (a hover handler and a passive point
 handler), so the press still reaches the text or the clear button. The whole pill shows the text cursor,
 except the clear button.

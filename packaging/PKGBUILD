@@ -6,7 +6,7 @@
 # git source array when publishing to the AUR.
 pkgname=surfboard
 pkgver=0.1.0
-pkgrel=187
+pkgrel=188
 pkgdesc="Dock for KDE Plasma (Wayland): Rust + QML"
 arch=(x86_64)
 url="https://github.com/Rudraksh88/surfboard"
@@ -16,8 +16,8 @@ url="https://github.com/Rudraksh88/surfboard"
 license=('GPL-3.0-or-later' 'GPL-2.0-or-later' 'ISC' 'MIT')
 depends=(gtk4 gtk4-layer-shell qt6-base qt6-declarative
          qt6-wayland qt6-svg kio kservice kiconthemes karchive kwindowsystem layer-shell-qt kpipewire
-         'quickshell>=0.3.0' cairo wayland dav1d libjpeg-turbo fontconfig)
-makedepends=(rust cmake imagemagick qt6-shadertools wayland-protocols pkgconf)
+         'quickshell>=0.3.0' cairo wayland dav1d libjpeg-turbo sqlite fontconfig)
+makedepends=(rust cmake imagemagick qt6-shadertools wayland-protocols plasma-wayland-protocols pkgconf)
 checkdepends=(nodejs)
 optdepends=('ffmpeg: video thumbnails in folder stacks (includes ffprobe)')
 options=(!lto) # cargo profile owns codegen

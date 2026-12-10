@@ -8,45 +8,92 @@ are welcome as contributions, and the same script is meant to do their work
 
 ## Requirements
 
-- **KDE Plasma 6 on Wayland** (KWin). Tested with KWin 6.8.
+- **KDE Plasma 6 on Wayland** (KWin). Run day to day on KWin 6.8.
 - **Quickshell 0.3.0 or newer**: it runs the dock, Settings and folder stacks.
 - To build:
   - Rust 1.88 or newer (cargo; [rustup](https://rustup.rs) when the
     distribution's is older), CMake 3.21 or newer, a C++ compiler,
     pkg-config, ImageMagick.
   - Qt 6: Core, Gui, Widgets, Qml, Quick, WaylandClient, ShaderTools, DBus,
-    Concurrent and the private GUI headers. Tested with Qt 6.12.
+    Concurrent, Svg and the private GUI headers.
   - KDE Frameworks 6: KIO, KConfig, KIconThemes, KArchive, KService,
     KWindowSystem.
-  - LayerShellQt and Plasma's Wayland protocols (plasma-wayland-protocols).
-  - GTK 4.12 or newer (tested with 4.24) and gtk4-layer-shell.
-  - wayland-client, cairo, dav1d, libjpeg-turbo (TurboJPEG), SQLite 3,
-    fontconfig.
-- At run time also KPipeWire, for live window previews.
+  - LayerShellQt, and Plasma's Wayland protocols with version 6 of the
+    screencast protocol (plasma-wayland-protocols 1.23 has it, 1.20 does not).
+  - GTK 4.12 or newer and gtk4-layer-shell.
+  - wayland-client, cairo, dav1d, libjpeg-turbo's TurboJPEG 3.0 or newer,
+    SQLite 3, fontconfig.
+- At run time also KPipeWire (live window previews) and KIO's workers, which
+  a Plasma desktop has.
 - Optional: ffmpeg, for video thumbnails in folder stacks; and the
   [Better Blur RX](https://github.com/Rudraksh88/better-blur-rx) KWin effect,
   for the blur behind the dock's glass.
 
-Surfboard has been run on Arch Linux only so far. The Distributions workflow
-(`.github/workflows/distributions.yml`) builds it and runs its native tests on
-Arch, Fedora, openSUSE Tumbleweed, Debian and Ubuntu from their own packages;
-each job's summary lists the versions it built against and the packages it
-installed. Older versions than the tested ones may well work;
-`scripts/install.sh` says when it finds one, and an issue with its output
-helps the next person.
+### Where it builds
 
-### Package names
+The Distributions workflow (`.github/workflows/distributions.yml`) builds
+Surfboard from each distribution's own packages, stages an install and runs
+its native tests; each job's summary lists the versions it built against and
+the packages it installed. Surfboard itself has run on Arch only so far.
 
-Arch Linux:
+| Distribution | Builds and passes | Versions (Qt, KDE Frameworks, KWin) |
+| --- | --- | --- |
+| Arch Linux | yes | 6.12, 6.32, 6.8 |
+| Fedora 44 | yes (Quickshell from a COPR, below) | 6.11, 6.32, 6.8 |
+| openSUSE Tumbleweed | yes (its `quickshell` is the noctalia-qs fork) | 6.12, 6.32, 6.8 |
+| Debian testing | yes | 6.11, 6.32, 6.7 |
+| Ubuntu 26.04 | no: TurboJPEG 2.1, Plasma's protocols 1.20, no Quickshell | 6.10, 6.24, 6.6 |
+| Debian 13 | no: Plasma 6.3 (LayerShellQt, protocols), TurboJPEG 2.1, no Quickshell | 6.8, 6.13, 6.3 |
 
-    sudo pacman -S --needed rust cmake imagemagick pkgconf qt6-base qt6-declarative \
-        qt6-wayland qt6-svg qt6-shadertools kio kservice kiconthemes karchive \
-        kwindowsystem layer-shell-qt kpipewire wayland-protocols gtk4 gtk4-layer-shell \
-        cairo wayland dav1d libjpeg-turbo fontconfig quickshell
+Older versions than these may well work; `scripts/install.sh` says when it
+finds one, and an issue with its output helps the next person.
 
-Other distributions: the names differ; `scripts/install.sh` lists what it
-cannot find, by pkg-config module or CMake package. Corrections and lists for
-your distribution are welcome.
+### Packages to install
+
+Each list is the one the workflow installs (the ones it needs only for the
+tests left out).
+
+Arch Linux (or use the package, below):
+
+    sudo pacman -S --needed base-devel rust cmake imagemagick pkgconf qt6-base \
+        qt6-declarative qt6-wayland qt6-svg qt6-shadertools kio kservice kiconthemes \
+        karchive kwindowsystem layer-shell-qt plasma-wayland-protocols wayland-protocols \
+        gtk4 gtk4-layer-shell cairo wayland dav1d libjpeg-turbo sqlite fontconfig quickshell
+
+Fedora 44 (Fedora's own `quickshell` is older than 0.3.0):
+
+    sudo dnf copr enable errornointernet/quickshell
+    sudo dnf install gcc-c++ cmake pkgconf-pkg-config ImageMagick rust cargo \
+        qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel \
+        qt6-qtshadertools-devel qt6-qtsvg-devel kf6-kio-devel kf6-kconfig-devel \
+        kf6-kiconthemes-devel kf6-karchive-devel kf6-kservice-devel kf6-kwindowsystem-devel \
+        layer-shell-qt-devel plasma-wayland-protocols-devel gtk4-devel gtk4-layer-shell-devel \
+        wayland-devel wayland-protocols-devel cairo-devel libdav1d-devel turbojpeg-devel \
+        sqlite-devel fontconfig-devel quickshell
+
+openSUSE Tumbleweed:
+
+    sudo zypper install gcc-c++ cmake pkgconf ImageMagick rust cargo qt6-core-devel \
+        qt6-gui-devel qt6-gui-private-devel qt6-widgets-devel qt6-dbus-devel \
+        qt6-concurrent-devel qt6-qml-devel qt6-quick-devel qt6-waylandclient-devel \
+        qt6-shadertools-devel qt6-svg-devel kf6-kio-devel kf6-kconfig-devel \
+        kf6-kiconthemes-devel kf6-karchive-devel kf6-kservice-devel kf6-kwindowsystem-devel \
+        layer-shell-qt6-devel plasma-wayland-protocols gtk4-devel gtk4-layer-shell-devel \
+        wayland-devel wayland-protocols-devel cairo-devel dav1d-devel libjpeg8-devel \
+        sqlite3-devel fontconfig-devel quickshell
+
+Debian testing:
+
+    sudo apt install build-essential cmake pkgconf imagemagick cargo rustc qt6-base-dev \
+        qt6-base-private-dev qt6-declarative-dev qt6-wayland-dev qt6-wayland-dev-tools \
+        qt6-shadertools-dev qt6-shader-baker qt6-svg-dev libkf6kio-dev libkf6config-dev \
+        libkf6iconthemes-dev libkf6archive-dev libkf6service-dev libkf6windowsystem-dev \
+        extra-cmake-modules liblayershellqtinterface-dev plasma-wayland-protocols \
+        libgtk-4-dev libgtk4-layer-shell-dev libwayland-dev wayland-protocols libcairo2-dev \
+        libdav1d-dev libturbojpeg0-dev libsqlite3-dev libfontconfig-dev kio6 quickshell
+
+Elsewhere, `scripts/install.sh` lists what it cannot find, by pkg-config
+module or CMake package. Lists for other distributions are welcome.
 
 ## Arch Linux
 

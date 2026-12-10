@@ -16,3 +16,6 @@ backups
 /build/
 # local design references (screenshots, borrowed snippets); never published
 /reference/
+
+# Python bytecode (scripts/*.py)
+__pycache__/

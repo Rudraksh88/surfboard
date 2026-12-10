@@ -1,91 +1,248 @@
-# Surfboard
+<img src="docs/media/banners/header.png" width="100%" alt="Surfboard: the most powerful dock ever for the Linux desktop">
 
-A KDE Plasma (Wayland) dock. Native host in **Rust** (GTK4 + gtk4-layer-shell);
-the dock surface in **QML** on Quickshell (`stacks/ui/dock/`); the Settings
-window in **QML** too (`stacks/ui/settings/`), in its own process while it is open. The
-host owns system integration (window management, launchers, D-Bus); the
-surfaces own the UI.
+Surfboard is the most advanced dock ever for KDE Plasma on Wayland.
 
-## Status
+<p align="center">
+  <a href="#what-it-does">What it does</a> ·
+  <a href="#requirements">Requirements</a> ·
+  <a href="#installing">Installing</a> ·
+  <a href="#using-it">Using it</a> ·
+  <a href="#updating">Updating</a> ·
+  <a href="#uninstalling">Uninstalling</a>
+  <br>
+  <a href="#troubleshooting">Troubleshooting</a> ·
+  <a href="#limitations">Limitations</a> ·
+  <a href="#roadmap">Roadmap</a> ·
+  <a href="#contributing">Contributing</a> ·
+  <a href="#license">License</a>
+</p>
 
-**M1** — dock shell + WebView + Svelte hello + JS↔Rust bridge.
+<!-- Video (magnification): on github.com, edit this file and drag
+     ~/Desktop/surfboard-demo/web/dock-zoom.mp4 onto this line; GitHub turns it into a player. -->
 
-## KWin permission (required for the task list)
+<a id="what-it-does"></a><img src="docs/media/banners/section-what-it-does.webp" width="100%" alt="What it does">
 
-KWin 6.x gates `org_kde_plasma_window_management` behind an allow-list: a client
-only sees it if an installed `.desktop` declares `X-KDE-Wayland-Interfaces` and
-its `Exec=` canonical path matches the running binary's `/proc/PID/exe`. Without
-it the dock runs but shows **no windows**. Install the grant once per build
-profile:
+Well, it launches you into space. Just kidding. It's the dock you've always wanted. Your wish to get thatOS's dock and all those Liquid Gl*ss shenanigans are now fulfilled. **It's the World's Most Advanced Dock Ever™**. Alright, let's get straight to the point, it does the following and some more:
+- Pin apps and folders. Apps are grouped by default (badge is for multiple windows)
+- Folders have Stacks like thatOS. Fan and Grid stacks (with sorting)
+- Window Previews
+- Hell lot of customizability
+- Pin a folder with .desktop launchers, and they function like Launchpad. Fun, ain't it?
+- Visibility behavior modes - Always visible, Windows go below, Dodged, Auto Hide.
+- Liquid Glass
+- Custom icon + name overrides for pins
+- Backup, Restore and Export dock config and pins
+- Native look and feel (Qt)
+- Backend in Rust (now you want it right?)
+- Lactose free, Gluten free and Vegan
 
+There's so much more, just install and find out
+
+
+<p align="center">
+  <img src="docs/media/window-previews.webp" width="80%" alt="Hovering a browser with two windows shows both as live previews above its dock icon">
+</p>
+
+<!-- Video (launching apps): on github.com, edit this file and drag
+     ~/Desktop/surfboard-demo/web/app-bounce-anim.mp4 onto this line; GitHub turns it into a player. -->
+
+Pin a folder and it becomes a stack. Click it and its files fan out above the
+dock, or open in a grid with search, sorting and multi-select. Images and
+videos get real previews, and you can drag files straight out.
+
+<p align="center">
+  <img src="docs/media/grid-stacks.webp" width="55%" alt="A Downloads stack open as a grid of previews above the dock">
+  <img src="docs/media/fan-stacks.webp" width="43%" alt="An Apps stack fanned out above the dock, each app with its name">
+</p>
+
+<!-- Video (folder stacks): on github.com, edit this file and drag
+     ~/Desktop/surfboard-demo/web/grid-stack.mp4 onto this line; GitHub turns it into a player. -->
+
+Right-click menus show: window controls, Move to Desktop,
+playback controls when something is playing, places and drives for file
+managers, and recent files.
+
+<p align="center">
+  <img src="docs/media/app-context-menu.webp" width="49%" alt="Brave's dock menu: new windows, its recent files, pin, name and icon actions, desktops and activities, and window controls">
+  <img src="docs/media/dock-menu.webp" width="49%" alt="The dock's own menu: separators, recent files, dock style, launch animation, Manage (reload, restart, quit) and Settings">
+</p>
+
+The dock can stay visible and reserve its space, let windows go under it, move
+out of their way, or hide until you reach the bottom edge. It floats above the
+edge or sits flush against it.
+
+Everything is set in a separate Settings window and applies as you change it.
+Whole setups can be saved as presets and exported. Any pinned app can get its
+own name and icon.
+
+<p align="center">
+  <img src="docs/media/dock-settings.webp" width="44%" alt="Surfboard Settings on its Appearance page, with the dock plate's glass controls">
+  <img src="docs/media/name-icon-override.webp" width="54%" alt="The Edit dialog for a pinned app, with its name and a custom icon file">
+</p>
+
+Apps you start from the dock run as their own session services. Surfboard
+doesn't collect anything about you ❤️.
+
+<a id="requirements"></a><img src="docs/media/banners/section-requirements.webp" width="100%" alt="Requirements">
+
+You need a KDE Plasma 6 session on Wayland. Surfboard relies on KWin's own
+protocols, so X11, GNOME, Hyprland and the rest won't work.
+
+I develop and daily drive it on Arch Linux with Plasma 6.8, Qt 6.12, GTK
+4.24 and Quickshell 0.3.2. It also builds and passes its tests on Fedora 44,
+openSUSE Tumbleweed and Debian testing, from their own packages (Plasma 6.7
+and 6.8, Qt 6.11 and 6.12). Ubuntu 26.04 isn't there yet; it's planned.
+
+FFmpeg is optional and gives video previews in stacks. So is Better Blur RX,
+below.
+
+<a id="installing"></a><img src="docs/media/banners/section-installing.webp" width="100%" alt="Installing">
+
+### Arch Linux
+
+An AUR package is coming. For now, build the package from a clone (makepkg
+installs what it needs):
+
+```sh
+git clone https://github.com/Rudraksh88/surfboard.git
+cd surfboard/packaging
+makepkg -si
 ```
-cargo build
-scripts/install-desktop.sh debug     # or: release
-./target/debug/surfboard --check-wm   # expect: OK + live window identity fields
+
+Then turn it on. This also starts it at every login:
+
+```sh
+systemctl --user enable --now surfboard
 ```
 
-The same script also grants `zkde_screencast_unstable_v1` to
-`surfboard-thumbnailer` (live window thumbnails on grouped-icon hover,
-[docs/thumbnail-popup.md](docs/thumbnail-popup.md)). That grant is optional:
-without it the popup silently disables itself and everything else works.
+The dock lives at the bottom of the screen, so if your Plasma panel is there
+too, move it to another edge or set it to auto-hide.
 
-`cargo build` also produces `surfboard-klauncher` (klauncher/, Qt/KIO), the
-dock's long-lived launch companion. Every app launch, URI open, and desktop
-action goes through it: KIO hands the process to the systemd user manager as a
-transient `app-….service` in `app.slice`, so launched apps are owned by the
-session — never by the dock — and survive dock restarts, crashes, and dev
-Ctrl+C. Keep it beside `surfboard` when packaging or copying binaries; if it
-is missing, launches fail loudly on stderr (there is no unisolated fallback).
+### Other distributions
 
-The installer also adds Dolphin's top-level **Add to Dock** service-menu action
-for `.desktop` launchers and folders, alone or together (on a folder's empty
-space it pins that folder). With the dock running, the same path is available from
-a shell:
+No packages yet, so it installs from source. [docs/install.md](docs/install.md)
+has the packages to install first on Fedora, openSUSE Tumbleweed and Debian
+(and what to look for elsewhere). Then:
 
-```
-./target/debug/surfboard --pin /usr/share/applications/org.kde.dolphin.desktop
-./target/debug/surfboard --pin file:///usr/share/applications/org.kde.kate.desktop
+```sh
+git clone https://github.com/Rudraksh88/surfboard.git
+cd surfboard
+scripts/install.sh
+systemctl --user enable --now surfboard
 ```
 
-`--pin` is a headless client for the dock's session D-Bus control endpoint. The
-running dock checks that each input is a local folder or a parseable, installed
-desktop launcher, pins those that are (deduplicated, in order) and refuses the
-rest: `--pin` prints each refusal with its reason and exits non-zero, and the
-dock names them in a notification, as for a drop. Direct clients can call, on
-`dock.surfboard.Control`, object `/dock/surfboard/Control`, interface
-`dock.surfboard.Control`:
+The script checks what's missing before it builds, builds as you, and asks for
+`sudo` only to copy the result into `/usr/local`. Run it as yourself, not with
+`sudo`. `scripts/install.sh --prefix ~/.local` installs for your user alone,
+without `sudo`.
 
-- `PinAvailable(as) -> (as, as, a(ss))`: newly pinned and already-pinned IDs
-  (application IDs or folder paths), and each refused target with its reason
-  (what `--pin` uses).
-- `Pin(as) -> (as, as)`: all or nothing; a target that cannot be pinned
-  refuses the whole request with an `InvalidArgs` error, and nothing is
-  posted.
+Flatpak, AppImage and Snap are out. A dock needs window management rights from
+KWin, starts apps on the host and runs as a session service, which is exactly
+what a sandbox is there to prevent.
 
-## Run (dev)
+### Better Blur RX (optional)
 
-Folder stacks also need the system `quickshell` package
-(0.3.0 or later, built for the installed Qt) and the native module
-that `scripts/stacks-run.sh` builds; see
-[stacks packaging and development setup](docs/stacks-packaging.md).
+[Better Blur RX](https://github.com/Rudraksh88/better-blur-rx) is a KWin blur
+effect I maintain alongside Surfboard. With it, the blur behind the dock,
+tooltips, menus and popups gets clean antialiased edges, the indicator dots
+and labels go dark over bright wallpapers, and a tooltip's blur fades with the
+tooltip. Without it, KWin's regular Blur effect does the job: everything still
+works, the edges are a little coarser, and menu arrows are best left off.
 
-The dock and Settings are QML (`stacks/ui/`); `scripts/stacks-run.sh --check`
-builds the native module they load. Then run the dock host:
+<a id="using-it"></a><img src="docs/media/banners/section-using-it.webp" width="100%" alt="Using it">
 
+There's not much to write here; it's quite obvious and intuitive to use
+already. Still, some obligatory text:
+
+Drag apps onto the dock to pin them, or use *Pin to Dock* in a running app's
+right-click menu. Folders pin the same way, and Dolphin gets an *Add to Dock*
+action for both.
+
+<a id="updating"></a><img src="docs/media/banners/section-updating.webp" width="100%" alt="Updating">
+
+Pull, rebuild, and restart the dock. On Arch:
+
+```sh
+git pull
+cd packaging && makepkg -si
+systemctl --user restart surfboard
 ```
-cargo run
+
+Installed from source:
+
+```sh
+git pull
+scripts/install.sh
+systemctl --user restart surfboard
 ```
 
-Enable **Show menu arrows** in **Settings → Files and menus → Context menus**
-to add a tooltip-style pointer to root icon and dock menus. The setting
-defaults off, is included in presets, and applies on the next menu opening
-without restarting. Submenus keep their native frames. Smooth pointed blur
-needs the [Better Blur RX](https://github.com/Rudraksh88/better-blur-rx) compositor effect; see the
-[context-menu notes](docs/context-menu.md#optional-root-menu-arrows).
+*Settings → Updates* shows which build you're running, and the command for it.
 
-## Roadmap
+<a id="uninstalling"></a><img src="docs/media/banners/section-uninstalling.webp" width="100%" alt="Uninstalling">
 
-- M2 — window management via `org_kde_plasma_window_management` (live tasks, activate/minimize/close)
-- M3 — `.desktop` launchers, icons, window↔app matching, grouping
-- M4 — MPRIS media controls, StatusNotifier tray
-- M5 — embed assets (custom `dock://` scheme), autohide, multi-monitor, theming + plugins
+On Arch:
+
+```sh
+systemctl --user disable --now surfboard
+sudo pacman -R surfboard
+```
+
+Installed from source (add the `--prefix` you installed with, if any):
+
+```sh
+scripts/install.sh --uninstall
+```
+
+That leaves your settings, pins and presets in `~/.config/surfboard`, a bit of
+state in `~/.local/state/surfboard`, and stack previews in
+`~/.cache/surfboard`. Delete them for a clean slate.
+
+<a id="troubleshooting"></a><img src="docs/media/banners/section-troubleshooting.webp" width="100%" alt="When something goes wrong">
+
+The log is one command away: `journalctl --user -u surfboard -b`.
+
+If the dock shows no windows, `surfboard --check-wm` tells you whether KWin is
+handing it the window list. If stacks or Settings won't open,
+`surfboard --stacks --check` looks over the files they need, and the dock
+posts a notification saying what failed.
+
+Either way, please [open an issue](https://github.com/Rudraksh88/surfboard/issues/new)
+and include the log.
+
+<a id="limitations"></a><img src="docs/media/banners/section-limitations.webp" width="100%" alt="Limitations">
+
+For now the dock only sits on the bottom edge, on one screen (whichever one
+KWin gives it). It's English only. It's packaged for Arch only, installs from
+source elsewhere, and doesn't build on Ubuntu 26.04 yet.
+
+It doesn't fully support Plasma's Activities yet: the dock is currently shared
+across activities.
+
+<a id="roadmap"></a><img src="docs/media/banners/section-roadmap.webp" width="100%" alt="Roadmap">
+
+Planned, in no particular order:
+
+- **The dock on any edge**: top, left and right, not just the bottom.
+- **More than one screen**: a dock on each monitor, or on the one you choose.
+- **Window matching rules**: regular expressions that tie a window to a
+  launcher, so nvim, btop and other apps that run in a terminal get their own
+  icon instead of the terminal's.
+- **Providers**: a plugin framework for live icons that draw their own state,
+  and for pins that aren't apps or folders.
+- **Plasma Activities**: full support, instead of one dock shared by all of
+  them.
+- **More ways to install**: an AUR package, Ubuntu 26.04, and packages for
+  other distributions.
+- **Translations**, so it isn't English only.
+
+<a id="contributing"></a><img src="docs/media/banners/section-contributing.webp" width="100%" alt="Contributing">
+
+Issues and pull requests are welcome. [docs/development.md](docs/development.md)
+covers building, running from a checkout and the tests. The rest of `docs/` is
+design notes.
+
+<a id="license"></a><img src="docs/media/banners/section-license.webp" width="100%" alt="License">
+
+GPL-3.0-or-later ([LICENSE](LICENSE)). The Lucide icons in Settings are ISC
+and MIT, one shader function by Inigo Quilez is MIT, and the screenshots are
+CC BY 4.0; [REUSE.toml](REUSE.toml) has the details.

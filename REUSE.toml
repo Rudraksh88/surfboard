@@ -13,6 +13,14 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Rudraksh Tripathi"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
+# Screenshots for the README and website. The wallpapers are from Unsplash,
+# and the apps, icons and files they show belong to their owners.
+[[annotations]]
+path = "docs/media/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Rudraksh Tripathi"
+SPDX-License-Identifier = "CC-BY-4.0"
+
 # Lucide icons, recoloured white for Settings
 # (https://github.com/lucide-icons/lucide).
 [[annotations]]

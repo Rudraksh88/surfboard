@@ -13,9 +13,19 @@ export const ISSUES_URL = `${REPO_URL}/issues/new`;
 const UPDATE_COMMANDS = {
   pacman: 'git pull && cd packaging && makepkg -fi',
   source: 'git pull && cargo build --release && scripts/install-desktop.sh release',
+  script: 'git pull && scripts/install.sh',
 };
 
+// A shell word as typed: plain paths bare, anything else single-quoted.
+function shellWord(text) {
+  return /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
+}
+
 export function updateCommand(status) {
+  if (status && status.install === 'script') {
+    const prefix = status.prefix && status.prefix !== '/usr/local' ? ` --prefix ${shellWord(status.prefix)}` : '';
+    return UPDATE_COMMANDS.script + prefix;
+  }
   return (status && UPDATE_COMMANDS[status.install]) || UPDATE_COMMANDS.pacman;
 }
 
@@ -57,5 +67,7 @@ export function updateFootnote(status) {
     + 'and the dock never runs privileged steps itself. '
     + (status && status.install === 'source'
       ? 'The command above rebuilds the checkout and re-wires its desktop entries from your terminal.'
-      : 'The command above rebuilds the package and installs it from your terminal.');
+      : status && status.install === 'script'
+        ? 'The command above rebuilds the checkout and installs it from your terminal.'
+        : 'The command above rebuilds the package and installs it from your terminal.');
 }

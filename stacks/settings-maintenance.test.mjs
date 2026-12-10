@@ -62,6 +62,13 @@ test('the update text follows the probe; pacman is the default command', () => {
   assert.equal(updateCommand(null), 'git pull && cd packaging && makepkg -fi');
   assert.equal(updateCommand({ install: 'source' }), 'git pull && cargo build --release && scripts/install-desktop.sh release');
   assert.equal(updateCommand({ install: 'other' }), 'git pull && cd packaging && makepkg -fi');
+  // scripts/install.sh: its default prefix bare, another one passed on
+  assert.equal(updateCommand({ install: 'script', prefix: '/usr/local' }), 'git pull && scripts/install.sh');
+  assert.equal(updateCommand({ install: 'script', prefix: null }), 'git pull && scripts/install.sh');
+  assert.equal(updateCommand({ install: 'script', prefix: '/home/ana/.local' }),
+    'git pull && scripts/install.sh --prefix /home/ana/.local');
+  assert.equal(updateCommand({ install: 'script', prefix: "/opt/my dock's" }),
+    "git pull && scripts/install.sh --prefix '/opt/my dock'\\''s'");
   assert.equal(statusTitle(null), 'Checking build status…');
   assert.equal(statusHint(null), 'Comparing the running build with the source tree');
   const source = { head_hash: '50cc8c3', head_subject: 'Keep it', dirty: true, build_behind: false };
@@ -83,4 +90,5 @@ test('the update text follows the probe; pacman is the default command', () => {
   assert.equal(buildTag({ profile: 'debug' }), 'Dev build');
   assert.match(updateFootnote(null), /rebuilds the package and installs it from your terminal\.$/);
   assert.match(updateFootnote({ install: 'source' }), /re-wires its desktop entries from your terminal\.$/);
+  assert.match(updateFootnote({ install: 'script' }), /rebuilds the checkout and installs it from your terminal\.$/);
 });

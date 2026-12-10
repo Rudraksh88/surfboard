@@ -117,10 +117,20 @@ pub fn resolve(executable_path: &Path, env: &dyn Fn(&str) -> Option<OsString>) -
         let mut library_dirs: Vec<PathBuf> = env("LD_LIBRARY_PATH")
             .map(|dirs| std::env::split_paths(&dirs).filter(|d| !d.as_os_str().is_empty()).collect())
             .unwrap_or_default();
-        library_dirs.push(PathBuf::from("/usr/lib"));
+        library_dirs.extend(system_library_dirs());
         check_qt(&root.join("qt-versions.json"), &library_dirs)?;
     }
     Ok(runtime)
+}
+
+/// Where distributions keep their libraries: Arch's /usr/lib, Fedora's and
+/// openSUSE's /usr/lib64, Debian's and Ubuntu's multiarch directory.
+fn system_library_dirs() -> Vec<PathBuf> {
+    vec![
+        PathBuf::from("/usr/lib"),
+        PathBuf::from("/usr/lib64"),
+        PathBuf::from(format!("/usr/lib/{}-linux-gnu", std::env::consts::ARCH)),
+    ]
 }
 
 /// The native module needs at least the Qt it was built with, which the

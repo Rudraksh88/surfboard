@@ -1,29 +1,53 @@
 //! Locate Surfboard's companion binaries. In a dev tree every helper is a
 //! sibling of the running executable (cargo + build.rs drop them all into
-//! target/<profile>/); the packaged layout keeps /usr/bin clean and puts the
-//! helpers in the libexec directory instead.
+//! target/<profile>/); an installed layout keeps <prefix>/bin clean and puts
+//! the helpers in <prefix>/lib/surfboard instead (scripts/install.sh; the
+//! Arch package's prefix is /usr, a source install's /usr/local).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const LIBEXEC_DIR: &str = "/usr/lib/surfboard";
 
 /// Resolve a companion binary: sibling first (so a dev tree never silently
-/// runs a stale installed helper), then the packaged libexec directory.
+/// runs a stale installed helper), then the libexec directory of the prefix
+/// the executable was installed under, then the Arch package's.
 pub fn helper(name: &str) -> Option<PathBuf> {
-    let sibling = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join(name)));
-    if let Some(path) = sibling {
-        if path.is_file() {
-            return Some(path);
-        }
+    let exe = std::env::current_exe().ok()?;
+    helper_beside(&exe, name)
+}
+
+fn helper_beside(exe: &Path, name: &str) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    let mut candidates = vec![dir.join(name)];
+    if let Some(prefix) = dir.parent() {
+        candidates.push(prefix.join("lib/surfboard").join(name));
     }
-    let packaged = PathBuf::from(LIBEXEC_DIR).join(name);
-    packaged.is_file().then_some(packaged)
+    candidates.push(PathBuf::from(LIBEXEC_DIR).join(name));
+    candidates.into_iter().find(|path| path.is_file())
 }
 
 #[cfg(test)]
 mod tests {
+    use super::helper_beside;
+
+    /// A source install under any prefix finds its helpers in
+    /// <prefix>/lib/surfboard, and a sibling still wins (dev trees).
+    #[test]
+    fn helpers_resolve_beside_the_executable_then_under_its_prefix() {
+        let root = std::env::temp_dir().join(format!("surfboard-paths-{}", std::process::id()));
+        let bin = root.join("bin");
+        let libexec = root.join("lib/surfboard");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&libexec).unwrap();
+        let exe = bin.join("surfboard");
+        std::fs::write(libexec.join("surfboard-menu"), b"").unwrap();
+        assert_eq!(helper_beside(&exe, "surfboard-menu"), Some(libexec.join("surfboard-menu")));
+        std::fs::write(bin.join("surfboard-menu"), b"").unwrap();
+        assert_eq!(helper_beside(&exe, "surfboard-menu"), Some(bin.join("surfboard-menu")));
+        assert_eq!(helper_beside(&exe, "surfboard-no-such-helper"), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// KWin reads X-KDE-Wayland-Interfaces from the first application entry
     /// whose Exec resolves to a client's executable. Two packaged entries on
     /// one binary let the wrong one decide: the dock lost window management

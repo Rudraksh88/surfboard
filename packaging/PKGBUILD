@@ -6,7 +6,7 @@
 # git source array when publishing to the AUR.
 pkgname=surfboard
 pkgver=0.1.0
-pkgrel=186
+pkgrel=187
 pkgdesc="Dock for KDE Plasma (Wayland): Rust + QML"
 arch=(x86_64)
 url="https://github.com/Rudraksh88/surfboard"
@@ -22,71 +22,22 @@ checkdepends=(nodejs)
 optdepends=('ffmpeg: video thumbnails in folder stacks (includes ffprobe)')
 options=(!lto) # cargo profile owns codegen
 
+# The build and the installed layout are scripts/install.sh's, as for a
+# source install; only the prefix (/usr) and the staging (pkgdir) differ.
 build() {
   cd "$startdir/.."
-  cargo build --release
-  cmake -S stacks/native -B "$srcdir/stacks-native-build" \
-    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_TESTING=ON
-  cmake --build "$srcdir/stacks-native-build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-2}"
+  CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-2}" \
+    scripts/install.sh --build-only --tests --prefix /usr --build-dir "$srcdir/build"
 }
 
 check() {
   cd "$startdir/.."
   cargo test --release
   node --test stacks/*.test.cjs stacks/*.test.mjs
-  ctest --test-dir "$srcdir/stacks-native-build" --output-on-failure
+  ctest --test-dir "$srcdir/build/stacks-native" --output-on-failure
 }
 
 package() {
   cd "$startdir/.."
-  # One public binary; the eight companions live in libexec (src/paths.rs
-  # resolves siblings first for dev trees, then /usr/lib/surfboard).
-  install -Dm755 target/release/surfboard "$pkgdir/usr/bin/surfboard"
-  local helper
-  for helper in plate tooltip menu thumbnailer klauncher dialog dialog-dim stack-folder; do
-    install -Dm755 "target/release/surfboard-$helper" \
-      "$pkgdir/usr/lib/surfboard/surfboard-$helper"
-  done
-
-  # Stacks runtime files; Quickshell itself is the system package.
-  DESTDIR="$pkgdir" cmake --install "$srcdir/stacks-native-build"
-  # The build's Qt: the native module needs at least this one (it imports no
-  # private Qt symbols, so any newer Qt works). Qt deps stay unversioned so
-  # upgrades never block; the dock refuses only an older installed Qt.
-  printf '{"Qt6Core": "%s", "Qt6Quick": "%s", "Qt6WaylandClient": "%s"}\n' \
-    "$(pkg-config --modversion Qt6Core)" "$(pkg-config --modversion Qt6Quick)" \
-    "$(pkg-config --modversion Qt6WaylandClient)" \
-    > "$pkgdir/usr/lib/surfboard/stacks/qt-versions.json"
-  install -Dm644 packaging/surfboard-stacks.desktop \
-    "$pkgdir/usr/share/applications/surfboard-stacks.desktop"
-  install -Dm644 packaging/surfboard-settings-surface.desktop \
-    "$pkgdir/usr/share/applications/surfboard-settings-surface.desktop"
-  # Surfboard in the app launcher: starts the user service after Quit Dock.
-  install -Dm644 packaging/dock.surfboard.start.desktop \
-    "$pkgdir/usr/share/applications/dock.surfboard.start.desktop"
-
-  # KWin restricted-protocol grants: Exec paths here MUST match the installed
-  # binary paths above (KWin compares against /proc/PID/exe).
-  install -Dm644 packaging/dock.surfboard.app.desktop \
-    "$pkgdir/usr/share/applications/dock.surfboard.app.desktop"
-  install -Dm644 packaging/surfboard-thumbnailer.desktop \
-    "$pkgdir/usr/share/applications/surfboard-thumbnailer.desktop"
-
-  install -Dm644 LICENSES/ISC.txt LICENSES/MIT.txt \
-    -t "$pkgdir/usr/share/licenses/$pkgname/"
-
-  # Dolphin "Add to Dock" service menu + user-session unit + icon.
-  install -Dm755 packaging/surfboard-add.desktop \
-    "$pkgdir/usr/share/kio/servicemenus/surfboard-add.desktop"
-  install -Dm644 packaging/surfboard.service \
-    "$pkgdir/usr/lib/systemd/user/surfboard.service"
-  # hicolor's index.theme only lists standard size directories (max 512x512);
-  # an unlisted size (e.g. 1024x1024) is INVISIBLE to freedesktop icon lookup.
-  local size
-  for size in 512 256 128 64 48 32 16; do
-    magick assets/app-icon.png -resize "${size}x${size}" \
-      "$srcdir/surfboard-$size.png"
-    install -Dm644 "$srcdir/surfboard-$size.png" \
-      "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/surfboard.png"
-  done
+  scripts/install.sh --no-build --prefix /usr --destdir "$pkgdir" --build-dir "$srcdir/build"
 }

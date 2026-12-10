@@ -2817,9 +2817,12 @@ fn settings_snapshot_json(
 struct UpdatesStatus {
     version: &'static str,
     profile: &'static str,
-    /// "pacman" when the running binary is owned by a pacman package, else
-    /// "source" — picks which update command the UI offers.
+    /// "pacman" when the running binary is owned by a pacman package,
+    /// "source" when it runs from its checkout's target/, else "script"
+    /// (scripts/install.sh) — picks which update command the UI offers.
     install: &'static str,
+    /// The prefix a "script" install went to (/usr/local unless chosen).
+    prefix: Option<String>,
     /// Running binary mtime (same source of truth as `build_marker()`).
     built_ms: Option<u64>,
     source: Option<SourceStatus>,
@@ -2845,17 +2848,25 @@ fn binary_built_ms() -> Option<u64> {
         .map(|since| since.as_millis() as u64)
 }
 
-/// The install kind decides the update flow, not the distro: a pacman-owned
-/// binary updates via makepkg/pacman; anything else (a dev-tree run, or any
-/// distro without pacman — Arch is the only packaging so far) is a
-/// from-source install and gets the install-desktop.sh flow.
-fn pacman_owned_install() -> bool {
-    let Ok(exe) = std::env::current_exe() else {
-        return false;
-    };
+/// The install kind decides the update flow, not the distro: a binary run
+/// from its checkout's target/ is a dev tree (cargo + install-desktop.sh); a
+/// pacman-owned one updates via makepkg/pacman; anything else was installed
+/// by scripts/install.sh, under the prefix above its bin/.
+fn install_kind(exe: &std::path::Path, pacman_owned: impl FnOnce() -> bool) -> (&'static str, Option<String>) {
+    if stack_runtime::root_for(exe).1 {
+        return ("source", None);
+    }
+    if pacman_owned() {
+        return ("pacman", None);
+    }
+    let prefix = exe.parent().and_then(std::path::Path::parent).map(|prefix| prefix.display().to_string());
+    ("script", prefix)
+}
+
+fn pacman_owned(exe: &std::path::Path) -> bool {
     std::process::Command::new("pacman")
         .arg("-Qo")
-        .arg(&exe)
+        .arg(exe)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
@@ -2865,10 +2876,15 @@ fn pacman_owned_install() -> bool {
 /// Spawns git + pacman; call off the GTK thread (see spawn_updates_probe).
 fn probe_updates_status() -> UpdatesStatus {
     let built_ms = binary_built_ms();
+    let (install, prefix) = match std::env::current_exe() {
+        Ok(exe) => install_kind(&exe, || pacman_owned(&exe)),
+        Err(_) => ("source", None),
+    };
     UpdatesStatus {
         version: env!("CARGO_PKG_VERSION"),
         profile: if cfg!(debug_assertions) { "debug" } else { "release" },
-        install: if pacman_owned_install() { "pacman" } else { "source" },
+        install,
+        prefix,
         built_ms,
         source: probe_source_status(built_ms),
     }
@@ -3593,6 +3609,28 @@ mod folder_presentation_tests {
         assert_eq!(renamed["fields"][0]["value"], "Inbox");
         assert_eq!(renamed["fields"][0]["placeholder"], name.as_str());
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod install_kind_tests {
+    use super::install_kind;
+    use std::path::Path;
+
+    #[test]
+    fn the_update_flow_follows_how_the_running_binary_was_installed() {
+        let checkout = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let dev = checkout.join("target/release/surfboard");
+        assert_eq!(install_kind(&dev, || panic!("a dev tree never asks pacman")), ("source", None));
+        assert_eq!(install_kind(Path::new("/usr/bin/surfboard"), || true), ("pacman", None));
+        assert_eq!(
+            install_kind(Path::new("/usr/local/bin/surfboard"), || false),
+            ("script", Some("/usr/local".to_string()))
+        );
+        assert_eq!(
+            install_kind(Path::new("/home/user/.local/bin/surfboard"), || false),
+            ("script", Some("/home/user/.local".to_string()))
+        );
     }
 }
 

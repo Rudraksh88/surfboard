@@ -5,6 +5,10 @@ depends on the distribution's `quickshell` package. No checkout, compiler or
 build on first opening is needed after installation. Build from `packaging/`
 with `makepkg -sf`; install the resulting `surfboard-*.pkg.tar.zst` with pacman
 when ready to switch builds. This remains a local-tree package, not an AUR release.
+The package builds and lays out its files with `scripts/install.sh`, as a
+source install on any distribution does ([install.md](install.md)); the paths
+below are the package's prefix, `/usr`, and a source install's are the same
+under `/usr/local` (or the prefix it was given).
 
 ## Installed layout
 
@@ -91,7 +95,9 @@ Qt6Quick and Qt6WaylandClient in `qt-versions.json`, because the module's Qt
 symbols are versioned per minor release and need at least the build's Qt.
 Before starting Quickshell (for the dock surface, Settings and stacks), the dock
 compares them, as numbers, with the installed libraries (the version suffix of
-each `lib<name>.so.6` under `LD_LIBRARY_PATH`, then `/usr/lib`). Only an older
+each `lib<name>.so.6` under `LD_LIBRARY_PATH`, then `/usr/lib`, `/usr/lib64`
+and `/usr/lib/<arch>-linux-gnu`, as Arch, Fedora/openSUSE and Debian/Ubuntu
+keep them). Only an older
 installed Qt, after a partial upgrade or a downgrade, stops it: "Surfboard was
 built with Qt X, and the installed Qt Y is older: update Qt or rebuild
 surfboard." When that stops the dock surface, the dock posts it once as a

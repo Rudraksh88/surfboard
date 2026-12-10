@@ -113,4 +113,5 @@ if ((${#failed[@]})); then
     printf 'Not installed: %s\n' "${failed[*]}"
 fi
 # Missing packages warn; the build says whether they mattered.
-printf '%s\n' "${failed[@]+"${failed[@]}"}" > "${GITHUB_WORKSPACE:-$PWD}/report-missing.txt"
+: > "${GITHUB_WORKSPACE:-$PWD}/report-missing.txt"
+((${#failed[@]} == 0)) || printf '%s\n' "${failed[@]}" > "${GITHUB_WORKSPACE:-$PWD}/report-missing.txt"

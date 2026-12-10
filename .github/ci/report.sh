@@ -37,7 +37,9 @@ packages() {
     local item
     while IFS= read -r item; do
         if [[ "$item" == *"("* ]]; then
-            rpm -q --whatprovides "$item" --qf '%{NAME}\n' 2> /dev/null | head -n1
+            rpm -q --whatprovides "$item" --qf '%{NAME}\n' > /dev/null 2>&1 \
+                && rpm -q --whatprovides "$item" --qf '%{NAME}\n' | head -n1 \
+                || printf '%s\n' "$item"
         else
             printf '%s\n' "$item"
         fi
@@ -48,7 +50,8 @@ row() { printf '| %s | %s |\n' "$1" "${2:--}"; }
 
 {
     printf '### %s\n\n| | |\n| --- | --- |\n' "$name"
-    row Qt "$(sed -n 's/.*"Qt6Core": "\([^"]*\)".*/\1/p' "$build/stacks-native/qt-versions.json" 2> /dev/null)"
+    row Qt "$(sed -n 's/.*"Qt6Core": "\([^"]*\)".*/\1/p' "$build/stacks-native/qt-versions.json" 2> /dev/null \
+        || true; [[ -f "$build/stacks-native/qt-versions.json" ]] || cmake_version Qt6Core)"
     row "KDE Frameworks (KIO)" "$(cmake_version KF6KIO)"
     row LayerShellQt "$(cmake_version LayerShellQt)"
     row "Plasma Wayland protocols" "$(cmake_version PlasmaWaylandProtocols)"

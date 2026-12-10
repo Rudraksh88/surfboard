@@ -155,12 +155,17 @@ check_dependencies() {
 
     # Quickshell runs the dock, Settings and stacks; a build alone (a
     # package's) does not need it.
-    local runtime=()
+    local runtime=() other_shell=
     if ! command -v quickshell > /dev/null; then
         runtime+=("quickshell 0.3.0 or newer (command; runs the dock, Settings and stacks)")
     else
-        version=$(quickshell --version 2>/dev/null | sed -n 's/^Quickshell \([0-9][0-9.]*\).*/\1/p' | head -n1)
-        if [[ -n "$version" ]] && ! version_at_least "$version" 0.3.0; then
+        local line
+        line=$(quickshell --version 2>/dev/null | head -n1)
+        version=$(sed -n 's/^Quickshell \([0-9][0-9.]*\).*/\1/p' <<< "$line")
+        if [[ -z "$version" ]]; then
+            # A fork under the same command (openSUSE's is noctalia-qs).
+            other_shell=$line
+        elif ! version_at_least "$version" 0.3.0; then
             runtime+=("quickshell 0.3.0 or newer (found $version)")
         fi
     fi
@@ -187,7 +192,9 @@ check_dependencies() {
         if ! cmake -S "$repo/$part" -B "$build_dir/check/${part//\//-}" -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING="$tests" > "$log" 2>&1; then
             say "CMake could not configure $part:"
-            grep -E -A3 "Could not find|not found|CMake Error" "$log" | head -n 30 | sed 's/^/  /'
+            # Each CMake error block, up to CMake's next status line.
+            awk '/^CMake Error/ { on = 1 } /^(--|Call Stack)/ { on = 0 } on && NF { print "  " $0 }' \
+                "$log" | head -n 40
             say "Full log: $log"
             say "Package names for your distribution: docs/install.md."
             die "install the missing dependencies, then run this again"
@@ -206,6 +213,7 @@ check_dependencies() {
     else
         warn "no kwin_wayland found: Surfboard runs only on KDE Plasma's Wayland session"
     fi
+    [[ -z "$other_shell" ]] || tested+=("quickshell is \"${other_shell:-unknown}\", not Quickshell itself (tested: Quickshell 0.3)")
     if ((${#tested[@]})); then
         warn "older than any version Surfboard has been tested with:"
         printf '  - %s\n' "${tested[@]}" >&2

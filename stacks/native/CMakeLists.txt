@@ -1,7 +1,15 @@
 cmake_minimum_required(VERSION 3.21)
 project(surfboard_stacks_native LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
-find_package(Qt6 REQUIRED COMPONENTS Core Quick Qml GuiPrivate WaylandClient Widgets ShaderTools DBus Concurrent)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Quick Qml WaylandClient Widgets ShaderTools DBus Concurrent)
+# Qt's private GUI headers: a component of their own in newer Qt, part of Gui
+# before (Qt6::GuiPrivate either way).
+find_package(Qt6 QUIET OPTIONAL_COMPONENTS GuiPrivate)
+if(NOT TARGET Qt6::GuiPrivate)
+    message(FATAL_ERROR "Qt's private GUI headers (Qt6::GuiPrivate) are missing: "
+        "qt6-base-private-dev on Debian and Ubuntu, qt6-qtbase-private-devel on Fedora, "
+        "qt6-gui-private-devel on openSUSE")
+endif()
 find_package(KF6KIO REQUIRED)
 find_package(KF6Config REQUIRED)
 find_package(KF6IconThemes REQUIRED)

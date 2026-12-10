@@ -143,7 +143,7 @@ check_dependencies() {
     # What the Rust binaries link (pkg-config names) and the oldest version
     # known to work, where one is known.
     local module want
-    for module in gtk4:4.12 gtk4-layer-shell-0: wayland-client: cairo: dav1d: libturbojpeg: sqlite3:; do
+    for module in gtk4:4.12 gtk4-layer-shell-0: wayland-client: cairo: dav1d: libturbojpeg:3.0 sqlite3:; do
         want=${module#*:}
         module=${module%%:*}
         if ! version=$(pkg-config --modversion "$module" 2>/dev/null); then
@@ -237,9 +237,17 @@ build() {
         [[ -x "$release/$name" ]] || missing+=("$name")
     done
     if ((${#missing[@]})); then
-        # build.rs only warns when a C++ helper fails, so the dock still
-        # builds in a dev tree; an install needs every one.
-        die "not built: ${missing[*]} (see the cargo warnings above)"
+        # build.rs only warns when a C++ helper fails (and keeps the
+        # compiler's output to itself), so the dock still builds in a dev
+        # tree; an install needs every one. Build the missing ones again in
+        # view, for the error.
+        local part
+        for part in $(printf '%s\n' "${missing[@]}" | sed -n 's/^surfboard-\(menu\|thumbnailer\|klauncher\|dialog\).*/\1/p' | sort -u); do
+            say "Building $part again, to show why it failed:"
+            cmake --build "$build_dir/check/$part" --parallel "${jobs:-${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}}" 2>&1 \
+                | grep -E -B2 -A6 "error|Error" | head -n 60 | sed 's/^/  /' || true
+        done
+        die "not built: ${missing[*]}"
     fi
 
     step "Building the stacks module (cmake)"

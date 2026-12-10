@@ -40,6 +40,9 @@ jobs:
           - { name: debian-testing, image: "debian:testing", family: debian }
           - { name: debian-13, image: "debian:13", family: debian }
           - { name: ubuntu-26.04, image: "ubuntu:26.04", family: ubuntu }
+    defaults:
+      run:
+        shell: bash
     env:
       CARGO_TERM_COLOR: always
       QT_QPA_PLATFORM: offscreen
@@ -50,7 +53,24 @@ jobs:
       - name: Install the distribution's packages
         run: bash .github/ci/install-deps.sh "${{ matrix.family }}"
 
+      # build.rs builds these too but keeps the compiler's output to itself;
+      # here each one's errors show, whatever stops the full build after.
+      - name: C++ helpers
+        run: |
+          failed=
+          for part in menu thumbnailer klauncher dialog; do
+            echo "::group::$part"
+            cmake -S "$part" -B "build/helpers/$part" -DCMAKE_BUILD_TYPE=Release \
+              && cmake --build "build/helpers/$part" --parallel 2 || failed="$failed $part"
+            echo "::endgroup::"
+          done
+          if [[ -n "$failed" ]]; then
+            echo "::error::did not build:$failed"
+            exit 1
+          fi
+
       - name: Build
+        if: ${{ !cancelled() }}
         run: bash scripts/install.sh --build-only --tests --jobs 2
 
       - name: Stage an install

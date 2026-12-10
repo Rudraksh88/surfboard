@@ -3,7 +3,9 @@
 # distribution's own packages, in a fresh container (.github/workflows/
 # distributions.yml). Every list below names what a user of that distribution
 # installs (docs/install.md). A name that does not exist is reported, with all
-# the others, rather than stopping at the first.
+# the others, rather than stopping at the first. Debian's and Ubuntu's list
+# also names kio6, KIO's workers (file: and the rest): a desktop has them, a
+# container installed without recommends does not.
 #
 #   .github/ci/install-deps.sh arch|fedora|tumbleweed|debian|ubuntu
 
@@ -89,7 +91,7 @@ debian | ubuntu)
         libkf6windowsystem-dev extra-cmake-modules liblayershellqtinterface-dev plasma-wayland-protocols \
         libgtk-4-dev libgtk4-layer-shell-dev libwayland-dev wayland-protocols libcairo2-dev libdav1d-dev \
         libturbojpeg0-dev libsqlite3-dev libfontconfig-dev \
-        quickshell
+        kio6 quickshell
     ;;
 *)
     printf 'unknown distribution: %s\n' "$distro" >&2

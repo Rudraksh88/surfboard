@@ -54,6 +54,11 @@ install(FILES
     "${CMAKE_BINARY_DIR}/Surfboard/Stacks/Native/qmldir"
     "${CMAKE_BINARY_DIR}/Surfboard/Stacks/Native/stacks-native.qmltypes"
     DESTINATION "${stack_module_dir}")
+# The Qt this module was built against, the oldest it runs on (it imports no
+# private Qt symbols, so any newer Qt runs it): src/stack_runtime.rs check_qt.
+file(WRITE "${CMAKE_BINARY_DIR}/qt-versions.json"
+    "{\"Qt6Core\": \"${Qt6Core_VERSION}\", \"Qt6Quick\": \"${Qt6Quick_VERSION}\", \"Qt6WaylandClient\": \"${Qt6WaylandClient_VERSION}\"}\n")
+install(FILES "${CMAKE_BINARY_DIR}/qt-versions.json" DESTINATION "${STACKS_INSTALL_DIR}")
 install(DIRECTORY ../ui/ DESTINATION "${STACKS_INSTALL_DIR}/ui"
     FILES_MATCHING PATTERN "*.qml" PATTERN "*.js" PATTERN "*.mjs" PATTERN "qmldir"
     PATTERN "*.svg" PATTERN "*.webp" PATTERN "*.png"

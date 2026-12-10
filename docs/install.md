@@ -11,7 +11,9 @@ are welcome as contributions, and the same script is meant to do their work
 - **KDE Plasma 6 on Wayland** (KWin). Tested with KWin 6.8.
 - **Quickshell 0.3.0 or newer**: it runs the dock, Settings and folder stacks.
 - To build:
-  - Rust (cargo), CMake 3.21 or newer, a C++ compiler, pkg-config, ImageMagick.
+  - Rust 1.88 or newer (cargo; [rustup](https://rustup.rs) when the
+    distribution's is older), CMake 3.21 or newer, a C++ compiler,
+    pkg-config, ImageMagick.
   - Qt 6: Core, Gui, Widgets, Qml, Quick, WaylandClient, ShaderTools, DBus,
     Concurrent and the private GUI headers. Tested with Qt 6.12.
   - KDE Frameworks 6: KIO, KConfig, KIconThemes, KArchive, KService,
@@ -25,9 +27,13 @@ are welcome as contributions, and the same script is meant to do their work
   [Better Blur RX](https://github.com/Rudraksh88/better-blur-rx) KWin effect,
   for the blur behind the dock's glass.
 
-Surfboard has been built and run on Arch Linux only so far. Older versions
-than the tested ones may well work; `scripts/install.sh` says when it finds
-one, and an issue with its output helps the next person.
+Surfboard has been run on Arch Linux only so far. The Distributions workflow
+(`.github/workflows/distributions.yml`) builds it and runs its native tests on
+Arch, Fedora, openSUSE Tumbleweed, Debian and Ubuntu from their own packages;
+each job's summary lists the versions it built against and the packages it
+installed. Older versions than the tested ones may well work;
+`scripts/install.sh` says when it finds one, and an issue with its output
+helps the next person.
 
 ### Package names
 

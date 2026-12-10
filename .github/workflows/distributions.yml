@@ -1,0 +1,75 @@
+# Build Surfboard with scripts/install.sh on each distribution it should run
+# on, from that distribution's own packages, and run the native tests: which
+# versions work, and the package names docs/install.md gives. Each job's
+# summary (and its report artifact) lists the versions it built against and
+# the packages it installed.
+#
+# Runs by hand (Actions, "Distributions", Run workflow; from the default
+# branch), on pull requests, and on pushes to ci/ branches. Every job is a
+# full release build, about 20-30 minutes on a hosted runner.
+name: Distributions
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: ["ci/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: distributions-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The one Surfboard is developed on: if this fails, the workflow is
+          # broken, not the distribution.
+          - { name: arch, image: "archlinux:latest", family: arch }
+          - { name: fedora-44, image: "fedora:44", family: fedora }
+          - { name: tumbleweed, image: "opensuse/tumbleweed:latest", family: tumbleweed }
+          - { name: debian-testing, image: "debian:testing", family: debian }
+          - { name: debian-13, image: "debian:13", family: debian }
+          - { name: ubuntu-26.04, image: "ubuntu:26.04", family: ubuntu }
+    env:
+      CARGO_TERM_COLOR: always
+      QT_QPA_PLATFORM: offscreen
+      XDG_RUNTIME_DIR: /tmp/runtime
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the distribution's packages
+        run: bash .github/ci/install-deps.sh "${{ matrix.family }}"
+
+      - name: Build
+        run: bash scripts/install.sh --build-only --tests --jobs 2
+
+      - name: Stage an install
+        run: |
+          bash scripts/install.sh --no-build --destdir "$RUNNER_TEMP/stage"
+          find "$RUNNER_TEMP/stage" -type f | wc -l
+
+      - name: Native tests
+        run: |
+          mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+          ctest --test-dir build/install/stacks-native --output-on-failure
+
+      - name: Report
+        if: always()
+        run: bash .github/ci/report.sh "${{ matrix.name }}" "${{ matrix.family }}"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-${{ matrix.name }}
+          path: report-*
+          retention-days: 30

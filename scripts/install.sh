@@ -86,6 +86,10 @@ if [[ -n "$jobs" ]]; then
 fi
 
 helpers=(plate tooltip menu thumbnailer klauncher dialog dialog-dim stack-folder)
+# Where cargo puts the binaries.
+release=${CARGO_TARGET_DIR:-$repo/target}
+[[ "$release" == /* ]] || release="$repo/$release"
+release="$release/release"
 icon_sizes=(512 256 128 64 48 32 16)
 manifest_name=install-manifest.txt
 
@@ -124,6 +128,13 @@ check_dependencies() {
     for command in cargo cmake pkg-config; do
         command -v "$command" > /dev/null || missing+=("$command (command)")
     done
+    # The oldest Rust every dependency accepts (Cargo.lock's rust-version).
+    if command -v rustc > /dev/null; then
+        version=$(rustc --version | sed -n 's/^rustc \([0-9][0-9.]*\).*/\1/p')
+        if [[ -n "$version" ]] && ! version_at_least "$version" 1.88; then
+            missing+=("Rust 1.88 or newer (found $version; rustup.rs installs a current one)")
+        fi
+    fi
     command -v c++ > /dev/null || command -v g++ > /dev/null || command -v clang++ > /dev/null \
         || missing+=("a C++ compiler (g++ or clang++)")
     command -v magick > /dev/null || command -v convert > /dev/null \
@@ -142,13 +153,21 @@ check_dependencies() {
         fi
     done
 
+    # Quickshell runs the dock, Settings and stacks; a build alone (a
+    # package's) does not need it.
+    local runtime=()
     if ! command -v quickshell > /dev/null; then
-        missing+=("quickshell 0.3.0 or newer (command; runs the dock, Settings and stacks)")
+        runtime+=("quickshell 0.3.0 or newer (command; runs the dock, Settings and stacks)")
     else
         version=$(quickshell --version 2>/dev/null | sed -n 's/^Quickshell \([0-9][0-9.]*\).*/\1/p' | head -n1)
         if [[ -n "$version" ]] && ! version_at_least "$version" 0.3.0; then
-            missing+=("quickshell 0.3.0 or newer (found $version)")
+            runtime+=("quickshell 0.3.0 or newer (found $version)")
         fi
+    fi
+    if [[ "$mode" == build ]]; then
+        ((${#runtime[@]} == 0)) || warn "needed to run, not to build: ${runtime[*]}"
+    else
+        missing+=(${runtime[@]+"${runtime[@]}"})
     fi
 
     if ((${#missing[@]})); then
@@ -207,7 +226,7 @@ build() {
     (cd "$repo" && cargo build --release --locked)
     local missing=() name
     for name in surfboard "${helpers[@]/#/surfboard-}"; do
-        [[ -x "$repo/target/release/$name" ]] || missing+=("$name")
+        [[ -x "$release/$name" ]] || missing+=("$name")
     done
     if ((${#missing[@]})); then
         # build.rs only warns when a C++ helper fails, so the dock still
@@ -220,17 +239,6 @@ build() {
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
         -DBUILD_TESTING="$tests"
     cmake --build "$build_dir/stacks-native" --parallel "${jobs:-${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}}"
-
-    # The native module needs at least the Qt it was built with (it imports
-    # no private Qt symbols, so any newer Qt works); the dock refuses only an
-    # older installed Qt (src/stack_runtime.rs check_qt).
-    local qt
-    qt=$(qt_version) || die "cannot tell the Qt version (no Qt6Core pkg-config file, qtpaths6 or qmake6)"
-    local quick=$qt wayland=$qt
-    quick=$(pkg-config --modversion Qt6Quick 2>/dev/null || printf '%s' "$qt")
-    wayland=$(pkg-config --modversion Qt6WaylandClient 2>/dev/null || printf '%s' "$qt")
-    printf '{"Qt6Core": "%s", "Qt6Quick": "%s", "Qt6WaylandClient": "%s"}\n' "$qt" "$quick" "$wayland" \
-        > "$build_dir/qt-versions.json"
 
     # hicolor's index.theme lists sizes up to 512 only; any other size (1024)
     # is invisible to freedesktop icon lookup.
@@ -261,19 +269,19 @@ install_entry() { # mode source destination
 # destdir, or a scratch tree a source install then copies into place).
 lay_out() {
     local root=$1 libexec="$1$prefix/lib/surfboard" share="$1$prefix/share" helper size
-    [[ -x "$repo/target/release/surfboard" && -f "$build_dir/qt-versions.json" ]] \
+    [[ -x "$release/surfboard" && -f "$build_dir/stacks-native/qt-versions.json" ]] \
         || die "nothing built in $build_dir yet: run without --no-build first"
 
     # One public binary; the companions live in lib/surfboard (src/paths.rs
     # looks beside the binary, then in <prefix>/lib/surfboard).
-    install -Dm755 "$repo/target/release/surfboard" "$1$prefix/bin/surfboard"
+    install -Dm755 "$release/surfboard" "$1$prefix/bin/surfboard"
     for helper in "${helpers[@]}"; do
-        install -Dm755 "$repo/target/release/surfboard-$helper" "$libexec/surfboard-$helper"
+        install -Dm755 "$release/surfboard-$helper" "$libexec/surfboard-$helper"
     done
 
-    # The stacks runtime (native QML module and UI); Quickshell is the system's.
+    # The stacks runtime (native QML module, UI and the Qt it was built
+    # against, qt-versions.json); Quickshell is the system's.
     DESTDIR="$root" cmake --install "$build_dir/stacks-native" --prefix "$prefix" > /dev/null
-    install -Dm644 "$build_dir/qt-versions.json" "$libexec/stacks/qt-versions.json"
 
     local packaging="$repo/packaging"
     install_entry 644 "$packaging/surfboard-stacks.desktop" "$share/applications/surfboard-stacks.desktop"

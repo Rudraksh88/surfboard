@@ -1,4 +1,4 @@
-<img src="docs/media/banners/header.png" width="100%" alt="Surfboard: the most powerful dock ever for the Linux desktop">
+<img src="docs/media/banners/header.png" width="100%" alt="Surfboard: the most powerful dock ever for KDE Plasma">
 
 Surfboard is the most advanced dock ever for KDE Plasma on Wayland.
 
@@ -40,7 +40,7 @@ There's so much more, just install and find out
 
 
 <p align="center">
-  <img src="docs/media/window-previews.webp" width="80%" alt="Hovering a browser with two windows shows both as live previews above its dock icon">
+  <img src="docs/media/window-previews.webp" width="100%" alt="Hovering a browser with two windows shows both as live previews above its dock icon">
 </p>
 
 <!-- Video (launching apps): on github.com, edit this file and drag

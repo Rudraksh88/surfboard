@@ -66,8 +66,10 @@ fn build_helper(subdir: &str, bins: &[&str]) {
         return;
     }
 
-    // OUT_DIR = target/<profile>/build/<pkg>-<hash>/out -> target/<profile>.
-    let Some(target_dir) = out.ancestors().nth(3).map(Path::to_path_buf) else {
+    // OUT_DIR is target/<profile>/build/<pkg>-<hash>/out, and from Cargo
+    // 1.100 target/<profile>/build/<pkg>/<hash>/out: the binaries go to the
+    // parent of the nearest `build`, target/<profile>.
+    let Some(target_dir) = profile_dir(&out) else {
         println!("cargo:warning={bin}: could not locate target dir; helper not copied");
         return;
     };
@@ -83,4 +85,15 @@ fn build_helper(subdir: &str, bins: &[&str]) {
             println!("cargo:warning={name}: install {src_bin:?} -> {dst_bin:?} failed: {e}");
         }
     }
+}
+
+/// target/<profile> for a build script's OUT_DIR, in Cargo's old layout and
+/// its 1.100 one (a fixed number of levels up broke with the latter: the
+/// helpers landed in target/<profile>/build, and nothing said so).
+fn profile_dir(out: &Path) -> Option<PathBuf> {
+    out.ancestors()
+        .skip(1)
+        .find(|dir| dir.file_name().is_some_and(|name| name == "build"))
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
 }

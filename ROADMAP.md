@@ -41,6 +41,21 @@ commit when you do.
    lightening is instant or a beat late; if late, run the whole dock in the rig
    with that capture path.
 
+2. **Ubuntu 26.04 LTS** _(planned, after the first release; user 2026-12-11)_
+   The Distributions workflow builds Arch, Fedora 44, Tumbleweed and Debian
+   testing; Ubuntu 26.04 stops on two things of ours
+   ([docs/install.md](docs/install.md), "Where it builds"):
+   a. libturbojpeg 2.1.5: the stacks adapter's `turbojpeg` crate (1.x) wants
+      3.0. Use a crate version on the 2.x API, or make the reduced-size
+      JPEG decode optional (the pure-Rust decoder is already the fallback).
+   b. plasma-wayland-protocols 1.20 has screencast v5, without the `serial`
+      event the thumbnailer takes as authoritative (`thumbnailer/
+      screencasting.*`): build without it when the protocol file lacks it,
+      on the deprecated `created` event.
+   Then: Quickshell comes only from a PPA there (none packaged), and KWin
+   6.6 has never run Surfboard, so it needs a real Ubuntu session (VM)
+   before the docs call it supported. Debian 13 (Plasma 6.3) stays out.
+
 5. **Window matching editor** _(meaty)_
    Keep match-rule authoring in the full Settings window, not the dock surface.
    Expose live app/window identity samples, rule validation, priority, match

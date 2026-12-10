@@ -42,7 +42,7 @@ the packages it installed. Surfboard itself has run on Arch only so far.
 | Fedora 44 | yes (Quickshell from a COPR, below) | 6.11, 6.32, 6.8 |
 | openSUSE Tumbleweed | yes (its `quickshell` is the noctalia-qs fork) | 6.12, 6.32, 6.8 |
 | Debian testing | yes | 6.11, 6.32, 6.7 |
-| Ubuntu 26.04 | no: TurboJPEG 2.1, Plasma's protocols 1.20, no Quickshell | 6.10, 6.24, 6.6 |
+| Ubuntu 26.04 | no, planned ([ROADMAP](../ROADMAP.md)): TurboJPEG 2.1, Plasma's protocols 1.20, no Quickshell | 6.10, 6.24, 6.6 |
 | Debian 13 | no: Plasma 6.3 (LayerShellQt, protocols), TurboJPEG 2.1, no Quickshell | 6.8, 6.13, 6.3 |
 
 Older versions than these may well work; `scripts/install.sh` says when it

@@ -10,9 +10,10 @@ pkgrel=186
 pkgdesc="Dock for KDE Plasma (Wayland): Rust + QML"
 arch=(x86_64)
 url="https://github.com/Rudraksh88/surfboard"
-# GPL for the dock; ISC and MIT for bundled Lucide icons and a shader
-# snippet (REUSE.toml). Those two carry copyright lines, so their texts ship.
-license=('GPL-3.0-or-later' 'ISC' 'MIT')
+# GPL for the dock (GPL-2.0-or-later for Breeze's vendored box-shadow
+# renderer); ISC and MIT for bundled Lucide icons and a shader snippet
+# (REUSE.toml). Those two carry copyright lines, so their texts ship.
+license=('GPL-3.0-or-later' 'GPL-2.0-or-later' 'ISC' 'MIT')
 depends=(gtk4 gtk4-layer-shell qt6-base qt6-declarative
          qt6-wayland qt6-svg kio kservice kiconthemes karchive kwindowsystem layer-shell-qt kpipewire
          'quickshell>=0.3.0' cairo wayland dav1d libjpeg-turbo fontconfig)

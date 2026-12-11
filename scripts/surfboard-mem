@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""A small Linux memory dashboard. Defaults to all Surfboard processes."""
+
+import argparse
+from datetime import datetime
+import math
+import os
+from pathlib import Path
+import shutil
+import signal
+import sys
+import time
+
+
+LABELS = {"Pss": "PSS", "USS": "USS", "Rss": "RSS", "Pss_Dirty": "Dirty",
+          "Pss_Anon": "Anon", "Pss_File": "File", "Pss_Shmem": "Shmem",
+          "SwapPss": "Swap"}
+COLORS = {"Pss": "1;36", "USS": "35", "Rss": "2", "Pss_Anon": "32",
+          "Pss_File": "34", "Pss_Shmem": "35", "SwapPss": "33"}
+
+
+def snapshot(prefix):
+    rows, errors = [], []
+    for process in Path("/proc").iterdir():
+        if not process.name.isdigit() or int(process.name) == os.getpid():
+            continue
+        try:
+            name = (process / "comm").read_text(errors="replace").strip()
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+        if name == "surfboard-mem" or not name.startswith(prefix):
+            continue
+        try:
+            raw = (process / "smaps_rollup").read_text()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except OSError as error:
+            errors.append(f"Skipped {name} (PID {process.name}): {error}")
+            continue
+        values = {}
+        for line in raw.splitlines()[1:]:
+            key, separator, rest = line.partition(":")
+            if separator:
+                values[key] = int(rest.split()[0])  # Kernel kB are KiB.
+        if "Rss" not in values or "Pss" not in values:
+            continue
+        values["USS"] = sum(values.get(key, 0) for key in
+                            ("Private_Clean", "Private_Dirty", "Private_Hugetlb"))
+        rows.append((name, int(process.name), values))
+    return sorted(rows, key=lambda row: (-row[2]["Pss"], row[1])), errors
+
+
+def dashboard(rows, errors, prefix, size, color, interval):
+    width, height = min(size.columns, 120), size.lines
+
+    def ink(text, code="2"):
+        return f"\033[{code}m{text}\033[0m" if color and code else text
+
+    def fit(text, limit):
+        return text if len(text) <= limit else text[:max(0, limit - 1)] + "…"
+
+    title = fit(f"{prefix.upper()}  /  MEMORY", max(1, width - 10))
+    clock = datetime.now().strftime("%H:%M:%S")
+    lines = [ink(title, "1;36") + " " * max(1, width - len(title) - 8)
+             + ink(clock)]
+    if not rows:
+        message = ("Waiting for matching processes…" if interval is not None else
+                   f"No readable running processes matching {prefix!r}.")
+        lines += ["", ink(fit(message, width), "33")]
+        lines += [ink(fit(error, width), "33") for error in errors]
+        if interval is not None:
+            lines += ["", ink("Ctrl+C to exit")]
+        return "\n".join(lines)
+
+    columns = list(dict.fromkeys(["Pss", "USS", "Rss"] + [
+        key for _, _, values in rows for key in values
+        if "Rss" in key or "Pss" in key]))
+    totals = {key: sum(values.get(key, 0) for _, _, values in rows)
+              for key in columns}
+    label = "TOTAL (partial)" if errors else "TOTAL"
+    name_width = min(max(len(label), 15), max(7, width // 3))
+    pid_width = max(5, *(len(str(pid)) for _, pid, _ in rows))
+    widths = {key: max(6, len(LABELS.get(key, key)),
+                       len(f"{totals[key] / 1024:,.2f}")) for key in columns}
+    groups, group, used = [], [], name_width + pid_width + 1
+    for key in columns:
+        if group and used + widths[key] + 1 > width:
+            groups.append(group)
+            group, used = [], name_width + pid_width + 1
+        group.append(key)
+        used += widths[key] + 1
+    groups.append(group)
+
+    cards = []
+    if width >= 75 and (interval is None or height >= 22):
+        card_width, remainder = divmod(width - 2, 3)
+        for index, (key, caption) in enumerate((
+                ("Pss", "PSS · proportional"), ("USS", "USS · private"),
+                ("Rss", "RSS · resident"))):
+            panel_width = card_width + (index < remainder)
+            amount = f"{totals[key] / 1024:,.2f} MiB"
+            cards.append([
+                ink("╭─ " + caption + " " + "─" * (panel_width - len(caption) - 5) + "╮"),
+                ink("│ ") + ink(f"{amount:<{panel_width - 4}}", COLORS[key]) + ink(" │"),
+                ink("╰" + "─" * (panel_width - 2) + "╯"),
+            ])
+        summary = [" ".join(card[index] for card in cards) for index in range(3)]
+    else:
+        amounts = [(key, f"{key.upper()} {totals[key] / 1024:,.2f}")
+                   for key in ("Pss", "USS", "Rss")]
+        summary = [ink(amount, COLORS[key]) for key, amount in amounts]
+        if sum(len(amount) for _, amount in amounts) + 4 <= width:
+            summary = ["  ".join(summary)]
+
+    # Live mode keeps the largest PSS users visible. Totals always include all.
+    visible = rows
+    if interval is not None:
+        overhead = 10 + len(summary) + len(groups) - 1 + 4 * len(groups)
+        budget = max(1, (height - overhead) // len(groups))
+        visible = rows[:budget]
+    subtitle = f"{len(rows)} processes · MiB · sorted by PSS"
+    if len(visible) < len(rows):
+        subtitle += f" · showing top {len(visible)}"
+    if errors:
+        subtitle += " · PARTIAL TOTALS"
+    lines += [ink(fit(subtitle, width), "33" if errors else "2"), ""]
+    lines += summary + [""]
+
+    for group_index, group in enumerate(groups):
+        if group_index:
+            lines.append("")
+        # Spread spare space across the gaps so every table shares the bar's edge.
+        minimum = name_width + pid_width + 1 + sum(widths[key] + 1 for key in group)
+        padding, remainder = divmod(max(0, width - minimum), len(group) + 1)
+        gaps = [" " * (1 + padding + (index < remainder))
+                for index in range(len(group) + 1)]
+        header = f"{'Process':<{name_width}}" + gaps[0] + f"{'PID':>{pid_width}}"
+        header += "".join(gaps[index + 1] + f"{LABELS.get(key, key):>{widths[key]}}"
+                          for index, key in enumerate(group))
+        lines += [ink(header, "1"), ink("─" * len(header))]
+        for name, pid, values in visible + [(label, "", totals)]:
+            is_total = name == label and pid == ""
+            if is_total:
+                lines.append(ink("─" * len(header)))
+            line = ink(f"{fit(name, name_width):<{name_width}}", "1" if is_total else "")
+            line += gaps[0] + ink(f"{pid:>{pid_width}}")
+            for index, key in enumerate(group):
+                value = f"{values[key] / 1024:,.2f}" if key in values else "-"
+                code = COLORS.get(key, "") if values.get(key) else "2"
+                if is_total and code != "2" and not code.startswith("1;"):
+                    code = "1;" + code if code else "1"
+                line += gaps[index + 1] + ink(f"{value:>{widths[key]}}", code)
+            lines.append(line)
+
+    parts = [(key, glyph) for key, glyph in
+             (("Pss_Anon", "█"), ("Pss_File", "▓"), ("Pss_Shmem", "░"))
+             if key in totals]
+    if parts:
+        length = max(1, width - 5)
+        composition = sum(totals[key] for key, _ in parts)
+        bar, filled, cumulative = "", 0, 0
+        for key, glyph in parts:
+            cumulative += totals[key]
+            end = round(length * cumulative / composition) if composition else 0
+            bar += ink(glyph * (end - filled), COLORS[key])
+            filled = end
+        lines += ["", ink("PSS  ") + bar]
+        lines.append("  ".join(ink(f"{LABELS[key]} {totals[key] / 1024:,.2f}", COLORS[key])
+                               for key, _ in parts))
+    lines += [ink(fit(note, width)) for note in (
+        "PSS apportions shared pages · USS private · RSS repeats shared pages.",
+        "Anon/File/Shmem split PSS. Dirty overlaps that split; Swap is SwapPss.")]
+    if errors:
+        lines.append(ink(fit(f"{len(errors)} unreadable processes; totals include readable processes only.", width), "33"))
+        if interval is None:
+            lines += [ink(error, "33") for error in errors]
+    if interval is not None:
+        lines.append(ink(fit(f"Live · every {interval:g}s · Ctrl+C to exit", width)))
+        if len(lines) > height:
+            lines = lines[:max(0, height - 1)] + [ink(fit("Resize terminal for more detail · Ctrl+C to exit", width))]
+    return "\n".join(lines)
+
+
+def terminal_frame(output, height):
+    """Replace each visible row, then erase any rows left by a taller frame."""
+    lines = output.split("\n")[:height]
+    frame = "\033[0m" + "".join(
+        f"\033[{row};1H\033[2K{line}" for row, line in enumerate(lines, 1))
+    if len(lines) < height:
+        frame += f"\033[{len(lines) + 1};1H\033[J"
+    return frame
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("prefix", nargs="?", default="surfboard",
+                        help="process-name prefix (default: surfboard)")
+    parser.add_argument("--watch", nargs="?", type=float, const=2.0, metavar="SECONDS",
+                        help="live dashboard; refresh every SECONDS (default: 2)")
+    parser.add_argument("--color", choices=("auto", "always", "never"), default="auto",
+                        help="ANSI colors (default: auto; honors NO_COLOR)")
+    args = parser.parse_args()
+    if not args.prefix:
+        parser.error("the process-name prefix cannot be empty")
+    if args.watch is not None:
+        if not math.isfinite(args.watch) or args.watch <= 0:
+            parser.error("--watch must be a positive, finite number of seconds")
+        if not sys.stdout.isatty() or os.environ.get("TERM") == "dumb":
+            parser.error("--watch needs a terminal; omit it when redirecting output")
+    color = args.color == "always" or (args.color == "auto" and sys.stdout.isatty()
+            and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb")
+
+    def draw():
+        rows, errors = snapshot(args.prefix)
+        size = shutil.get_terminal_size((100, 30))
+        return dashboard(rows, errors, args.prefix, size, color, args.watch), rows, errors, size
+
+    if args.watch is None:
+        output, rows, errors, _ = draw()
+        print(output)
+        return int(not rows or bool(errors))
+
+    def stop(signum, frame):
+        raise KeyboardInterrupt
+
+    previous_handler = signal.signal(signal.SIGTERM, stop)
+    try:
+        sys.stdout.write("\033[?1049h\033[?25l")  # Alternate screen; hide cursor.
+        while True:
+            output, _, _, size = draw()
+            sys.stdout.write(terminal_frame(output, size.lines))
+            sys.stdout.flush()
+            time.sleep(args.watch)
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        sys.stdout.write("\033[0m\033[?25h\033[?1049l")
+        sys.stdout.flush()
+        signal.signal(signal.SIGTERM, previous_handler)
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (KeyboardInterrupt, BrokenPipeError):
+        raise SystemExit(0)

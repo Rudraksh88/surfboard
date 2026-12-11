@@ -64,6 +64,7 @@ def render(name, w, h, r, blur, body):
 SECTIONS = [
     # file name, title, caption, glow colour
     ("what-it-does", "What it does", "the quiver", BLUE),
+    ("under-the-hood", "Under the hood", "light as foam", GREEN),
     ("requirements", "Requirements", "check the swell", TEAL),
     ("installing", "Installing", "paddle out", GREEN),
     ("using-it", "Using it", "drop in", BLUE),

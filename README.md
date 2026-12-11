@@ -4,12 +4,13 @@ Surfboard is the most advanced dock ever for KDE Plasma on Wayland.
 
 <p align="center">
   <a href="#what-it-does">What it does</a> ·
+  <a href="#under-the-hood">Under the hood</a> ·
   <a href="#requirements">Requirements</a> ·
   <a href="#installing">Installing</a> ·
   <a href="#using-it">Using it</a> ·
-  <a href="#updating">Updating</a> ·
-  <a href="#uninstalling">Uninstalling</a>
+  <a href="#updating">Updating</a>
   <br>
+  <a href="#uninstalling">Uninstalling</a> ·
   <a href="#troubleshooting">Troubleshooting</a> ·
   <a href="#limitations">Limitations</a> ·
   <a href="#roadmap">Roadmap</a> ·
@@ -82,6 +83,32 @@ own name and icon.
 
 Apps you start from the dock run as their own session services. Surfboard
 doesn't collect anything about you ❤️.
+
+<a id="under-the-hood"></a><img src="docs/media/banners/section-under-the-hood.webp" width="100%" alt="Under the hood">
+
+A dock is on screen all day, so it has to feel instant and stay out of your
+machine's way. Here's how Surfboard manages both:
+
+- **At your display's refresh rate.** Magnification, bounces and slides run on
+  one frame clock at the screen's own rate: 120 frames a second on a 120&nbsp;Hz
+  display.
+- **Drawn on the GPU.** The dock, its stacks and Settings are Qt Quick scenes.
+  While an icon magnifies, the GPU samples a full-size, mipmapped copy of it,
+  so it stays smooth at every size in between; at rest, and once the zoom
+  settles, each icon is an exact raster on the screen's pixel grid, never
+  blurred. KWin draws the blur behind the glass.
+- **Light on memory.** Without a folder pin, the stacks runtime doesn't run at
+  all and the dock with all its helpers hovers around 180&nbsp;MiB (proportional
+  set size); with one, a stack is kept warm so it opens at once, which brings
+  it to about 250&nbsp;MiB. The Rust host itself is about 20&nbsp;MiB. Settings and the
+  dialogs run as processes of their own and give their memory back when they
+  close. `scripts/surfboard-mem --watch` shows it all live.
+- **Small.** The whole install is about 22&nbsp;MiB: the Rust host, its C++ helpers
+  and the stacks runtime.
+
+<p align="center">
+  <img src="docs/media/memory-dashboard.webp" width="100%" alt="scripts/surfboard-mem --watch: seven Surfboard processes with a folder stack warm, 245 MiB proportional set size in all">
+</p>
 
 <a id="requirements"></a><img src="docs/media/banners/section-requirements.webp" width="100%" alt="Requirements">
 

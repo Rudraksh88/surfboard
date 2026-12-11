@@ -2818,11 +2818,14 @@ struct UpdatesStatus {
     version: &'static str,
     profile: &'static str,
     /// "pacman" when the running binary is owned by a pacman package,
-    /// "source" when it runs from its checkout's target/, else "script"
-    /// (scripts/install.sh) — picks which update command the UI offers.
+    /// "aur" when an AUR package built it, "source" when it runs from its
+    /// checkout's target/, else "script" (scripts/install.sh) — picks which
+    /// update command the UI offers.
     install: &'static str,
     /// The prefix a "script" install went to (/usr/local unless chosen).
     prefix: Option<String>,
+    /// The AUR package of an "aur" install (surfboard or surfboard-git).
+    package: Option<&'static str>,
     /// Running binary mtime (same source of truth as `build_marker()`).
     built_ms: Option<u64>,
     source: Option<SourceStatus>,
@@ -2848,13 +2851,34 @@ fn binary_built_ms() -> Option<u64> {
         .map(|since| since.as_millis() as u64)
 }
 
+/// The AUR package that built this binary: its PKGBUILD exports
+/// SURFBOARD_AUR_PACKAGE (packaging/aur). It updates through an AUR helper.
+const AUR_PACKAGE: Option<&str> = option_env!("SURFBOARD_AUR_PACKAGE");
+
+/// The checkout this binary was compiled from, for the Updates page. None in
+/// an AUR build: its build tree is an AUR helper's cache (a git clone, for
+/// surfboard-git), not a checkout to update from, and the path stays out of
+/// the binary.
+const SOURCE_TREE: Option<&str> = match AUR_PACKAGE {
+    Some(_) => None,
+    None => Some(env!("CARGO_MANIFEST_DIR")),
+};
+
 /// The install kind decides the update flow, not the distro: a binary run
-/// from its checkout's target/ is a dev tree (cargo + install-desktop.sh); a
-/// pacman-owned one updates via makepkg/pacman; anything else was installed
-/// by scripts/install.sh, under the prefix above its bin/.
-fn install_kind(exe: &std::path::Path, pacman_owned: impl FnOnce() -> bool) -> (&'static str, Option<String>) {
+/// from its checkout's target/ is a dev tree (cargo + install-desktop.sh); an
+/// AUR build updates through the AUR helper; a pacman-owned one updates via
+/// makepkg/pacman; anything else was installed by scripts/install.sh, under
+/// the prefix above its bin/.
+fn install_kind(
+    exe: &std::path::Path,
+    aur_package: Option<&str>,
+    pacman_owned: impl FnOnce() -> bool,
+) -> (&'static str, Option<String>) {
     if stack_runtime::root_for(exe).1 {
         return ("source", None);
+    }
+    if aur_package.is_some() {
+        return ("aur", None);
     }
     if pacman_owned() {
         return ("pacman", None);
@@ -2877,7 +2901,7 @@ fn pacman_owned(exe: &std::path::Path) -> bool {
 fn probe_updates_status() -> UpdatesStatus {
     let built_ms = binary_built_ms();
     let (install, prefix) = match std::env::current_exe() {
-        Ok(exe) => install_kind(&exe, || pacman_owned(&exe)),
+        Ok(exe) => install_kind(&exe, AUR_PACKAGE, || pacman_owned(&exe)),
         Err(_) => ("source", None),
     };
     UpdatesStatus {
@@ -2885,6 +2909,7 @@ fn probe_updates_status() -> UpdatesStatus {
         profile: if cfg!(debug_assertions) { "debug" } else { "release" },
         install,
         prefix,
+        package: AUR_PACKAGE.filter(|_| install == "aur"),
         built_ms,
         source: probe_source_status(built_ms),
     }
@@ -2894,7 +2919,7 @@ fn probe_updates_status() -> UpdatesStatus {
 /// at compile time, so a package built elsewhere (chroot, another machine)
 /// resolves to None and the UI degrades to build-stamp-only.
 fn probe_source_status(built_ms: Option<u64>) -> Option<SourceStatus> {
-    let path = env!("CARGO_MANIFEST_DIR");
+    let path = SOURCE_TREE?;
     if !std::path::Path::new(path).join(".git").exists() {
         return None;
     }
@@ -3621,14 +3646,18 @@ mod install_kind_tests {
     fn the_update_flow_follows_how_the_running_binary_was_installed() {
         let checkout = Path::new(env!("CARGO_MANIFEST_DIR"));
         let dev = checkout.join("target/release/surfboard");
-        assert_eq!(install_kind(&dev, || panic!("a dev tree never asks pacman")), ("source", None));
-        assert_eq!(install_kind(Path::new("/usr/bin/surfboard"), || true), ("pacman", None));
+        assert_eq!(install_kind(&dev, None, || panic!("a dev tree never asks pacman")), ("source", None));
+        assert_eq!(install_kind(Path::new("/usr/bin/surfboard"), None, || true), ("pacman", None));
         assert_eq!(
-            install_kind(Path::new("/usr/local/bin/surfboard"), || false),
+            install_kind(Path::new("/usr/bin/surfboard"), Some("surfboard-git"), || panic!("an AUR build never asks pacman")),
+            ("aur", None)
+        );
+        assert_eq!(
+            install_kind(Path::new("/usr/local/bin/surfboard"), None, || false),
             ("script", Some("/usr/local".to_string()))
         );
         assert_eq!(
-            install_kind(Path::new("/home/user/.local/bin/surfboard"), || false),
+            install_kind(Path::new("/home/user/.local/bin/surfboard"), None, || false),
             ("script", Some("/home/user/.local".to_string()))
         );
     }

@@ -22,6 +22,10 @@ function shellWord(text) {
 }
 
 export function updateCommand(status) {
+  if (status && status.install === 'aur') {
+    // yay rebuilds the package from the AUR (surfboard-git: the latest commit)
+    return `yay -S ${shellWord(status.package || 'surfboard')}`;
+  }
   if (status && status.install === 'script') {
     const prefix = status.prefix && status.prefix !== '/usr/local' ? ` --prefix ${shellWord(status.prefix)}` : '';
     return UPDATE_COMMANDS.script + prefix;
@@ -36,6 +40,7 @@ function dirtyNote(source) {
 export function statusTitle(status) {
   const source = status ? status.source || null : null;
   if (!status) return 'Checking build status…';
+  if (status.install === 'aur') return 'Installed from the AUR';
   if (source && source.build_behind) return 'Update available from source';
   return source ? "You're up to date" : 'Built from source';
 }
@@ -43,6 +48,7 @@ export function statusTitle(status) {
 export function statusHint(status) {
   const source = status ? status.source || null : null;
   if (!status) return 'Comparing the running build with the source tree';
+  if (status.install === 'aur') return `Surfboard ${status.version} · ${status.package || 'surfboard'}`;
   if (source && source.build_behind) return `Source is at ${source.head_hash} · ${source.head_subject}${dirtyNote(source)}`;
   return source
     ? `Surfboard ${status.version} · source at ${source.head_hash}${dirtyNote(source)}`
@@ -63,6 +69,10 @@ export function buildTag(status) {
 }
 
 export function updateFootnote(status) {
+  if (status && status.install === 'aur') {
+    return 'The dock never checks the AUR or runs privileged steps itself. '
+      + 'The command above rebuilds the latest package with yay; paru and other AUR helpers take the same arguments.';
+  }
   return 'Checks compare the running build with the local source tree — nothing touches the network, '
     + 'and the dock never runs privileged steps itself. '
     + (status && status.install === 'source'

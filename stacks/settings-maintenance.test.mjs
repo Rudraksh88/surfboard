@@ -92,3 +92,12 @@ test('the update text follows the probe; pacman is the default command', () => {
   assert.match(updateFootnote({ install: 'source' }), /re-wires its desktop entries from your terminal\.$/);
   assert.match(updateFootnote({ install: 'script' }), /rebuilds the checkout and installs it from your terminal\.$/);
 });
+
+test('an AUR build updates through the AUR helper, never a source tree', () => {
+  const aur = { version: '0.1.0', profile: 'release', install: 'aur', package: 'surfboard-git', built_ms: 0, source: null };
+  assert.equal(updateCommand(aur), 'yay -S surfboard-git');
+  assert.equal(updateCommand(Object.assign({}, aur, { package: null })), 'yay -S surfboard');
+  assert.equal(statusTitle(aur), 'Installed from the AUR');
+  assert.equal(statusHint(aur), 'Surfboard 0.1.0 · surfboard-git');
+  assert.match(updateFootnote(aur), /^The dock never checks the AUR/);
+});

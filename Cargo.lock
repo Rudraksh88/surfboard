@@ -351,18 +351,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "calloop-wayland-source"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "138efcf0940a02ebf0cc8d1eff41a1682a46b431630f4c52450d6265876021fa"
-dependencies = [
- "calloop",
- "rustix",
- "wayland-backend",
- "wayland-client",
-]
-
-[[package]]
 name = "caseless"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2054,7 +2042,6 @@ dependencies = [
  "async-channel",
  "base64",
  "calloop",
- "calloop-wayland-source",
  "freedesktop-desktop-entry",
  "freedesktop-icons",
  "futures-lite",

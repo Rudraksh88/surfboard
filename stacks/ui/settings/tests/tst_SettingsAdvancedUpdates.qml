@@ -165,6 +165,10 @@ Item {
             compare(row(section, "Update from source").hint, "git pull && cargo build --release && scripts/install-desktop.sh release");
             const block = find(section, item => item.title === "Software update");
             verify(block.footnote.indexOf("re-wires its desktop entries") > 0);
+            section.status = canvas.updates({ install: "aur", package: "surfboard-git", source: null });
+            compare(row(section, "Installed from the AUR").hint, "Surfboard 0.1.0 · surfboard-git");
+            compare(row(section, "Update from source").hint, "yay -S surfboard-git");
+            verify(block.footnote.indexOf("The dock never checks the AUR") === 0);
             compare(find(section, item => item.title === "About").footnote,
                     "Rust · Qt Quick · GTK4. Open source — issues and pull requests welcome.");
         }

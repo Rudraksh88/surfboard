@@ -3,6 +3,13 @@
 Surfboard is the most advanced dock ever for KDE Plasma on Wayland.
 
 <p align="center">
+  <a href="docs/development.md#architecture"><img src="docs/media/badges/rust.svg" alt="Rust host"></a>
+  <a href="docs/development.md#architecture"><img src="docs/media/badges/qml.svg" alt="QML interface"></a>
+  <a href="#requirements"><img src="docs/media/badges/plasma.svg" alt="KDE Plasma 6 on Wayland"></a>
+  <a href="LICENSE"><img src="docs/media/badges/license.svg" alt="License: GPL-3.0-or-later"></a>
+</p>
+
+<p align="center">
   <a href="#what-it-does">What it does</a> ·
   <a href="#under-the-hood">Under the hood</a> ·
   <a href="#requirements">Requirements</a> ·
@@ -15,6 +22,7 @@ Surfboard is the most advanced dock ever for KDE Plasma on Wayland.
   <a href="#limitations">Limitations</a> ·
   <a href="#roadmap">Roadmap</a> ·
   <a href="#contributing">Contributing</a> ·
+  <a href="#support">Support</a> ·
   <a href="#license">License</a>
 </p>
 
@@ -267,6 +275,36 @@ Planned, in no particular order:
 Issues and pull requests are welcome. [docs/development.md](docs/development.md)
 covers building, running from a checkout and the tests. The rest of `docs/` is
 design notes.
+
+<a id="support"></a><img src="docs/media/banners/section-support.webp" width="100%" alt="Support">
+
+Surfboard is free and open source. If it's made your desktop a little nicer
+and you'd like to give something back, sponsor it on GitHub, send anything
+over UPI from India, or send crypto. Thank you!
+
+<p align="center">
+  <a href="https://github.com/sponsors/Rudraksh88"><img src="https://img.shields.io/badge/Sponsor-GitHub-1260C4?style=for-the-badge&logoColor=white&labelColor=161b22&logo=githubsponsors" alt="Sponsor on GitHub"></a>
+  <a href="#donate"><img src="https://img.shields.io/badge/UPI-India-12A098?style=for-the-badge&logoColor=white&labelColor=161b22" alt="UPI"></a>
+  <a href="#donate"><img src="https://img.shields.io/badge/Bitcoin-BTC-F7931A?style=for-the-badge&logoColor=white&labelColor=161b22&logo=bitcoin" alt="Bitcoin"></a>
+  <a href="#donate"><img src="https://img.shields.io/badge/Ethereum-ETH%20%C2%B7%20USDC%20%C2%B7%20USDT-627EEA?style=for-the-badge&logoColor=white&labelColor=161b22&logo=ethereum" alt="Ethereum, USDC and USDT"></a>
+</p>
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center"><img src="docs/media/upi-qr.png" width="160" alt="UPI QR code"><br>UPI (India)</td>
+    <td align="center"><img src="docs/media/btc-qr.png" width="160" alt="Bitcoin QR code"><br>Bitcoin</td>
+    <td align="center"><img src="docs/media/evm-qr.png" width="160" alt="Ethereum QR code"><br>Ethereum and stablecoins</td>
+  </tr>
+</table>
+</div>
+
+<a id="donate"></a>
+
+- **UPI:** `rt.2000@yescred`
+- **Bitcoin (BTC):** `bc1qfcnv9rf8e7hyrmrhjk2a590u956ph5755d3m4w`
+- **ETH, USDC or USDT** on Ethereum, Base, Arbitrum or Optimism (not Tron or
+  Solana): `0x845119A38e245B6C02549A64E56789039715bC87`
 
 <a id="license"></a><img src="docs/media/banners/section-license.webp" width="100%" alt="License">
 

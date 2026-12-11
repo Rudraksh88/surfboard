@@ -74,6 +74,7 @@ SECTIONS = [
     ("limitations", "Limitations", "flat days", TEAL),
     ("roadmap", "Roadmap", "on the horizon", BLUE),
     ("contributing", "Contributing", "share the wave", GREEN),
+    ("support", "Support", "wax money", TEAL),
     ("license", "License", "beach rules", BLUE),
 ]
 

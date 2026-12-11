@@ -135,14 +135,8 @@ below.
 
 ### Arch Linux
 
-Surfboard is on the AUR: `surfboard` is the latest release, `surfboard-git`
-the latest commit. With an AUR helper such as yay:
-
-```sh
-yay -S surfboard
-```
-
-Or build the package from a clone (makepkg installs what it needs):
+AUR packages are ready and go up as soon as the AUR takes new accounts again.
+For now, build the package from a clone (makepkg installs what it needs):
 
 ```sh
 git clone https://github.com/Rudraksh88/surfboard.git
@@ -204,15 +198,7 @@ action for both.
 
 <a id="updating"></a><img src="docs/media/banners/section-updating.webp" width="100%" alt="Updating">
 
-Update, then restart the dock. From the AUR, your AUR helper's upgrade picks
-up a new release (`surfboard-git` rebuilds with `yay -S surfboard-git`):
-
-```sh
-yay -Syu
-systemctl --user restart surfboard
-```
-
-From a clone, on Arch:
+Pull, rebuild, and restart the dock. On Arch:
 
 ```sh
 git pull
@@ -236,7 +222,7 @@ On Arch:
 
 ```sh
 systemctl --user disable --now surfboard
-sudo pacman -R surfboard    # or surfboard-git
+sudo pacman -R surfboard
 ```
 
 Installed from source (add the `--prefix` you installed with, if any):
@@ -283,7 +269,7 @@ Planned, in no particular order:
   and for pins that aren't apps or folders.
 - **Plasma Activities**: full support, instead of one dock shared by all of
   them.
-- **More ways to install**: Ubuntu 26.04, and packages for other
+- **More ways to install**: the AUR, Ubuntu 26.04, and packages for other
   distributions.
 - **Translations**, so it isn't English only.
 

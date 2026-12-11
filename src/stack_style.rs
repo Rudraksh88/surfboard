@@ -112,6 +112,7 @@ mod tests {
     #[test]
     fn style_wears_the_plate_until_the_grid_has_its_own_glass() {
         let mut config = crate::config::Config::default();
+        config.stacks.grid.glass = None; // "Match dock plate"
         config.surfaces.plate.background_opacity = 0.42;
         config.surfaces.tooltip.background_opacity = 0.61;
         let matching = style(&config);
@@ -154,7 +155,7 @@ mod tests {
             style(&config)["video"]["max_source_bytes"],
             100_000_000_000u64
         );
-        assert_eq!(defaults["fan"]["bend"], 75.0);
+        assert_eq!(defaults["fan"]["bend"], 100.0);
         assert_eq!(defaults["cache"]["preview_mib"], 64);
     }
 

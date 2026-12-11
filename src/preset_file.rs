@@ -179,8 +179,8 @@ mod tests {
         assert_eq!(decoded.settings.layout.icon_size, 72.0);
         assert_eq!(
             decoded.settings.behavior,
-            DockSettings::default().behavior,
-            "untouched sections keep their defaults"
+            crate::config::BehaviorSettings::default(),
+            "untouched sections take the fill-in defaults, not the factory look"
         );
     }
 

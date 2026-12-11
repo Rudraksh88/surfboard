@@ -169,9 +169,10 @@ key_string_enum_serde!(VisibilityMode);
 key_string_enum_serde!(LaunchAnimation);
 key_string_enum_serde!(CounterBadgeLabel);
 
+mod factory;
 pub mod stacks;
 
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Config {
     #[serde(default)]
     pub dock_mode: DockMode,
@@ -215,6 +216,29 @@ pub struct Config {
     /// factory defaults wherever the baseline is read.
     #[serde(default)]
     pub active_preset: Option<String>,
+}
+
+impl Default for Config {
+    /// Factory defaults: every field's fill-in default, then the look a new
+    /// install starts with (config/factory.rs).
+    fn default() -> Self {
+        let mut config = Self {
+            dock_mode: DockMode::default(),
+            recent_files: RecentFilesConfig::default(),
+            thumb_single_window: false,
+            surfaces: SurfaceSettings::default(),
+            layout: LayoutSettings::default(),
+            behavior: BehaviorSettings::default(),
+            window_previews: WindowPreviewSettings::default(),
+            menus: MenuSettings::default(),
+            stacks: stacks::StackSettings::default(),
+            settings_window: SettingsWindowSettings::default(),
+            legacy_presets: Vec::new(),
+            active_preset: None,
+        };
+        factory::apply(&mut config);
+        config
+    }
 }
 
 /// Configs and presets from before the QML dock may still carry
@@ -2183,7 +2207,7 @@ mod tests {
         assert!(!config.menus.media_controls);
         assert!(config.menus.places_and_devices);
         assert!(!config.menus.arrows);
-        assert_eq!(config.layout, LayoutSettings::default());
+        assert_eq!(config.layout, Config::default().layout);
     }
 
     #[test]

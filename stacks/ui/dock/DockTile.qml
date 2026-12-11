@@ -377,8 +377,8 @@ Item {
                                 Item {
                                     id: badge
                                     visible: tile.windows.length > 1 && tile.badgeLabel !== "\u0000"
-                                    readonly property real size: tile.badgeSettings.size || 22
-                                    readonly property real fontSize: tile.badgeSettings.font_size || 12
+                                    readonly property real size: tile.badgeSettings.size || 24
+                                    readonly property real fontSize: tile.badgeSettings.font_size || 13
                                     readonly property bool asterisk: tile.badgeLabel === "*"
                                     height: size
                                     // Symbols stay in a circle; only count text widens the pill.
@@ -405,9 +405,9 @@ Item {
                                         id: pill
                                         anchors.fill: parent
                                         radius: height / 2
-                                        color: tile.badgeSettings.background_color || "#000000"
+                                        color: tile.badgeSettings.background_color || "#BC3535"
                                         border.width: 1
-                                        border.color: tile.badgeSettings.outline_color || "#585858"
+                                        border.color: tile.badgeSettings.outline_color || "#BC3535"
                                     }
                                     // The count's ink, centred on the badge: the line box
                                     // the page centred (plus its hand-tuned lift) left the
@@ -438,7 +438,7 @@ Item {
                                         x: (badge.width - ink.advanceWidth) / 2
                                         y: badge.height / 2 - baselineOffset - (digits.tightBoundingRect.y + digits.tightBoundingRect.height / 2)
                                         text: tile.badgeLabel === "\u0000" ? "" : tile.badgeLabel
-                                        color: tile.badgeSettings.text_color || "#ECECEC"
+                                        color: tile.badgeSettings.text_color || "#FFFFFF"
                                         font.family: tile.fontFamily
                                         font.pixelSize: badge.fontSize
                                         font.weight: Font.DemiBold

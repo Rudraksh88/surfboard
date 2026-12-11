@@ -2,8 +2,8 @@
 #
 # Local-tree PKGBUILD: run `makepkg -f` from packaging/ inside a checkout.
 # The build reuses the working tree ($startdir/..) rather than a source
-# tarball — right for a from-source install of your own checkout; switch to a
-# git source array when publishing to the AUR.
+# tarball — right for a from-source install of your own checkout. The AUR
+# packages, which fetch their source, are in packaging/aur/.
 pkgname=surfboard
 pkgver=0.1.0
 pkgrel=188
@@ -14,9 +14,11 @@ url="https://github.com/Rudraksh88/surfboard"
 # renderer); ISC and MIT for bundled Lucide icons and a shader snippet
 # (REUSE.toml). Those two carry copyright lines, so their texts ship.
 license=('GPL-3.0-or-later' 'GPL-2.0-or-later' 'ISC' 'MIT')
-depends=(gtk4 gtk4-layer-shell qt6-base qt6-declarative
-         qt6-wayland qt6-svg kio kservice kiconthemes karchive kwindowsystem layer-shell-qt kpipewire
-         'quickshell>=0.3.0' cairo wayland dav1d libjpeg-turbo sqlite fontconfig)
+depends=(gtk4 gtk4-layer-shell graphene glib2 qt6-base qt6-declarative qt6-wayland qt6-svg
+         kio kservice kiconthemes karchive kwindowsystem kconfig kcoreaddons
+         kwidgetsaddons kjobwidgets layer-shell-qt kpipewire 'quickshell>=0.3.0'
+         cairo wayland dav1d libjpeg-turbo sqlite fontconfig hicolor-icon-theme
+         glibc libgcc libstdc++)
 makedepends=(rust cmake imagemagick qt6-shadertools wayland-protocols plasma-wayland-protocols pkgconf)
 checkdepends=(nodejs)
 optdepends=('ffmpeg: video thumbnails in folder stacks (includes ffprobe)')

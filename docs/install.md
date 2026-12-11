@@ -97,6 +97,13 @@ module or CMake package. Lists for other distributions are welcome.
 
 ## Arch Linux
 
+From the AUR: `surfboard` (the latest release) or `surfboard-git` (the latest
+commit), e.g. `yay -S surfboard`, then
+`systemctl --user enable --now surfboard.service`. The PKGBUILDs are in
+[packaging/aur](../packaging/aur/README.md).
+
+From a clone, with the local-tree package:
+
     git clone https://github.com/Rudraksh88/surfboard
     cd surfboard/packaging
     makepkg -si

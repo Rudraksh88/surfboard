@@ -10,6 +10,10 @@ backups
 /packaging/pkg/
 /packaging/src/
 /packaging/*.pkg.tar.zst
+# ...and the AUR packages' (only PKGBUILD + .SRCINFO are tracked there)
+/packaging/aur/*/*
+!/packaging/aur/*/PKGBUILD
+!/packaging/aur/*/.SRCINFO
 # subagent scratch
 .frugal-fable/
 # scripts/dialog-preview.sh cmake tree (helper built on its own, no cargo)

@@ -4,7 +4,8 @@ The local-tree Arch package installs the stacks runtime alongside the dock and
 depends on the distribution's `quickshell` package. No checkout, compiler or
 build on first opening is needed after installation. Build from `packaging/`
 with `makepkg -sf`; install the resulting `surfboard-*.pkg.tar.zst` with pacman
-when ready to switch builds. This remains a local-tree package, not an AUR release.
+when ready to switch builds. This is a local-tree package; the AUR ones, which
+fetch their source, are in [packaging/aur](../packaging/aur/README.md).
 The package builds and lays out its files with `scripts/install.sh`, as a
 source install on any distribution does ([install.md](install.md)); the paths
 below are the package's prefix, `/usr`, and a source install's are the same

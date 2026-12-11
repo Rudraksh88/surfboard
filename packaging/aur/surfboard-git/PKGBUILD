@@ -1,0 +1,63 @@
+# Maintainer: Rudraksh Tripathi <rudraksh dot tripathi8 at gmail dot com>
+
+pkgname=surfboard-git
+_pkgname=surfboard
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc="A dock for KDE Plasma on Wayland: magnification, folder stacks, window previews (latest commit)"
+arch=(x86_64)
+url="https://github.com/Rudraksh88/surfboard"
+# GPL for the dock (GPL-2.0-or-later for Breeze's vendored box-shadow
+# renderer); ISC and MIT for bundled Lucide icons and a shader snippet.
+license=('GPL-3.0-or-later' 'GPL-2.0-or-later' 'ISC' 'MIT')
+depends=(gtk4 gtk4-layer-shell graphene glib2 qt6-base qt6-declarative qt6-wayland qt6-svg
+         kio kservice kiconthemes karchive kwindowsystem kconfig kcoreaddons
+         kwidgetsaddons kjobwidgets layer-shell-qt kpipewire 'quickshell>=0.3.0'
+         cairo wayland dav1d libjpeg-turbo sqlite fontconfig hicolor-icon-theme
+         glibc libgcc libstdc++)
+makedepends=(git rust cmake imagemagick qt6-shadertools wayland-protocols
+             plasma-wayland-protocols pkgconf)
+checkdepends=(nodejs)
+optdepends=('ffmpeg: video thumbnails in folder stacks (includes ffprobe)')
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+options=(!lto) # the cargo profile owns codegen
+source=("git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$_pkgname"
+  git describe --long --tags --abbrev=7 | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+}
+
+prepare() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+# scripts/install.sh owns the build and the installed layout, as for a
+# source install; the package only sets the prefix and stages into pkgdir.
+build() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target CARGO_NET_OFFLINE=true
+  # Settings > Updates then offers the AUR helper, not a source tree
+  export SURFBOARD_AUR_PACKAGE=$pkgname
+  scripts/install.sh --build-only --tests --prefix /usr --build-dir "$srcdir/build"
+}
+
+check() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target CARGO_NET_OFFLINE=true
+  cargo test --release --frozen
+  node --test stacks/*.test.cjs stacks/*.test.mjs
+  ctest --test-dir "$srcdir/build/stacks-native" --output-on-failure
+}
+
+package() {
+  cd "$_pkgname"
+  CARGO_TARGET_DIR=target \
+    scripts/install.sh --no-build --prefix /usr --destdir "$pkgdir" --build-dir "$srcdir/build"
+  # License texts go under the package's own name.
+  mv "$pkgdir/usr/share/licenses/$_pkgname" "$pkgdir/usr/share/licenses/$pkgname"
+}

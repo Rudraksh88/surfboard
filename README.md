@@ -3,10 +3,12 @@
 Surfboard is the most advanced dock ever for KDE Plasma on Wayland.
 
 <p align="center">
-  <a href="docs/development.md#architecture"><img src="docs/media/badges/rust.svg" alt="Rust host"></a>
-  <a href="docs/development.md#architecture"><img src="docs/media/badges/qml.svg" alt="QML interface"></a>
-  <a href="#requirements"><img src="docs/media/badges/plasma.svg" alt="KDE Plasma 6 on Wayland"></a>
-  <a href="LICENSE"><img src="docs/media/badges/license.svg" alt="License: GPL-3.0-or-later"></a>
+  <a href="docs/development.md#architecture"><img src="https://shieldcn.dev/badge/built%20with-Rust-000000.svg?logo=rust&logoColor=fff&variant=branded&brand=rust" alt="Built with Rust"></a>
+  <a href="docs/development.md#architecture"><img src="https://shieldcn.dev/badge/interface-QML-41CD52.svg?logo=qt&logoColor=fff&variant=branded&brand=qt" alt="Interface in QML"></a>
+  <a href="#requirements"><img src="https://shieldcn.dev/badge/made%20for-KDE%20Plasma%206-1D99F3.svg?logo=kdeplasma&logoColor=fff&variant=branded&brand=kdeplasma" alt="Made for KDE Plasma 6"></a>
+  <a href="LICENSE"><img src="https://shieldcn.dev/badge/license-GPL--3.0-A42E2B.svg?logo=gnu&logoColor=fff&variant=branded&brand=gnu" alt="License: GPL-3.0-or-later"></a>
+  <a href="https://github.com/Rudraksh88/surfboard/releases/latest"><img src="https://shieldcn.dev/github/release/Rudraksh88/surfboard.svg?label=release&variant=branded" alt="Latest release"></a>
+  <a href="https://github.com/Rudraksh88/surfboard/stargazers"><img src="https://shieldcn.dev/github/stars/Rudraksh88/surfboard.svg?label=stars&variant=branded" alt="GitHub stars"></a>
 </p>
 
 <p align="center">
@@ -31,7 +33,7 @@ Surfboard is the most advanced dock ever for KDE Plasma on Wayland.
 
 <a id="what-it-does"></a><img src="docs/media/banners/section-what-it-does.webp" width="100%" alt="What it does">
 
-Well, it launches you into space. Just kidding. It's the dock you've always wanted. Your wish to get thatOS's dock and all those Liquid Gl*ss shenanigans are now fulfilled. **It's the World's Most Advanced Dock Ever™**. Alright, let's get straight to the point, it does the following and some more:
+Well, it launches apps with a bounce, just like the other OS, minus the whackOS-ness. It's the dock you've always wanted. Your wish to get thatOS's dock and all those Liquid Gl*ss shenanigans are now fulfilled. **It's the World's Most Advanced Dock Ever™**. Alright, let's get straight to the point, it does the following and some more:
 - Pin apps and folders. Apps are grouped by default (badge is for multiple windows)
 - Folders have Stacks like thatOS. Fan and Grid stacks (with sorting)
 - Window Previews
@@ -293,10 +295,10 @@ and you'd like to give something back, sponsor it on GitHub, send anything
 over UPI from India, or send crypto. Thank you!
 
 <p align="center">
-  <a href="https://github.com/sponsors/Rudraksh88"><img src="https://img.shields.io/badge/Sponsor-GitHub-1260C4?style=for-the-badge&logoColor=white&labelColor=161b22&logo=githubsponsors" alt="Sponsor on GitHub"></a>
-  <a href="#donate"><img src="https://img.shields.io/badge/UPI-India-12A098?style=for-the-badge&logoColor=white&labelColor=161b22" alt="UPI"></a>
-  <a href="#donate"><img src="https://img.shields.io/badge/Bitcoin-BTC-F7931A?style=for-the-badge&logoColor=white&labelColor=161b22&logo=bitcoin" alt="Bitcoin"></a>
-  <a href="#donate"><img src="https://img.shields.io/badge/Ethereum-ETH%20%C2%B7%20USDC%20%C2%B7%20USDT-627EEA?style=for-the-badge&logoColor=white&labelColor=161b22&logo=ethereum" alt="Ethereum, USDC and USDT"></a>
+  <a href="https://github.com/sponsors/Rudraksh88"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/GitHub%20Sponsor.svg?variant=secondary&logo=githubsponsors&logoColor=DB61A2&mode=dark"><img src="https://shieldcn.dev/badge/GitHub%20Sponsor.svg?variant=secondary&logo=githubsponsors&logoColor=DB61A2&mode=light" alt="Sponsor on GitHub"></picture></a>
+  <a href="#donate"><img src="https://shieldcn.dev/badge/UPI-India-12A098.svg?logo=lu:IndianRupee&logoColor=fff&variant=branded" alt="UPI"></a>
+  <a href="#donate"><img src="https://shieldcn.dev/badge/Bitcoin-BTC-F7931A.svg?logo=bitcoin&logoColor=fff&variant=branded&brand=bitcoin" alt="Bitcoin"></a>
+  <a href="#donate"><img src="https://shieldcn.dev/badge/Ethereum-ETH%20%C2%B7%20USDC%20%C2%B7%20USDT-627EEA.svg?logo=ethereum&logoColor=fff&variant=branded&brand=ethereum" alt="Ethereum, USDC and USDT"></a>
 </p>
 
 <div align="center">

@@ -21,14 +21,6 @@ precedence = "override"
 SPDX-FileCopyrightText = "2026 Rudraksh Tripathi"
 SPDX-License-Identifier = "CC-BY-4.0"
 
-# The README's badges: made by Shields.io (https://shields.io) and recoloured,
-# with logos from Simple Icons (https://simpleicons.org); both are CC0.
-[[annotations]]
-path = "docs/media/badges/**"
-precedence = "override"
-SPDX-FileCopyrightText = "Shields.io and Simple Icons contributors"
-SPDX-License-Identifier = "CC0-1.0"
-
 # Lucide icons, recoloured white for Settings
 # (https://github.com/lucide-icons/lucide).
 [[annotations]]

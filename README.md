@@ -129,8 +129,8 @@ I develop and daily drive it on Arch Linux with Plasma 6.8, Qt 6.12, GTK
 openSUSE Tumbleweed and Debian testing, from their own packages (Plasma 6.7
 and 6.8, Qt 6.11 and 6.12). Ubuntu 26.04 isn't there yet; it's planned.
 
-FFmpeg is optional and gives video previews in stacks. So is Better Blur RX,
-below.
+For the glass to look right you also need [Better Blur RX](#better-blur-rx),
+below. FFmpeg is optional and gives video previews in stacks.
 
 <a id="installing"></a><img src="docs/media/banners/section-installing.webp" width="100%" alt="Installing">
 
@@ -176,14 +176,20 @@ Flatpak, AppImage and Snap are out. A dock needs window management rights from
 KWin, starts apps on the host and runs as a session service, which is exactly
 what a sandbox is there to prevent.
 
-### Better Blur RX (optional)
+<a id="better-blur-rx"></a>
+
+### Better Blur RX (a must)
 
 [Better Blur RX](https://github.com/Rudraksh88/better-blur-rx) is a KWin blur
-effect I maintain alongside Surfboard. With it, the blur behind the dock,
-tooltips, menus and popups gets clean antialiased edges, the indicator dots
-and labels go dark over bright wallpapers, and a tooltip's blur fades with the
-tooltip. Without it, KWin's regular Blur effect does the job: everything still
-works, the edges are a little coarser, and menu arrows are best left off.
+effect I maintain alongside Surfboard, and its README has the steps to install
+it. Surfboard still runs on KWin's own Blur effect, but it doesn't look right:
+KWin blurs a region made of whole-pixel rectangles, so the glass behind the
+dock, tooltips, menus and popups gets hard, staircased corners instead of
+their smooth squircles, and the Fan stack's labels sit in hard, blocky patches
+of blur. Better Blur RX blurs those exact shapes with clean antialiased edges,
+turns the indicator dots and labels dark over bright wallpapers, and fades a
+tooltip's blur with the tooltip. Without it, keep menu and tooltip arrows off
+(they are by default).
 
 <a id="using-it"></a><img src="docs/media/banners/section-using-it.webp" width="100%" alt="Using it">
 

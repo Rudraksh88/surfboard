@@ -25,9 +25,12 @@ are welcome as contributions, and the same script is meant to do their work
     SQLite 3, fontconfig.
 - At run time also KPipeWire (live window previews) and KIO's workers, which
   a Plasma desktop has.
-- Optional: ffmpeg, for video thumbnails in folder stacks; and the
-  [Better Blur RX](https://github.com/Rudraksh88/better-blur-rx) KWin effect,
-  for the blur behind the dock's glass.
+- Optional: ffmpeg, for video thumbnails in folder stacks.
+- A must for the glass to look right: the
+  [Better Blur RX](https://github.com/Rudraksh88/better-blur-rx) KWin effect.
+  Surfboard runs on KWin's own blur, but that gives the glass hard, staircased
+  corners instead of smooth squircles, and the Fan stack's labels hard,
+  blocky patches of blur.
 
 ### Where it builds
 

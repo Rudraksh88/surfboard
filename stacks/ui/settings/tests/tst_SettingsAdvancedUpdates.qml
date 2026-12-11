@@ -170,7 +170,7 @@ Item {
             compare(row(section, "Update from source").hint, "yay -S surfboard-git");
             verify(block.footnote.indexOf("The dock never checks the AUR") === 0);
             compare(find(section, item => item.title === "About").footnote,
-                    "Rust · Qt Quick · GTK4. Open source — issues and pull requests welcome.");
+                    "Rust · Qt Quick · Quickshell · GTK4. Open source — issues and pull requests welcome.");
         }
 
         function test_checkingEndsWithAnyFreshStatus() {

@@ -100,8 +100,9 @@ machine's way. Here's how Surfboard manages both:
 - **At your display's refresh rate.** Magnification, bounces and slides run on
   one frame clock at the screen's own rate: 120 frames a second on a 120&nbsp;Hz
   display.
-- **Drawn on the GPU.** The dock, its stacks and Settings are Qt Quick scenes.
-  While an icon magnifies, the GPU samples a full-size, mipmapped copy of it,
+- **Drawn on the GPU.** The dock, its stacks and Settings are Qt Quick scenes,
+  run by [Quickshell](https://git.outfoxxed.me/quickshell/quickshell). While an
+  icon magnifies, the GPU samples a full-size, mipmapped copy of it,
   so it stays smooth at every size in between; at rest, and once the zoom
   settles, each icon is an exact raster on the screen's pixel grid, never
   blurred. KWin draws the blur behind the glass.

@@ -100,7 +100,10 @@ Column {
             height: 17
             UiText {
                 id: version
-                y: 1.5
+                // Caps level with the tag's: on the tag label's baseline these
+                // 11 px caps rose above its 9 px ones by half the difference
+                // in cap height (0.705 em x 2 px / 2).
+                y: 1.5 + 0.7
                 lineBox: 14
                 text: Updates.versionText(section.status)
                 color: Style.ink
@@ -172,7 +175,7 @@ Column {
         width: section.width
         title: "About"
         hasReset: false
-        footnote: "Rust · Qt Quick · GTK4. Open source — issues and pull requests welcome."
+        footnote: "Rust · Qt Quick · Quickshell · GTK4. Open source — issues and pull requests welcome."
 
         ActionRow {
             label: "Rudraksh Tripathi"

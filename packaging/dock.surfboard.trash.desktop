@@ -1,0 +1,12 @@
+[Desktop Entry]
+# The Trash pin a new install starts with (src/default_pins.rs). It opens
+# trash:/ in the file manager, whose tile then shows the window, and leaves
+# app menus alone.
+Type=Application
+Name=Trash
+Comment=Open the Trash
+Exec=kde-open trash:/
+Icon=user-trash
+Terminal=false
+StartupNotify=false
+NoDisplay=true

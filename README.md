@@ -195,6 +195,9 @@ works, the edges are a little coarser, and menu arrows are best left off.
 There's not much to write here; it's quite obvious and intuitive to use
 already. Still, some obligatory text:
 
+A new dock starts with your file manager, web browser and terminal, System
+Settings, your Downloads as a stack, and the Trash.
+
 Drag apps onto the dock to pin them, or use *Pin to Dock* in a running app's
 right-click menu. Folders pin the same way, and Dolphin gets an *Add to Dock*
 action for both.

@@ -925,6 +925,11 @@ pub fn load_checked() -> Result<Vec<Pin>, String> {
     decode_store(&text).map(|(pins, _legacy)| pins)
 }
 
+/// The pin file exists: pins were saved here before, even if none are left.
+pub fn stored() -> bool {
+    path().symlink_metadata().is_ok()
+}
+
 pub fn load() -> Vec<Pin> {
     let path = path();
     let error = match std::fs::read_to_string(&path) {

@@ -197,7 +197,7 @@ pub fn refusal_notice(refused: &[PinError]) -> String {
         .join("\n")
 }
 
-fn with_defaults(mut pin: Pin, defaults: &crate::config::stacks::PinDefaults) -> Pin {
+pub(crate) fn with_defaults(mut pin: Pin, defaults: &crate::config::stacks::PinDefaults) -> Pin {
     let settings = crate::stack_settings::Settings {
         view: defaults.view,
         limit: None,

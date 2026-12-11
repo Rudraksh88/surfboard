@@ -90,5 +90,9 @@ mod tests {
         let start = std::fs::read_to_string(packaging.join("dock.surfboard.start.desktop")).unwrap();
         assert!(start.lines().any(|line| line == "Exec=systemctl --user start surfboard.service"));
         assert!(!start.contains("NoDisplay=true"));
+        // The default Trash pin's launcher stays out of app menus.
+        let trash = std::fs::read_to_string(packaging.join("dock.surfboard.trash.desktop")).unwrap();
+        assert!(trash.lines().any(|line| line == "NoDisplay=true"));
+        assert_eq!(seen.get("kde-open").map(String::as_str), Some("dock.surfboard.trash.desktop"));
     }
 }

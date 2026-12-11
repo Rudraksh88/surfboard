@@ -307,6 +307,8 @@ lay_out() {
     # KWin's restricted-protocol grants (window management, screencast).
     install_entry 644 "$packaging/dock.surfboard.app.desktop" "$share/applications/dock.surfboard.app.desktop"
     install_entry 644 "$packaging/surfboard-thumbnailer.desktop" "$share/applications/surfboard-thumbnailer.desktop"
+    # The Trash pin a new install starts with (src/default_pins.rs).
+    install_entry 644 "$packaging/dock.surfboard.trash.desktop" "$share/applications/dock.surfboard.trash.desktop"
     # Dolphin's "Add to Dock" service menu (KIO runs only executable ones).
     install_entry 755 "$packaging/surfboard-add.desktop" "$share/kio/servicemenus/surfboard-add.desktop"
     install_entry 644 "$packaging/surfboard.service" "$1$(unit_dir)/surfboard.service"

@@ -3,6 +3,7 @@ mod apps;
 mod bridge;
 mod config;
 mod control;
+mod default_pins;
 mod dock_frontend;
 mod dock_icons;
 mod dock_qml;
@@ -751,7 +752,8 @@ fn build_dock() {
     let last_ids: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
     let sent_meta: Rc<RefCell<HashSet<String>>> = Rc::new(RefCell::new(HashSet::new()));
     let resolver = Rc::new(RefCell::new(apps::Resolver::new()));
-    let pins: Rc<RefCell<Vec<Pin>>> = Rc::new(RefCell::new(pins::load()));
+    let pins: Rc<RefCell<Vec<Pin>>> =
+        Rc::new(RefCell::new(default_pins::load(&config.borrow().stacks.new_pins)));
     // D-Bus methods run off-thread, but pin storage and the dock surface's
     // channel stay on the GTK thread. Requests cross this channel and receive a synchronous reply.
     let (control_tx, control_rx) = async_channel::unbounded::<control::PinRequest>();

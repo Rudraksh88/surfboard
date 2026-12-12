@@ -25,6 +25,7 @@ Surfboard is the most advanced dock ever for KDE Plasma on Wayland.
   <a href="#roadmap">Roadmap</a> ·
   <a href="#contributing">Contributing</a> ·
   <a href="#support">Support</a> ·
+  <a href="#ai-disclosure">AI disclosure</a> ·
   <a href="#license">License</a>
 </p>
 
@@ -317,6 +318,16 @@ over UPI from India, or send crypto. Thank you!
 - **Bitcoin (BTC):** `bc1qfcnv9rf8e7hyrmrhjk2a590u956ph5755d3m4w`
 - **ETH, USDC or USDT** on Ethereum, Base, Arbitrum or Optimism (not Tron or
   Solana): `0x845119A38e245B6C02549A64E56789039715bC87`
+
+<a id="ai-disclosure"></a>
+
+> [!NOTE]
+> **AI/LLM disclosure**
+>
+> AI was used extensively while building Surfboard, mainly Claude Opus,
+> Astra and Sol. They helped to compare approaches, write code and tests,
+> build and run simulations and test rigs, and handle routine developmental
+> chores.
 
 <a id="license"></a><img src="docs/media/banners/section-license.webp" width="100%" alt="License">
 
